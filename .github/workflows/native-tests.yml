@@ -30,7 +30,7 @@ concurrency:
 jobs:
   lint:
     name: SwiftLint
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -52,7 +52,7 @@ jobs:
 
   test:
     name: swift test + release build
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 45
 
     steps:
@@ -88,7 +88,7 @@ jobs:
   # instead of only at release-tag time.
   build-apps:
     name: build apps (no upload)
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - name: Checkout
