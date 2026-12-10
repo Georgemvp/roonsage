@@ -1,3 +1,4 @@
+import AudioAnalysis
 import Foundation
 #if os(iOS)
 import UIKit
@@ -8,6 +9,18 @@ import UIKit
 /// linking the server itself (which lives in RoonSageShareServer and is linked
 /// only by the analyzer/server app — see native/docs/CLIENT_SLIMMING_PLAN.md).
 public enum ShareServerAuth {
+
+    public static func headerValue(_ name: String, in header: String) -> String? {
+        let lname = name.lowercased()
+        for line in header.split(separator: "\r\n") {
+            let kv = line.split(separator: ":", maxSplits: 1)
+            if kv.count == 2, kv[0].lowercased() == lname {
+                let v = kv[1].trimmingCharacters(in: .whitespaces)
+                return v.isEmpty ? nil : v
+            }
+        }
+        return nil
+    }
     public static let defaultPort: UInt16 = 5767   // 5766 is the analyzer
 
     /// Bonjour service type this server advertises on the LAN so clients can find

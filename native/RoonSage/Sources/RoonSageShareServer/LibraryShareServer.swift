@@ -163,7 +163,7 @@ public final class LibraryShareServer: @unchecked Sendable, ShareServerHost {
     static func wantsKeepAlive(_ header: String) -> Bool {
         let requestLine = header.split(separator: "\r\n").first.map(String.init) ?? ""
         guard requestLine.contains("HTTP/1.1") else { return false }
-        let connection = headerValue("Connection", in: header)?.lowercased() ?? ""
+        let connection = ShareServerAuth.headerValue("Connection", in: header)?.lowercased() ?? ""
         return !connection.contains("close")
     }
 
@@ -231,7 +231,7 @@ public final class LibraryShareServer: @unchecked Sendable, ShareServerHost {
         if isCacheable, !payload.isEmpty {
             let tag = HTTPPayload.etag(for: payload)
             etag = tag
-            if let inm = Self.headerValue("If-None-Match", in: requestHeader), inm == tag {
+            if let inm = ShareServerAuth.headerValue("If-None-Match", in: requestHeader), inm == tag {
                 status = "304 Not Modified"
                 payload = Data()
             }
@@ -329,8 +329,8 @@ public final class LibraryShareServer: @unchecked Sendable, ShareServerHost {
         // read PII. `ShareServerAuth.enforceToken` defaults to true, so the window is opt-in rather
         // than the starting state.
         let enforcing = ShareServerAuth.enforceToken || ShareServerAuth.hasApprovedDevices()
-        let provided = headerValue(ShareServerAuth.tokenHeader, in: header)
-        let deviceName = headerValue(ShareServerAuth.deviceHeader, in: header) ?? ""
+        let provided = ShareServerAuth.headerValue(ShareServerAuth.tokenHeader, in: header)
+        let deviceName = ShareServerAuth.headerValue(ShareServerAuth.deviceHeader, in: header) ?? ""
         if let provided {
             let valid = constantTimeEquals(provided, ShareServerAuth.currentToken()) || ShareServerAuth.isApprovedDevice(provided)
             if !valid {
@@ -364,7 +364,7 @@ public final class LibraryShareServer: @unchecked Sendable, ShareServerHost {
         // mutate data even through the loopback auth-exemption. Legit native clients
         // already send application/json on every POST.
         if method == "POST" {
-            let ctype = Self.headerValue("Content-Type", in: header)?.lowercased() ?? ""
+            let ctype = ShareServerAuth.headerValue("Content-Type", in: header)?.lowercased() ?? ""
             if !ctype.contains("application/json") {
                 Log.warning("share-server: rejected POST \(path) — non-JSON Content-Type ‘\(ctype)’ (CSRF guard)", category: .network)
                 return ("415 Unsupported Media Type", Data("json content-type required".utf8), "text/plain")
@@ -379,7 +379,7 @@ public final class LibraryShareServer: @unchecked Sendable, ShareServerHost {
         // Budget check, AFTER auth so an unauthorised caller can't spend an
         // approved client's tokens. Keyed on the client's own token (falling back
         // to its IP) so one misbehaving device can't starve the others.
-        let client = Self.headerValue(ShareServerAuth.tokenHeader, in: header).map(SecretsEnvelope.tokenHash)
+        let client = ShareServerAuth.headerValue(ShareServerAuth.tokenHeader, in: header).map(SecretsEnvelope.tokenHash)
             ?? peerIP
         if let wait = await ShareServerAuth.requestLimiter.consume(client: client, path: path) {
             Log.warning("share-server: budget op voor \(method) \(path) (\(peerIP)) — \(Int(wait))s wachten", category: .network)
@@ -628,7 +628,7 @@ public final class LibraryShareServer: @unchecked Sendable, ShareServerHost {
             // The route is token-gated for every peer including loopback, so a
             // token is always present here; a missing one means "no secrets in the
             // payload" rather than "secrets in the clear".
-            let callerToken = Self.headerValue(ShareServerAuth.tokenHeader, in: header)
+            let callerToken = ShareServerAuth.headerValue(ShareServerAuth.tokenHeader, in: header)
             if let body = try? JSONEncoder().encode(SyncableSettings.exportCurrent(encryptingFor: callerToken)) {
                 return ("200 OK", body, "application/json")
             }
@@ -842,17 +842,6 @@ public final class LibraryShareServer: @unchecked Sendable, ShareServerHost {
         return diff == 0
     }
 
-    static func headerValue(_ name: String, in header: String) -> String? {
-        let lname = name.lowercased()
-        for line in header.split(separator: "\r\n") {
-            let kv = line.split(separator: ":", maxSplits: 1)
-            if kv.count == 2, kv[0].lowercased() == lname {
-                let v = kv[1].trimmingCharacters(in: .whitespaces)
-                return v.isEmpty ? nil : v
-            }
-        }
-        return nil
-    }
 
     /// True when the connecting peer is on this machine (127.0.0.0/8, ::1, the
     /// v4-mapped loopback, or "localhost"). Such callers skip the token check.
