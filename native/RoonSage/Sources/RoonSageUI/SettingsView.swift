@@ -734,8 +734,8 @@ public struct SettingsView: View {
                 } label: {
                     Label(LS("settings.viewShareLog"), systemImage: "doc.text.magnifyingglass")
                 }
-            }
-        }.scoped(.device, in: scope)
+            }.scoped(.device, in: scope)
+        }
         .formStyle(.grouped)
         .navigationTitle(scopeTitle)
         #if os(macOS)
