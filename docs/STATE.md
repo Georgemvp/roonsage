@@ -77,7 +77,7 @@ zonder Swift: alleen `check-localization.sh --strict` is gedraaid (exit 0). Eers
 - "maak gebruik van een external drive" — zwaar datasetwerk op /Volumes/Elements (user, 2026-07-08)
 - Commit + push + tag per geverifieerde batch, alle drie de namespaces (user, 2026-07-06)
 - NIET tests verzwakken om ze groen te krijgen (hard stop)
-- Nooit de client-app op de mini deployen — alleen de analyzer
+- ~~Nooit de client-app op de mini deployen — alleen de analyzer~~ VERVALLEN: "wil ik laten vervallen" (user, 2026-12-10) — de gebruiker installeert beide apps op de mini
 - CLAPEngine mag NOOIT een dependency van RoonSageCore/RoonSageUI worden: dat blaast elke client weer op met ~746 MB
 
 ## Decisions
