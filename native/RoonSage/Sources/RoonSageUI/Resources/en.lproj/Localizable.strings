@@ -884,6 +884,12 @@
 "sonicSearch.examplesHeader"    = "Examples";
 "sonicSearch.introDescription"  = "Describe how something should sound; RoonSage searches by sound, not by words.";
 "sonicSearch.search"            = "Search";
+"sonicSearch.listen" = "Listen";
+"sonicSearch.listening" = "Listening… %d s";
+"sonicSearch.listenHelp" = "Hold the phone near the music: 15 seconds of sound, then your library is searched for what sounds like it.";
+"sonicSearch.micDenied" = "No microphone access. Allow it under Settings → Privacy → Microphone.";
+"sonicSearch.listenFailed" = "Recording failed. Try again.";
+"sonicSearch.listenNoMatch" = "Nothing found. Is the analyzer reachable and does your library have sonic analyses?";
 "sonicSearch.searchPlaceholder" = "e.g. dreamy ambient piano";
 "sonicSearch.searching"         = "Searching…";
 

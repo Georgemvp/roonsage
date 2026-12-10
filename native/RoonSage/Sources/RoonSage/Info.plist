@@ -25,6 +25,8 @@
 	</array>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>RoonSage luistert 15 seconden mee om in je bibliotheek te zoeken wat erop lijkt (Luister mee).</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>RoonSage searches for your Roon Core on the local network using the SOOD discovery protocol.</string>
 </dict>

@@ -731,6 +731,44 @@ extension RoonClient {
         }.value
     }
 
+    /// Search by recording: a short clip from the microphone is embedded into CLAP
+    /// space by the analyzer (`POST /audio-embed`) and cosine-ranked against the
+    /// local embedding index — "which of my songs sounds like what I just heard".
+    /// CLAP matches by sound, not by exact fingerprint, so the song itself ranks
+    /// high and songs that sound like it follow. [] when the analyzer, the CLAP
+    /// model or the local embeddings are unavailable.
+    public func sonicRecordingSearch(clip: URL, limit: Int = 25) async -> [SonicEngine.Scored] {
+        guard let db = database, let vec = await requestAudioVector(clip) else { return [] }
+        guard let index = await sonicCache.vectorIndex(from: db) else { return [] }
+        return await Task.detached {
+            index.nearest(to: vec, k: limit).map {
+                SonicEngine.Scored(track: $0.track, similarity: Double(max(0, $0.score)))
+            }
+        }.value
+    }
+
+    /// Upload a clip to the analyzer's `/audio-embed`; nil when it can't be embedded.
+    func requestAudioVector(_ clip: URL) async -> [Float]? {
+        let base = analyzerURL.trimmingCharacters(in: .whitespaces)
+        guard !base.isEmpty, let url = URL(string: "\(base)/audio-embed") else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 60
+        let type: String
+        switch clip.pathExtension.lowercased() {
+        case "wav": type = "audio/wav"
+        case "caf": type = "audio/x-caf"
+        default:    type = "audio/mp4"
+        }
+        req.setValue(type, forHTTPHeaderField: "Content-Type")
+        authorizeShareRequest(&req)
+        guard let (data, resp) = try? await URLSession.shared.upload(for: req, fromFile: clip),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = obj["embedding"] as? [Double], !arr.isEmpty else { return nil }
+        return arr.map { Float($0) }
+    }
+
     /// Ask the LLM for a short ENGLISH "how it should sound" phrase (genre, mood,
     /// instrumentation, energy) for any — including Dutch — request, so the CLAP
     /// text embedding (English-trained) is sharp. nil on failure → caller falls
