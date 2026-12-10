@@ -14,6 +14,14 @@ on:
         description: 'Version (e.g. 1.6.2)'
         required: true
         default: '1.6.2'
+      runner:
+        description: 'Waar bouwen: self-hosted (de mini) of een GitHub-machine (Apple silicon, nooit Intel)'
+        type: choice
+        default: self-hosted
+        options:
+          - self-hosted
+          - macos-15
+          - macos-26
 
 permissions:
   contents: read
@@ -21,7 +29,11 @@ permissions:
 jobs:
   build-ipa:
     name: Build & Upload to TestFlight
-    runs-on: [self-hosted, macOS, xcode-26]
+    # Tags bouwen op de self-hosted mini (Xcode + distributiesleutel in de login-keychain).
+    # Handmatig kan het ook op een GitHub-machine: dan tekent Xcode via de App Store
+    # Connect-sleutel (cloud-signing) of, als APPLE_DISTRIBUTION_CERTIFICATE bestaat,
+    # met dat certificaat in een tijdelijke keychain.
+    runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.runner != 'self-hosted') && inputs.runner || fromJSON('["self-hosted","macOS","xcode-26"]') }}
     timeout-minutes: 60
 
     steps:
@@ -56,7 +68,43 @@ jobs:
           mkdir -p ~/.private_keys
           echo "$ASC_KEY_CONTENT" | base64 --decode > ~/.private_keys/AuthKey_${{ secrets.ASC_KEY_ID }}.p8
 
+      - name: Select Xcode (GitHub-hosted)
+        if: runner.environment == 'github-hosted'
+        run: |
+          # Nieuwste Xcode op de image kiezen; de App Store eist een recente iOS-SDK.
+          ls -d /Applications/Xcode*.app
+          XC=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
+          [ -n "$XC" ] || XC=/Applications/Xcode.app
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+          MAJOR=$(xcodebuild -version | awk '/^Xcode/{split($2,v,"."); print v[1]}')
+          if [ "$MAJOR" -lt 26 ]; then
+            echo "::error::Xcode $MAJOR op deze image is te oud voor een App Store-upload (nodig: 26+). Kies runner macos-26."
+            exit 1
+          fi
+
+      - name: Import distribution certificate (GitHub-hosted, optional)
+        if: runner.environment == 'github-hosted'
+        env:
+          DIST_CERT: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE }}
+          DIST_CERT_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          if [ -z "$DIST_CERT" ]; then
+            echo "Geen APPLE_DISTRIBUTION_CERTIFICATE: Xcode tekent via cloud-signing met de ASC-sleutel."
+            exit 0
+          fi
+          echo "$DIST_CERT" | base64 --decode > /tmp/dist.p12
+          security create-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+          security import /tmp/dist.p12 -k build.keychain -P "$DIST_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" build.keychain >/dev/null
+          security list-keychains -d user -s build.keychain login.keychain-db
+          rm -f /tmp/dist.p12
+
       - name: Unlock login keychain for code signing
+        if: runner.environment == 'self-hosted'
         env:
           RUNNER_KEYCHAIN_PASSWORD: ${{ secrets.RUNNER_KEYCHAIN_PASSWORD }}
         run: |
