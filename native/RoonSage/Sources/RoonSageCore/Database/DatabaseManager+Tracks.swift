@@ -97,11 +97,18 @@ extension DatabaseManager {
     /// de-duplicated, at most 40, and at least 2 characters (a one-letter title
     /// would match half the library).
     static func workTitles(_ raw: [String]) -> [String] {
+        // A plain loop, NOT a lazy filter: Array(lazy…) walks the chain twice
+        // (count, then fill), and a de-dup set mutated inside the filter then
+        // rejects every title on the second pass — the filter came out empty.
         var seen = Set<String>()
-        return Array(raw.lazy
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            .filter { $0.count >= 2 && seen.insert($0).inserted }
-            .prefix(40))
+        var out: [String] = []
+        for r in raw {
+            let w = r.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard w.count >= 2, seen.insert(w).inserted else { continue }
+            out.append(w)
+            if out.count == 40 { break }
+        }
+        return out
     }
 
     /// Escape LIKE wildcards so a title such as "100%" matches literally (ESCAPE '\\').
