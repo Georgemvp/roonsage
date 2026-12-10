@@ -26,6 +26,8 @@ public struct TrackFeatureRow: Sendable {
     public var keyMode: String
     public var camelot: String
     public var energy: Double
+    /// Which energy scale `energy` is on (`EnergyAnalyzer.model` for a fresh analysis).
+    public var energyModel: String?
     public var duration: Double
     public var loudness: Double?      // K-weighted LUFS (BS.1770); nil when uncomputed
     public var tags: String?
@@ -60,7 +62,8 @@ public struct TrackFeatureRow: Sendable {
                 embedding: [Float]? = nil, embeddingModel: String? = nil, moods: String? = nil,
                 attributes: String? = nil,
                 isrc: String? = nil, recordingMBID: String? = nil, releaseTrackMBID: String? = nil,
-                albumMBID: String? = nil, artistMBID: String? = nil) {
+                albumMBID: String? = nil, artistMBID: String? = nil,
+                energyModel: String? = EnergyAnalyzer.model) {
         self.matchKey = matchKey; self.artist = artist; self.title = title; self.album = album
         self.year = year; self.filePath = filePath; self.fileMtime = fileMtime; self.bpm = bpm
         self.bpmConfidence = bpmConfidence; self.keyRoot = keyRoot; self.keyMode = keyMode
@@ -70,6 +73,7 @@ public struct TrackFeatureRow: Sendable {
         self.attributes = attributes
         self.isrc = isrc; self.recordingMBID = recordingMBID; self.releaseTrackMBID = releaseTrackMBID
         self.albumMBID = albumMBID; self.artistMBID = artistMBID
+        self.energyModel = energyModel
     }
 }
 
@@ -176,6 +180,22 @@ public final class FeatureStore {
             // re-decodes a finished/unreadable file.
             try addColumn("loudness", "REAL")
             try addColumn("loudness_checked_at", "TEXT")
+            // Energy on the AudioMuse v3.4.0 scale (EnergyAnalyzer). `energy_model`
+            // says which scale a row is on; `energy_checked_at` marks a row the
+            // backfill tried to refine (incl. an unreadable file), like loudness.
+            // On first migration every old RMS value is converted to an estimate
+            // on the new scale, so the whole library is on ONE scale immediately.
+            let energyIsNew = !cols.contains("energy_model")
+            try addColumn("energy_model", "TEXT")
+            try addColumn("energy_checked_at", "TEXT")
+            if energyIsNew {
+                let old = try Row.fetchAll(db, sql: "SELECT match_key, energy FROM track_features WHERE energy IS NOT NULL")
+                let upd = try db.makeStatement(sql: "UPDATE track_features SET energy = ?, energy_model = ? WHERE match_key = ?")
+                for r in old {
+                    guard let mk = r["match_key"] as String?, let e = r["energy"] as Double? else { continue }
+                    try upd.execute(arguments: [EnergyAnalyzer.fromLegacyRMS(e), EnergyAnalyzer.estimatedModel, mk])
+                }
+            }
             // Dataset-sidecar identity (offline MusicMoveArr dumps). `isrc` and
             // `recording_mbid` are hard cross-source identity; `deezer_bpm` /
             // `deezer_gain` are the dump's DJ metrics (a cross-check next to the
@@ -575,14 +595,15 @@ public final class FeatureStore {
                        bpm, bpm_confidence, key_root, key_mode, camelot, energy, duration, tags, analyzed_at,
                        embedding, embedding_model, moods, attributes, loudness,
                        isrc, recording_mbid, release_track_mbid, album_mbid, artist_mbid,
-                       identity_source, identity_checked_at)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                       identity_source, identity_checked_at, energy_model)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     ON CONFLICT(match_key) DO UPDATE SET
                       artist=excluded.artist, title=excluded.title, album=excluded.album, year=excluded.year,
                       file_path=excluded.file_path, file_mtime=excluded.file_mtime,
                       bpm=excluded.bpm, bpm_confidence=excluded.bpm_confidence,
                       key_root=excluded.key_root, key_mode=excluded.key_mode, camelot=excluded.camelot,
-                      energy=excluded.energy, duration=excluded.duration, analyzed_at=excluded.analyzed_at,
+                      energy=excluded.energy, energy_model=excluded.energy_model,
+                      duration=excluded.duration, analyzed_at=excluded.analyzed_at,
                       embedding=excluded.embedding, embedding_model=excluded.embedding_model, moods=excluded.moods,
                       attributes=excluded.attributes, loudness=excluded.loudness,
                       -- COALESCE, not overwrite: a file without an ISRC tag must not
@@ -600,7 +621,7 @@ public final class FeatureStore {
                     r.bpm, r.bpmConfidence, r.keyRoot, r.keyMode, r.camelot, r.energy, r.duration, r.tags, r.analyzedAt,
                     r.embedding.map(Self.blob), r.embeddingModel, r.moods, r.attributes, r.loudness,
                     r.isrc, r.recordingMBID, r.releaseTrackMBID, r.albumMBID, r.artistMBID,
-                    r.hasHardIdentity ? Self.identitySourceTag : nil, r.analyzedAt,
+                    r.hasHardIdentity ? Self.identitySourceTag : nil, r.analyzedAt, r.energyModel,
                 ])
             }
         }
@@ -1126,10 +1147,11 @@ public final class FeatureStore {
         (try? dbQueue.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT match_key, file_path, file_mtime FROM track_features
-                WHERE loudness IS NULL AND loudness_checked_at IS NULL
+                WHERE ((loudness IS NULL AND loudness_checked_at IS NULL)
+                       OR (energy_model IS NOT ? AND energy_checked_at IS NULL))
                   AND bpm IS NOT NULL AND file_path IS NOT NULL AND file_path != ''
                 LIMIT ?
-            """, arguments: [limit])
+            """, arguments: [EnergyAnalyzer.model, limit])
         })?.compactMap { r in
             guard let mk = r["match_key"] as String?, let p = r["file_path"] as String? else { return nil }
             return LoudnessTrack(matchKey: mk, filePath: p, mtime: r["file_mtime"] as Double? ?? 0)
@@ -1143,6 +1165,31 @@ public final class FeatureStore {
             try db.execute(sql: "UPDATE track_features SET loudness = ?, loudness_checked_at = ? WHERE match_key = ?",
                            arguments: [loudness, checkedAt, matchKey])
         }
+    }
+
+    /// One backfill result: loudness (only filled where it was missing — an existing
+    /// value is kept) and energy on the current scale. Both get their `_checked_at`
+    /// stamp, so a file that cannot be decoded is never retried in a loop.
+    public func setBackfill(matchKey: String, loudness: Double?, energy: Double?, checkedAt: String) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: """
+                UPDATE track_features SET
+                  loudness = COALESCE(loudness, ?),
+                  loudness_checked_at = COALESCE(loudness_checked_at, ?),
+                  energy = COALESCE(?, energy),
+                  energy_model = CASE WHEN ? IS NOT NULL THEN ? ELSE energy_model END,
+                  energy_checked_at = ?
+                WHERE match_key = ?
+            """, arguments: [loudness, checkedAt, energy, energy, EnergyAnalyzer.model, checkedAt, matchKey])
+        }
+    }
+
+    /// How many rows already carry energy on the current scale (for progress).
+    public func energyCurrentCount() -> Int {
+        (try? dbQueue.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_features WHERE energy_model = ?",
+                             arguments: [EnergyAnalyzer.model]) ?? 0
+        }) ?? 0
     }
 
     // MARK: - Hard identity (ISRC / MusicBrainz ids, read from the file's tags)
@@ -1489,7 +1536,8 @@ public final class FeatureStore {
             energy: r["energy"] ?? 0, duration: r["duration"] ?? 0, tags: r["tags"], analyzedAt: r["analyzed_at"] ?? "",
             loudness: r["loudness"],
             embedding: (r["embedding"] as Data?).map(FeatureStore.floats),
-            embeddingModel: r["embedding_model"], moods: r["moods"], attributes: r["attributes"]
+            embeddingModel: r["embedding_model"], moods: r["moods"], attributes: r["attributes"],
+            energyModel: r["energy_model"]
         )
     }
 }

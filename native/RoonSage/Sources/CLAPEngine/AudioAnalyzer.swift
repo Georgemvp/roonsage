@@ -8,7 +8,7 @@ public struct AudioFeatures: Sendable, Codable {
     public var keyRoot: String       // "C", "C#", …
     public var keyMode: String       // "major" | "minor"
     public var camelot: String       // "8A", "5B", …
-    public var energy: Double        // RMS, 0…1-ish
+    public var energy: Double        // perceptual 0…1 (EnergyAnalyzer, AudioMuse-style dBFS)
     public var durationSec: Double
     public var loudness: Double?     // K-weighted LUFS (BS.1770); nil when uncomputed
 
@@ -92,7 +92,7 @@ public struct AudioAnalyzer {
             keyRoot: Camelot.note(rootIndex: key.rootIndex),
             keyMode: key.mode,
             camelot: Camelot.code(rootIndex: key.rootIndex, mode: key.mode),
-            energy: rms(audio.samples),
+            energy: EnergyAnalyzer.perceptual(audio.samples),
             durationSec: audio.fullDurationSec > 0 ? audio.fullDurationSec : audio.duration,
             loudness: LoudnessAnalyzer.integratedLUFS(audio.samples, sampleRate: audio.sampleRate),
             embedding: embedding,

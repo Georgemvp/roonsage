@@ -49,8 +49,10 @@ public final class LoudnessBackfill {
                 // Decode off the current task hop is fine — one file at a time keeps
                 // the drive from thrashing. A missing/corrupt file → nil → marked
                 // checked so it isn't retried.
-                let lufs = Self.measure(path: t.filePath, excerptSeconds: excerptSeconds, sampleRate: sampleRate)
-                try? store.setLoudness(matchKey: t.matchKey, loudness: lufs, checkedAt: Self.now())
+                // One decode, two results: loudness where it was missing, and energy
+                // on the AudioMuse v3.4.0 scale (EnergyAnalyzer) for older rows.
+                let m = Self.measure(path: t.filePath, excerptSeconds: excerptSeconds, sampleRate: sampleRate)
+                try? store.setBackfill(matchKey: t.matchKey, loudness: m?.lufs, energy: m?.energy, checkedAt: Self.now())
                 onProgress(LoudnessProgress(done: store.loudnessCount(), total: total))
                 if throttleNanos > 0 { try? await Task.sleep(nanoseconds: throttleNanos) }
             }
@@ -59,12 +61,13 @@ public final class LoudnessBackfill {
 
     /// Decode the representative excerpt and K-weight it to LUFS. Nil on any decode
     /// failure. `nonisolated`/static so it runs off the caller's actor.
-    private static func measure(path: String, excerptSeconds: Double, sampleRate: Double) -> Double? {
+    private static func measure(path: String, excerptSeconds: Double, sampleRate: Double) -> (lufs: Double?, energy: Double)? {
         guard let audio = try? AudioDecoder.decode(
             url: URL(fileURLWithPath: path), targetSampleRate: sampleRate,
             maxSeconds: excerptSeconds, startFraction: 0), !audio.samples.isEmpty
         else { return nil }
-        return LoudnessAnalyzer.integratedLUFS(audio.samples, sampleRate: audio.sampleRate)
+        return (LoudnessAnalyzer.integratedLUFS(audio.samples, sampleRate: audio.sampleRate),
+                EnergyAnalyzer.perceptual(audio.samples))
     }
 
     private static func now() -> String { ISO8601DateFormatter().string(from: Date()) }
