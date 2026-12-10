@@ -23,8 +23,22 @@ het streamen en de sonische analyse; de analyzer voegt BPM/Camelot/vectoren toe 
 DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 
 ## Now
-Plex-migratie fases 1 t/m 4a zijn af en getagd t/m **v1.10.296 / ios-v1.7.262 /
-analyzer-v1.1.226**. De mini draait `analyzer-v1.1.223`.
+**Release 2026-12-10** — Mistral als AI-provider + chat-DJ (PR #10, commit `e6997a9`):
+**v1.10.297** (macOS), **ios-v1.7.263** (TestFlight, build 1245) en **analyzer-v1.1.227**
+(release mislukt: `codesign --timestamp` hing twee keer 25+ min → niet gepubliceerd).
+Daarna op `823591f`: **analyzer-v1.1.228** (eigen apparaten op thuisnetwerk/Tailscale
+zonder token, #14; codesign met herkansing) en **ios-v1.7.264** (lege pagina
+"Server & diensten" opgelost, #13). iOS-releases bouwen sinds #11 op GitHub `macos-26`
+(de mini heeft geen Xcode meer); Xcode 27 staat daar nog niet → vanaf april 2027 nodig.
+
+**Op de mini (2026-12-10 23:06):** `analyzer-v1.1.228` (1 PID, /health 5766+5767 ok,
+CLAP geladen uit `~/Library/Application Support/RoonSageAnalyzer/CLAP` — die map
+ontbrak, het model kwam uit de dev-map). Client `RoonSage.app` **1.10.297** in
+/Applications. Tokenloos vanaf de Air via Tailscale en LAN: 200; `/settings` zonder
+geldig token levert geen geheimen. LLM: provider Custom → `https://api.mistral.ai`,
+`mistral-small-latest` (sleutel in de analyzer-UI ingevoerd).
+
+Plex-migratie fases 1 t/m 4a zijn af (zie hieronder).
 
 **Wat werkt en geverifieerd is:** Plex-import (65.719/65.719), `/nearest` voor
 vergelijkbare nummers en radio's, Plex-inlog per apparaat (PIN → Keychain),
@@ -41,16 +55,16 @@ unieke nummers (~68.000 duplicaten, local + plex naast elkaar). De fix zit in
 cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controleer met
 `sqlite3 "file:$HOME/Library/Application Support/RoonSage/library.db?mode=ro" "SELECT source, COUNT(*) FROM tracks GROUP BY source;"`
 
-**Ongecommit in de werkboom (2026-12-10), EDITED-UNVERIFIED:** Mistral als vaste
-LLM-provider (`LLMClient.swift`) + tool calling (`LLMClient.chat`) + chat-DJ
-(`RoonSageCore/ChatDJSession.swift`, `RoonSageUI/ChatDJView.swift`, modus "Chat" in
-`CreateHubView`) + tests (`LLMToolCallingTests.swift`). Gebouwd in een Linux-container
-zonder Swift: alleen `check-localization.sh --strict` is gedraaid (exit 0). Eerst
-`swift build -Xswiftc -strict-concurrency=complete && swift test` draaien.
-
 ## Next
-0. Chat-DJ/Mistral-wijziging bouwen + testen (zie hierboven), daarna met Mistral end-to-end
-   proberen op een echte Roon-zone.
+0. **AudioMuse-pariteit (gevraagd door Casper, 2026-12-10)** — eigen implementaties,
+   géén AudioMuse-code of DCLAP-gewichten (AGPL-3.0; RoonSage is MIT). Volgorde:
+   a. Energie zoals AudioMuse v3.4.0 — PR #15 (tempo/toonsoort waren al goed).
+   b. Luister mee / zoeken op opname via CLAP — PR #16 (op toestel testen).
+   c. Album maken (samenhangend album van 10-12 nummers uit thema of startnummers).
+   d. Concept-gewichten + zoeken op voorbeeldnummer (DCLAP-idee, met eigen CLAP).
+   e. Songteksten zoeken op betekenis (`gte-multilingual-base`, Apache-2.0, → Core ML).
+   f. Smart Fade (beat-gesynchroniseerde overgangen; alleen lokaal afspelen).
+   g. Hyperbolic Explorer + Path.
 1. **Plex koppelen op een echt toestel** en de standalone-modus end-to-end doorlopen.
    Zonder die stap staat alles hierboven op aannames.
 2. Duplicaten op de mini bevestigen als opgeruimd (zie hierboven).
