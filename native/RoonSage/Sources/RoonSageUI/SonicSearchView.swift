@@ -30,6 +30,10 @@ public struct SonicSearchView: View {
     @State private var lyricsHits: [DatabaseManager.LyricsSearchHit] = []   // gap C
     @State private var loading = false
     @State private var searched = false
+    /// Search by recording ("Luister mee"): the microphone clip is embedded by the
+    /// analyzer and ranked like a text query.
+    @State private var recorder = ClipRecorder()
+    @State private var listenNote: String?
 
     private let examples = [LS("sonicSearch.example1"), LS("sonicSearch.example2"),
                             LS("sonicSearch.example3"), LS("sonicSearch.example4")]
@@ -42,6 +46,8 @@ public struct SonicSearchView: View {
                 searchBar
                     .listRowInsets(EdgeInsets())
                     .padding(.vertical, Spacing.xs)
+                    .listRowBackground(Color.clear)
+                listenRow
                     .listRowBackground(Color.clear)
             }
 
@@ -92,6 +98,53 @@ public struct SonicSearchView: View {
         }
         .padding(Spacing.sm)
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: Radius.md))
+    }
+
+    private var listenRow: some View {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            HStack(spacing: Spacing.sm) {
+                switch recorder.state {
+                case .recording(let left):
+                    Button { recorder.cancel() } label: {
+                        Label(String(format: LS("sonicSearch.listening"), left), systemImage: "waveform")
+                    }
+                    .buttonStyle(.bordered).tint(.red)
+                default:
+                    Button { listen() } label: {
+                        Label(LS("sonicSearch.listen"), systemImage: "mic")
+                    }
+                    .buttonStyle(.bordered).tint(Color.roonGold)
+                    .disabled(loading)
+                }
+                Spacer(minLength: 0)
+            }
+            Text(listenNote ?? LS("sonicSearch.listenHelp"))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func listen() {
+        Haptics.tap()
+        listenNote = nil
+        recorder.record { clip in
+            guard let clip else {
+                listenNote = recorder.state == .denied ? LS("sonicSearch.micDenied") : LS("sonicSearch.listenFailed")
+                return
+            }
+            loading = true
+            searched = true
+            query = ""
+            lyricsHits = []
+            Task {
+                let r = await client.sonicRecordingSearch(clip: clip, limit: 40)
+                try? FileManager.default.removeItem(at: clip)
+                await MainActor.run {
+                    results = r
+                    loading = false
+                    listenNote = r.isEmpty ? LS("sonicSearch.listenNoMatch") : nil
+                }
+            }
+        }
     }
 
     private var exampleChips: some View {

@@ -884,6 +884,12 @@
 "sonicSearch.examplesHeader"    = "Voorbeelden";
 "sonicSearch.introDescription"  = "Beschrijf hoe iets moet klinken; RoonSage zoekt op klank, niet op woorden.";
 "sonicSearch.search"            = "Zoek";
+"sonicSearch.listen" = "Luister mee";
+"sonicSearch.listening" = "Luisteren… %d s";
+"sonicSearch.listenHelp" = "Houd de telefoon bij de muziek: 15 seconden geluid, daarna zoekt hij in je bibliotheek wat erop lijkt.";
+"sonicSearch.micDenied" = "Geen toegang tot de microfoon. Zet hem aan bij Instellingen → Privacy → Microfoon.";
+"sonicSearch.listenFailed" = "Opnemen lukte niet. Probeer het opnieuw.";
+"sonicSearch.listenNoMatch" = "Niets gevonden. Is de analyzer bereikbaar en heeft je bibliotheek sonische analyses?";
 "sonicSearch.searchPlaceholder" = "bijv. dromerige ambient piano";
 "sonicSearch.searching"         = "Zoeken…";
 

@@ -134,7 +134,18 @@ public final class HTTPServer {
 
     private func receive(_ conn: NWConnection, loopback: Bool, peerIP: String) {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, _, _ in
-            guard let self, let data, let req = String(data: data, encoding: .utf8) else { conn.cancel(); return }
+            guard let self, let data else { conn.cancel(); return }
+            // POST /audio-embed carries a binary audio body, so it is split off
+            // BEFORE the request is read as UTF-8 (a binary body would fail that and
+            // drop the connection).
+            if let split = data.range(of: Data("\r\n\r\n".utf8)),
+               let head = String(data: data[..<split.lowerBound], encoding: .utf8),
+               head.hasPrefix("POST /audio-embed") {
+                self.receiveAudioEmbed(conn, head: head, firstBody: Data(data[split.upperBound...]),
+                                       loopback: loopback, peerIP: peerIP)
+                return
+            }
+            guard let req = String(data: data, encoding: .utf8) else { conn.cancel(); return }
             let target = req.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
             let path = target.split(separator: "?").first.map(String.init) ?? target
             // /audio needs Range-aware status + headers (206/416/Content-Range),
@@ -181,6 +192,75 @@ public final class HTTPServer {
         conn.send(content: out, completion: .contentProcessed { _ in
             conn.send(content: nil, isComplete: true, completion: .contentProcessed { _ in conn.cancel() })
         })
+    }
+
+    // MARK: - Search by recording
+
+    /// Largest audio body `/audio-embed` accepts: a 20 s AAC clip is ~0.3 MB, a
+    /// 20 s 48 kHz WAV ~4 MB; anything far beyond that is not a recording clip.
+    static let maxAudioEmbedBytes = 10 * 1024 * 1024
+
+    /// `POST /audio-embed` — the body is a short audio clip (m4a/aac, wav or caf, as
+    /// `Content-Type` says). Returns `{"embedding":[…]}` in CLAP space, exactly like
+    /// `/text-embed`, so a client ranks its own library index against it: "which of
+    /// my songs sounds like what the microphone just heard".
+    private func receiveAudioEmbed(_ conn: NWConnection, head: String, firstBody: Data,
+                                   loopback: Bool, peerIP: String) {
+        @Sendable func reply(_ status: String, _ json: String) {
+            sendRaw(conn, status: status, headers: ["Content-Type": "application/json"], body: Data(json.utf8))
+        }
+        if token != nil, !loopback, !isTrustedPeer(peerIP), authThrottler.isThrottled(peerIP) {
+            return reply("429 Too Many Requests", "{\"error\":\"too many attempts\"}")
+        }
+        guard isAuthorized(path: "/audio-embed", request: head, loopback: loopback, peerIP: peerIP) else {
+            return reply("401 Unauthorized", "{\"error\":\"unauthorized\"}")
+        }
+        guard let length = Self.headerValue("Content-Length", in: head).flatMap(Int.init), length > 0 else {
+            return reply("411 Length Required", "{\"error\":\"Content-Length required\"}")
+        }
+        guard length <= Self.maxAudioEmbedBytes else {
+            return reply("413 Payload Too Large", "{\"error\":\"clip too large\"}")
+        }
+        let ext = Self.audioExtension(for: Self.headerValue("Content-Type", in: head))
+        readBody(conn, have: firstBody, need: length) { [weak self] body in
+            guard let self else { conn.cancel(); return }
+            guard let body else { return reply("400 Bad Request", "{\"error\":\"incomplete body\"}") }
+            Task.detached {
+                guard let clap = self.clap else {
+                    return reply("404 Not Found", "{\"error\":\"audio embedding unavailable\"}")
+                }
+                let url = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("roonsage-clip-\(UUID().uuidString).\(ext)")
+                defer { try? FileManager.default.removeItem(at: url) }
+                guard (try? body.write(to: url)) != nil, let vec = try? clap.embed(url: url), !vec.isEmpty,
+                      let json = try? JSONSerialization.data(withJSONObject: ["embedding": vec.map { Double($0) }])
+                else { return reply("422 Unprocessable Entity", "{\"error\":\"could not decode or embed the clip\"}") }
+                self.sendRaw(conn, status: "200 OK", headers: ["Content-Type": "application/json"], body: json)
+            }
+        }
+    }
+
+    /// Keep receiving until `need` body bytes are in (or the peer goes away → nil).
+    private func readBody(_ conn: NWConnection, have: Data, need: Int,
+                          done: @escaping @Sendable (Data?) -> Void) {
+        if have.count >= need { return done(have.prefix(need)) }
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 262_144) { [weak self] data, _, _, error in
+            guard let self, error == nil, let data, !data.isEmpty else { return done(nil) }
+            var more = have
+            more.append(data)
+            self.readBody(conn, have: more, need: need, done: done)
+        }
+    }
+
+    /// File extension AVFoundation needs to pick the decoder for a clip.
+    static func audioExtension(for contentType: String?) -> String {
+        switch (contentType ?? "").lowercased().split(separator: ";").first.map(String.init) ?? "" {
+        case "audio/wav", "audio/x-wav", "audio/wave": return "wav"
+        case "audio/x-caf": return "caf"
+        case "audio/aiff", "audio/x-aiff": return "aiff"
+        case "audio/mpeg", "audio/mp3": return "mp3"
+        default: return "m4a"
+        }
     }
 
     /// Per-IP brute-force throttle (5 consecutive bad tokens → 3 s of 429s).
