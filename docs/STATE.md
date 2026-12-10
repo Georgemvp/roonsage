@@ -51,10 +51,12 @@ zonder Swift: alleen `check-localization.sh --strict` is gedraaid (exit 0). Eers
 ## Next
 0. Chat-DJ/Mistral-wijziging bouwen + testen op een Mac (zie hierboven), daarna met Mistral
    end-to-end proberen op een echte Roon-zone.
-0b. Audit-fixes 2026-12-10: dode Ollama-UI uit de analyzer (Tagger.swift verwijderd,
-    Ollama-velden uit AnalyzerModel/AnalyzerView/AdvancedSettingsView) — EDITED-UNVERIFIED,
-    alleen check-localization.sh --strict exit 0; Swift build/test op een Mac vereist.
-    Zie native/docs/CLIENT_SLIMMING_PLAN.md voor het client-afslankplan.
+0b. Audit-fixes 2026-12-10 (PR #12, branch vibe/audit-fixes-18167e): dode Ollama-UI uit de
+    analyzer verwijderd + CLIENT_SLIMMING_PLAN.md. CI-gate live: check-client-targets.sh
+    (client-targets mogen geen CLAPEngine/AnalyzerCore importeren). EDITED-UNVERIFIED:
+    Swift build/test op een Mac vereist. Volgende planstappen 1-3 (LibraryShareServer uit
+    RoonSageCore, RoonClient-split, DB-beperking) gaan incrementeel met build+test per stap;
+    fase 5 (server optioneel) heeft nog een open beslissing: waarheen de gebruikersdata.
 1. **Plex koppelen op een echt toestel** en de standalone-modus end-to-end doorlopen.
    Zonder die stap staat alles hierboven op aannames.
 2. Duplicaten op de mini bevestigen als opgeruimd (zie hierboven).

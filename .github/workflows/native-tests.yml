@@ -49,6 +49,11 @@ jobs:
       # on 2026-08-11; this is a hard gate from the start so the count stays 0.
       - name: Localization keys
         run: native/scripts/check-localization.sh --strict
+      # Hard gate for the client-slimming plan (native/docs/CLIENT_SLIMMING_PLAN.md):
+      # a client target importing CLAPEngine re-inflates the bundle by ~746 MB,
+      # AnalyzerCore is server-only. Runs without Swift, so it also guards PRs.
+      - name: Client-target guard (no CLAPEngine/AnalyzerCore in clients)
+        run: native/scripts/check-client-targets.sh
 
   test:
     name: swift test + release build
