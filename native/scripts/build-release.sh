@@ -79,7 +79,7 @@ if [[ -z "$SIGN_IDENTITY" ]]; then
     echo "   SIGN_IDENTITY not set — using ad-hoc signing (local testing only)"
     codesign --deep --force --verbose --sign - "$APP_PATH"
 else
-    codesign --deep --force --verbose \
+    "$(dirname "${BASH_SOURCE[0]}")/codesign-retry.sh" --deep --force --verbose \
         --sign "$SIGN_IDENTITY" \
         --options runtime \
         --entitlements "$ENTITLEMENTS" \

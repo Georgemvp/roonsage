@@ -70,7 +70,7 @@ if [[ -z "$SIGN_IDENTITY" ]]; then
   # KeychainStore falls back to a group-less query on unsigned builds).
   codesign --deep --force --sign - "$APP_PATH"
 else
-  codesign --deep --force \
+  "$(dirname "${BASH_SOURCE[0]}")/codesign-retry.sh" --deep --force \
     --sign "$SIGN_IDENTITY" \
     --options runtime \
     --entitlements "$ENTITLEMENTS" \
