@@ -372,6 +372,8 @@
 "generate.advLightExplore"    = "Lichte verkenning";
 "generate.advMostlyKnown"     = "Vooral bekend";
 "generate.adventurousness"    = "Avontuurlijkheid";
+"generate.includeStreaming" = "Ook uit Qobuz (hele catalogus)";
+"generate.includeStreamingHelp" = "De AI stelt ook bestaande nummers buiten je bibliotheek voor; alleen wat Qobuz echt heeft (via Roon) komt erbij. Duurt tot een minuut langer.";
 "generate.allTemplates"       = "Alle sjablonen";
 "generate.arc"                = "Verloop";
 "generate.arcAuto"            = "Automatisch";

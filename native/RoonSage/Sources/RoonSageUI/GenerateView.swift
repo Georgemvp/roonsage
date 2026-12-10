@@ -26,6 +26,11 @@ final class GenerateModel {
     /// Energy shape the final set is flow-ordered into; nil = auto (derived from
     /// the request).
     var arc: RadioSequencer.Arc? = nil
+    /// Also pick from the whole Qobuz catalogue (via Roon), not only the library.
+    /// Remembered between runs.
+    var includeStreaming = UserDefaults.standard.bool(forKey: "generate_include_streaming") {
+        didSet { UserDefaults.standard.set(includeStreaming, forKey: "generate_include_streaming") }
+    }
     /// Optional seed anchors (U2): shape the sound like a station's seeds.
     var seedArtists: [String] = []
     var seedTrackKeys: [String] = []
@@ -90,7 +95,8 @@ final class GenerateModel {
                                                       arc: arc,
                                                       targetMinutes: useDuration ? targetMinutes : nil,
                                                       seedArtists: seedArtists,
-                                                      seedTrackKeys: seedTrackKeys) { [weak self] p in
+                                                      seedTrackKeys: seedTrackKeys,
+                                                      includeStreaming: includeStreaming) { [weak self] p in
                 guard let self, token == self.genToken else { return }
                 withAnimation(Motion.quick) { self.phase = p }
             }
@@ -364,6 +370,12 @@ public struct GenerateView: View {
                 }
                 Slider(value: $model.adventurousness, in: 0...1, step: 0.05)
                     .tint(Color.roonGold)
+            }
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Toggle(isOn: $model.includeStreaming) { LT("generate.includeStreaming") }
+                    .tint(Color.roonGold)
+                LT("generate.includeStreamingHelp")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             HStack {
                 LT("generate.arc")

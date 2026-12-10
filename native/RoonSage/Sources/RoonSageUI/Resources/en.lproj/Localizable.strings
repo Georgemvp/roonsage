@@ -372,6 +372,8 @@
 "generate.advLightExplore"    = "Light exploration";
 "generate.advMostlyKnown"     = "Mostly familiar";
 "generate.adventurousness"    = "Adventurousness";
+"generate.includeStreaming" = "Also from Qobuz (whole catalogue)";
+"generate.includeStreamingHelp" = "The AI suggests existing songs beyond your library; only what Qobuz really has (via Roon) is added. Takes up to a minute longer.";
 "generate.allTemplates"       = "All templates";
 "generate.arc"                = "Arc";
 "generate.arcAuto"            = "Automatic";
