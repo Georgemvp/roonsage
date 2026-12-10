@@ -71,11 +71,16 @@ extension RoonClient {
         public var targetMinutes: Int?
         public var seedArtists: [String]
         public var seedTrackKeys: [String]
+        /// Also draw from the streaming catalogue (Qobuz via Roon). Optional on the
+        /// wire so an older client's request still decodes (nil = library only).
+        public var includeStreaming: Bool?
         public init(request: String, target: Int, adventurousness: Double, arc: String?,
-                    targetMinutes: Int?, seedArtists: [String], seedTrackKeys: [String]) {
+                    targetMinutes: Int?, seedArtists: [String], seedTrackKeys: [String],
+                    includeStreaming: Bool? = nil) {
             self.request = request; self.target = target; self.adventurousness = adventurousness
             self.arc = arc; self.targetMinutes = targetMinutes
             self.seedArtists = seedArtists; self.seedTrackKeys = seedTrackKeys
+            self.includeStreaming = includeStreaming
         }
     }
 
@@ -112,6 +117,7 @@ extension RoonClient {
         targetMinutes: Int? = nil,
         seedArtists: [String] = [],
         seedTrackKeys: [String] = [],
+        includeStreaming: Bool = false,
         onProgress: ((GenerationPhase) -> Void)? = nil
     ) async throws -> GenerationResult {
         // Thin clients run generation on the server-of-record (the mini): it has
@@ -123,7 +129,8 @@ extension RoonClient {
             let dto = GenerateRequestDTO(
                 request: request, target: target, adventurousness: adventurousness,
                 arc: arc.map(Self.arcWireKey), targetMinutes: targetMinutes,
-                seedArtists: seedArtists, seedTrackKeys: seedTrackKeys)
+                seedArtists: seedArtists, seedTrackKeys: seedTrackKeys,
+                includeStreaming: includeStreaming ? true : nil)
             if let result = try await remoteGeneratePlaylist(dto) { return result }
             // else: server has no /generate → fall through to local generation.
         }
@@ -192,7 +199,12 @@ extension RoonClient {
                                              sonicByKey: sonicByKey, calibration: calibration,
                                              seeds: seeds, relatedArtists: relatedArtists, trace: trace)
         guard !built.pool.isEmpty else { throw GenerationError.noCandidates }
-        let candidates = built.pool
+        var candidates = built.pool
+        if includeStreaming {
+            let streaming = await streamingCandidates(request: request, analysis: analysis, target: target,
+                                                      library: candidates, config: effectiveLLMConfig(), trace: trace)
+            candidates = Self.interleave(library: candidates, streaming: streaming)
+        }
         let survived = built.survived
 
         // Warn when a genre/mood was asked for but the library couldn't honour it.
@@ -313,7 +325,8 @@ extension RoonClient {
                 request: dto.request, target: dto.target,
                 adventurousness: dto.adventurousness, arc: Self.arc(fromWire: dto.arc),
                 targetMinutes: dto.targetMinutes,
-                seedArtists: dto.seedArtists, seedTrackKeys: dto.seedTrackKeys)
+                seedArtists: dto.seedArtists, seedTrackKeys: dto.seedTrackKeys,
+                includeStreaming: dto.includeStreaming ?? false)
             guard let data = try? JSONEncoder().encode(result) else {
                 return ("500 Internal Server Error", Data("encode failed".utf8), "text/plain")
             }
@@ -805,7 +818,11 @@ extension RoonClient {
         let list = llmList.enumerated().map { i, t -> String in
             var s = "\(i + 1). \(t.title)"
             if let a = t.artist { s += " — \(a)" }
+            // The album tells the curator what a title can't: "My Heart Will Go On"
+            // is from Titanic, "Le Festin" from Ratatouille.
+            if let al = t.album, !al.isEmpty { s += " · \(al.prefix(50))" }
             if let y = t.year   { s += " (\(y))" }
+            if Self.isStreamingCandidate(t) { s += " [Qobuz]" }
             // QW4 — measured sonic hints so the model curates on how a track
             // SOUNDS, not on name recognition. Compact: [mood, bpm].
             if let st = t.matchKey.flatMap({ sonic[$0] }) {
@@ -825,6 +842,7 @@ extension RoonClient {
         You are a music curator for a personal Roon music player. \
         Select exactly \(target) tracks from the numbered list (numbers 1 to \(llmList.count)) that best match the request. \
         Tracks may carry [mood, bpm] hints MEASURED from the audio — trust them over what a title suggests. \
+        Tracks marked [Qobuz] are not in the listener's library but stream from Qobuz; mix them in when they fit the request well. \
         Rules: max 2 tracks per artist, no two consecutive tracks by the same artist, ensure variety. \
         Lean toward artists the listener favors and avoid those they dislike, unless the request explicitly asks for them. \
         Return ONLY the track numbers separated by commas — no explanation, no extra text. \
