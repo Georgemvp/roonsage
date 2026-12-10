@@ -5,6 +5,7 @@ import SwiftUI
 /// kandidatenpool) en verschillen enkel in diepte en korrel:
 ///   - Genereer — GenerateView (volledige playlist: curatie + flow-ordening + titel)
 ///   - Snel     — AskView (instant library-antwoord, stopt na sonische rerank)
+///   - Chat     — ChatDJView (praat met Roon: zoeken, afspelen, volume via tool calls)
 ///   - Albums   — RecommendView (aanbevelingen op albumniveau i.p.v. tracks)
 ///
 /// Voorheen drie losse sidebar-items; hier samengevoegd tot één modus-schakelaar
@@ -14,12 +15,13 @@ public struct CreateHubView: View {
     public init() {}
 
     enum Mode: String, CaseIterable, Identifiable {
-        case generate, ask, albums, rules
+        case generate, ask, chat, albums, rules
         var id: String { rawValue }
         var label: String {
             switch self {
             case .generate: LS("nav.generate")
             case .ask:      LS("createHub.modeQuick")
+            case .chat:     LS("createHub.modeChat")
             case .albums:   LS("bm.section.albums")
             case .rules:    LS("createHub.modeRules")
             }
@@ -45,6 +47,7 @@ public struct CreateHubView: View {
                 handoffPrompt = prompt
                 mode = .generate
             })
+            case .chat:     ChatDJView()
             case .albums:   RecommendView()
             case .rules:    SmartPlaylistView()
             }

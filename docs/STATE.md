@@ -41,7 +41,16 @@ unieke nummers (~68.000 duplicaten, local + plex naast elkaar). De fix zit in
 cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controleer met
 `sqlite3 "file:$HOME/Library/Application Support/RoonSage/library.db?mode=ro" "SELECT source, COUNT(*) FROM tracks GROUP BY source;"`
 
+**Ongecommit in de werkboom (2026-12-10), EDITED-UNVERIFIED:** Mistral als vaste
+LLM-provider (`LLMClient.swift`) + tool calling (`LLMClient.chat`) + chat-DJ
+(`RoonSageCore/ChatDJSession.swift`, `RoonSageUI/ChatDJView.swift`, modus "Chat" in
+`CreateHubView`) + tests (`LLMToolCallingTests.swift`). Gebouwd in een Linux-container
+zonder Swift: alleen `check-localization.sh --strict` is gedraaid (exit 0). Eerst
+`swift build -Xswiftc -strict-concurrency=complete && swift test` draaien.
+
 ## Next
+0. Chat-DJ/Mistral-wijziging bouwen + testen (zie hierboven), daarna met Mistral end-to-end
+   proberen op een echte Roon-zone.
 1. **Plex koppelen op een echt toestel** en de standalone-modus end-to-end doorlopen.
    Zonder die stap staat alles hierboven op aannames.
 2. Duplicaten op de mini bevestigen als opgeruimd (zie hierboven).

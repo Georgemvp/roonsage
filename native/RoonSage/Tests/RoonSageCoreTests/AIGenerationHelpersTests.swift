@@ -313,6 +313,14 @@ final class AIGenerationHelpersTests: XCTestCase {
         XCTAssertEqual(LLMConfig(provider: .gemini, model: "").effectiveModel, "gemini-2.5-flash")
         XCTAssertEqual(LLMConfig(provider: .openai, model: " ").effectiveModel, "gpt-4.1-mini")
         XCTAssertEqual(LLMConfig(provider: .ollama, model: "custom:1b").effectiveModel, "custom:1b")
+        XCTAssertEqual(LLMConfig(provider: .mistral, model: "").effectiveModel, "mistral-small-latest")
+    }
+
+    func testMistralUsesItsFixedEndpointAndAKey() {
+        let cfg = LLMConfig(provider: .mistral, baseURL: "http://ignored:1", model: "", apiKey: "k")
+        XCTAssertEqual(LLMClient.openAIEndpoint(for: cfg), "https://api.mistral.ai/v1/chat/completions")
+        XCTAssertTrue(LLMConfig.Provider.mistral.needsAPIKey)
+        XCTAssertFalse(LLMConfig.Provider.mistral.usesBaseURL)
     }
 
     // MARK: DatabaseManager.genreFamily

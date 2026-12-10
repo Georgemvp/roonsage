@@ -8,6 +8,7 @@ public struct LLMConfig: Sendable {
         case anthropic = "Anthropic"
         case openai    = "OpenAI"
         case gemini    = "Gemini"
+        case mistral   = "Mistral"
         case custom    = "Custom"
 
         /// Cloud providers authenticate with an API key; Ollama is local.
@@ -25,6 +26,7 @@ public struct LLMConfig: Sendable {
             case .anthropic: "claude-haiku-4-5-20251001"
             case .openai:    "gpt-4.1-mini"
             case .gemini:    "gemini-2.5-flash"
+            case .mistral:   "mistral-small-latest"
             case .custom:    ""
             }
         }
@@ -88,6 +90,110 @@ public enum LLMConfigStore {
     }
 }
 
+// MARK: - Tool calling types
+
+/// A function the model may call. Parameters are a flat, typed list — enough for
+/// the chat DJ's tools and simple to encode as JSON Schema for any provider.
+public struct LLMTool: Sendable, Equatable {
+    public struct Param: Sendable, Equatable {
+        public enum Kind: Sendable, Equatable { case string, integer, boolean, stringArray, integerArray }
+        public let name: String
+        public let kind: Kind
+        public let description: String
+        public let required: Bool
+        public let allowed: [String]
+
+        public init(_ name: String, _ kind: Kind, _ description: String,
+                    required: Bool = false, allowed: [String] = []) {
+            self.name = name; self.kind = kind; self.description = description
+            self.required = required; self.allowed = allowed
+        }
+    }
+
+    public let name: String
+    public let description: String
+    public let params: [Param]
+
+    public init(name: String, description: String, params: [Param] = []) {
+        self.name = name; self.description = description; self.params = params
+    }
+
+    /// OpenAI-style `{"type":"function","function":{…}}` entry.
+    var openAIDefinition: [String: Any] {
+        var properties: [String: Any] = [:]
+        for p in params {
+            var schema: [String: Any]
+            switch p.kind {
+            case .string:       schema = ["type": "string"]
+            case .integer:      schema = ["type": "integer"]
+            case .boolean:      schema = ["type": "boolean"]
+            case .stringArray:  schema = ["type": "array", "items": ["type": "string"]]
+            case .integerArray: schema = ["type": "array", "items": ["type": "integer"]]
+            }
+            schema["description"] = p.description
+            if !p.allowed.isEmpty { schema["enum"] = p.allowed }
+            properties[p.name] = schema
+        }
+        return [
+            "type": "function",
+            "function": [
+                "name": name,
+                "description": description,
+                "parameters": [
+                    "type": "object",
+                    "properties": properties,
+                    "required": params.filter(\.required).map(\.name)
+                ] as [String: Any]
+            ] as [String: Any]
+        ]
+    }
+}
+
+/// One call the model asked for. `argumentsJSON` is the raw JSON object text.
+public struct LLMToolCall: Sendable, Equatable {
+    public let id: String
+    public let name: String
+    public let argumentsJSON: String
+
+    public init(id: String, name: String, argumentsJSON: String) {
+        self.id = id; self.name = name; self.argumentsJSON = argumentsJSON
+    }
+
+    /// The arguments as a dictionary; `[:]` when they are missing or not an object.
+    public var arguments: [String: Any] {
+        guard let data = argumentsJSON.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return [:] }
+        return obj
+    }
+}
+
+/// A message in a multi-turn, tool-using conversation.
+public struct LLMChatMessage: Sendable, Equatable {
+    public enum Role: String, Sendable { case system, user, assistant, tool }
+    public var role: Role
+    public var content: String
+    /// Calls an assistant message made (assistant only).
+    public var toolCalls: [LLMToolCall]
+    /// The call a tool message answers (tool only).
+    public var toolCallID: String?
+
+    public init(role: Role, content: String, toolCalls: [LLMToolCall] = [], toolCallID: String? = nil) {
+        self.role = role; self.content = content
+        self.toolCalls = toolCalls; self.toolCallID = toolCallID
+    }
+
+    public static func system(_ s: String) -> Self { .init(role: .system, content: s) }
+    public static func user(_ s: String) -> Self { .init(role: .user, content: s) }
+    public static func tool(_ s: String, callID: String) -> Self { .init(role: .tool, content: s, toolCallID: callID) }
+}
+
+/// The model's answer: text, tool calls, or both.
+public struct LLMChatReply: Sendable, Equatable {
+    public let text: String
+    public let toolCalls: [LLMToolCall]
+}
+
 // MARK: - Client
 
 public actor LLMClient {
@@ -113,7 +219,7 @@ public actor LLMClient {
         case .anthropic:
             return try await anthropicMessages(system: system, user: user, config: config,
                                                temperature: temperature, maxTokens: maxTokens)
-        case .openai, .custom, .gemini:
+        case .openai, .custom, .gemini, .mistral:
             return try await openAICompletions(system: system, user: user, config: config,
                                                jsonMode: jsonMode, temperature: temperature, maxTokens: maxTokens)
         }
@@ -210,19 +316,24 @@ public actor LLMClient {
         return stripReasoning(text)
     }
 
-    // MARK: OpenAI-compatible (OpenAI · Gemini · custom)
+    // MARK: OpenAI-compatible (OpenAI · Gemini · Mistral · custom)
+
+    /// The chat-completions endpoint for an OpenAI-compatible provider. Ollama and
+    /// custom hosts use their base URL (Ollama serves the same shape under `/v1`).
+    nonisolated static func openAIEndpoint(for config: LLMConfig) -> String {
+        switch config.provider {
+        case .openai:  "https://api.openai.com/v1/chat/completions"
+        case .gemini:  "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        case .mistral: "https://api.mistral.ai/v1/chat/completions"
+        default:       "\(config.baseURL)/v1/chat/completions"
+        }
+    }
 
     private func openAICompletions(
         system: String, user: String, config: LLMConfig,
         jsonMode: Bool, temperature: Double?, maxTokens: Int
     ) async throws -> String {
-        let endpoint: String
-        switch config.provider {
-        case .openai: endpoint = "https://api.openai.com/v1/chat/completions"
-        case .gemini: endpoint = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-        default:      endpoint = "\(config.baseURL)/v1/chat/completions"
-        }
-        guard let url = URL(string: endpoint) else { throw LLMError.badURL }
+        guard let url = URL(string: Self.openAIEndpoint(for: config)) else { throw LLMError.badURL }
         var body: [String: Any] = [
             "model": config.effectiveModel,
             "messages": [
@@ -241,9 +352,107 @@ public actor LLMClient {
         guard let json    = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = json["choices"] as? [[String: Any]],
               let msg     = choices.first?["message"] as? [String: Any],
-              let text    = msg["content"] as? String
+              let text    = Self.messageText(msg["content"])
         else { throw LLMError.invalidResponse }
         return stripReasoning(text)
+    }
+
+    /// The reply text of an OpenAI-shaped message. Usually a plain string, but
+    /// reasoning models (Mistral's Magistral) return a list of chunks — a
+    /// `thinking` chunk followed by `text` chunks. Only the text chunks count.
+    nonisolated static func messageText(_ content: Any?) -> String? {
+        if let s = content as? String { return s }
+        guard let parts = content as? [[String: Any]] else { return nil }
+        let texts = parts.compactMap { part -> String? in
+            guard (part["type"] as? String ?? "text") == "text" else { return nil }
+            return part["text"] as? String
+        }
+        return texts.isEmpty ? nil : texts.joined()
+    }
+
+    // MARK: Tool calling (OpenAI-compatible providers)
+
+    /// One round of a tool-using chat. The caller runs any returned tool calls,
+    /// appends their results as `.tool` messages and calls again. Uses the
+    /// OpenAI chat shape, which Mistral, OpenAI, Gemini, Ollama (`/v1`) and most
+    /// custom hosts speak; Anthropic's different shape is not wired up.
+    public func chat(
+        messages: [LLMChatMessage], tools: [LLMTool], config: LLMConfig,
+        temperature: Double? = 0.3, maxTokens: Int = 1024
+    ) async throws -> LLMChatReply {
+        guard config.provider != .anthropic else { throw LLMError.toolsUnsupported(config.provider.rawValue) }
+        guard let url = URL(string: Self.openAIEndpoint(for: config)) else { throw LLMError.badURL }
+        let body = Self.chatRequestBody(messages: messages, tools: tools, model: config.effectiveModel,
+                                        temperature: temperature, maxTokens: maxTokens)
+        var headers = ["Content-Type": "application/json"]
+        if !config.apiKey.isEmpty { headers["Authorization"] = "Bearer \(config.apiKey)" }
+        let data = try await send(jsonBody: body, to: url, headers: headers, provider: config.provider)
+        return try Self.parseChatReply(data)
+    }
+
+    nonisolated static func chatRequestBody(
+        messages: [LLMChatMessage], tools: [LLMTool], model: String,
+        temperature: Double?, maxTokens: Int
+    ) -> [String: Any] {
+        let encoded: [[String: Any]] = messages.map { m in
+            var out: [String: Any] = ["role": m.role.rawValue]
+            switch m.role {
+            case .assistant where !m.toolCalls.isEmpty:
+                // Empty content next to tool calls goes as null — some providers
+                // reject an empty string there.
+                out["content"] = m.content.isEmpty ? NSNull() : m.content
+                out["tool_calls"] = m.toolCalls.map { c in
+                    ["id": c.id, "type": "function",
+                     "function": ["name": c.name, "arguments": c.argumentsJSON]] as [String: Any]
+                }
+            case .tool:
+                out["content"] = m.content
+                out["tool_call_id"] = m.toolCallID ?? ""
+            default:
+                out["content"] = m.content
+            }
+            return out
+        }
+        var body: [String: Any] = ["model": model, "messages": encoded]
+        if !tools.isEmpty {
+            body["tools"] = tools.map(\.openAIDefinition)
+            body["tool_choice"] = "auto"
+        }
+        if let temperature { body["temperature"] = temperature }
+        if maxTokens > 0 { body["max_tokens"] = maxTokens }
+        return body
+    }
+
+    /// Parse an OpenAI-shaped chat reply into text + tool calls. Arguments may
+    /// arrive as a JSON string (OpenAI, Mistral) or as an object (some local
+    /// servers); a missing call id gets a stable fallback so the reply can be
+    /// echoed back.
+    nonisolated static func parseChatReply(_ data: Data) throws -> LLMChatReply {
+        guard let json    = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = json["choices"] as? [[String: Any]],
+              let msg     = choices.first?["message"] as? [String: Any]
+        else { throw LLMError.invalidResponse }
+        let rawCalls = msg["tool_calls"] as? [[String: Any]] ?? []
+        let calls: [LLMToolCall] = rawCalls.enumerated().compactMap { index, raw in
+            guard let fn = raw["function"] as? [String: Any],
+                  let name = fn["name"] as? String, !name.isEmpty else { return nil }
+            let args: String
+            if let s = fn["arguments"] as? String {
+                args = s
+            } else if let obj = fn["arguments"],
+                      JSONSerialization.isValidJSONObject(obj),
+                      let d = try? JSONSerialization.data(withJSONObject: obj),
+                      let s = String(data: d, encoding: .utf8) {
+                args = s
+            } else {
+                args = "{}"
+            }
+            let id = (raw["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "call\(index)"
+            return LLMToolCall(id: id, name: name, argumentsJSON: args)
+        }
+        let text = messageText(msg["content"]).map { Self.stripReasoning($0) } ?? ""
+        guard !calls.isEmpty || !text.isEmpty else { throw LLMError.invalidResponse }
+        return LLMChatReply(text: text, toolCalls: calls)
     }
 
     // MARK: Networking core (status-aware + bounded retry)
@@ -355,6 +564,7 @@ public enum LLMError: LocalizedError {
     case serverError(code: Int, message: String?)
     case providerError(String)
     case network(URLError)
+    case toolsUnsupported(String)
 
     public var errorDescription: String? {
         switch self {
@@ -373,6 +583,8 @@ public enum LLMError: LocalizedError {
             "De AI gaf een fout: \(message)"
         case .network(let e):
             LLMError.describe(e)
+        case .toolsUnsupported(let provider):
+            "De chat-DJ werkt nog niet met \(provider) — kies Mistral, OpenAI, Gemini of Ollama bij Instellingen → LLM."
         }
     }
 
