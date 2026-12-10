@@ -82,7 +82,22 @@ echo "── Step 4: create DMG"
 STAGING=$(mktemp -d)
 cp -R "$APP_PATH" "$STAGING/"
 ln -s /Applications "$STAGING/Applications"
-hdiutil create -volname "$APP_NAME $VERSION" -srcfolder "$STAGING" -ov -format UDZO -imagekey zlib-level=9 "$DMG_PATH"
+# Same retry as build-release.sh: on a CI runner something can still hold the
+# freshly signed bundle and `hdiutil create` fails with "Resource busy" (it killed
+# analyzer-v1.1.228 on 2026-12-10 after a clean build + codesign).
+for attempt in 1 2 3; do
+  if hdiutil create -volname "$APP_NAME $VERSION" -srcfolder "$STAGING" -ov -format UDZO -imagekey zlib-level=9 "$DMG_PATH"; then
+    break
+  fi
+  if [[ $attempt -eq 3 ]]; then
+    echo "   ✗ hdiutil create failed after 3 attempts" >&2
+    rm -rf "$STAGING"
+    exit 1
+  fi
+  echo "   ⚠ hdiutil create failed (attempt $attempt/3) — detaching stale volumes and retrying"
+  hdiutil detach "/Volumes/$APP_NAME $VERSION" -force 2>/dev/null || true
+  sleep $((attempt * 5))
+done
 rm -rf "$STAGING"
 
 echo "✓ Done: $DMG_PATH"
