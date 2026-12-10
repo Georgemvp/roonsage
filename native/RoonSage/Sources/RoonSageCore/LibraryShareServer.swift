@@ -578,6 +578,12 @@ public final class LibraryShareServer: @unchecked Sendable {
         // discovery probe's exemption.
         guard path != "/health", !loopback || sensitive else { return nil }
 
+        // Own devices (home LAN, tailnet) need no token and no approval: that pairing
+        // step was the hardest part of using RoonSage at home and protected nothing a
+        // stranger could reach. See TrustedNetwork. Secrets in /settings still only go
+        // to a caller with a valid token (the route checks that separately).
+        if !loopback, TrustedNetwork.isTrusted(peerIP) { return nil }
+
         // Brute-force throttle: after 5 consecutive bad tokens an IP gets
         // 429s for a few seconds — no token comparison, no oracle.
         if authThrottler.isThrottled(peerIP) {
@@ -889,7 +895,13 @@ public final class LibraryShareServer: @unchecked Sendable {
             // The route is token-gated for every peer including loopback, so a
             // token is always present here; a missing one means "no secrets in the
             // payload" rather than "secrets in the clear".
-            let callerToken = Self.headerValue(Self.tokenHeader, in: header)
+            //
+            // Since TrustedNetwork, a peer on the home network reaches this route
+            // without a valid token, so the token is checked here: an unknown one
+            // must not get the secrets sealed for a key it chose itself.
+            let callerToken = Self.headerValue(Self.tokenHeader, in: header).flatMap {
+                Self.constantTimeEquals($0, Self.currentToken()) || Self.isApprovedDevice($0) ? $0 : nil
+            }
             if let body = try? JSONEncoder().encode(SyncableSettings.exportCurrent(encryptingFor: callerToken)) {
                 return ("200 OK", body, "application/json")
             }
