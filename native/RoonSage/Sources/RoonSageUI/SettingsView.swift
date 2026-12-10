@@ -65,8 +65,8 @@ public struct SettingsView: View {
 
     // Server sync (client role: pull settings + library + features from the server)
     @State private var serverURL: String = UserDefaults.standard.string(forKey: "library_import_url") ?? ""
-    @State private var serverToken: String = LibraryShareServer.configuredToken ?? ""
-    @State private var savedServerToken: String = LibraryShareServer.configuredToken ?? ""
+    @State private var serverToken: String = ShareServerAuth.configuredToken ?? ""
+    @State private var savedServerToken: String = ShareServerAuth.configuredToken ?? ""
     @State private var tokenSaved = false
     @State private var settingsSyncBusy = false
     @State private var settingsSyncStatus: String?
@@ -374,15 +374,15 @@ public struct SettingsView: View {
 
                     if client.isLibrarySharing {
                         LabeledContent(LS("settings.accessToken")) {
-                            Text(LibraryShareServer.currentToken())
+                            Text(ShareServerAuth.currentToken())
                                 .font(.caption.monospaced())
                                 .textSelection(.enabled)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
                         Toggle(LS("settings.enforceToken"), isOn: Binding(
-                            get: { LibraryShareServer.enforceToken },
-                            set: { LibraryShareServer.enforceToken = $0 }
+                            get: { ShareServerAuth.enforceToken },
+                            set: { ShareServerAuth.enforceToken = $0 }
                         ))
                         LT("settings.shareTokenHelp")
                             .font(.caption).foregroundStyle(.secondary)
@@ -764,7 +764,7 @@ public struct SettingsView: View {
     private func saveServerToken() {
         let t = serverToken.trimmingCharacters(in: .whitespaces)
         serverToken = t
-        LibraryShareServer.setConfiguredToken(t)
+        ShareServerAuth.setConfiguredToken(t)
         savedServerToken = t
         tokenSaved = true
         Haptics.success()

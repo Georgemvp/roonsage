@@ -16,7 +16,7 @@ CLAPEngine (bundel 793 → 96 MB, commit e464bdd) — dat blijft onaantastbaar.
 
 ## Stappen (volgorde = dependency order)
 
-### 1. LibraryShareServer uit RoonSageCore halen (grootste winst,laagste risico)
+### 1. LibraryShareServer uit RoonSageCore halen — ✅ GEDAAN (2026-12-10, PR #12)
 `RoonSageCore/LibraryShareServer.swift` (1.172 regels, ~44 HTTP-endpoints) zit
 in élke client. Verplaats naar een eigen target `ShareServer` dat alleen de
 analyzer/server linkt. Clients houden een dunne client-zijde API over.

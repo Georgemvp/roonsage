@@ -7,9 +7,9 @@ import SwiftUI
 /// copy-pasting. Approved devices can be revoked; the master token still works.
 @MainActor
 struct DevicesView: View {
-    @State private var pending: [LibraryShareServer.PendingDevice] = []
-    @State private var approved: [LibraryShareServer.ApprovedDevice] = []
-    @State private var enforce = LibraryShareServer.enforceToken
+    @State private var pending: [ShareServerAuth.PendingDevice] = []
+    @State private var approved: [ShareServerAuth.ApprovedDevice] = []
+    @State private var enforce = ShareServerAuth.enforceToken
 
     // Pending entries update as clients poll (~1.5s); refresh on a gentle cadence.
     private let tick = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
@@ -52,9 +52,9 @@ struct DevicesView: View {
             } else {
                 ForEach(pending) { d in
                     deviceRow(name: d.name, subtitle: "\(d.ip) · voor het eerst gezien \(relative(d.firstSeen))") {
-                        Button("Weiger") { LibraryShareServer.rejectDevice(token: d.token); reload() }
+                        Button("Weiger") { ShareServerAuth.rejectDevice(token: d.token); reload() }
                             .buttonStyle(.bordered).controlSize(.small)
-                        Button("Accepteer") { LibraryShareServer.approveDevice(token: d.token); reload() }
+                        Button("Accepteer") { ShareServerAuth.approveDevice(token: d.token); reload() }
                             .buttonStyle(.borderedProminent).controlSize(.small)
                     }
                 }
@@ -77,7 +77,7 @@ struct DevicesView: View {
                 ForEach(approved) { d in
                     deviceRow(name: d.name, subtitle: "goedgekeurd \(relative(d.approvedAt))") {
                         Button("Verwijder toegang", role: .destructive) {
-                            LibraryShareServer.revokeDevice(tokenHash: d.tokenHash); reload()
+                            ShareServerAuth.revokeDevice(tokenHash: d.tokenHash); reload()
                         }
                         .buttonStyle(.bordered).controlSize(.small)
                     }
@@ -92,7 +92,7 @@ struct DevicesView: View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             Toggle("Forceer goedkeuring (weiger niet-goedgekeurde clients)", isOn: Binding(
                 get: { enforce },
-                set: { enforce = $0; LibraryShareServer.enforceToken = $0 }
+                set: { enforce = $0; ShareServerAuth.enforceToken = $0 }
             ))
             .font(.subheadline.weight(.semibold))
             Text("Aan: alleen de master-token en goedgekeurde apparaten krijgen toegang; onbekende clients belanden in de wachtrij. Uit (grace-modus): clients zonder token worden nog steeds bediend — handig tijdens het koppelen.")
@@ -121,9 +121,9 @@ struct DevicesView: View {
     }
 
     private func reload() {
-        pending = LibraryShareServer.pendingDevices()
-        approved = LibraryShareServer.approvedDevices()
-        enforce = LibraryShareServer.enforceToken
+        pending = ShareServerAuth.pendingDevices()
+        approved = ShareServerAuth.approvedDevices()
+        enforce = ShareServerAuth.enforceToken
     }
 
     private static let relativeFormatter: RelativeDateTimeFormatter = {

@@ -54,8 +54,9 @@ zonder Swift: alleen `check-localization.sh --strict` is gedraaid (exit 0). Eers
 0b. Audit-fixes 2026-12-10 (PR #12, branch vibe/audit-fixes-18167e): dode Ollama-UI uit de
     analyzer verwijderd + CLIENT_SLIMMING_PLAN.md. CI-gate live: check-client-targets.sh
     (client-targets mogen geen CLAPEngine/AnalyzerCore importeren). EDITED-UNVERIFIED:
-    Swift build/test op een Mac vereist. Volgende planstappen 1-3 (LibraryShareServer uit
-    RoonSageCore, RoonClient-split, DB-beperking) gaan incrementeel met build+test per stap;
+    Swift build/test op een Mac vereist. Planstap 1 GEDAAN (PR #12): LibraryShareServer -> eigen target RoonSageShareServer
+    (alleen analyzer linkt; core krijgt ShareServerAuth + ShareServerHostFactory).
+    Rest planstappen 2-3 (RoonClient-split, DB-beperking) incrementeel met build+test per stap;
     fase 5 (server optioneel) heeft nog een open beslissing: waarheen de gebruikersdata.
 1. **Plex koppelen op een echt toestel** en de standalone-modus end-to-end doorlopen.
    Zonder die stap staat alles hierboven op aannames.

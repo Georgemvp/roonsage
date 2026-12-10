@@ -111,7 +111,7 @@ extension RoonClient {
                                         artist: $0.artist.isEmpty ? nil : $0.artist,
                                         album: $0.album.isEmpty ? nil : $0.album,
                                         imageKey: $0.imageKey)
-        }, base: request.base, token: LibraryShareServer.configuredToken, variant: variant)
+        }, base: request.base, token: ShareServerAuth.configuredToken, variant: variant)
     }
 
     /// Where a track sits in the queue, for the arrow on a library row. `nil`

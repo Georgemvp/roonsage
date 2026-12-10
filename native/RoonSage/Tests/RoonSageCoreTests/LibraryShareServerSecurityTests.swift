@@ -1,5 +1,6 @@
 @testable import RoonSageCore
 import XCTest
+import RoonSageShareServer
 
 /// Covers the share-server hardening: a malformed Content-Length must never
 /// produce an inverted body slice (which crashed the always-on process), the
@@ -55,42 +56,42 @@ final class LibraryShareServerSecurityTests: XCTestCase {
     func testDeviceApprovalLifecycle() {
         let token = "test-device-\(UUID().uuidString)"
         let hash = SecretsEnvelope.tokenHash(token)
-        defer { LibraryShareServer.rejectDevice(token: token); LibraryShareServer.revokeDevice(tokenHash: hash) }
+        defer { ShareServerAuth.rejectDevice(token: token); ShareServerAuth.revokeDevice(tokenHash: hash) }
 
         // Unknown → queued as pending, not yet approved.
-        XCTAssertFalse(LibraryShareServer.isApprovedDevice(token))
-        LibraryShareServer.recordPending(token: token, name: "MacBook Air", ip: "10.0.0.9")
-        XCTAssertTrue(LibraryShareServer.pendingDevices().contains { $0.token == token && $0.name == "MacBook Air" })
-        XCTAssertFalse(LibraryShareServer.isApprovedDevice(token))
+        XCTAssertFalse(ShareServerAuth.isApprovedDevice(token))
+        ShareServerAuth.recordPending(token: token, name: "MacBook Air", ip: "10.0.0.9")
+        XCTAssertTrue(ShareServerAuth.pendingDevices().contains { $0.token == token && $0.name == "MacBook Air" })
+        XCTAssertFalse(ShareServerAuth.isApprovedDevice(token))
 
         // Approve → moves out of pending, into approved.
-        XCTAssertTrue(LibraryShareServer.approveDevice(token: token))
-        XCTAssertTrue(LibraryShareServer.isApprovedDevice(token))
-        XCTAssertFalse(LibraryShareServer.pendingDevices().contains { $0.token == token })
-        XCTAssertTrue(LibraryShareServer.approvedDevices().contains { $0.tokenHash == hash })
+        XCTAssertTrue(ShareServerAuth.approveDevice(token: token))
+        XCTAssertTrue(ShareServerAuth.isApprovedDevice(token))
+        XCTAssertFalse(ShareServerAuth.pendingDevices().contains { $0.token == token })
+        XCTAssertTrue(ShareServerAuth.approvedDevices().contains { $0.tokenHash == hash })
         // The clear-text token must never be what we store.
-        XCTAssertFalse(LibraryShareServer.approvedDevices().contains { $0.tokenHash == token })
+        XCTAssertFalse(ShareServerAuth.approvedDevices().contains { $0.tokenHash == token })
 
         // Approving an already-approved (no longer pending) device is a no-op.
-        XCTAssertFalse(LibraryShareServer.approveDevice(token: token))
+        XCTAssertFalse(ShareServerAuth.approveDevice(token: token))
 
         // Revoke → drops back to unapproved.
-        LibraryShareServer.revokeDevice(tokenHash: hash)
-        XCTAssertFalse(LibraryShareServer.isApprovedDevice(token))
+        ShareServerAuth.revokeDevice(tokenHash: hash)
+        XCTAssertFalse(ShareServerAuth.isApprovedDevice(token))
     }
 
     func testRecordPendingIgnoresApprovedAndBlankName() {
         let token = "test-device-\(UUID().uuidString)"
-        defer { LibraryShareServer.rejectDevice(token: token); LibraryShareServer.revokeDevice(tokenHash: SecretsEnvelope.tokenHash(token)) }
+        defer { ShareServerAuth.rejectDevice(token: token); ShareServerAuth.revokeDevice(tokenHash: SecretsEnvelope.tokenHash(token)) }
 
         // Blank name falls back to a placeholder.
-        LibraryShareServer.recordPending(token: token, name: "", ip: "10.0.0.1")
-        XCTAssertEqual(LibraryShareServer.pendingDevices().first { $0.token == token }?.name, "Onbekend apparaat")
+        ShareServerAuth.recordPending(token: token, name: "", ip: "10.0.0.1")
+        XCTAssertEqual(ShareServerAuth.pendingDevices().first { $0.token == token }?.name, "Onbekend apparaat")
 
         // Once approved, further knocks must NOT re-queue it.
-        XCTAssertTrue(LibraryShareServer.approveDevice(token: token))
-        LibraryShareServer.recordPending(token: token, name: "still knocking", ip: "10.0.0.1")
-        XCTAssertFalse(LibraryShareServer.pendingDevices().contains { $0.token == token })
+        XCTAssertTrue(ShareServerAuth.approveDevice(token: token))
+        ShareServerAuth.recordPending(token: token, name: "still knocking", ip: "10.0.0.1")
+        XCTAssertFalse(ShareServerAuth.pendingDevices().contains { $0.token == token })
     }
 
     // MARK: - Settings secrets (V1)
@@ -161,9 +162,9 @@ final class LibraryShareServerSecurityTests: XCTestCase {
         }
 
         UserDefaults.standard.removeObject(forKey: key)
-        XCTAssertTrue(LibraryShareServer.enforceToken, "ongezet moet afdwingen betekenen")
+        XCTAssertTrue(ShareServerAuth.enforceToken, "ongezet moet afdwingen betekenen")
 
-        LibraryShareServer.enforceToken = false
-        XCTAssertFalse(LibraryShareServer.enforceToken, "een expliciete uit blijft uit")
+        ShareServerAuth.enforceToken = false
+        XCTAssertFalse(ShareServerAuth.enforceToken, "een expliciete uit blijft uit")
     }
 }

@@ -178,7 +178,7 @@ extension RoonClient {
         guard !request.items.isEmpty else { return request.summary }
         localOutputSelected = true
         localPlayback.play(request.items, streamBase: request.base,
-                           token: LibraryShareServer.configuredToken, startAt: startAt)
+                           token: ShareServerAuth.configuredToken, startAt: startAt)
         return request.summary
     }
 
@@ -191,7 +191,7 @@ extension RoonClient {
         guard !request.items.isEmpty else { return request.summary }
         localOutputSelected = true
         localPlayback.enqueue(request.items, streamBase: request.base,
-                              token: LibraryShareServer.configuredToken, next: next)
+                              token: ShareServerAuth.configuredToken, next: next)
         return request.summary
     }
 

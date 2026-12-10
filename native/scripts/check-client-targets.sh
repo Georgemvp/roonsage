@@ -20,7 +20,7 @@ CLIENT_DIRS=(
   "$ROOT/native/iosapp/Shared"
   "$ROOT/native/iosapp/Widgets"
 )
-FORBIDDEN=(CLAPEngine AnalyzerCore)
+FORBIDDEN=(CLAPEngine AnalyzerCore RoonSageShareServer)
 
 fail=0
 for mod in "${FORBIDDEN[@]}"; do

@@ -197,7 +197,7 @@ extension RoonClient {
         // discovery branch on purpose: a manually typed address that was
         // directly reachable used to skip persistence entirely.
         if let host = URL(string: live)?.host, !Self.isLoopback(host) {
-            persistHost(host, port: LibraryShareServer.defaultPort)
+            persistHost(host, port: ShareServerAuth.defaultPort)
             UserDefaults.standard.set(live, forKey: "library_import_url")
             Self.rememberServerHosts([host])
         }
@@ -328,8 +328,8 @@ extension RoonClient {
         // On the server-of-record `ensureDeviceToken()` returns the master token
         // (already set) and the request is loopback/token-exempt anyway; on a
         // client it returns the paired or freshly-minted device token.
-        req.setValue(LibraryShareServer.ensureDeviceToken(), forHTTPHeaderField: LibraryShareServer.tokenHeader)
-        req.setValue(LibraryShareServer.thisDeviceName, forHTTPHeaderField: LibraryShareServer.deviceHeader)
+        req.setValue(ShareServerAuth.ensureDeviceToken(), forHTTPHeaderField: ShareServerAuth.tokenHeader)
+        req.setValue(ShareServerAuth.thisDeviceName, forHTTPHeaderField: ShareServerAuth.deviceHeader)
     }
 
     /// Fetch /playback once and map it onto the observable state the UI binds to.

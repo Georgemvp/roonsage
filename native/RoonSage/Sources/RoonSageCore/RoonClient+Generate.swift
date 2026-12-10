@@ -303,7 +303,7 @@ extension RoonClient {
     /// takes the local branch — no recursion), and encode the result. The trace
     /// is logged on the mini as a side effect of the run. Returns the full HTTP
     /// (status, body, content-type) triple so the share-server just forwards it.
-    func generatePlaylistData(_ body: Data) async -> (String, Data, String) {
+    public func generatePlaylistData(_ body: Data) async -> (String, Data, String) {
         guard let dto = try? JSONDecoder().decode(GenerateRequestDTO.self, from: body) else {
             return ("400 Bad Request", Data("bad generate request".utf8), "text/plain")
         }

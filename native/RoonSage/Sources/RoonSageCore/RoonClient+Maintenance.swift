@@ -181,7 +181,7 @@ extension RoonClient {
             }
 
             await service.register(id: "devices", title: "Apparaten") {
-                HealthChecks.pendingDevices(count: LibraryShareServer.pendingDevices().count)
+                HealthChecks.pendingDevices(count: ShareServerAuth.pendingDevices().count)
             }
 
             await service.register(id: "discovery", title: "Ontdekkingen") { [weak self] in

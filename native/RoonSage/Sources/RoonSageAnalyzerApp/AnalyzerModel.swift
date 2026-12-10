@@ -52,10 +52,10 @@ final class AnalyzerModel {
         }
     }
     /// Force the share token even for not-yet-paired clients (vs the default grace
-    /// window). Mirrors LibraryShareServer.enforceToken (UserDefaults-backed).
+    /// window). Mirrors ShareServerAuth.enforceToken (UserDefaults-backed).
     var enforceToken: Bool {
-        get { LibraryShareServer.enforceToken }
-        set { LibraryShareServer.enforceToken = newValue }
+        get { ShareServerAuth.enforceToken }
+        set { ShareServerAuth.enforceToken = newValue }
     }
     private(set) var maintenanceStatus: String?
 
@@ -743,8 +743,8 @@ final class AnalyzerModel {
         // zero-config-paired phone (which holds its own device token, not the
         // master) gets 401 on /audio + /features while the rest of the app works.
         let s = HTTPServer(port: p, store: store, clap: clap,
-                           token: LibraryShareServer.currentToken(),
-                           isApprovedToken: { LibraryShareServer.isApprovedDevice($0) })
+                           token: ShareServerAuth.currentToken(),
+                           isApprovedToken: { ShareServerAuth.isApprovedDevice($0) })
         do {
             try s.start()
             server = s

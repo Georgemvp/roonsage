@@ -1,5 +1,6 @@
 import Foundation
 import RoonSageCore
+import RoonSageShareServer
 import RoonSageUI
 import SwiftUI
 
@@ -22,6 +23,8 @@ struct RoonSageAnalyzerApp: App {
         // Register as the distinct "RoonSage Server" Roon extension before the
         // shared client is touched, so we don't clash with the client apps.
         RoonClient.useServerIdentity()
+        // Host the share server from this app only; pure clients leave the factory nil.
+        ShareServerHostFactory.make = { port, db in LibraryShareServer(port: port, database: db) }
         let client = RoonClient.shared
         let model = AnalyzerModel()
         let updater = AnalyzerUpdater()
@@ -35,7 +38,7 @@ struct RoonSageAnalyzerApp: App {
         // so the user can still turn it back off in Settings.
         let d = UserDefaults.standard
         if !d.bool(forKey: "device_approval_migrated") {
-            LibraryShareServer.enforceToken = true
+            ShareServerAuth.enforceToken = true
             d.set(true, forKey: "device_approval_migrated")
         }
 

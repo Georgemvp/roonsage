@@ -194,7 +194,7 @@ extension RoonClient {
               var comps = URLComponents(string: "\(base)/artwork") else { return nil }
         var q = [URLQueryItem(name: "match_key", value: matchKey),
                  URLQueryItem(name: "size", value: "\(size)")]
-        if let t = LibraryShareServer.configuredToken, !t.isEmpty {
+        if let t = ShareServerAuth.configuredToken, !t.isEmpty {
             q.append(URLQueryItem(name: "token", value: t))
         }
         comps.queryItems = q
@@ -274,7 +274,7 @@ extension RoonClient {
         return await withTaskGroup(of: (base: String, advertised: [String])?.self) { group in
             for host in candidates {
                 group.addTask {
-                    let base = "http://\(host):\(LibraryShareServer.defaultPort)"
+                    let base = "http://\(host):\(ShareServerAuth.defaultPort)"
                     guard let url = URL(string: "\(base)/health") else { return nil }
                     var req = URLRequest(url: url)
                     // 4 s, not 2: the first round-trip over ZeroTier on mobile
