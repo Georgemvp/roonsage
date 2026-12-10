@@ -203,8 +203,6 @@ struct AnalyzerView: View {
                 DisclosureGroup("Instellingen") {
                     VStack(alignment: .leading, spacing: 8) {
                         Toggle("Automatisch analyseren bij opstarten", isOn: $model.autoStart)
-                        labeled("Ollama URL") { TextField("", text: $model.ollamaURL).textFieldStyle(.roundedBorder) }
-                        labeled("Model") { TextField("", text: $model.model).textFieldStyle(.roundedBorder) }
                         labeled("Poort") { TextField("", text: $model.port).textFieldStyle(.roundedBorder).frame(width: 90) }
                     }
                     .padding(.top, 6)

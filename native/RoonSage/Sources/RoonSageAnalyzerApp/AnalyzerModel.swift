@@ -10,8 +10,6 @@ import ServiceManagement
 @Observable
 final class AnalyzerModel {
     var musicPath: String { didSet { UserDefaults.standard.set(musicPath, forKey: "music_path") } }
-    var ollamaURL: String { didSet { UserDefaults.standard.set(ollamaURL, forKey: "ollama_url") } }
-    var model: String { didSet { UserDefaults.standard.set(model, forKey: "ollama_model") } }
     var port: String { didSet { UserDefaults.standard.set(port, forKey: "serve_port") } }
     var autoStart: Bool { didSet { UserDefaults.standard.set(autoStart, forKey: "auto_start") } }
     /// Trickle MusicBrainz genre enrichment in the background (rate-limited, resumable).
@@ -44,11 +42,6 @@ final class AnalyzerModel {
     var bpmMin: Double { didSet { UserDefaults.standard.set(bpmMin, forKey: "bpm_min") } }
     var bpmMax: Double { didSet { UserDefaults.standard.set(bpmMax, forKey: "bpm_max") } }
     var bpmPrior: Double { didSet { UserDefaults.standard.set(bpmPrior, forKey: "bpm_prior") } }
-    // Tagging-tuning (Ollama).
-    var tagConcurrency: Int { didSet { UserDefaults.standard.set(tagConcurrency, forKey: "tag_concurrency") } }
-    var tagContextTokens: Int { didSet { UserDefaults.standard.set(tagContextTokens, forKey: "tag_context_tokens") } }
-    var tagTemperature: Double { didSet { UserDefaults.standard.set(tagTemperature, forKey: "tag_temperature") } }
-    var tagBatchSize: Int { didSet { UserDefaults.standard.set(tagBatchSize, forKey: "tag_batch_size") } }
 
     // Onderhoud & beveiliging.
     var launchAtLogin: Bool { didSet { applyLaunchAtLogin(launchAtLogin) } }
@@ -128,8 +121,6 @@ final class AnalyzerModel {
     init() {
         store = try? FeatureStore(path: FeatureStore.defaultPath())
         musicPath = UserDefaults.standard.string(forKey: "music_path") ?? ""
-        ollamaURL = UserDefaults.standard.string(forKey: "ollama_url") ?? "http://127.0.0.1:11434"
-        model = UserDefaults.standard.string(forKey: "ollama_model") ?? "qwen3.5:4b-mlx"
         port = UserDefaults.standard.string(forKey: "serve_port") ?? "5766"
         autoStart = UserDefaults.standard.object(forKey: "auto_start") as? Bool ?? true
         autoEnrich = UserDefaults.standard.object(forKey: "auto_enrich") as? Bool ?? true
@@ -152,10 +143,6 @@ final class AnalyzerModel {
         bpmMin = UserDefaults.standard.object(forKey: "bpm_min") as? Double ?? 60
         bpmMax = UserDefaults.standard.object(forKey: "bpm_max") as? Double ?? 200
         bpmPrior = UserDefaults.standard.object(forKey: "bpm_prior") as? Double ?? 120
-        tagConcurrency = UserDefaults.standard.object(forKey: "tag_concurrency") as? Int ?? 6
-        tagContextTokens = UserDefaults.standard.object(forKey: "tag_context_tokens") as? Int ?? 8192
-        tagTemperature = UserDefaults.standard.object(forKey: "tag_temperature") as? Double ?? 0.4
-        tagBatchSize = UserDefaults.standard.object(forKey: "tag_batch_size") as? Int ?? 200
         if #available(macOS 13.0, *) {
             launchAtLogin = SMAppService.mainApp.status == .enabled   // reflect, don't register (didSet skipped in init)
         } else {
@@ -614,36 +601,6 @@ final class AnalyzerModel {
                     self.isFetchingDataset = false
                     self.datasetFetchStatus = "Mislukt: \(error)"
                 }
-            }
-        }
-    }
-
-    // MARK: - Ollama connection test (for tagging)
-
-    private(set) var ollamaTestStatus: String?
-
-    /// Probe the configured Ollama (`/api/tags`) and report reachability + whether
-    /// the chosen model is installed — validates the tagging setup before a run.
-    func testOllama() {
-        ollamaTestStatus = "Testen…"
-        let urlStr = ollamaURL, want = model
-        Task {   // @MainActor inherited; the await suspends without blocking the UI
-            guard let url = URL(string: "\(urlStr)/api/tags") else { ollamaTestStatus = "Ongeldige Ollama-URL"; return }
-            do {
-                var req = URLRequest(url: url, timeoutInterval: 6)
-                req.httpMethod = "GET"
-                let (data, resp) = try await URLSession.shared.data(for: req)
-                guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
-                    ollamaTestStatus = "Ollama antwoordde met een fout"; return
-                }
-                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-                let names = (obj?["models"] as? [[String: Any]])?.compactMap { $0["name"] as? String } ?? []
-                let has = names.contains { $0 == want || $0 == "\(want):latest" || $0.hasPrefix("\(want):") }
-                ollamaTestStatus = has
-                    ? "✓ Verbonden — model '\(want)' beschikbaar (\(names.count) modellen)"
-                    : "⚠︎ Verbonden, maar '\(want)' niet gevonden. Beschikbaar: \(names.prefix(4).joined(separator: ", "))"
-            } catch {
-                ollamaTestStatus = "Niet bereikbaar: \(error.localizedDescription)"
             }
         }
     }
