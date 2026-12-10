@@ -543,6 +543,13 @@ extension RoonClient {
         public var moods: [String]
         /// Activity profile keys (workout/onderweg/…) — measured energy/BPM gate.
         public var activities: [String]
+        /// Concrete works the request points at through WORLD knowledge — films,
+        /// shows, games, musicals ("children's films" → Toy Story, Frozen, …). Matched
+        /// OR-wise against title/artist/album. Metadata never says "children's film",
+        /// so without this the intent fell away entirely (2026-12-10: "leuke muziek
+        /// uit kinderfilms" → keyword `kinderfilm soundtrack` → 0 hits → dropped →
+        /// all film music, Titanic and Morricone westerns included).
+        public var titles: [String] = []
 
         public init(genres: [String] = [], decades: [Int] = [], keywords: String = "", tags: [String] = [],
                     moods: [String] = [], activities: [String] = []) {
@@ -556,7 +563,24 @@ extension RoonClient {
 
         public var isEmpty: Bool {
             genres.isEmpty && decades.isEmpty && keywords.isEmpty && tags.isEmpty
-                && moods.isEmpty && activities.isEmpty
+                && moods.isEmpty && activities.isEmpty && titles.isEmpty
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case genres, decades, keywords, tags, moods, activities, titles
+        }
+
+        /// `titles` is newer than the rest: an older peer (or a stored value) that
+        /// doesn't send it must still decode, so it is read with decodeIfPresent.
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            genres = try c.decode([String].self, forKey: .genres)
+            decades = try c.decode([Int].self, forKey: .decades)
+            keywords = try c.decode(String.self, forKey: .keywords)
+            tags = try c.decode([String].self, forKey: .tags)
+            moods = try c.decode([String].self, forKey: .moods)
+            activities = try c.decode([String].self, forKey: .activities)
+            titles = try c.decodeIfPresent([String].self, forKey: .titles) ?? []
         }
 
         /// Human-readable Dutch scope line for a result header, e.g.
@@ -620,15 +644,16 @@ extension RoonClient {
         let system = """
         You map a music playlist request to library filters. \
         Respond with ONLY a JSON object, no prose: \
-        {"genres": [], "decades": [], "keywords": "", "tags": [], "moods": [], "activities": []} \
+        {"genres": [], "decades": [], "keywords": "", "titles": [], "tags": [], "moods": [], "activities": []} \
         - genres: 0-6 names copied VERBATIM from the available list that fit the request's mood/style. The list is the COMPLETE vocabulary — never invent names. Map any sub-style in the request to its closest PARENT in the list (e.g. bebop/swing/smooth jazz/hard bop -> "Jazz"; techno/house -> the closest electronic name; baroque/opera -> "Classical"). Empty = no genre constraint. \
         - decades: 0-3 decade start years like 1980 if an era is implied, else []. \
-        - keywords: short extra search terms for title/artist, or "".\(tagLine)\(moodLine)\(activityLine)
+        - keywords: short extra search terms that would LITERALLY appear in a track title, artist or album name (never a description or category like "soundtrack for kids"), or "". \
+        - titles: when the request points at a CATEGORY of films, series, games or musicals (e.g. children's films, Pixar, 80s action films, Disney musicals, video games), list 10-30 well-known specific titles in that category, using their ORIGINAL (usually English) title as it appears on soundtrack albums, e.g. ["Toy Story", "Frozen", "The Lion King", "Ratatouille"]; also when it names specific works. Otherwise [].\(tagLine)\(moodLine)\(activityLine)
         Available genres: \(genreList)
         """
         guard let resp = try? await LLMClient.shared.complete(
                 system: system, user: "Request: \(request)", config: config,
-                jsonMode: true, temperature: 0.2, maxTokens: 256),
+                jsonMode: true, temperature: 0.2, maxTokens: 700),
               let obj = Self.firstJSONObject(resp) else {
             // LLM unreachable — direct genre-name substring match.
             // "jazzy" contains "jazz" which matches genre "Jazz" without an LLM.
@@ -669,8 +694,13 @@ extension RoonClient {
         var seenActs = Set<String>()
         let activities = (obj["activities"] as? [Any])?.compactMap { ($0 as? String)?.lowercased() }
             .filter { activityVocab.contains($0) && seenActs.insert($0).inserted } ?? []
-        return RequestFilters(genres: genres, decades: decades, keywords: keywords, tags: tags,
-                              moods: moods, activities: activities)
+        var seenTitles = Set<String>()
+        let titles = ((obj["titles"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && $0.count <= 80 && seenTitles.insert($0.lowercased()).inserted }
+        var result = RequestFilters(genres: genres, decades: decades, keywords: keywords, tags: tags,
+                                    moods: moods, activities: activities)
+        result.titles = Array(titles.prefix(40))
+        return result
     }
 
     static func firstJSONObject(_ text: String) -> [String: Any]? {
