@@ -327,8 +327,13 @@ final class SmartPlaylistTests: XCTestCase {
 
         var calendar = Calendar(identifier: .iso8601)
         calendar.timeZone = TimeZone(identifier: "UTC")!
-        let now = Date()
-        guard let thisWeek = calendar.dateInterval(of: .weekOfYear, for: now)?.start,
+        // A fixed mid-month "now": with the real date, last week's Monday falls
+        // in the previous month on some days (2026-12-10 → 2026-11-30), so the
+        // planted plays also fill that complete month and a correct second
+        // (monthly) recap appears. Mid-June keeps last week inside the current
+        // month, so only the weekly recap can qualify — every day of the year.
+        guard let now = calendar.date(from: DateComponents(year: 2026, month: 6, day: 17, hour: 12)),
+              let thisWeek = calendar.dateInterval(of: .weekOfYear, for: now)?.start,
               let lastWeek = calendar.date(byAdding: .weekOfYear, value: -1, to: thisWeek) else {
             throw XCTSkip("calendar could not produce last week")
         }
