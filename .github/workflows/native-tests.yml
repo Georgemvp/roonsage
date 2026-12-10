@@ -52,7 +52,10 @@ jobs:
 
   test:
     name: swift test + release build
-    runs-on: macos-15
+    # Intel runner: hosted macOS arm64 runners hit capacity limits in Dec 2026
+    # ("not acquired by Runner … capacity constraints") and cancelled every PR
+    # run. The Swift sources are architecture-neutral; release DMGs stay arm64.
+    runs-on: macos-15-intel
     timeout-minutes: 45
 
     steps:
@@ -88,7 +91,8 @@ jobs:
   # instead of only at release-tag time.
   build-apps:
     name: build apps (no upload)
-    runs-on: macos-15
+    # Intel runner for the same capacity reason as the test job above.
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - name: Checkout
