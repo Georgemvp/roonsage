@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 /// Finds RoonSage share servers advertised on the local network via Bonjour
-/// (`_roonsage._tcp`, see `LibraryShareServer.bonjourType`). The server always
+/// (`_roonsage._tcp`, see `ShareServerAuth.bonjourType`). The server always
 /// advertises on the LAN, so a browse resolves to its *current* IP — that's how
 /// clients keep working after the serving Mac's DHCP address changes, without
 /// anyone re-typing an address.
@@ -10,7 +10,7 @@ import Network
 /// iOS note: browsing only returns results when the app lists the service type
 /// under `NSBonjourServices` in its Info.plist (done in `iosapp/project.yml`).
 public enum BonjourDiscovery {
-    public static let serviceType = LibraryShareServer.bonjourType
+    public static let serviceType = ShareServerAuth.bonjourType
 
     /// Browse the LAN and return resolved `host:port` pairs for every advertised
     /// RoonSage server. Best-effort and non-throwing: returns whatever resolved

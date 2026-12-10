@@ -507,7 +507,7 @@ public final class RoonClient {
     /// See `startMemoryPressureRelief()`.
     @ObservationIgnored var memoryPressureSource: (any DispatchSourceMemoryPressure)?
     /// HTTP server other devices import the library from (Settings toggle).
-    var shareServer: LibraryShareServer?
+    var shareServer: ShareServerHost?
     /// Cached signature of the analyzer's feature/embedding state (set by the
     /// analyzer app when it starts serving). Folded into `libraryRevision` so
     /// remotes auto-re-pull when analyses change — WITHOUT a per-poll DB read.
@@ -728,9 +728,9 @@ public final class RoonClient {
     public func setLibrarySharing(enabled: Bool) {
         UserDefaults.standard.set(enabled, forKey: "library_share_enabled")
         if enabled {
-            guard shareServer == nil, let db = database else { return }
-            let server = LibraryShareServer(database: db)
-            try? server.start()
+            guard shareServer == nil, let db = database, let make = ShareServerHostFactory.make else { return }
+            let server = make(ShareServerAuth.defaultPort, db)
+            try? server?.start()
             shareServer = server
         } else {
             shareServer?.stop()
@@ -835,7 +835,7 @@ public final class RoonClient {
         // RoonSage server address on the share port; empty host → auto-discover.
         if isRemote {
             let h = Self.normalizeHost(rawHost)
-            if !h.isEmpty { remoteBaseURL = "http://\(h):\(LibraryShareServer.defaultPort)" }
+            if !h.isEmpty { remoteBaseURL = "http://\(h):\(ShareServerAuth.defaultPort)" }
             await startServerMode(); return
         }
         // Text-field input often carries stray whitespace from copy/paste — a

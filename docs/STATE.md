@@ -41,16 +41,23 @@ unieke nummers (~68.000 duplicaten, local + plex naast elkaar). De fix zit in
 cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controleer met
 `sqlite3 "file:$HOME/Library/Application Support/RoonSage/library.db?mode=ro" "SELECT source, COUNT(*) FROM tracks GROUP BY source;"`
 
-**Ongecommit in de werkboom (2026-12-10), EDITED-UNVERIFIED:** Mistral als vaste
-LLM-provider (`LLMClient.swift`) + tool calling (`LLMClient.chat`) + chat-DJ
+**Chat-DJ/Mistral gecommit (9fcb13f, 2026-12-10), nog EDITED-UNVERIFIED:** Mistral als
+vaste LLM-provider (`LLMClient.swift`) + tool calling (`LLMClient.chat`) + chat-DJ
 (`RoonSageCore/ChatDJSession.swift`, `RoonSageUI/ChatDJView.swift`, modus "Chat" in
 `CreateHubView`) + tests (`LLMToolCallingTests.swift`). Gebouwd in een Linux-container
 zonder Swift: alleen `check-localization.sh --strict` is gedraaid (exit 0). Eerst
-`swift build -Xswiftc -strict-concurrency=complete && swift test` draaien.
+`swift build -Xswiftc -strict-concurrency=complete && swift test` draaien op een Mac.
 
 ## Next
-0. Chat-DJ/Mistral-wijziging bouwen + testen (zie hierboven), daarna met Mistral end-to-end
-   proberen op een echte Roon-zone.
+0. Chat-DJ/Mistral-wijziging bouwen + testen op een Mac (zie hierboven), daarna met Mistral
+   end-to-end proberen op een echte Roon-zone.
+0b. Audit-fixes 2026-12-10 (PR #12, branch vibe/audit-fixes-18167e): dode Ollama-UI uit de
+    analyzer verwijderd + CLIENT_SLIMMING_PLAN.md. CI-gate live: check-client-targets.sh
+    (client-targets mogen geen CLAPEngine/AnalyzerCore importeren). EDITED-UNVERIFIED:
+    Swift build/test op een Mac vereist. Planstap 1 GEDAAN (PR #12): LibraryShareServer -> eigen target RoonSageShareServer
+    (alleen analyzer linkt; core krijgt ShareServerAuth + ShareServerHostFactory).
+    Rest planstappen 2-3 (RoonClient-split, DB-beperking) incrementeel met build+test per stap;
+    fase 5 (server optioneel) heeft nog een open beslissing: waarheen de gebruikersdata.
 1. **Plex koppelen op een echt toestel** en de standalone-modus end-to-end doorlopen.
    Zonder die stap staat alles hierboven op aannames.
 2. Duplicaten op de mini bevestigen als opgeruimd (zie hierboven).

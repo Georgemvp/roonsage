@@ -10,14 +10,14 @@ import Foundation
 /// no `ETag`, no `304` and no compression anywhere in the app (a repo-wide grep
 /// for those returned nothing), so every one of those re-pulls shipped the whole
 /// document uncompressed, over ZeroTier as often as over the LAN.
-enum HTTPPayload {
+public enum HTTPPayload {
 
     // MARK: - ETag
 
     /// Strong validator for a response body. Content-addressed, so it needs no
     /// bookkeeping: identical bytes always produce the same tag, which is exactly
     /// the property a conditional GET needs.
-    static func etag(for body: Data) -> String {
+    public static func etag(for body: Data) -> String {
         let digest = SHA256.hash(data: body).prefix(16)
         return "\"" + digest.map { String(format: "%02x", $0) }.joined() + "\""
     }
@@ -28,8 +28,8 @@ enum HTTPPayload {
     /// header + trailer costs more than the deflate saves.
     static let minimumCompressibleBytes = 1024
 
-    static func clientAcceptsGzip(_ header: String) -> Bool {
-        guard let accept = LibraryShareServer.headerValue("Accept-Encoding", in: header) else { return false }
+    public static func clientAcceptsGzip(_ header: String) -> Bool {
+        guard let accept = ShareServerAuth.headerValue("Accept-Encoding", in: header) else { return false }
         return accept.lowercased().contains("gzip")
     }
 
@@ -38,7 +38,7 @@ enum HTTPPayload {
     /// ISIZE trailer that make it RFC 1952 gzip are added here. Returns nil when
     /// compression fails or does not actually shrink the body — the caller then
     /// sends it uncompressed rather than paying for a pointless round trip.
-    static func gzip(_ body: Data) -> Data? {
+    public static func gzip(_ body: Data) -> Data? {
         guard body.count >= minimumCompressibleBytes else { return nil }
         guard let deflated = rawDeflate(body), deflated.count < body.count else { return nil }
 

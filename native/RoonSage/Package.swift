@@ -11,6 +11,10 @@ let package = Package(
         .library(name: "AudioAnalysis", targets: ["AudioAnalysis"]),
         .library(name: "CLAPEngine", targets: ["CLAPEngine"]),
         .library(name: "AnalyzerCore", targets: ["AnalyzerCore"]),
+        // The library share server (HTTP, port 5767). Lives OUTSIDE RoonSageCore
+        // so client apps don't link it — only the analyzer/server app depends on
+        // this. RoonSageCore reaches it through ShareServerHostFactory.
+        .library(name: "RoonSageShareServer", targets: ["RoonSageShareServer"]),
         .executable(name: "RoonSage", targets: ["RoonSage"]),
         .executable(name: "roonsage-mcp", targets: ["RoonSageMCP"]),
         .executable(name: "roonsage-analyzer", targets: ["RoonSageAnalyzer"]),
@@ -83,15 +87,20 @@ let package = Package(
             dependencies: ["AnalyzerCore", "AudioAnalysis", "CLAPEngine"],
             path: "Sources/RoonSageAnalyzer"
         ),
+        .target(
+            name: "RoonSageShareServer",
+            dependencies: ["RoonSageCore"],
+            path: "Sources/RoonSageShareServer"
+        ),
         .executableTarget(
             name: "RoonSageAnalyzerApp",
-            dependencies: ["AnalyzerCore", "AudioAnalysis", "CLAPEngine", "RoonSageCore", "RoonSageUI"],
+            dependencies: ["AnalyzerCore", "AudioAnalysis", "CLAPEngine", "RoonSageCore", "RoonSageUI", "RoonSageShareServer"],
             path: "Sources/RoonSageAnalyzerApp",
             exclude: ["Info.plist"]
         ),
         .testTarget(
             name: "RoonSageCoreTests",
-            dependencies: ["RoonSageCore", "AudioAnalysis", "CLAPEngine", "AnalyzerCore"]
+            dependencies: ["RoonSageCore", "AudioAnalysis", "CLAPEngine", "AnalyzerCore", "RoonSageShareServer"]
         ),
     ]
 )

@@ -1,5 +1,6 @@
 @testable import RoonSageCore
 import XCTest
+import RoonSageShareServer
 
 /// Covers the pieces of the event stream that are testable without a live Roon
 /// session: SSE framing, subscription bookkeeping, and the request-header helpers

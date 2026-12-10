@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// "Geavanceerd" — power-user tuning for the analysis + tagging engines that was
+/// "Geavanceerd" — power-user tuning for the analysis engine that was
 /// previously hard-coded. Defaults match the old constants, so nothing changes
 /// unless the user opts in. Analysis-tuning takes effect on the NEXT (re-)analysis,
 /// not retroactively.
@@ -12,10 +12,6 @@ struct AdvancedSettingsView: View {
         [("30 s (snel)", 30), ("60 s", 60), ("120 s", 120), ("Volledige track (standaard)", 0)]
     private let sampleRateOptions: [(String, Double)] =
         [("22,05 kHz (standaard)", 22050), ("44,1 kHz (preciezer, trager)", 44100)]
-    private let contextOptions: [(String, Int)] =
-        [("4096", 4096), ("8192 (standaard)", 8192), ("16384", 16384)]
-    private let batchOptions: [(String, Int)] =
-        [("50", 50), ("100", 100), ("200 (standaard)", 200), ("500", 500)]
     private let logLevelOptions: [(String, Int)] =
         [("Debug (alles)", 0), ("Info (standaard)", 1), ("Notice", 2), ("Waarschuwingen", 3), ("Alleen fouten", 4)]
 
@@ -54,38 +50,7 @@ struct AdvancedSettingsView: View {
                     .padding(6)
                 }
 
-                // C2 — Tagging (Ollama)
-                GroupBox("Taggen (Ollama)") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Stepper(value: $model.tagConcurrency, in: 1...16) {
-                            Text("Parallelle Ollama-verzoeken: \(model.tagConcurrency)")
-                        }
-                        Picker("Context (num_ctx)", selection: $model.tagContextTokens) {
-                            ForEach(contextOptions, id: \.1) { Text($0.0).tag($0.1) }
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(String(format: "Creativiteit (temperature): %.2f", model.tagTemperature))
-                            Slider(value: $model.tagTemperature, in: 0...1, step: 0.05)
-                            Text("Lager = consistentere tags, hoger = creatiever.")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Picker("Batchgrootte", selection: $model.tagBatchSize) {
-                            ForEach(batchOptions, id: \.1) { Text($0.0).tag($0.1) }
-                        }
-                        Divider()
-                        HStack {
-                            Button("Test Ollama") { model.testOllama() }
-                            Spacer()
-                        }
-                        if let s = model.ollamaTestStatus {
-                            Text(s).font(.caption)
-                                .foregroundStyle(s.hasPrefix("✓") ? .green : (s.hasPrefix("Testen") ? .secondary : .orange))
-                        }
-                    }
-                    .padding(6)
-                }
-
-                // C3 — Server & security
+                // C2 — Server & security
                 GroupBox("Server & beveiliging") {
                     VStack(alignment: .leading, spacing: 12) {
                         Toggle("Token afdwingen voor alle clients", isOn: $model.enforceToken)
@@ -119,7 +84,7 @@ struct AdvancedSettingsView: View {
                     .padding(6)
                 }
 
-                // C4 — Maintenance
+                // C3 — Maintenance
                 GroupBox("Onderhoud") {
                     VStack(alignment: .leading, spacing: 12) {
                         Toggle("Start bij inloggen (always-on server)", isOn: $model.launchAtLogin)
@@ -150,7 +115,7 @@ struct AdvancedSettingsView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Geavanceerd").font(.title2.bold())
-            Text("Fijnafstelling van de analyse- en tagging-motor. Standaardwaarden = de oude vaste instellingen.")
+            Text("Fijnafstelling van de analysemotor. Standaardwaarden = de oude vaste instellingen.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

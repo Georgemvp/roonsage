@@ -49,7 +49,7 @@ extension RoonClient {
         // non-secret settings still apply and `apply()` leaves existing credentials
         // untouched — a server too old to seal simply sends none.
         if settings.encryptedSecrets != nil,
-           !settings.decryptSecrets(withToken: LibraryShareServer.ensureDeviceToken()) {
+           !settings.decryptSecrets(withToken: ShareServerAuth.ensureDeviceToken()) {
             Log.warning("settings-sync: versleutelde secrets konden niet worden geopend — bestaande inloggegevens blijven staan", category: .network)
         }
 
