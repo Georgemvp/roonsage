@@ -157,6 +157,7 @@ extension RoonClient {
         trace.kv("activiteiten", GenerationTrace.list(analysis.activities.map { Self.activityLabel($0) }))
         trace.kv("decennia", GenerationTrace.list(analysis.decades.sorted().map { "\($0)s" }))
         trace.kvIf("trefwoorden", analysis.keywords)
+        trace.kvIf("titels", analysis.titles.prefix(12).joined(separator: ", "))
 
         // Shared sonic context for the whole pipeline: the analyzed library keyed
         // by content, plus the library calibration that makes mood/energy
@@ -441,16 +442,34 @@ extension RoonClient {
         opts.excludeLive = true
         opts.limit = 3000
 
-        var pool = await filterTracks(options: opts)
-        trace?.kv("na filter", "\(pool.count) tracks (drempel \(minPool))")
+        // Works named through world knowledge ("children's films" → Toy Story, Frozen…).
+        // When enough of them are in the library they ARE the pool: no broadening,
+        // no genre purity or mood gate that could throw a Tarzan song out for being
+        // tagged pop. Fewer than that: they go first, so the curator always sees them.
+        var titleCore: [TrackRecord] = []
+        if !filters.titles.isEmpty {
+            var core = DatabaseManager.FilterOptions()
+            core.titlesAny = filters.titles
+            core.excludeLive = true
+            core.limit = 1500
+            titleCore = await filterTracks(options: core)
+            trace?.kv("titels (wereldkennis)",
+                      "\(filters.titles.prefix(8).joined(separator: ", "))\(filters.titles.count > 8 ? " …" : "") → \(titleCore.count) tracks")
+        }
+        let coreIsPool = titleCore.count >= max(target, 8)
+
+        var pool = coreIsPool ? titleCore : await filterTracks(options: opts)
+        trace?.kv("na filter", coreIsPool ? "\(pool.count) tracks uit de titels (kern = pool)"
+                                          : "\(pool.count) tracks (drempel \(minPool))")
         // Broaden most-specific-first so the genre intent is the last thing dropped.
-        if pool.count < minPool, !opts.tags.isEmpty     { opts.tags = [];     pool = await filterTracks(options: opts); trace?.kv("verbreed: tags weg", "\(pool.count)") }
-        if pool.count < minPool, !opts.keywords.isEmpty { opts.keywords = ""; pool = await filterTracks(options: opts); trace?.kv("verbreed: trefwoorden weg", "\(pool.count)") }
-        if pool.count < minPool, !opts.decades.isEmpty  { opts.decades = [];  pool = await filterTracks(options: opts); trace?.kv("verbreed: decennia weg", "\(pool.count)") }
-        if pool.count < minPool, !opts.genres.isEmpty   { opts.genres = [];   pool = await filterTracks(options: opts); trace?.kv("verbreed: genres weg", "\(pool.count) (hele bibliotheek)") }
+        if !coreIsPool, pool.count < minPool, !opts.tags.isEmpty     { opts.tags = [];     pool = await filterTracks(options: opts); trace?.kv("verbreed: tags weg", "\(pool.count)") }
+        if !coreIsPool, pool.count < minPool, !opts.keywords.isEmpty { opts.keywords = ""; pool = await filterTracks(options: opts); trace?.kv("verbreed: trefwoorden weg", "\(pool.count)") }
+        if !coreIsPool, pool.count < minPool, !opts.decades.isEmpty  { opts.decades = [];  pool = await filterTracks(options: opts); trace?.kv("verbreed: decennia weg", "\(pool.count)") }
+        if !coreIsPool, pool.count < minPool, !opts.genres.isEmpty   { opts.genres = [];   pool = await filterTracks(options: opts); trace?.kv("verbreed: genres weg", "\(pool.count) (hele bibliotheek)") }
 
         var survived = RequestFilters(genres: opts.genres, decades: opts.decades,
                                       keywords: opts.keywords, tags: opts.tags)
+        if !titleCore.isEmpty { survived.titles = filters.titles }
 
         // Genre-purity gate: filterTracks matches a track tagged with the genre in
         // EITHER source, so one spurious crowd-tag (a lone "jazz" on an electronic
@@ -458,7 +477,7 @@ extension RoonClient {
         // genre's *family* is the plurality of their tags, or is confirmed by both
         // sources — relaxing to the ungated pool when it would fall below minPool
         // (so a genuinely thin genre still fills).
-        if !opts.genres.isEmpty, pool.count >= minPool, let db = database {
+        if !coreIsPool, !opts.genres.isEmpty, pool.count >= minPool, let db = database {
             let ids = pool.map(\.id)
             let keys = pool.compactMap(\.matchKey).filter { !$0.isEmpty }
             if let genres = try? await db.genresForTracks(ids: ids, matchKeys: keys) {
@@ -482,7 +501,7 @@ extension RoonClient {
         // buckets): keep only tracks whose ANALYZED character matches the
         // request's mood/activity, relaxing to the ungated pool when the
         // library can't fill it. Unanalyzed tracks fail a measured gate.
-        if let gate = Self.requestGate(moods: filters.moods, activities: filters.activities,
+        if !coreIsPool, let gate = Self.requestGate(moods: filters.moods, activities: filters.activities,
                                        calibration: calibration), !sonicByKey.isEmpty {
             let gated = pool.filter { t in
                 t.matchKey.flatMap { sonicByKey[$0] }.map(gate) ?? false
@@ -521,14 +540,21 @@ extension RoonClient {
         // embedding (multi-anchor relevance, taste steering, MMR near-dup drop,
         // adventurousness), THEN cap. Falls back to a shuffle when embeddings or
         // the analyzer text model aren't available.
+        // A small title core goes FIRST whatever the ranking does, so the curator
+        // (which sees the head of the pool) always has the works the request named.
+        func coreFirst(_ ranked: [TrackRecord]) -> [TrackRecord] {
+            guard !coreIsPool, !titleCore.isEmpty else { return ranked }
+            let coreIDs = Set(titleCore.map(\.id))
+            return Array((titleCore + ranked.filter { !coreIDs.contains($0.id) }).prefix(400))
+        }
         if let sel = await sonicRank(request: request, pool: pool, target: target,
                                      adventurousness: adventurousness, byKey: sonicByKey,
                                      seeds: seeds, relatedArtists: relatedArtists, trace: trace) {
-            return (sel.tracks, survived, sel.reasons, true)
+            return (coreFirst(sel.tracks), survived, sel.reasons, true)
         }
         trace?.kv("sonische rangschikking", "NIET beschikbaar → willekeurige volgorde (geen embeddings/analyzer)")
         pool.shuffle()
-        return (Array(pool.prefix(400)), survived, [:], false)
+        return (coreFirst(Array(pool.prefix(400))), survived, [:], false)
     }
 
     /// Engine ranking of the FILTERED pool around the request's text embedding:

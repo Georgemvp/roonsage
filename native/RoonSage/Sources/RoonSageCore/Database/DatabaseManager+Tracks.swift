@@ -93,6 +93,24 @@ extension DatabaseManager {
         return tokens.map { "\"\($0)\"*" }.joined(separator: " ")
     }
 
+    /// Cleaned, lower-cased work titles for `FilterOptions.titlesAny`: trimmed,
+    /// de-duplicated, at most 40, and at least 2 characters (a one-letter title
+    /// would match half the library).
+    static func workTitles(_ raw: [String]) -> [String] {
+        var seen = Set<String>()
+        return Array(raw.lazy
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { $0.count >= 2 && seen.insert($0).inserted }
+            .prefix(40))
+    }
+
+    /// Escape LIKE wildcards so a title such as "100%" matches literally (ESCAPE '\\').
+    static func likeEscaped(_ s: String) -> String {
+        s.replacingOccurrences(of: "\\", with: "\\\\")
+         .replacingOccurrences(of: "%", with: "\\%")
+         .replacingOccurrences(of: "_", with: "\\_")
+    }
+
     public func searchTracks(query: String, limit: Int = 200) async throws ->[TrackRecord] {
         try await pool.read { db in
             guard let match = Self.ftsQuery(query) else {

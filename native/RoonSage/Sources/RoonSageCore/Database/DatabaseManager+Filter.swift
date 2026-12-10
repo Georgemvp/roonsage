@@ -10,6 +10,11 @@ extension DatabaseManager {
         public var artists:     [String] = []
         public var keywords:    String   = ""
         public var tags:        [String] = []   // LLM audio tags (matched via track_audio_features)
+        /// Work titles (films/games/…). A track matches when its ALBUM starts with
+        /// one of them ("Up (Original Motion Picture Soundtrack)") or its TITLE quotes
+        /// one ('Le Festin (From "Ratatouille")'). Deliberately not a word search:
+        /// "Up" must not pull in "Uprising" or "Waking Up".
+        public var titlesAny:   [String] = []
         public var albumKey:    String?  = nil
         public var excludeLive: Bool     = true
         /// Multitag mode: when true a track must match *every* selected genre
@@ -68,6 +73,31 @@ extension DatabaseManager {
                 // a leading-wildcard LIKE that scanned the whole table.
                 conditions.append("t.rowid IN (SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH ?)")
                 args.append(match)
+            }
+            let works = Self.workTitles(options.titlesAny)
+            if !works.isEmpty {
+                // Whole title only. Multi-word title: the album IS it or starts with
+                // "title " / "title:". One-word title ("Up", "Coco", "Hook"): only a
+                // soundtrack-shaped album — "title (…", "title: …", "title - …" — because
+                // the album "Up" is R.E.M. and "Up All Night" is something else again.
+                // Either way the track title may quote it: (From "X") or "X"/Soundtrack.
+                var parts: [String] = []
+                for w in works {
+                    let e = Self.likeEscaped(w)
+                    var alts: [String] = []
+                    if w.contains(" ") {
+                        alts.append("LOWER(t.album) = ?"); args.append(w)
+                        alts.append("LOWER(t.album) LIKE ? ESCAPE '\\'"); args.append("\(e) %")
+                    } else {
+                        alts.append("LOWER(t.album) LIKE ? ESCAPE '\\'"); args.append("\(e) (%")
+                        alts.append("LOWER(t.album) LIKE ? ESCAPE '\\'"); args.append("\(e) - %")
+                    }
+                    alts.append("LOWER(t.album) LIKE ? ESCAPE '\\'"); args.append("\(e):%")
+                    alts.append("LOWER(t.title) LIKE ? ESCAPE '\\'"); args.append("%\"\(e)\"%")
+                    alts.append("LOWER(t.title) LIKE ? ESCAPE '\\'"); args.append("%\"\(e)/%")
+                    parts.append("(" + alts.joined(separator: " OR ") + ")")
+                }
+                conditions.append("(" + parts.joined(separator: " OR ") + ")")
             }
             if !options.tags.isEmpty {
                 let tc = options.tags.map { _ in "LOWER(f.tags) LIKE ?" }.joined(separator: " OR ")
