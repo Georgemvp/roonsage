@@ -17,11 +17,15 @@ on:
       runner:
         description: 'Waar bouwen: self-hosted (de mini) of een GitHub-machine (Apple silicon, nooit Intel)'
         type: choice
-        default: self-hosted
+        default: macos-26
         options:
-          - self-hosted
-          - macos-15
           - macos-26
+          - macos-15
+          - self-hosted
+      upload:
+        description: 'Naar TestFlight uploaden (uit = alleen archief bouwen, als proef)'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -29,11 +33,11 @@ permissions:
 jobs:
   build-ipa:
     name: Build & Upload to TestFlight
-    # Tags bouwen op de self-hosted mini (Xcode + distributiesleutel in de login-keychain).
-    # Handmatig kan het ook op een GitHub-machine: dan tekent Xcode via de App Store
-    # Connect-sleutel (cloud-signing) of, als APPLE_DISTRIBUTION_CERTIFICATE bestaat,
-    # met dat certificaat in een tijdelijke keychain.
-    runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.runner != 'self-hosted') && inputs.runner || fromJSON('["self-hosted","macOS","xcode-26"]') }}
+    # Standaard op een GitHub-machine (Apple silicon, macos-26: daar staat Xcode 27, sinds
+    # april 2027 verplicht voor App Store-uploads). Xcode tekent dan via de App Store
+    # Connect-sleutel (cloud-signing), of met APPLE_DISTRIBUTION_CERTIFICATE als dat secret
+    # bestaat. De self-hosted mini blijft handmatig te kiezen.
+    runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.runner == 'self-hosted') && fromJSON('["self-hosted","macOS","xcode-26"]') || (github.event_name == 'workflow_dispatch' && inputs.runner) || 'macos-26' }}
     timeout-minutes: 60
 
     steps:
@@ -78,10 +82,14 @@ jobs:
           sudo xcode-select -s "$XC/Contents/Developer"
           xcodebuild -version
           MAJOR=$(xcodebuild -version | awk '/^Xcode/{split($2,v,"."); print v[1]}')
-          if [ "$MAJOR" -lt 26 ]; then
-            echo "::error::Xcode $MAJOR op deze image is te oud voor een App Store-upload (nodig: 26+). Kies runner macos-26."
+          # Apple (ITMS-90725): vanaf april 2027 alleen nog builds met de iOS 27-SDK (Xcode 27+).
+          NODIG=26; [ "$(date -u +%Y%m%d)" -ge 20270401 ] && NODIG=27
+          if [ "$MAJOR" -lt "$NODIG" ]; then
+            echo "::error::Xcode $MAJOR op deze machine is te oud voor een App Store-upload (nodig: $NODIG+). Kies runner macos-26."
             exit 1
           fi
+          [ "$MAJOR" -lt 27 ] && echo "::warning::Gebouwd met Xcode $MAJOR. Vanaf april 2027 eist Apple Xcode 27 (iOS 27-SDK)."
+          xcodebuild -showsdks | grep -E "iphoneos" || true
 
       - name: Import distribution certificate (GitHub-hosted, optional)
         if: runner.environment == 'github-hosted'
@@ -128,6 +136,7 @@ jobs:
             CURRENT_PROJECT_VERSION="${{ steps.version.outputs.build }}"
 
       - name: Export & Upload to TestFlight
+        if: github.event_name != 'workflow_dispatch' || inputs.upload
         run: |
           # destination=upload tells xcodebuild to push directly to App Store
           # Connect after export — no separate iTMSTransporter step needed.
@@ -161,7 +170,7 @@ jobs:
             -authenticationKeyIssuerID "${{ secrets.ASC_KEY_ISSUER_ID }}"
 
       - name: Upload IPA artifact (workflow_dispatch)
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.upload
         uses: actions/upload-artifact@v4
         with:
           name: RoonSage-${{ steps.version.outputs.version }}-ipa
