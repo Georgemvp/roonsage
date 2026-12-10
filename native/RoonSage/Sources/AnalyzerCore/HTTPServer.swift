@@ -36,6 +36,10 @@ public final class HTTPServer {
     /// `/audio` + `/features` even though the rest of the app works. Injected
     /// (AnalyzerCore can't import RoonSageCore where the approval store lives).
     private let isApprovedToken: @Sendable (String) -> Bool
+    /// True for a peer on the user's own network (home LAN, tailnet): no token
+    /// needed. Injected for the same reason as `isApprovedToken` — the rule lives
+    /// in RoonSageCore (`TrustedNetwork`), which AnalyzerCore cannot import.
+    private let isTrustedPeer: @Sendable (String) -> Bool
     private let clapLock = NSLock()
     private var _clap: CLAPModel?
     private var clap: CLAPModel? {
@@ -81,12 +85,14 @@ public final class HTTPServer {
     }
 
     public init(port: UInt16, store: FeatureStore, clap: CLAPModel? = nil, token: String? = nil,
-                isApprovedToken: @escaping @Sendable (String) -> Bool = { _ in false }) {
+                isApprovedToken: @escaping @Sendable (String) -> Bool = { _ in false },
+                isTrustedPeer: @escaping @Sendable (String) -> Bool = { _ in false }) {
         self.port = port
         self.store = store
         self._clap = clap
         self.token = (token?.isEmpty == false) ? token : nil
         self.isApprovedToken = isApprovedToken
+        self.isTrustedPeer = isTrustedPeer
     }
 
     /// Attach (or replace) the CLAP model on a running server without rebinding
@@ -185,7 +191,7 @@ public final class HTTPServer {
     /// applies, factored so `/audio` reuses it. Feeds the throttle: failures
     /// count, a success clears the IP.
     private func isAuthorized(path: String, request: String, loopback: Bool, peerIP: String) -> Bool {
-        guard let token, !path.hasPrefix("/health"), !loopback else { return true }
+        guard let token, !path.hasPrefix("/health"), !loopback, !isTrustedPeer(peerIP) else { return true }
         guard let provided = Self.headerValue(Self.tokenHeader, in: request) else {
             authThrottler.recordFailure(peerIP)
             return false
@@ -210,7 +216,7 @@ public final class HTTPServer {
         }
         // Auth mirrors /audio: header OR `token` query param, because an image
         // loader (AsyncImage / SDWebImage) can't attach a custom header either.
-        if let token, !loopback {
+        if let token, !loopback, !isTrustedPeer(peerIP) {
             if authThrottler.isThrottled(peerIP) {
                 return err("429 Too Many Requests", "too many attempts; retry later")
             }
@@ -255,7 +261,7 @@ public final class HTTPServer {
         // Auth: accept the shared secret in the header OR a `token` query param.
         // AVPlayer can't attach a custom header without private API, so the
         // client passes the token in the URL for this (non-secret) endpoint.
-        if let token, !loopback {
+        if let token, !loopback, !isTrustedPeer(peerIP) {
             if authThrottler.isThrottled(peerIP) {
                 return err("429 Too Many Requests", "too many attempts; retry later")
             }

@@ -787,7 +787,8 @@ final class AnalyzerModel {
         // master) gets 401 on /audio + /features while the rest of the app works.
         let s = HTTPServer(port: p, store: store, clap: clap,
                            token: LibraryShareServer.currentToken(),
-                           isApprovedToken: { LibraryShareServer.isApprovedDevice($0) })
+                           isApprovedToken: { LibraryShareServer.isApprovedDevice($0) },
+                           isTrustedPeer: { TrustedNetwork.isTrusted($0) })
         do {
             try s.start()
             server = s
