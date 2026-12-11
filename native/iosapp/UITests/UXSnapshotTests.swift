@@ -37,8 +37,8 @@ final class UXSnapshotTests: XCTestCase {
         // gebruiken" on an English device. Position is the stable thing here,
         // and the count is the actual claim of batch 3.
         let tabs = app.tabBars.buttons
-        XCTAssertEqual(tabs.count, 4,
-                       "Verwacht vier tabs (Bibliotheek · Zoek · Ontdek · Stations)")
+        XCTAssertEqual(tabs.count, 3,
+                       "Verwacht drie tabs (Bibliotheek · Zoek · Meer)")
 
         for index in 1..<tabs.count {
             let tab = tabs.element(boundBy: index)
@@ -62,12 +62,22 @@ final class UXSnapshotTests: XCTestCase {
     func testPlayerAndQueue() throws {
         try enterOfflineMode()
 
-        let tile = app.buttons.matching(identifier: "cover.tile").firstMatch
+        // The library remembers Albums/Artiesten between runs; start on Albums.
+        let modes = app.segmentedControls.firstMatch
+        if modes.waitForExistence(timeout: 15) { modes.buttons.element(boundBy: 0).tap() }
+        let tile = app.buttons.matching(identifier: "simple.album").firstMatch
         guard tile.waitForExistence(timeout: 20) else {
             snap("10-geen-tegel")
-            throw XCTSkip("Geen speelbare tegel op het overzicht — is de bibliotheek mét features gezaaid?")
+            throw XCTSkip("Geen album in de bibliotheek — is de demo-bibliotheek gezaaid?")
         }
-        tile.tap()
+        tile.press(forDuration: 1.0)
+        let play = app.buttons.matching(NSPredicate(
+            format: "label IN {'Speel af', 'Play'}")).firstMatch
+        guard play.waitForExistence(timeout: 5) else {
+            snap("10-geen-contextmenu")
+            return XCTFail("Lang drukken op een album gaf geen 'Speel af'")
+        }
+        play.tap()
 
         // `descendants(matching: .any)`, not `otherElements`: the bar carries
         // `.accessibilityAddTraits(.isButton)`, and which element type XCUITest
@@ -103,10 +113,7 @@ final class UXSnapshotTests: XCTestCase {
     func testStationsSegments() throws {
         try enterOfflineMode()
 
-        let tabs = app.tabBars.buttons
-        guard tabs.count == 4 else { return XCTFail("Verwacht vier tabs, kreeg \(tabs.count)") }
-        tabs.element(boundBy: 3).tap()
-        XCTAssertTrue(tabs.element(boundBy: 3).wait(for: \.isSelected, toEqual: true, timeout: 5))
+        try openFromMore(row: 1)                // Stations
 
         let segments = app.segmentedControls.firstMatch
         guard segments.waitForExistence(timeout: 10) else {
@@ -148,20 +155,18 @@ final class UXSnapshotTests: XCTestCase {
             snap(String(format: "%02d-bibliotheek-%@", 30 + index, label))
         }
 
-        // Albums mode is on index 2; open the first one for the detail screen.
-        if modes.buttons.count > 2 {
-            modes.buttons.element(boundBy: 2).tap()
-            let firstAlbum = app.cells.firstMatch
-            if firstAlbum.waitForExistence(timeout: 10) {
-                firstAlbum.tap()
-                _ = app.navigationBars.firstMatch.waitForExistence(timeout: 5)
-                snap("34-album-detail")
-                app.navigationBars.buttons.element(boundBy: 0).tap()
-            }
+        // Albums (0) and Artiesten (1); open the first of each.
+        modes.buttons.element(boundBy: 0).tap()
+        let firstAlbum = app.buttons.matching(identifier: "simple.album").firstMatch
+        if firstAlbum.waitForExistence(timeout: 10) {
+            firstAlbum.tap()
+            _ = app.navigationBars.firstMatch.waitForExistence(timeout: 5)
+            snap("34-album-detail")
+            app.navigationBars.buttons.element(boundBy: 0).tap()
         }
-        if modes.buttons.count > 3 {
-            modes.buttons.element(boundBy: 3).tap()
-            let firstArtist = app.cells.firstMatch
+        if modes.buttons.count > 1 {
+            modes.buttons.element(boundBy: 1).tap()
+            let firstArtist = app.buttons.matching(identifier: "simple.artist").firstMatch
             if firstArtist.waitForExistence(timeout: 10) {
                 firstArtist.tap()
                 _ = app.navigationBars.firstMatch.waitForExistence(timeout: 5)
@@ -177,10 +182,20 @@ final class UXSnapshotTests: XCTestCase {
 
         tabs.element(boundBy: 1).tap()          // Zoek
         XCTAssertTrue(tabs.element(boundBy: 1).wait(for: \.isSelected, toEqual: true, timeout: 5))
-        try photographSegments(prefix: 40, screen: "zoek")
+        snap("40-zoek-leeg")
+        let field = app.searchFields.firstMatch
+        if field.waitForExistence(timeout: 5) {
+            field.tap()
+            field.typeText("a")
+            _ = app.cells.firstMatch.waitForExistence(timeout: 5)
+            snap("41-zoek-resultaten")
+            // The keyboard covers the tab bar; put it away before switching tabs.
+            let submit = app.keyboards.buttons.matching(NSPredicate(
+                format: "label IN {'search', 'Search', 'Zoek', 'zoek'}")).firstMatch
+            if submit.exists { submit.tap() }
+        }
 
-        tabs.element(boundBy: 2).tap()          // Ontdek
-        XCTAssertTrue(tabs.element(boundBy: 2).wait(for: \.isSelected, toEqual: true, timeout: 5))
+        try openFromMore(row: 2)                // Ontdekken
         try photographSegments(prefix: 50, screen: "ontdek")
     }
 
@@ -271,6 +286,22 @@ final class UXSnapshotTests: XCTestCase {
         if !first.isSelected { first.tap() }
         XCTAssertTrue(first.wait(for: \.isSelected, toEqual: true, timeout: 10),
                       "Kon niet op Bibliotheek starten")
+    }
+
+    /// Open one of the rows under "Meer" (the third tab). By index: the labels
+    /// are localised. Rows: 0 Playlists · 1 Stations · 2 Ontdekken · …
+    private func openFromMore(row: Int) throws {
+        let tabs = app.tabBars.buttons
+        guard tabs.count == 3 else { return XCTFail("Verwacht drie tabs, kreeg \(tabs.count)") }
+        tabs.element(boundBy: 2).tap()
+        XCTAssertTrue(tabs.element(boundBy: 2).wait(for: \.isSelected, toEqual: true, timeout: 5))
+        let cell = app.cells.element(boundBy: row)
+        guard cell.waitForExistence(timeout: 5) else {
+            snap("meer-geen-rij-\(row)")
+            return XCTFail("Meer heeft geen rij \(row)")
+        }
+        cell.tap()
+        _ = app.navigationBars.firstMatch.waitForExistence(timeout: 5)
     }
 
     private func openSettings() throws {

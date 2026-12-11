@@ -28,8 +28,11 @@ vervangt `SimpleRootView` (RoonSageUI/SimpleRootView.swift) de 4-tab-`RootView`:
 Bibliotheek (albums/artiesten, één query zonder OFFSET, filteren/sorteren in geheugen) ·
 Zoek (`searchEverything`, 250 ms debounce) · Meer (zware functies, pas gebouwd bij openen).
 Klassieke weergave blijft: Instellingen → "Eenvoudige weergave" uit (`ui.simpleIOS`).
-Lokaal niet te compileren (geen Xcode; CLT mist SwiftUIMacros) → CI is de poort.
-Nog niet op een toestel bekeken.
+Xcode 27.2 + iOS 27.2-simulator staan sinds 2026-12-11 op de mini (DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer,
+xcode-select wijst nog naar CLT). `native/scripts/ui-verify.sh` → 7/7 XCUITests groen op de nieuwe schil.
+Koude start in sim: verbindscherm weg, bibliotheek opent direct als er lokaal muziek is (8 s → 5 s; rest = debug-dyld).
+Open: titel "Bibliotheek" kapt af tot "…" naast sorteer+tandwiel; de sim haalde 174.742 rijen binnen (local 73k + plex 68k
++ roon 33k ≈ 80k uniek) → duplicaten op de server zijn NIET opgeruimd, db 680 MB op het toestel — volgende grote snelheidswinst.
 
 **Release 2026-12-10** — Mistral als AI-provider + chat-DJ (PR #10, commit `e6997a9`):
 **v1.10.297** (macOS), **ios-v1.7.263** (TestFlight, build 1245) en **analyzer-v1.1.227**

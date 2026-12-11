@@ -1398,7 +1398,6 @@
 "simple.sortArtist" = "Artist";
 "simple.sortTitle" = "Title";
 "simple.sortYear" = "Year (newest first)";
-"simple.options" = "Options";
 "simple.loading" = "Loading library…";
 "simple.emptyTitle" = "No music yet";
 "simple.emptyBody" = "Link Plex to see your library here.";

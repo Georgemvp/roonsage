@@ -232,30 +232,23 @@ struct SimpleLibraryView: View {
                         prompt: LS("simple.filterPrompt"))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { OutputSelector() }
-                ToolbarItem(placement: .principal) {
-                    Picker(LS("nav.library"), selection: $mode) {
-                        Text(LS("simple.albums")).tag(Mode.albums)
-                        Text(LS("simple.artists")).tag(Mode.artists)
-                    }
-                    .pickerStyle(.segmented)
-                    .fixedSize()
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        if mode == .albums {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if mode == .albums {
+                        Menu {
                             Picker(LS("simple.sort"), selection: $sort) {
                                 Text(LS("simple.sortArtist")).tag(Sort.artist)
                                 Text(LS("simple.sortTitle")).tag(Sort.title)
                                 Text(LS("simple.sortYear")).tag(Sort.year)
                             }
+                        } label: {
+                            Image(systemName: "arrow.up.arrow.down")
                         }
-                        Button { showSettings = true } label: {
-                            Label(LS("nav.settings"), systemImage: "gearshape")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
+                        .accessibilityLabel(LS("simple.sort"))
                     }
-                    .accessibilityLabel(LS("simple.options"))
+                    Button { showSettings = true } label: {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel(LS("nav.settings"))
                     .accessibilityIdentifier("gear.settings")
                 }
             }
@@ -274,9 +267,21 @@ struct SimpleLibraryView: View {
         } else if store.albums.isEmpty {
             emptyLibrary
         } else {
-            switch mode {
-            case .albums: albumGrid
-            case .artists: artistList
+            // In the content, not the toolbar: on iOS 26+ the floating bar drops
+            // a `.principal` item once leading and trailing items are present,
+            // and the picker simply wasn't there.
+            VStack(spacing: 0) {
+                Picker(LS("nav.library"), selection: $mode) {
+                    Text(LS("simple.albums")).tag(Mode.albums)
+                    Text(LS("simple.artists")).tag(Mode.artists)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, Spacing.md)
+                .padding(.vertical, Spacing.xs)
+                switch mode {
+                case .albums: albumGrid
+                case .artists: artistList
+                }
             }
         }
     }
@@ -287,6 +292,7 @@ struct SimpleLibraryView: View {
                 ForEach(shownAlbums) { album in
                     NavigationLink(value: album) { SimpleAlbumCell(album: album) }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("simple.album")
                         .contextMenu { albumMenu(album) }
                 }
             }
@@ -299,6 +305,7 @@ struct SimpleLibraryView: View {
     private var artistList: some View {
         List(shownArtists) { artist in
             NavigationLink(value: artist) { SimpleArtistRow(artist: artist) }
+                .accessibilityIdentifier("simple.artist")
         }
         .listStyle(.plain)
         .overlay { if shownArtists.isEmpty { noMatches } }

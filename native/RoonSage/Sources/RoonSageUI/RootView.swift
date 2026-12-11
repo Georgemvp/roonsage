@@ -36,7 +36,13 @@ public struct ContentView: View {
                 // Altijd eerst, ook als Bonjour de server al gevonden heeft.
                 WelcomeGate()
             } else if client.connectionState.isConnected || client.hasLiveSession
-                || client.offlineMode || client.plexStandalone {
+                || client.offlineMode || client.plexStandalone
+                // A library on disk is enough to start. Waiting for the server
+                // first parked a fully synced phone on the connect screen for
+                // ~4 s on every cold start (measured 2026-12-11, 174k rows); the
+                // connection now finishes behind the library and the banners
+                // below report it.
+                || client.hasLocalLibrary {
                 // The banner is a layout SIBLING, not a top safe-area inset.
                 //
                 // As an inset it drew straight over the navigation toolbar: on
@@ -152,8 +158,11 @@ struct ReconnectingBanner: View {
         // one of them alarming and covering a control. Found on the first
         // screenshot the UI harness ever took — six batches of building never
         // surfaced it, because you have to *look*.
+        // `hasLocalLibrary` too: the library now opens before the connection is
+        // settled, and this pill landed on the navigation title for those
+        // seconds. A connect that really fails still says so (offline banner).
         if !client.connectionState.isConnected && !client.hasLiveSession
-            && !client.offlineMode && !client.plexStandalone {
+            && !client.offlineMode && !client.plexStandalone && !client.hasLocalLibrary {
             pill(client.connectionState.label, icon: "arrow.clockwise")
         } else if client.zonesAreStale {
             // The other half of the zone-grace window, which had no voice at all.

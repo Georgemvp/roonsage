@@ -1398,7 +1398,6 @@
 "simple.sortArtist" = "Artiest";
 "simple.sortTitle" = "Titel";
 "simple.sortYear" = "Jaar (nieuwste eerst)";
-"simple.options" = "Opties";
 "simple.loading" = "Bibliotheek laden…";
 "simple.emptyTitle" = "Nog geen muziek";
 "simple.emptyBody" = "Koppel met Plex om je bibliotheek hier te zien.";
