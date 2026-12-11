@@ -23,16 +23,17 @@ het streamen en de sonische analyse; de analyzer voegt BPM/Camelot/vectoren toe 
 DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 
 ## Now
-**iOS eenvoudig en snel (2026-12-11, branch `claude/ios-lean`, draft-PR):** op de iPhone
-vervangt `SimpleRootView` (RoonSageUI/SimpleRootView.swift) de 4-tab-`RootView`:
-Bibliotheek (albums/artiesten, één query zonder OFFSET, filteren/sorteren in geheugen) ·
-Zoek (`searchEverything`, 250 ms debounce) · Meer (zware functies, pas gebouwd bij openen).
-Klassieke weergave blijft: Instellingen → "Eenvoudige weergave" uit (`ui.simpleIOS`).
-Xcode 27.2 + iOS 27.2-simulator staan sinds 2026-12-11 op de mini (DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer,
-xcode-select wijst nog naar CLT). `native/scripts/ui-verify.sh` → 7/7 XCUITests groen op de nieuwe schil.
-Koude start in sim: verbindscherm weg, bibliotheek opent direct als er lokaal muziek is (8 s → 5 s; rest = debug-dyld).
-Open: titel "Bibliotheek" kapt af tot "…" naast sorteer+tandwiel; de sim haalde 174.742 rijen binnen (local 73k + plex 68k
-+ roon 33k ≈ 80k uniek) → duplicaten op de server zijn NIET opgeruimd, db 680 MB op het toestel — volgende grote snelheidswinst.
+**Release 2026-12-11 (PR #23):** ios-v1.7.266 (TestFlight geüpload), analyzer-v1.1.233 (uitgerold op de mini,
+PID-check + /health 5766/5767 ok; oude 1.1.232 als reserve in een Claude-scratchpad), v1.10.300 (macOS-DMG).
+- iPhone: `SimpleRootView` (Bibliotheek · Zoek · Meer) vervangt de 4-tab-RootView; klassiek via Instellingen →
+  "Eenvoudige weergave" (`ui.simpleIOS`). ContentView opent direct bij een lokale bibliotheek (geen verbindscherm).
+- Dubbele bibliotheek: `ingestLocalTracks` schreef local-rijen naast Plex-rijen (174.742 rijen / 104.126 uniek,
+  49.453 local∩plex). Gefixt in 1.1.233; opruiming gebeurt bij de eerstvolgende `feature-sync`.
+  CONTROLEER: `sqlite3 "file:$HOME/Library/Application Support/RoonSage/library.db?mode=ro" "SELECT source,COUNT(*) FROM tracks GROUP BY source"` → local hoort ~24k.
+- Xcode 27.2 + iOS 27.2-sim staan op de mini (DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer;
+  xcode-select wijst nog naar CLT). `native/scripts/ui-verify.sh` → 7/7 XCUITests.
+- Open: mini als release-runner (runner `mac-mini-casper` is online, label nog `xcode-26`) — wacht op ≥25 GB
+  vrije schijf (nu 9 GB; voorstel opruimen ligt bij Casper).
 
 **Release 2026-12-10** — Mistral als AI-provider + chat-DJ (PR #10, commit `e6997a9`):
 **v1.10.297** (macOS), **ios-v1.7.263** (TestFlight, build 1245) en **analyzer-v1.1.227**
