@@ -514,3 +514,27 @@ extension DatabaseManagerTests {
         XCTAssertTrue(genres.contains("dance"))
     }
 }
+
+/// Analysis coverage counts unique songs, not rows: the same recording can be a
+/// Roon, a local and a Plex row (2026-12-11: 46% by rows, 74% by unique songs).
+final class UniqueFeatureCoverageTests: XCTestCase {
+    func testDuplicateRowsCountOnce() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cov-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let db = try DatabaseManager(url: dir.appendingPathComponent("library.db"))
+        func t(_ id: String, _ key: String) -> TrackRecord {
+            TrackRecord(id: id, title: id, artist: "A", album: "B", albumKey: "ak", year: 2000, matchKey: key)
+        }
+        // Song "x" three times (roon/local/plex), song "y" once, song "z" twice.
+        try await db.upsertTracks([t("r1", "a|x"), t("l1", "a|x"), t("p1", "a|x"), t("r2", "a|y"), t("r3", "a|z"), t("p3", "a|z")])
+        try await db.upsertAudioFeatures([
+            DatabaseManager.AudioFeatureRow(matchKey: "a|x", bpm: 100, camelot: "8A", keyRoot: "A", keyMode: "minor", energy: 0.5, duration: 200, tags: nil),
+            DatabaseManager.AudioFeatureRow(matchKey: "a|z", bpm: 120, camelot: "9A", keyRoot: "E", keyMode: "minor", energy: 0.6, duration: 200, tags: nil),
+        ])
+        let cov = try await db.uniqueFeatureCoverage()
+        XCTAssertEqual(cov.unique, 3)
+        XCTAssertEqual(cov.analysed, 2)
+        XCTAssertEqual(HealthChecks.featureCoverage(features: cov.analysed, tracks: cov.unique).level, .ok)
+    }
+}
