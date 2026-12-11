@@ -32,6 +32,10 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDisplayName: RoonSage
+        # Artwork and server traffic are cleartext HTTP to the LAN/VPN host.
+        # iOS 17+ blocks cleartext to IP addresses without this exception.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         # iOS requires a local-network usage string to reach the Roon Core
         # (direct TCP to the saved host, incl. over ZeroTier).
         NSMicrophoneUsageDescription: "RoonSage luistert 15 seconden mee om in je bibliotheek te zoeken wat erop lijkt (Luister mee)."
