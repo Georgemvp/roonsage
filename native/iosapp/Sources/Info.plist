@@ -28,6 +28,15 @@
 	<false/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>RoonSage verbindt met je Roon Core op het lokale netwerk om je muziek te bedienen.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- Artwork and all server traffic are cleartext HTTP to the Roon Core /
+		RoonSage server on the local network (incl. ZeroTier). On iOS 17+ ATS no
+		 longer allows cleartext to IP addresses and .local names by default, so
+		 declare the local-networking exception explicitly. -->
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_roonsage._tcp</string>

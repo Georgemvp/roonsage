@@ -14,6 +14,19 @@ public actor ImageCache {
 
     private static let sharedContext = CIContext(options: [.workingColorSpace: NSNull()])
 
+    /// Dedicated session for artwork. The shared session parks each request for
+    /// the 60 s default timeout, so one hung Core image response holds a grid tile
+    /// for a minute — a full grid then reads as "art never loads". Bound the
+    /// request, and don't wait for connectivity: an unreachable host should error
+    /// immediately instead of hanging until the resource cap.
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 45
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config)
+    }()
+
     private init() {
         cache.countLimit = 400
         // Byte budget on top of the count limit: 400 un-downsampled bitmaps
@@ -64,11 +77,19 @@ public actor ImageCache {
         return CGFloat(min(max(w, 64), 1600))
     }
 
+    /// URLs that recently failed to load, with the failure time. A broken tile is
+    /// not retried for `failureRetryInterval` — without this every scroll re-hits
+    /// the Core's image server for the same URL, and a busy Core makes the whole
+    /// grid crawl.
+    private var failures: [URL: Date] = [:]
+    private static let failureRetryInterval: TimeInterval = 60
+
     /// Return a decoded image for `url`, loading + caching it if needed.
     /// Lookup order: in-memory NSCache → on-disk cache → Roon Core HTTP.
     /// Concurrent calls for the same URL share one load.
     public func image(for url: URL) async -> PlatformImage? {
         if let cached = cache.object(forKey: url as NSURL) { return cached }
+        if let failed = failures[url], Date().timeIntervalSince(failed) < Self.failureRetryInterval { return nil }
         if let existing = inFlight[url] { return await existing.value?.image }
 
         // Detached so the disk read + network fetch run off this actor's
@@ -79,7 +100,10 @@ public actor ImageCache {
                let decoded = Self.decodeDownsampled(data, maxPixel: maxPixel) {
                 return decoded
             }
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
+            // `data(from:)` succeeds for HTTP error statuses too; only a 2xx with
+            // decodable image bytes counts as a hit, everything else is a failure.
+            guard let (data, resp) = try? await Self.session.data(from: url),
+                  let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   let decoded = Self.decodeDownsampled(data, maxPixel: maxPixel) else { return nil }
             DiskImageCache.store(data, for: url)
             return decoded
@@ -87,7 +111,12 @@ public actor ImageCache {
         inFlight[url] = task
         let result = await task.value
         inFlight[url] = nil
-        if let result { cache.setObject(result.image, forKey: url as NSURL, cost: result.cost) }
+        if let result {
+            cache.setObject(result.image, forKey: url as NSURL, cost: result.cost)
+            failures[url] = nil
+        } else {
+            failures[url] = Date()
+        }
         return result?.image
     }
 
@@ -99,6 +128,7 @@ public actor ImageCache {
     public func clearMemoryCache() {
         cache.removeAllObjects()
         colorCache.removeAll(keepingCapacity: false)
+        failures.removeAll(keepingCapacity: false)
     }
 
     /// Average ("dominant") colour of the art at `url`, for a tinted backdrop.
