@@ -23,6 +23,14 @@ het streamen en de sonische analyse; de analyzer voegt BPM/Camelot/vectoren toe 
 DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 
 ## Now
+**iOS eenvoudig en snel (2026-12-11, branch `claude/ios-lean`, draft-PR):** op de iPhone
+vervangt `SimpleRootView` (RoonSageUI/SimpleRootView.swift) de 4-tab-`RootView`:
+Bibliotheek (albums/artiesten, één query zonder OFFSET, filteren/sorteren in geheugen) ·
+Zoek (`searchEverything`, 250 ms debounce) · Meer (zware functies, pas gebouwd bij openen).
+Klassieke weergave blijft: Instellingen → "Eenvoudige weergave" uit (`ui.simpleIOS`).
+Lokaal niet te compileren (geen Xcode; CLT mist SwiftUIMacros) → CI is de poort.
+Nog niet op een toestel bekeken.
+
 **Release 2026-12-10** — Mistral als AI-provider + chat-DJ (PR #10, commit `e6997a9`):
 **v1.10.297** (macOS), **ios-v1.7.263** (TestFlight, build 1245) en **analyzer-v1.1.227**
 (release mislukt: `codesign --timestamp` hing twee keer 25+ min → niet gepubliceerd).
@@ -84,6 +92,7 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 - "Geen AppKit in gedeelde modules (RoonSageCore, RoonSageUI, AudioAnalysis, AnalyzerCore); houd RoonProtocol en RoonSageCore platform-onafhankelijk" (user, 2026-08-23)
 - "Zelfs als Roon wegvalt moet alles gewoon werken. Roon control is dan iets ernaast" — Roon is uitvoer, geen catalogus. Niets mag een werkende Roon-verbinding vereisen om de bibliotheek te tonen (user, 2026-08-23)
 - "als je de ios client start, moet je de eerste keer worden gevraagd in te loggen op plex en dan moet de app werkende zijn. En daar waar je de analyzer voor nodig hebt, de roonprotocl etc krijg je een melding om te verbinden met de anlayzer" + "En de analyzer is dus optioneel" — Plex-first opstart; de app moet volledig bruikbaar zijn met ALLEEN een Plex-koppeling, en analyzer-afhankelijke functies tonen een verbind-melding in plaats van de app te blokkeren (user, 2026-08-23)
+- "De Ios client van RoonSage is sloom en buggy. De app moet veel simpeler en sneller" (user, 2026-12-11)
 - "Ik wil echt toe naar een snelle plexamp/symphonica app want de roonsage app op ios is te sloom en te bugged" (user, 2026-08-23)
 - "Behalve lord of the rings trilogie, die moeten in hdr etc blijven" — FileFlows op /Volumes/8tbDrive: LOTR nooit aanraken (user, 2026-07-29)
 - "Test alle functies in RoonSage iOS, gebruik enkel max mini als zone" (user, 2026-07-22)

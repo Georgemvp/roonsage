@@ -1384,3 +1384,30 @@
 "core.chatDJ.notePrevious" = "Previous track on %@";
 "core.chatDJ.noteVolume" = "Volume on %@ to %d";
 "core.chatDJ.thisDevice" = "This device";
+
+/* Simple iPhone shell (SimpleRootView) */
+"simple.more" = "More";
+"simple.albums" = "Albums";
+"simple.artists" = "Artists";
+"simple.tracks" = "Tracks";
+"simple.filterPrompt" = "Filter by album or artist";
+"simple.searchPrompt" = "Artists, albums, tracks";
+"simple.searchEmptyTitle" = "Search your library";
+"simple.searchEmptyBody" = "Type an artist, album or track.";
+"simple.sort" = "Sort";
+"simple.sortArtist" = "Artist";
+"simple.sortTitle" = "Title";
+"simple.sortYear" = "Year (newest first)";
+"simple.options" = "Options";
+"simple.loading" = "Loading library…";
+"simple.emptyTitle" = "No music yet";
+"simple.emptyBody" = "Link Plex to see your library here.";
+"simple.emptySyncing" = "Your library is being imported. The first time can take a while.";
+"simple.linkPlex" = "Link with Plex";
+"simple.play" = "Play";
+"simple.playNext" = "Play next";
+"simple.addToQueue" = "Add to queue";
+"simple.oneAlbum" = "1 album";
+"simple.albumCount" = "%d albums";
+"settings.simpleUI" = "Simple layout";
+"settings.simpleUIFooter" = "Fast iPhone layout with just Library, Search and More. Turn off for the classic layout with all tabs.";
