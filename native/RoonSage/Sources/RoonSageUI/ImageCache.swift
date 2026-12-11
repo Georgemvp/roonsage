@@ -83,6 +83,7 @@ public actor ImageCache {
     /// grid crawl.
     private var failures: [URL: Date] = [:]
     private static let failureRetryInterval: TimeInterval = 60
+    private static let failureCacheLimit = 256
 
     /// Return a decoded image for `url`, loading + caching it if needed.
     /// Lookup order: in-memory NSCache → on-disk cache → Roon Core HTTP.
@@ -115,7 +116,16 @@ public actor ImageCache {
             cache.setObject(result.image, forKey: url as NSURL, cost: result.cost)
             failures[url] = nil
         } else {
-            failures[url] = Date()
+            let now = Date()
+            failures[url] = now
+            // Bound the map: expired entries are dropped here, and if it still
+            // exceeds the cap the oldest failure goes — browsing a long list of
+            // broken tiles must not accumulate for the life of the process.
+            failures = failures.filter { now.timeIntervalSince($0.value) < Self.failureRetryInterval }
+            if failures.count > Self.failureCacheLimit,
+               let oldest = failures.min(by: { $0.value < $1.value })?.key {
+                failures.removeValue(forKey: oldest)
+            }
         }
         return result?.image
     }
