@@ -70,11 +70,16 @@ if [[ -z "$SIGN_IDENTITY" ]]; then
   # KeychainStore falls back to a group-less query on unsigned builds).
   codesign --deep --force --sign - "$APP_PATH"
 else
+  # --timestamp=none: the analyzer is never notarized (spctl: "Unnotarized Developer
+  # ID" since 1.1.x), so Apple's timestamp service adds nothing here — and on
+  # 2026-12-10/11 it hung codesign 10+ min per attempt and killed analyzer-v1.1.227
+  # and -1.1.229. The Developer ID signature itself (what keeps the Keychain from
+  # prompting) is unchanged. The macOS app keeps --timestamp: notarization needs it.
   "$(dirname "${BASH_SOURCE[0]}")/codesign-retry.sh" --deep --force \
     --sign "$SIGN_IDENTITY" \
     --options runtime \
     --entitlements "$ENTITLEMENTS" \
-    --timestamp \
+    --timestamp=none \
     "$APP_PATH"
 fi
 
