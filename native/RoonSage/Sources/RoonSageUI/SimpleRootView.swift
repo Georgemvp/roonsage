@@ -225,8 +225,9 @@ struct SimpleLibraryView: View {
     private let columns = [GridItem(.adaptive(minimum: 150), spacing: Spacing.md)]
 
     var body: some View {
+        // No title: the tab already says Bibliotheek, and next to the output
+        // picker, sort and gear the bar truncated it to "…".
         content
-            .navigationTitle(LS("nav.library"))
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $filter, placement: .navigationBarDrawer(displayMode: .automatic),
                         prompt: LS("simple.filterPrompt"))
