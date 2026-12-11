@@ -53,7 +53,7 @@ public enum HealthChecks {
                          message: "geen bibliotheek geladen")
         }
         let pct = Double(features) / Double(tracks) * 100
-        let text = String(format: "%d van %d tracks geanalyseerd (%.0f%%)", features, tracks, pct)
+        let text = String(format: "%d van %d unieke nummers geanalyseerd (%.0f%%)", features, tracks, pct)
         if pct < 25 {
             return .init(checkID: "features", title: "Audiokenmerken", level: .error, message: text,
                          hint: "Draai ‘Diagnose match-rate’ in Instellingen → Audio analyzer.")

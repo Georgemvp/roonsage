@@ -377,6 +377,7 @@ extension RoonClient {
         radioListCache.invalidate()
             } catch {
                 syncProgress = SyncProgress(phase: "Fout: \(error.localizedDescription)", albumsCompleted: 0, albumsTotal: 0, tracksFound: 0)
+                Log.warning("bibliotheeksync mislukt: \(error)", category: .sync)
             }
         }
     }

@@ -140,4 +140,21 @@ extension DatabaseManager {
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_audio_features") ?? 0
         }
     }
+
+    /// Analysis coverage over UNIQUE songs. The same recording can sit in `tracks`
+    /// up to three times (Roon, local file, Plex), so `analysed / rows` read 46%
+    /// on 2026-12-11 while ~85% of the distinct songs were analysed. Counts
+    /// distinct `match_key`s, and how many of those have audio features.
+    public func uniqueFeatureCoverage() async throws -> (analysed: Int, unique: Int) {
+        try await pool.read { db in
+            let row = try Row.fetchOne(db, sql: """
+                SELECT COUNT(DISTINCT t.match_key) AS uniq,
+                       COUNT(DISTINCT CASE WHEN f.match_key IS NOT NULL THEN t.match_key END) AS done
+                FROM tracks t
+                LEFT JOIN track_audio_features f ON f.match_key = t.match_key
+                WHERE t.match_key IS NOT NULL AND t.match_key != ''
+            """)
+            return (analysed: row?["done"] ?? 0, unique: row?["uniq"] ?? 0)
+        }
+    }
 }

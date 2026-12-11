@@ -133,6 +133,13 @@ extension RoonClient {
         let before = trackCount
         startSync()
         await syncTask?.value
+        // A sync that failed used to be reported as "completed", so the next try
+        // waited a whole week: on 2026-12-10 the first run after a restart failed
+        // in 0.6 s (Roon not fully up yet) and the library stayed 110 days stale.
+        if syncProgress.phase.hasPrefix("Fout") {
+            Log.warning("geplande bibliotheeksync mislukt (\(syncProgress.phase)) — over 30 min opnieuw", category: .sync)
+            return .retry(after: 30 * 60)
+        }
         let after = trackCount
         let delta = after - before
         Log.info("geplande bibliotheeksync klaar: \(after) tracks (\(delta >= 0 ? "+" : "")\(delta))", category: .sync)
@@ -166,9 +173,9 @@ extension RoonClient {
                 guard let db = await self?.database else {
                     return HealthChecks.featureCoverage(features: 0, tracks: 0)
                 }
-                let features = (try? await db.audioFeatureCount()) ?? 0
-                let tracks = (try? await db.trackCount()) ?? 0
-                return HealthChecks.featureCoverage(features: features, tracks: tracks)
+                // Unique songs, not rows: one song can be a Roon, a local AND a Plex row.
+                let cov = (try? await db.uniqueFeatureCoverage()) ?? (analysed: 0, unique: 0)
+                return HealthChecks.featureCoverage(features: cov.analysed, tracks: cov.unique)
             }
 
             await service.register(id: "tasks", title: "Geplande taken") { [weak self] in
