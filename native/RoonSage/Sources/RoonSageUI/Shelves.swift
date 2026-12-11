@@ -173,6 +173,13 @@ private func compactRow<Menu: View>(
                 .contentShape(Rectangle())
         }
         .tint(.secondary)
+        // Draw only the label. A bare `Menu` is a pop-up button on macOS: it
+        // ignored the label's frame, stretched across the free width of the row
+        // and added a chevron — every row in the feed grew a grey "… ⌄" bar.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
         .accessibilityLabel(LS("library.moreActions"))
     }
     .padding(.vertical, 6)
