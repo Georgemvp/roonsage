@@ -54,6 +54,11 @@ jobs:
           security create-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
           security default-keychain -s build.keychain
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+          # No auto-lock: a new keychain locks after 300 s idle, and `swift build`
+          # takes 5-6 min. codesign then waits for a password dialog that never
+          # appears on a runner — the "hanging codesign" of 2026-12-10/11 (it only
+          # worked when a cache hit made the build shorter than 5 min).
+          security set-keychain-settings build.keychain
           security import /tmp/cert.p12 -k build.keychain -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" build.keychain >/dev/null
           security list-keychains -d user -s build.keychain login.keychain-db
