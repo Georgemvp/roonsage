@@ -1384,3 +1384,29 @@
 "core.chatDJ.notePrevious" = "Vorige nummer op %@";
 "core.chatDJ.noteVolume" = "Volume op %@ naar %d";
 "core.chatDJ.thisDevice" = "Dit apparaat";
+
+/* Eenvoudige iPhone-weergave (SimpleRootView) */
+"simple.more" = "Meer";
+"simple.albums" = "Albums";
+"simple.artists" = "Artiesten";
+"simple.tracks" = "Nummers";
+"simple.filterPrompt" = "Filter op album of artiest";
+"simple.searchPrompt" = "Artiesten, albums, nummers";
+"simple.searchEmptyTitle" = "Zoek in je bibliotheek";
+"simple.searchEmptyBody" = "Typ een artiest, album of nummer.";
+"simple.sort" = "Sorteer";
+"simple.sortArtist" = "Artiest";
+"simple.sortTitle" = "Titel";
+"simple.sortYear" = "Jaar (nieuwste eerst)";
+"simple.loading" = "Bibliotheek laden…";
+"simple.emptyTitle" = "Nog geen muziek";
+"simple.emptyBody" = "Koppel met Plex om je bibliotheek hier te zien.";
+"simple.emptySyncing" = "Je bibliotheek wordt binnengehaald. Dat kan bij de eerste keer even duren.";
+"simple.linkPlex" = "Koppel met Plex";
+"simple.play" = "Speel af";
+"simple.playNext" = "Speel hierna";
+"simple.addToQueue" = "Voeg toe aan wachtrij";
+"simple.oneAlbum" = "1 album";
+"simple.albumCount" = "%d albums";
+"settings.simpleUI" = "Eenvoudige weergave";
+"settings.simpleUIFooter" = "Snelle iPhone-weergave met alleen Bibliotheek, Zoek en Meer. Zet uit voor de klassieke weergave met alle tabbladen.";

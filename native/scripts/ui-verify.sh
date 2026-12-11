@@ -57,6 +57,9 @@ xcrun simctl install "$udid" "$APP"
 xcrun simctl launch "$udid" "$BUNDLE_ID" >/dev/null
 sleep 6
 xcrun simctl terminate "$udid" "$BUNDLE_ID" >/dev/null 2>&1 || true
+# Past the Plex welcome: without this flag a fresh simulator never leaves the
+# onboarding pages, and nothing behind them can be photographed.
+xcrun simctl spawn "$udid" defaults write "$BUNDLE_ID" plex_onboarding_done -bool true
 container=$(xcrun simctl get_app_container "$udid" "$BUNDLE_ID" data)
 db="$container/Library/Application Support/RoonSage/client-library.db"
 [[ -f "$db" ]] || { echo "client-library.db is niet aangemaakt — startte de app wel?" >&2; exit 1; }

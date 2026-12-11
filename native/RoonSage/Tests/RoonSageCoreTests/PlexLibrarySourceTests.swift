@@ -163,6 +163,52 @@ final class PlexLibrarySourceTests: XCTestCase {
                        "een bestand dat Plex NIET heeft moet als local blijven bestaan")
     }
 
+    /// De andere helft van dezelfde regressie, en de reden dat hij bleef: de
+    /// analyzer draait `ingestLocalTracks` bij elke feature-sync, ná de Plex-sync,
+    /// en zette alle verdrongen rijen gewoon terug. Gemeten 2026-12-11: 174.742
+    /// rijen voor 104.126 unieke nummers, 49.453 daarvan als local én plex.
+    func testLocalIngestAfterPlexDoesNotBringTheDuplicateBack() async throws {
+        try await db.ingestPlexTracks([plex("1", artist: "A", title: "T", album: "Al")])
+        try await db.ingestLocalTracks([
+            DatabaseManager.LocalTrackRow(
+                matchKey: TrackIdentity.matchKey(artist: "A", album: "Al", title: "T"),
+                artist: "A", title: "T", album: "Al", year: nil),
+            DatabaseManager.LocalTrackRow(
+                matchKey: TrackIdentity.matchKey(artist: "A", album: "Al", title: "AlleenLokaal"),
+                artist: "A", title: "AlleenLokaal", album: "Al", year: nil),
+        ])
+        let rows = try await db.pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT source, title FROM tracks ORDER BY title")
+        }
+        XCTAssertEqual(rows.map { $0["title"] as String? }, ["AlleenLokaal", "T"])
+        XCTAssertEqual(rows.map { $0["source"] as String? }, ["local", "plex"],
+                       "waar Plex het nummer heeft, schrijft de analyzer er geen tweede rij bij")
+    }
+
+    /// En een bibliotheek die al dubbel stáát, ruimt de local-ingest zelf op —
+    /// zonder op de volgende Plex-sync te wachten, en zonder genres te verliezen.
+    func testLocalIngestCleansUpExistingDuplicatesAndKeepsTheirGenres() async throws {
+        let key = TrackIdentity.matchKey(artist: "A", album: "Al", title: "T")
+        try await db.ingestPlexTracks([plex("1", artist: "A", title: "T", album: "Al")])
+        // De toestand van de live database: een local-rij naast de Plex-rij.
+        try await db.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO tracks (id, title, artist, album, album_key, match_key, source)
+                VALUES ('local::dup', 'T', 'A', 'Al', 'local::al', ?, 'local')
+                """, arguments: [key])
+            try db.execute(sql: "INSERT INTO track_genres (track_id, genre) VALUES ('local::dup', 'Jazz')")
+        }
+        try await db.ingestLocalTracks([
+            DatabaseManager.LocalTrackRow(matchKey: key, artist: "A", title: "T", album: "Al", year: nil),
+        ])
+        let (sources, genres) = try await db.pool.read { db in
+            (try String.fetchAll(db, sql: "SELECT source FROM tracks ORDER BY source"),
+             try String.fetchAll(db, sql: "SELECT genre FROM track_genres WHERE track_id = 'plex::1'"))
+        }
+        XCTAssertEqual(sources, ["plex"])
+        XCTAssertEqual(genres, ["Jazz"], "het genre van de opgeruimde rij moet naar de Plex-rij")
+    }
+
     func testReingestRefreshesInsteadOfDuplicating() async throws {
         try await db.ingestPlexTracks([plex("1", artist: "A", title: "T", album: "Al")])
         let second = try await db.ingestPlexTracks([

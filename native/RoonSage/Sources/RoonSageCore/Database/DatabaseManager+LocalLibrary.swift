@@ -140,7 +140,21 @@ extension DatabaseManager {
             let candidateIDs = Set(candidates.map {
                 Self.localTrackID(album: $0.album, artist: $0.artist, matchKey: $0.matchKey)
             })
-            let inserted = candidateIDs.subtracting(existingLocal).count
+            // Where Plex already has the recording, Plex owns the row: do not
+            // write a second one. Without this the two imports fought forever —
+            // the Plex sync displaced the local rows, and the next feature sync
+            // put every one of them back (measured 2026-12-11: 174.742 rows for
+            // 104.126 recordings, 49.453 of them both local and plex). The brake
+            // and the prune below still use the FULL offer, so a file Plex owns
+            // is never mistaken for one that left the disk.
+            let plexKeys = Set(try String.fetchAll(
+                db, sql: "SELECT DISTINCT match_key FROM tracks WHERE source = ? AND match_key IS NOT NULL",
+                arguments: [Self.plexSource]))
+            let writable = plexKeys.isEmpty ? candidates : candidates.filter { !plexKeys.contains($0.matchKey) }
+            let writableIDs = Set(writable.map {
+                Self.localTrackID(album: $0.album, artist: $0.artist, matchKey: $0.matchKey)
+            })
+            let inserted = writableIDs.subtracting(existingLocal).count
 
             // Rows the analyser no longer offers: the file was deleted, or its
             // album tag was corrected — and since the album is part of the id,
@@ -150,7 +164,31 @@ extension DatabaseManager {
             // Same brake as the Roon walk's prune (`finishSyncRun(pruneStale:)`):
             // a payload that shrank by more than half is a truncated read, not a
             // library that halved. Never let one bad fetch empty the shelf.
-            var pruned = 0
+            var yieldedToPlex = 0
+            // Before the prune, so a duplicate that is ALSO stale still hands its
+            // genres over before the cascade takes them.
+            //
+            // Clear the duplicates a library already carries, instead of waiting
+            // for the next Plex sync (which the next feature sync would undo
+            // again). Genres move to the Plex row first: `track_genres` cascades
+            // on the row, and for some tracks the local row holds the only one.
+            if !plexKeys.isEmpty {
+                try db.execute(sql: """
+                    INSERT OR IGNORE INTO track_genres (track_id, genre)
+                    SELECT p.id, g.genre
+                    FROM track_genres g
+                    JOIN tracks l ON l.id = g.track_id AND l.source = ?
+                    JOIN tracks p ON p.source = ? AND p.match_key = l.match_key
+                    """, arguments: [Self.localSource, Self.plexSource])
+                try db.execute(sql: """
+                    DELETE FROM tracks WHERE source = ? AND match_key IN
+                      (SELECT match_key FROM tracks
+                       WHERE source = ? AND match_key IS NOT NULL AND match_key != '')
+                    """, arguments: [Self.localSource, Self.plexSource])
+                yieldedToPlex = db.changesCount
+            }
+
+            var pruned = yieldedToPlex
             let stale = existingLocal.subtracting(candidateIDs)
             if !stale.isEmpty, candidates.count * 2 >= existingLocal.count {
                 let ids = Array(stale)
@@ -172,13 +210,13 @@ extension DatabaseManager {
             // today" in "op deze dag" and the new-in-library views. These files
             // were always there; only their library row is new. INSERT OR IGNORE
             // means an existing (older, real) stamp always wins.
-            if !candidates.isEmpty {
+            if !writable.isEmpty {
                 let backdate = try String.fetchOne(db, sql: "SELECT MIN(first_seen) FROM track_first_seen")
                     ?? Self.isoFormatter.string(from: Date())
                 let fsChunk = Self.rowsPerChunk(columns: 2)
                 var fsStart = 0
-                while fsStart < candidates.count {
-                    let slice = candidates[fsStart..<min(fsStart + fsChunk, candidates.count)]
+                while fsStart < writable.count {
+                    let slice = writable[fsStart..<min(fsStart + fsChunk, writable.count)]
                     let placeholders = slice.map { _ in "(?,?)" }.joined(separator: ",")
                     var args: [DatabaseValueConvertible] = []
                     args.reserveCapacity(slice.count * 2)
@@ -192,8 +230,8 @@ extension DatabaseManager {
 
             let chunk = Self.rowsPerChunk(columns: 11)
             var start = 0
-            while start < candidates.count {
-                let slice = candidates[start..<min(start + chunk, candidates.count)]
+            while start < writable.count {
+                let slice = writable[start..<min(start + chunk, writable.count)]
                 let placeholders = slice.map { _ in "(?,?,?,?,?,?,?,?,?,?,?)" }.joined(separator: ",")
                 var args: [DatabaseValueConvertible?] = []
                 args.reserveCapacity(slice.count * 11)
@@ -272,7 +310,7 @@ extension DatabaseManager {
             return LocalIngestResult(
                 offered: offered,
                 inserted: inserted,
-                refreshed: candidates.count - inserted,
+                refreshed: writable.count - inserted,
                 reclaimed: reclaimed,
                 pruned: pruned,
                 total: total)

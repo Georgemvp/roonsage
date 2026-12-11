@@ -8,6 +8,10 @@ public struct ContentView: View {
     @Environment(RoonClient.self) private var client
     @State private var ambient = AmbientTheme()
     @State private var sleepTimer = SleepTimer()
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @AppStorage(SimpleUI.storageKey) private var simpleUI = true
+    #endif
 
     public init() {
         // Before any view can produce an error: Core's toasts are localised
@@ -32,7 +36,13 @@ public struct ContentView: View {
                 // Altijd eerst, ook als Bonjour de server al gevonden heeft.
                 WelcomeGate()
             } else if client.connectionState.isConnected || client.hasLiveSession
-                || client.offlineMode || client.plexStandalone {
+                || client.offlineMode || client.plexStandalone
+                // A library on disk is enough to start. Waiting for the server
+                // first parked a fully synced phone on the connect screen for
+                // ~4 s on every cold start (measured 2026-12-11, 174k rows); the
+                // connection now finishes behind the library and the banners
+                // below report it.
+                || client.hasLocalLibrary {
                 // The banner is a layout SIBLING, not a top safe-area inset.
                 //
                 // As an inset it drew straight over the navigation toolbar: on
@@ -47,7 +57,7 @@ public struct ContentView: View {
                 // is a suggestion, a VStack sibling is not.
                 VStack(spacing: 0) {
                     OfflineBanner()
-                    RootView()
+                    shell
                         .overlay(alignment: .top) { ReconnectingBanner() }
                 }
             } else {
@@ -76,6 +86,21 @@ public struct ContentView: View {
         .environment(ambient)
         .environment(sleepTimer)
         .task(id: client.activeNowPlaying?.imageKey) { await ambient.update(from: client) }
+    }
+
+    /// iPhone: the lean shell unless the user switched back to the classic one
+    /// in Instellingen. iPad and macOS keep the sidebar layout.
+    @ViewBuilder
+    private var shell: some View {
+        #if os(iOS)
+        if simpleUI && horizontalSizeClass == .compact {
+            SimpleRootView()
+        } else {
+            RootView()
+        }
+        #else
+        RootView()
+        #endif
     }
 }
 
@@ -133,8 +158,11 @@ struct ReconnectingBanner: View {
         // one of them alarming and covering a control. Found on the first
         // screenshot the UI harness ever took — six batches of building never
         // surfaced it, because you have to *look*.
+        // `hasLocalLibrary` too: the library now opens before the connection is
+        // settled, and this pill landed on the navigation title for those
+        // seconds. A connect that really fails still says so (offline banner).
         if !client.connectionState.isConnected && !client.hasLiveSession
-            && !client.offlineMode && !client.plexStandalone {
+            && !client.offlineMode && !client.plexStandalone && !client.hasLocalLibrary {
             pill(client.connectionState.label, icon: "arrow.clockwise")
         } else if client.zonesAreStale {
             // The other half of the zone-grace window, which had no voice at all.
@@ -860,40 +888,8 @@ struct RootView: View {
 
     // MARK: Shared destination switch
 
-    @ViewBuilder
     private func detailView(for item: SidebarItem) -> some View {
-        switch item {
-        case .nowPlaying:  NowPlayingView()
-        case .queue:       QueueView()
-        case .library:     LibraryView()
-        case .ask, .generate, .recommend: CreateHubView()
-        case .playlists:   PlaylistsView()
-        case .bookmarks:   BookmarksView()
-        // Analyser-only. Gated here rather than inside each screen so the feature
-        // views stay untouched and the rule lives in one place.
-        //
-        // Stations are NOT gated: with `plex_sonic_enabled` they run off Plex's
-        // own Sonic Analysis, so they degrade rather than disappear.
-        case .djSet, .liveDJ, .dj:
-            DJView().requiresAnalyzer(
-                client, feature: "DJ-sets",
-                reason: "Harmonisch mixen vraagt BPM en toonsoort per nummer. Plex meet die niet — de analyzer wel.")
-        case .stationsHub, .radios, .journeys, .djModes: StationsHubView()
-        case .musicMap:
-            MusicMapView().requiresAnalyzer(
-                client, feature: "Muziekkaart",
-                reason: "De kaart tekent je bibliotheek uit de audio-embeddings van de analyzer.")
-        case .songPaths, .alchemy, .sonicLab:
-            SonicLabView().requiresAnalyzer(
-                client, feature: "Sonisch lab",
-                reason: "Song Paths en Song Alchemy rekenen met de audiovectoren van de analyzer. Plex geeft die niet vrij.")
-        case .sonicSearch: SearchView()
-        case .lab:         LabView()
-        case .multitag:    MultitagView()
-        case .discover, .discovery: DiscoverHubView()
-        case .fingerprint, .recent, .taste, .tasteHub, .yearInReview: TasteHubView()
-        case .settings:    SettingsHomeView()
-        }
+        SidebarDestinationView(item: item)
     }
 
     private var connectedBadge: some View {
@@ -990,4 +986,49 @@ struct RootView: View {
     /// drifted apart in icon logic and ordering. It's the shared control now; the
     /// menu itself lives in `OutputMenuContent`.
     private var zonePicker: some View { OutputSelector() }
+}
+
+// MARK: - Destination view
+
+/// The screen behind each `SidebarItem`. Shared by the classic shell and the
+/// lean iPhone shell (`SimpleRootView`), so both open the same thing.
+@MainActor
+struct SidebarDestinationView: View {
+    @Environment(RoonClient.self) private var client
+    let item: SidebarItem
+
+    var body: some View {
+        switch item {
+        case .nowPlaying:  NowPlayingView()
+        case .queue:       QueueView()
+        case .library:     LibraryView()
+        case .ask, .generate, .recommend: CreateHubView()
+        case .playlists:   PlaylistsView()
+        case .bookmarks:   BookmarksView()
+        // Analyser-only. Gated here rather than inside each screen so the feature
+        // views stay untouched and the rule lives in one place.
+        //
+        // Stations are NOT gated: with `plex_sonic_enabled` they run off Plex's
+        // own Sonic Analysis, so they degrade rather than disappear.
+        case .djSet, .liveDJ, .dj:
+            DJView().requiresAnalyzer(
+                client, feature: "DJ-sets",
+                reason: "Harmonisch mixen vraagt BPM en toonsoort per nummer. Plex meet die niet — de analyzer wel.")
+        case .stationsHub, .radios, .journeys, .djModes: StationsHubView()
+        case .musicMap:
+            MusicMapView().requiresAnalyzer(
+                client, feature: "Muziekkaart",
+                reason: "De kaart tekent je bibliotheek uit de audio-embeddings van de analyzer.")
+        case .songPaths, .alchemy, .sonicLab:
+            SonicLabView().requiresAnalyzer(
+                client, feature: "Sonisch lab",
+                reason: "Song Paths en Song Alchemy rekenen met de audiovectoren van de analyzer. Plex geeft die niet vrij.")
+        case .sonicSearch: SearchView()
+        case .lab:         LabView()
+        case .multitag:    MultitagView()
+        case .discover, .discovery: DiscoverHubView()
+        case .fingerprint, .recent, .taste, .tasteHub, .yearInReview: TasteHubView()
+        case .settings:    SettingsHomeView()
+        }
+    }
 }

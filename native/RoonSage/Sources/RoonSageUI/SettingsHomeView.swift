@@ -22,6 +22,9 @@ import SwiftUI
 @MainActor
 public struct SettingsHomeView: View {
     private let role: SettingsRole
+    #if os(iOS)
+    @AppStorage(SimpleUI.storageKey) private var simpleUI = true
+    #endif
     public init(role: SettingsRole = .client) { self.role = role }
 
     public var body: some View {
@@ -34,6 +37,15 @@ public struct SettingsHomeView: View {
             } footer: {
                 LT("settings.splitFooter")
             }
+            #if os(iOS)
+            // The way back from either shell: the lean one also has this switch
+            // under "Meer", the classic one only here.
+            Section {
+                Toggle(LS("settings.simpleUI"), isOn: $simpleUI)
+            } footer: {
+                Text(LS("settings.simpleUIFooter"))
+            }
+            #endif
         }
         .navigationTitle(LS("nav.settings"))
         #if os(iOS)
