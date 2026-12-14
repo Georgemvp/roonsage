@@ -166,4 +166,18 @@ final class LibraryShareServerSecurityTests: XCTestCase {
         LibraryShareServer.enforceToken = false
         XCTAssertFalse(LibraryShareServer.enforceToken, "een expliciete uit blijft uit")
     }
+
+    // MARK: - Receive loop termination
+
+    func testShouldContinueReceiveStopsOnErrorOrEmptyOrEOF() {
+        struct DummyError: Error {}
+        let chunk = Data("GET /health".utf8)
+
+        XCTAssertTrue(LibraryShareServer.shouldContinueReceive(data: chunk, isComplete: false, error: nil))
+        XCTAssertFalse(LibraryShareServer.shouldContinueReceive(data: chunk, isComplete: false, error: DummyError()))
+        XCTAssertFalse(LibraryShareServer.shouldContinueReceive(data: nil, isComplete: false, error: DummyError()))
+        XCTAssertFalse(LibraryShareServer.shouldContinueReceive(data: chunk, isComplete: true, error: nil))
+        XCTAssertFalse(LibraryShareServer.shouldContinueReceive(data: nil, isComplete: false, error: nil))
+        XCTAssertFalse(LibraryShareServer.shouldContinueReceive(data: Data(), isComplete: false, error: nil))
+    }
 }
