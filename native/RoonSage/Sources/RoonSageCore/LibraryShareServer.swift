@@ -354,7 +354,9 @@ public final class LibraryShareServer: @unchecked Sendable {
         let peerIP = Self.endpointHost(conn.endpoint)
         conn.stateUpdateHandler = { [weak self] state in
             switch state {
-            case .ready: self?.receive(conn, accumulated: Data(), loopback: loopback, peerIP: peerIP)
+            case .ready:
+                if let self { self.receive(conn, accumulated: Data(), loopback: loopback, peerIP: peerIP) }
+                else { conn.cancel() }
             case .failed, .cancelled: conn.cancel()
             default: break
             }
@@ -362,15 +364,24 @@ public final class LibraryShareServer: @unchecked Sendable {
         conn.start(queue: .global())
     }
 
+    /// Whether `receive` may schedule another read when more header/body bytes
+    /// are still needed. Any error, EOF (`isComplete`), or empty/nil read stops
+    /// the loop instead of re-arming a broken `NWConnection`.
+    static func shouldContinueReceive(data: Data?, isComplete: Bool, error: (any Error)?) -> Bool {
+        error == nil && !isComplete && !(data?.isEmpty ?? true)
+    }
+
     /// Accumulate until the full request (headers + any POST body) has arrived,
     /// then route. POST bodies don't always land in the first read.
     private func receive(_ conn: NWConnection, accumulated: Data, loopback: Bool, peerIP: String) {
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, _ in
-            guard let self else { conn.cancel(); return }
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
+            guard let self, error == nil else { conn.cancel(); return }
             var buf = accumulated
             if let data { buf.append(data) }
+            let canContinue = Self.shouldContinueReceive(data: data, isComplete: isComplete, error: error)
             guard let headerEnd = Self.rangeOfHeaderEnd(buf) else {
-                if isComplete { conn.cancel() } else { self.receive(conn, accumulated: buf, loopback: loopback, peerIP: peerIP) }
+                if canContinue { self.receive(conn, accumulated: buf, loopback: loopback, peerIP: peerIP) }
+                else { conn.cancel() }
                 return
             }
             let headerData = buf.subdata(in: buf.startIndex..<headerEnd.lowerBound)
@@ -378,8 +389,9 @@ public final class LibraryShareServer: @unchecked Sendable {
             let bodyStart = headerEnd.upperBound
             let contentLength = Self.contentLength(header)
             let bodyReceived = buf.count - (bodyStart - buf.startIndex)
-            if bodyReceived < contentLength, !isComplete {
-                self.receive(conn, accumulated: buf, loopback: loopback, peerIP: peerIP)
+            if bodyReceived < contentLength {
+                if canContinue { self.receive(conn, accumulated: buf, loopback: loopback, peerIP: peerIP) }
+                else { conn.cancel() }
                 return
             }
             // `contentLength` is clamped to [0, 32 MB] (see `contentLength`), so
@@ -537,9 +549,13 @@ public final class LibraryShareServer: @unchecked Sendable {
         // the method, so the body is dropped here, after the length is stamped.
         var out = Data(header.utf8)
         if Self.requestTarget(requestHeader).method != "HEAD" { out.append(payload) }
-        conn.send(content: out, completion: .contentProcessed { [weak self] _ in
-            guard keepAlive, let self else {
-                conn.send(content: nil, isComplete: true, completion: .contentProcessed { _ in conn.cancel() })
+        conn.send(content: out, completion: .contentProcessed { [weak self] sendError in
+            guard keepAlive, sendError == nil, let self else {
+                if sendError != nil {
+                    conn.cancel()
+                } else {
+                    conn.send(content: nil, isComplete: true, completion: .contentProcessed { _ in conn.cancel() })
+                }
                 return
             }
             // Carry any already-buffered next request straight into the next read.
