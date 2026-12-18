@@ -23,6 +23,10 @@ het streamen en de sonische analyse; de analyzer voegt BPM/Camelot/vectoren toe 
 DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 
 ## Now
+**Release 2026-12-18 (PR #26):** v1.10.301 (macOS) — databaseback-ups: standaard 2 i.p.v. 7
+(`DatabaseManager.runBackup(keep:)`, test `testRunBackupKeepsTwoByDefault`). Elke back-up is ~650 MB; de
+mini liep vol. Back-ups op de mini met de hand al teruggebracht naar 2.
+
 **Release 2026-12-11 (PR #23):** ios-v1.7.266 (TestFlight geüpload), analyzer-v1.1.233 (uitgerold op de mini,
 PID-check + /health 5766/5767 ok; oude 1.1.232 als reserve in een Claude-scratchpad), v1.10.300 (macOS-DMG).
 - iPhone: `SimpleRootView` (Bibliotheek · Zoek · Meer) vervangt de 4-tab-RootView; klassiek via Instellingen →
@@ -32,8 +36,8 @@ PID-check + /health 5766/5767 ok; oude 1.1.232 als reserve in een Claude-scratch
   CONTROLEER: `sqlite3 "file:$HOME/Library/Application Support/RoonSage/library.db?mode=ro" "SELECT source,COUNT(*) FROM tracks GROUP BY source"` → local hoort ~24k.
 - Xcode 27.2 + iOS 27.2-sim staan op de mini (DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer;
   xcode-select wijst nog naar CLT). `native/scripts/ui-verify.sh` → 7/7 XCUITests.
-- Open: mini als release-runner (runner `mac-mini-casper` is online, label nog `xcode-26`) — wacht op ≥25 GB
-  vrije schijf (nu 9 GB; voorstel opruimen ligt bij Casper).
+- Open: mini als release-runner (runner `mac-mini-casper` is online, label nog `xcode-26`) — de ≥25 GB vrije
+  schijf is er sinds de opruiming van 2026-12-18 (26 GB vrij). Krap: elke build kost ~2 GB.
 
 **Release 2026-12-10** — Mistral als AI-provider + chat-DJ (PR #10, commit `e6997a9`):
 **v1.10.297** (macOS), **ios-v1.7.263** (TestFlight, build 1245) en **analyzer-v1.1.227**
@@ -113,8 +117,9 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 
 ## Facts
 - test/build: `cd native/RoonSage && swift build && swift test`; release: `swift build -c release --product RoonSage`; lint: `swiftlint lint --config .swiftlint.yml`
+- `xcode-select` wijst naar de CLT: zet `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` voor `swift test` (anders "unable to resolve module dependency: 'XCTest'") en voor swiftlint (anders mist `sourcekitdInProc`). `swift test` schrijft in het echte `~/Library/Application Support/RoonSage/logs/roonsage.log`.
 - iOS: `cd native/iosapp && xcodegen generate`, dan `xcodebuild -project RoonSageiOS.xcodeproj -scheme RoonSageiOS -sdk iphonesimulator -derivedDataPath build/dd build`
-- Tag-namespaces: app `vX.Y.Z` · iOS `ios-vX.Y.Z` · analyzer `analyzer-vX.Y.Z`. Laatst getagd: v1.10.285 / ios-v1.7.251 / analyzer-v1.1.215.
+- Tag-namespaces: app `vX.Y.Z` · iOS `ios-vX.Y.Z` · analyzer `analyzer-vX.Y.Z`. Laatst getagd: v1.10.301 / ios-v1.7.266 / analyzer-v1.1.233.
 - Lokaal signeren KAN NIET (`security find-identity -v -p codesigning` → 0 valid identities), dus deploy loopt altijd via de CI-DMG.
 - Deploy = handmatig: CI-DMG downloaden → `bootout` → installeren → `bootstrap`. Lokaal signeren kan niet meer. Een tag levert een DMG, geen uitrol.
 - GUI-verificatie: `~/bin/rs-sim` (iOS-simulator) en `~/bin/macui` (analyzer-app). Volledige route in het archief onder ## Facts.
