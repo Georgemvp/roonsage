@@ -121,6 +121,30 @@ final class MaintenanceTests: XCTestCase {
         XCTAssertEqual(count, 0)
     }
 
+    func testRunBackupKeepsTwoByDefault() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("roonsage-backup-keep-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let dbURL = dir.appendingPathComponent("library.db")
+        let db = try DatabaseManager(url: dbURL)
+        let day: TimeInterval = 24 * 60 * 60
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var written: [String] = []
+        for i in 0..<4 {
+            let url = try await db.runBackup(databaseURL: dbURL, now: start.addingTimeInterval(Double(i) * day))
+            written.append(url.lastPathComponent)
+        }
+
+        let left = try FileManager.default
+            .contentsOfDirectory(atPath: DatabaseManager.backupDirectory(for: dbURL).path)
+            .filter { $0.hasPrefix("library-") && $0.hasSuffix(".db") }
+            .sorted()
+        XCTAssertEqual(left, Array(written.suffix(2)).sorted(),
+                       "only the two newest backups survive with the default retention")
+    }
+
     func testRunHousekeepingExecutesVacuumSuccessfully() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("roonsage-housekeeping-test-\(UUID().uuidString)", isDirectory: true)
