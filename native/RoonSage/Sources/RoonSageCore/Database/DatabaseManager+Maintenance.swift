@@ -51,8 +51,14 @@ extension DatabaseManager {
     }
 
     /// Run one backup and enforce retention. Returns the file written.
+    ///
+    /// Two, not one: the new backup is written before the old ones are pruned,
+    /// so there is never a moment without a copy — but with a single slot a
+    /// database that went bad during the day overwrites the last good copy that
+    /// same night. The second slot buys one day to notice. Each copy is ~700 MB,
+    /// which is why this is not seven any more.
     @discardableResult
-    public func runBackup(databaseURL: URL, keep: Int = 7, now: Date = Date()) async throws -> URL {
+    public func runBackup(databaseURL: URL, keep: Int = 2, now: Date = Date()) async throws -> URL {
         let dir = Self.backupDirectory(for: databaseURL)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let target = dir.appendingPathComponent(Self.backupFilename(at: now))
