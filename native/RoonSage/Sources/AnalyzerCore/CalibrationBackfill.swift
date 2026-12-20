@@ -12,7 +12,7 @@ public struct CalibrationProgress: Sendable {
 /// No audio is decoded and no model is loaded: per row it is one dot product per head (512 floats), so the
 /// whole library (~80k rows) takes seconds of CPU. Resumable and idempotent: each row is stamped with the
 /// calibration's version, a new file (new version) redoes everything, and any other writer of these columns
-/// un-stamps the row (trigger `tf_calibration_stale`), so new and re-analysed tracks are picked up next pass.
+/// un-stamps the row (trigger `tf_calibration_stale_v2`, on a real change only), so new and re-analysed tracks are picked up next pass.
 public final class CalibrationBackfill: @unchecked Sendable {
     private let store: FeatureStore
     private let path: String

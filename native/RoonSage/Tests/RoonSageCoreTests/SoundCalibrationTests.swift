@@ -208,6 +208,25 @@ final class SoundCalibrationTests: XCTestCase {
         XCTAssertEqual(b["camelot"], "5A"); XCTAssertEqual(b["key_confidence"], "0.7"); XCTAssertEqual(b["key_model"], KeyAnalyzer.model)
     }
 
+    func testLoudnessBackfillLeavesCalibratedEnergyAlone() async throws {
+        let dbPath = dir + "/analyzer.db"
+        let store = try FeatureStore(path: dbPath)
+        try store.upsertBatch([row("a"), row("b")])
+        try store.setLoudness(matchKey: "b", loudness: -9, checkedAt: "2026-12-20T00:00:00Z")
+        let cal = try writeCalibration(version: "v1", tracks: "{}")
+        _ = await CalibrationBackfill(store: store, path: cal).run()
+        XCTAssertEqual(values(dbPath, "a")["energy_model"], SoundCalibration.energyModel)
+
+        // b has loudness and calibrated energy: nothing to decode. a still lacks loudness.
+        XCTAssertEqual(store.tracksNeedingLoudness(limit: 10).map(\.matchKey), ["a"])
+        try store.setBackfill(matchKey: "a", loudness: -8, energy: 0.2, checkedAt: "2026-12-20T01:00:00Z")
+        let a = values(dbPath, "a")
+        XCTAssertEqual(a["energy"], "1.0", "the calibrated energy stays")
+        XCTAssertEqual(a["energy_model"], SoundCalibration.energyModel)
+        XCTAssertEqual(a["calibration_version"], "v1", "so the row does not need calibrating again")
+        XCTAssertTrue(store.tracksNeedingLoudness(limit: 10).isEmpty)
+    }
+
     func testNoCalibrationFileDoesNothing() async throws {
         let store = try FeatureStore(path: dir + "/analyzer.db")
         try store.upsertBatch([row("a")])
