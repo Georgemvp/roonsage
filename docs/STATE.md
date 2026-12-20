@@ -23,8 +23,12 @@ het streamen en de sonische analyse; de analyzer voegt BPM/Camelot/vectoren toe 
 DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 
 ## Now
-**Branch `feat/analyse-kalibratie` (2026-12-20, lokaal, NIET gepusht/getagd/uitgerold — wacht op Casper):**
-analyzer past MediaSage's kalibratie toe (`AnalyzerCore/SoundCalibration.swift`, `CalibrationBackfill.swift`).
+**Release 2026-12-20 (PR #28): analyzer-v1.1.234 — UITGEROLD op de mini** (CI-DMG, Developer ID 5W3QDZ94FH
+geverifieerd, oude app als `/Applications/RoonSage Analyzer.app.bak-1.1.233`, bootout → ditto → bootstrap; 1 PID,
+/health 5766+5767 200). Kalibratie `22bac2b779e0` binnen ~2 min op alle 81.216 rijen: energy_model
+clap-moods-v1 69.741, toonsoort door Essentia vervangen 25.688. De 10.789 rijen `rms-geschat-v1` hebben een
+v2-vector (de koppen gelden alleen voor v3) en houden hun oude energie.
+Analyzer past MediaSage's kalibratie toe (`AnalyzerCore/SoundCalibration.swift`, `CalibrationBackfill.swift`).
 - Bron: `~/Library/Application Support/RoonSageAnalyzer/calibration.json`, door de statusdienst gekopieerd uit
   `~/mediasage-docker/data/analyzer-calibration.json` (MediaSage schrijft die na elke klankimport).
 - energy = CLAP-kop getraind op Plex-moods (CV AUC 0,92; `energy_model` `clap-moods-v1`), attributes.valence
@@ -34,7 +38,6 @@ analyzer past MediaSage's kalibratie toe (`AnalyzerCore/SoundCalibration.swift`,
 - Bewijs: `swift test` 1170 groen, release-build ok, l10n 0 missend. Proef op kopie van de echte analyzer.db:
   81.137 rijen in 24 s (debug), 2e ronde 0; energie per genre klassiek 0,34 … metal 0,82 (oud: 0,49 … 0,77,
   ambient boven jazz); 22.537 toonsoorten door Essentia vervangen (30% gelijk aan de analyzer).
-- Uitrollen = analyzer-release (tag `analyzer-v…`) en de app op de mini vervangen.
 
 **Release 2026-12-18 (PR #26):** v1.10.301 (macOS) — databaseback-ups: standaard 2 i.p.v. 7
 (`DatabaseManager.runBackup(keep:)`, test `testRunBackupKeepsTwoByDefault`). Elke back-up is ~650 MB; de
