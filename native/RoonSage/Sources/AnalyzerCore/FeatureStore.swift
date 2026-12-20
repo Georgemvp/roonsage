@@ -28,6 +28,10 @@ public struct TrackFeatureRow: Sendable {
     public var energy: Double
     /// Which energy scale `energy` is on (`EnergyAnalyzer.model` for a fresh analysis).
     public var energyModel: String?
+    /// How sure the key estimate is (0…1) and which estimator produced it (`KeyAnalyzer.model`).
+    /// nil on rows written before the learned estimator.
+    public var keyConfidence: Double?
+    public var keyModel: String?
     public var duration: Double
     public var loudness: Double?      // K-weighted LUFS (BS.1770); nil when uncomputed
     public var tags: String?
@@ -63,7 +67,8 @@ public struct TrackFeatureRow: Sendable {
                 attributes: String? = nil,
                 isrc: String? = nil, recordingMBID: String? = nil, releaseTrackMBID: String? = nil,
                 albumMBID: String? = nil, artistMBID: String? = nil,
-                energyModel: String? = EnergyAnalyzer.model) {
+                energyModel: String? = EnergyAnalyzer.model,
+                keyConfidence: Double? = nil, keyModel: String? = nil) {
         self.matchKey = matchKey; self.artist = artist; self.title = title; self.album = album
         self.year = year; self.filePath = filePath; self.fileMtime = fileMtime; self.bpm = bpm
         self.bpmConfidence = bpmConfidence; self.keyRoot = keyRoot; self.keyMode = keyMode
@@ -74,6 +79,7 @@ public struct TrackFeatureRow: Sendable {
         self.isrc = isrc; self.recordingMBID = recordingMBID; self.releaseTrackMBID = releaseTrackMBID
         self.albumMBID = albumMBID; self.artistMBID = artistMBID
         self.energyModel = energyModel
+        self.keyConfidence = keyConfidence; self.keyModel = keyModel
     }
 }
 
@@ -205,6 +211,10 @@ public final class FeatureStore {
             try addColumn("native_key_root", "TEXT")
             try addColumn("native_key_mode", "TEXT")
             try addColumn("key_confidence", "REAL")
+            try addColumn("key_model", "TEXT")
+            try addColumn("key_checked_at", "TEXT")
+            try addColumn("native_key_confidence", "REAL")
+            try addColumn("native_key_model", "TEXT")
             try addColumn("calibration_version", "TEXT")
             try addColumn("calibrated_at", "TEXT")
             // Any OTHER writer of these columns (a re-analysis, the loudness/energy backfill, an attribute
@@ -224,7 +234,9 @@ public final class FeatureStore {
                     native_bpm_confidence = CASE WHEN NEW.bpm IS NOT OLD.bpm THEN NULL ELSE native_bpm_confidence END,
                     native_camelot = CASE WHEN NEW.camelot IS NOT OLD.camelot THEN NULL ELSE native_camelot END,
                     native_key_root = CASE WHEN NEW.camelot IS NOT OLD.camelot THEN NULL ELSE native_key_root END,
-                    native_key_mode = CASE WHEN NEW.camelot IS NOT OLD.camelot THEN NULL ELSE native_key_mode END
+                    native_key_mode = CASE WHEN NEW.camelot IS NOT OLD.camelot THEN NULL ELSE native_key_mode END,
+                    native_key_confidence = CASE WHEN NEW.camelot IS NOT OLD.camelot THEN NULL ELSE native_key_confidence END,
+                    native_key_model = CASE WHEN NEW.camelot IS NOT OLD.camelot THEN NULL ELSE native_key_model END
                   WHERE match_key = NEW.match_key;
                 END
             """)
@@ -627,13 +639,14 @@ public final class FeatureStore {
                        bpm, bpm_confidence, key_root, key_mode, camelot, energy, duration, tags, analyzed_at,
                        embedding, embedding_model, moods, attributes, loudness,
                        isrc, recording_mbid, release_track_mbid, album_mbid, artist_mbid,
-                       identity_source, identity_checked_at, energy_model)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                       identity_source, identity_checked_at, energy_model, key_confidence, key_model)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     ON CONFLICT(match_key) DO UPDATE SET
                       artist=excluded.artist, title=excluded.title, album=excluded.album, year=excluded.year,
                       file_path=excluded.file_path, file_mtime=excluded.file_mtime,
                       bpm=excluded.bpm, bpm_confidence=excluded.bpm_confidence,
                       key_root=excluded.key_root, key_mode=excluded.key_mode, camelot=excluded.camelot,
+                      key_confidence=excluded.key_confidence, key_model=excluded.key_model,
                       energy=excluded.energy, energy_model=excluded.energy_model,
                       duration=excluded.duration, analyzed_at=excluded.analyzed_at,
                       embedding=excluded.embedding, embedding_model=excluded.embedding_model, moods=excluded.moods,
@@ -654,6 +667,7 @@ public final class FeatureStore {
                     r.embedding.map(Self.blob), r.embeddingModel, r.moods, r.attributes, r.loudness,
                     r.isrc, r.recordingMBID, r.releaseTrackMBID, r.albumMBID, r.artistMBID,
                     r.hasHardIdentity ? Self.identitySourceTag : nil, r.analyzedAt, r.energyModel,
+                    r.keyConfidence, r.keyModel,
                 ])
             }
         }
@@ -1159,6 +1173,71 @@ public final class FeatureStore {
         (try? dbQueue.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(isrc) FROM track_features") ?? 0 }) ?? 0
     }
 
+    // MARK: - Key backfill (learned HPCP estimator)
+
+    /// Up to `limit` file-backed rows whose key was not estimated by the current `KeyAnalyzer.model` and that
+    /// the key backfill has not attempted yet (`key_checked_at`, also stamped on a failed decode).
+    public func tracksNeedingKey(limit: Int) -> [LoudnessTrack] {
+        (try? dbQueue.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT match_key, file_path, file_mtime FROM track_features
+                WHERE (CASE WHEN native_camelot IS NOT NULL THEN native_key_model ELSE key_model END) IS NOT ?
+                  AND key_checked_at IS NULL
+                  AND file_path IS NOT NULL AND file_path != '' AND file_path NOT LIKE ?
+                LIMIT ?
+            """, arguments: [KeyAnalyzer.model, Self.previewPathPrefix + "%", limit])
+        })?.compactMap { r in
+            guard let mk = r["match_key"] as String?, let p = r["file_path"] as String? else { return nil }
+            return LoudnessTrack(matchKey: mk, filePath: p, mtime: r["file_mtime"] as Double? ?? 0)
+        } ?? []
+    }
+
+    /// Rows whose key comes from the current estimator (visible or kept under a calibration override).
+    public func currentKeyCount() -> Int {
+        (try? dbQueue.read { db in
+            try Int.fetchOne(db, sql: """
+                SELECT COUNT(*) FROM track_features
+                WHERE (CASE WHEN native_camelot IS NOT NULL THEN native_key_model ELSE key_model END) = ?
+            """, arguments: [KeyAnalyzer.model]) ?? 0
+        }) ?? 0
+    }
+
+    /// Store a re-estimated key. A row whose key the calibration overrides (Essentia) keeps showing that key;
+    /// the new estimate goes into native_* so it comes back if the override ever goes. The write does not
+    /// make the row's calibration stale (energy/valence/tempo did not change). A nil key (decode failed)
+    /// only stamps `key_checked_at`, so the file is not retried in a loop.
+    public func setKeyBackfill(matchKey: String, camelot: String?, root: String?, mode: String?,
+                               confidence: Double?, checkedAt: String) throws {
+        try dbQueue.write { db in
+            guard let camelot else {
+                try db.execute(sql: "UPDATE track_features SET key_checked_at = ? WHERE match_key = ?",
+                               arguments: [checkedAt, matchKey])
+                return
+            }
+            let stamp: String? = try String.fetchOne(db, sql: "SELECT calibrated_at FROM track_features WHERE match_key = ?",
+                                                     arguments: [matchKey])
+            try db.execute(sql: """
+                UPDATE track_features SET
+                  calibrated_at = '~applying',
+                  camelot = CASE WHEN native_camelot IS NULL THEN :c ELSE camelot END,
+                  key_root = CASE WHEN native_camelot IS NULL THEN :r ELSE key_root END,
+                  key_mode = CASE WHEN native_camelot IS NULL THEN :m ELSE key_mode END,
+                  key_confidence = CASE WHEN native_camelot IS NULL THEN :k ELSE key_confidence END,
+                  key_model = CASE WHEN native_camelot IS NULL THEN :model ELSE key_model END,
+                  native_camelot = CASE WHEN native_camelot IS NULL THEN NULL ELSE :c END,
+                  native_key_root = CASE WHEN native_camelot IS NULL THEN NULL ELSE :r END,
+                  native_key_mode = CASE WHEN native_camelot IS NULL THEN NULL ELSE :m END,
+                  native_key_confidence = CASE WHEN native_camelot IS NULL THEN NULL ELSE :k END,
+                  native_key_model = CASE WHEN native_camelot IS NULL THEN NULL ELSE :model END,
+                  key_checked_at = :at
+                WHERE match_key = :mk
+            """, arguments: ["c": camelot, "r": root, "m": mode, "k": confidence, "model": KeyAnalyzer.model,
+                             "at": checkedAt, "mk": matchKey])
+            try db.execute(sql: "UPDATE track_features SET calibrated_at = ? WHERE match_key = ?",
+                           arguments: [stamp, matchKey])
+        }
+    }
+
     // MARK: - Loudness backfill (F3)
 
     /// One analyzed track still needing its perceptual loudness computed. Carries
@@ -1289,14 +1368,17 @@ public final class FeatureStore {
                 UPDATE track_features SET
                   native_key_root = CASE WHEN native_camelot IS NULL THEN key_root ELSE native_key_root END,
                   native_key_mode = CASE WHEN native_camelot IS NULL THEN key_mode ELSE native_key_mode END,
+                  native_key_confidence = CASE WHEN native_camelot IS NULL THEN key_confidence ELSE native_key_confidence END,
+                  native_key_model = CASE WHEN native_camelot IS NULL THEN key_model ELSE native_key_model END,
                   native_camelot = COALESCE(native_camelot, camelot, ''),
-                  camelot = ?, key_root = ?, key_mode = ?, key_confidence = ?
+                  camelot = ?, key_root = ?, key_mode = ?, key_confidence = ?, key_model = ?
                 WHERE match_key = ?
             """)
             let restoreKey = try db.makeStatement(sql: """
                 UPDATE track_features SET camelot = NULLIF(native_camelot, ''), key_root = native_key_root,
-                  key_mode = native_key_mode, key_confidence = NULL,
-                  native_camelot = NULL, native_key_root = NULL, native_key_mode = NULL
+                  key_mode = native_key_mode, key_confidence = native_key_confidence, key_model = native_key_model,
+                  native_camelot = NULL, native_key_root = NULL, native_key_mode = NULL,
+                  native_key_confidence = NULL, native_key_model = NULL
                 WHERE match_key = ? AND native_camelot IS NOT NULL
             """)
             let stamp = try db.makeStatement(sql: """
@@ -1316,7 +1398,8 @@ public final class FeatureStore {
                     try restoreBpm.execute(arguments: [u.matchKey])
                 }
                 if let c = u.override?.camelot, let rm = SoundCalibration.keyRootMode(camelot: c) {
-                    try key.execute(arguments: [c, rm.root, rm.mode, u.override?.keyConfidence, u.matchKey])
+                    try key.execute(arguments: [c, rm.root, rm.mode, u.override?.keyConfidence,
+                                                SoundCalibration.overrideKeyModel, u.matchKey])
                 } else {
                     try restoreKey.execute(arguments: [u.matchKey])
                 }
@@ -1686,7 +1769,8 @@ public final class FeatureStore {
             loudness: r["loudness"],
             embedding: (r["embedding"] as Data?).map(FeatureStore.floats),
             embeddingModel: r["embedding_model"], moods: r["moods"], attributes: r["attributes"],
-            energyModel: r["energy_model"]
+            energyModel: r["energy_model"],
+            keyConfidence: r["key_confidence"], keyModel: r["key_model"]
         )
     }
 }

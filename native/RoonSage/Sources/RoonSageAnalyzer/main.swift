@@ -126,6 +126,32 @@ case "validate":
     }
     print("\n" + report.formatted())
 
+case "key":
+    // Key estimate + the 36-bin pitch profile as JSON lines, for checking the Swift estimator against the
+    // key-lab prototype (native/scripts/key-lab/). `--max-seconds` matches the prototype's cap.
+    guard args.count >= 3 else { print("usage: roonsage-analyzer key <audiofile> … [--max-seconds 360]"); exit(1) }
+    let maxSeconds = option("--max-seconds").flatMap { Double($0) } ?? 0
+    var skipNext = false
+    for path in args.dropFirst(2) {
+        if skipNext { skipNext = false; continue }
+        if path == "--max-seconds" { skipNext = true; continue }
+        var out: [String: Any] = ["path": path]
+        if let audio = try? AudioDecoder.decode(url: URL(fileURLWithPath: path), targetSampleRate: 22050,
+                                                maxSeconds: maxSeconds, startFraction: 0) {
+            let e = KeyAnalyzer.estimate(audio.samples, sampleRate: audio.sampleRate)
+            out["camelot"] = Camelot.code(rootIndex: e.rootIndex, mode: e.mode)
+            out["root"] = e.rootIndex
+            out["mode"] = e.mode
+            out["confidence"] = e.confidence
+            out["profile"] = KeyAnalyzer.pitchProfile(audio.samples, sampleRate: audio.sampleRate)
+        } else {
+            out["error"] = "decode failed"
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: out), let line = String(bytes: data, encoding: .utf8) {
+            print(line)
+        }
+    }
+
 case "":
     print("""
     usage: roonsage-analyzer <command>
@@ -137,6 +163,7 @@ case "":
       stats [--db path]                                show counts
       matchcheck --library <library.db> [--db path]    measure analyzer↔library match rate
       validate <musicdir> --reference <csv> [--limit N]  measure BPM/key accuracy
+      key <audiofile> … [--max-seconds N]              key estimate + pitch profile as JSON lines
       <audiofile> …                                    analyze single file(s)
     """)
     exit(1)

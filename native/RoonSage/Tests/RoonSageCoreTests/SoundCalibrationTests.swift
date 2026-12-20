@@ -1,4 +1,5 @@
 import AnalyzerCore
+import CLAPEngine
 import Foundation
 import SQLite3
 import XCTest
@@ -74,13 +75,15 @@ final class SoundCalibrationTests: XCTestCase {
     }
 
     private func row(_ key: String, bpm: Double = 90, camelot: String = "10B", embedding: [Float]? = [1, 0, 0, 0],
-                     model: String = "clap-v3") -> TrackFeatureRow {
+                     model: String = "clap-v3", keyConfidence: Double? = nil,
+                     keyModel: String? = nil) -> TrackFeatureRow {
         let rm = SoundCalibration.keyRootMode(camelot: camelot)!
         return TrackFeatureRow(
             matchKey: key, artist: "A", title: key, album: nil, year: nil, filePath: "/m/\(key).flac", fileMtime: 1,
             bpm: bpm, bpmConfidence: 0.2, keyRoot: rm.root, keyMode: rm.mode, camelot: camelot, energy: 0.9,
             duration: 100, tags: nil, analyzedAt: "2026-12-20T00:00:00Z", embedding: embedding,
-            embeddingModel: model, attributes: #"{"valence":0.9,"arousal":0.4}"#)
+            embeddingModel: model, attributes: #"{"valence":0.9,"arousal":0.4}"#,
+            keyConfidence: keyConfidence, keyModel: keyModel)
     }
 
     private func values(_ dbPath: String, _ key: String) -> [String: String] {
@@ -90,7 +93,7 @@ final class SoundCalibrationTests: XCTestCase {
         var st: OpaquePointer?
         let cols = ["energy", "energy_model", "json_extract(attributes,'$.valence')", "json_extract(attributes,'$.arousal')",
                     "bpm", "bpm_confidence", "camelot", "key_root", "key_mode", "key_confidence",
-                    "native_bpm", "native_camelot", "native_key_root", "calibration_version"]
+                    "key_model", "native_bpm", "native_camelot", "native_key_root", "calibration_version"]
         sqlite3_prepare_v2(db, "SELECT \(cols.joined(separator: ",")) FROM track_features WHERE match_key = ?", -1, &st, nil)
         defer { sqlite3_finalize(st) }
         sqlite3_bind_text(st, 1, key, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
@@ -151,6 +154,58 @@ final class SoundCalibrationTests: XCTestCase {
         XCTAssertEqual(a["bpm"], "100.0"); XCTAssertEqual(a["bpm_confidence"], "0.2"); XCTAssertEqual(a["native_bpm"], "nil")
         XCTAssertEqual(a["camelot"], "10B"); XCTAssertEqual(a["key_root"], "D"); XCTAssertEqual(a["key_confidence"], "nil")
         XCTAssertEqual(values(dbPath, "c")["camelot"], "10B")
+    }
+
+    func testOverriddenKeyGivesBackTheAnalyzersConfidenceAndModel() async throws {
+        let dbPath = dir + "/analyzer.db"
+        let store = try FeatureStore(path: dbPath)
+        try store.upsertBatch([row("a", keyConfidence: 0.42, keyModel: "hpcp-learned-v1")])
+        XCTAssertEqual(store.featureRow(path: "/m/a.flac", mtime: 1)?.keyConfidence, 0.42)
+        XCTAssertEqual(store.featureRow(path: "/m/a.flac", mtime: 1)?.keyModel, "hpcp-learned-v1")
+
+        let cal = try writeCalibration(version: "v1", tracks: #"{"a":[null,null,"8A",0.8]}"#)
+        _ = await CalibrationBackfill(store: store, path: cal).run()
+        var a = values(dbPath, "a")
+        XCTAssertEqual(a["camelot"], "8A"); XCTAssertEqual(a["key_confidence"], "0.8")
+        XCTAssertEqual(a["key_model"], SoundCalibration.overrideKeyModel)
+
+        let cal2 = try writeCalibration(version: "v2", tracks: "{}")
+        _ = await CalibrationBackfill(store: store, path: cal2).run()
+        a = values(dbPath, "a")
+        XCTAssertEqual(a["camelot"], "10B"); XCTAssertEqual(a["key_confidence"], "0.42")
+        XCTAssertEqual(a["key_model"], "hpcp-learned-v1")
+    }
+
+    func testKeyBackfillMovesRowsToTheLearnedEstimatorWithoutUndoingCalibration() async throws {
+        let dbPath = dir + "/analyzer.db"
+        let store = try FeatureStore(path: dbPath)
+        try store.upsertBatch([row("a"), row("b"), row("c"), row("d", keyConfidence: 0.6, keyModel: KeyAnalyzer.model)])
+        let cal = try writeCalibration(version: "v1", tracks: #"{"b":[null,null,"8A",0.8]}"#)
+        _ = await CalibrationBackfill(store: store, path: cal).run()
+        XCTAssertEqual(Set(store.tracksNeedingKey(limit: 10).map(\.matchKey)), ["a", "b", "c"], "d is already current")
+
+        let at = "2026-12-20T12:00:00Z"
+        try store.setKeyBackfill(matchKey: "a", camelot: "5A", root: "C", mode: "minor", confidence: 0.7, checkedAt: at)
+        try store.setKeyBackfill(matchKey: "b", camelot: "5A", root: "C", mode: "minor", confidence: 0.7, checkedAt: at)
+        try store.setKeyBackfill(matchKey: "c", camelot: nil, root: nil, mode: nil, confidence: nil, checkedAt: at)
+
+        let a = values(dbPath, "a")
+        XCTAssertEqual(a["camelot"], "5A"); XCTAssertEqual(a["key_root"], "C"); XCTAssertEqual(a["key_mode"], "minor")
+        XCTAssertEqual(a["key_confidence"], "0.7"); XCTAssertEqual(a["key_model"], KeyAnalyzer.model)
+        XCTAssertEqual(a["calibration_version"], "v1", "a new key alone does not make the calibration stale")
+        // Essentia's key stays on top; the new estimate waits underneath.
+        var b = values(dbPath, "b")
+        XCTAssertEqual(b["camelot"], "8A"); XCTAssertEqual(b["native_camelot"], "5A"); XCTAssertEqual(b["native_key_root"], "C")
+        // A file that could not be decoded keeps its key and is not retried.
+        XCTAssertEqual(values(dbPath, "c")["camelot"], "10B")
+        XCTAssertTrue(store.tracksNeedingKey(limit: 10).isEmpty)
+        XCTAssertEqual(store.currentKeyCount(), 3)
+
+        // Without the override, b shows the learned key with its confidence.
+        let cal2 = try writeCalibration(version: "v2", tracks: "{}")
+        _ = await CalibrationBackfill(store: store, path: cal2).run()
+        b = values(dbPath, "b")
+        XCTAssertEqual(b["camelot"], "5A"); XCTAssertEqual(b["key_confidence"], "0.7"); XCTAssertEqual(b["key_model"], KeyAnalyzer.model)
     }
 
     func testNoCalibrationFileDoesNothing() async throws {

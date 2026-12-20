@@ -226,7 +226,8 @@ public final class LibraryWalker {
                 // needs the identity backfill.
                 isrc: meta.isrc, recordingMBID: meta.recordingMBID,
                 releaseTrackMBID: meta.releaseTrackMBID,
-                albumMBID: meta.albumMBID, artistMBID: meta.artistMBID
+                albumMBID: meta.albumMBID, artistMBID: meta.artistMBID,
+                keyConfidence: f.keyConfidence, keyModel: KeyAnalyzer.model
             ))
         }
         }

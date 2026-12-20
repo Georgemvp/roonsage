@@ -125,7 +125,8 @@ public final class PreviewEmbeddingBackfill {
             loudness: nil,   // a 30s excerpt isn't comparable to the 120s LUFS window
             embedding: f.embedding.isEmpty ? nil : f.embedding,
             embeddingModel: clap.modelVersion,
-            moods: encode(f.moods), attributes: encode(f.attributes))
+            moods: encode(f.moods), attributes: encode(f.attributes),
+            keyConfidence: f.keyConfidence, keyModel: KeyAnalyzer.model)
     }
 
     private static func encode(_ m: [String: Float]) -> String? {
