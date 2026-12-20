@@ -74,7 +74,11 @@ final class KeyAnalyzerTests: XCTestCase {
     func testTemplatesLookLikeKeys() {
         XCTAssertEqual(KeyTemplates.major.count, 36)
         XCTAssertEqual(KeyTemplates.minor.count, 36)
-        func semitone(_ t: [Double]) -> [Double] { (0..<12).map { t[3 * $0] + t[3 * $0 + 1] + t[3 * $0 + 2] } }
+        func semitone(_ t: [Double]) -> [Double] {
+            var out = [Double](repeating: 0, count: 12)
+            for (i, v) in t.enumerated() { out[i / 3] += v }
+            return out
+        }
         let major = semitone(KeyTemplates.major), minor = semitone(KeyTemplates.minor)
         // The tonic is the strongest pitch class, the fifth is above the tritone, and the mode shows in the third.
         XCTAssertEqual(major.firstIndex(of: major.max()!), 0)
