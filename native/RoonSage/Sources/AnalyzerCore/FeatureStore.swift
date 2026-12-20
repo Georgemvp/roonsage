@@ -221,12 +221,18 @@ public final class FeatureStore {
             // refresh — a dozen code paths) makes the row stale, so the next calibration pass redoes it. A new
             // tempo/key from a re-analysis also replaces the stored native value. The calibration's own writes
             // run while the row's calibrated_at is '~applying', so they do not trip it.
+            // v2 fires only on a real change: writing a column back with the same value (a backfill that keeps
+            // the calibrated energy) used to un-stamp the row anyway.
+            try db.execute(sql: "DROP TRIGGER IF EXISTS tf_calibration_stale")
             try db.execute(sql: """
-                CREATE TRIGGER IF NOT EXISTS tf_calibration_stale
+                CREATE TRIGGER IF NOT EXISTS tf_calibration_stale_v2
                 AFTER UPDATE OF bpm, bpm_confidence, camelot, energy, attributes, embedding ON track_features
                 WHEN NEW.calibrated_at IS NOT '~applying'
                   AND (OLD.calibration_version IS NOT NULL OR OLD.native_bpm_confidence IS NOT NULL
                        OR OLD.native_camelot IS NOT NULL)
+                  AND (NEW.bpm IS NOT OLD.bpm OR NEW.bpm_confidence IS NOT OLD.bpm_confidence
+                       OR NEW.camelot IS NOT OLD.camelot OR NEW.energy IS NOT OLD.energy
+                       OR NEW.attributes IS NOT OLD.attributes OR NEW.embedding IS NOT OLD.embedding)
                 BEGIN
                   UPDATE track_features SET
                     calibration_version = NULL,
@@ -1259,10 +1265,10 @@ public final class FeatureStore {
             try Row.fetchAll(db, sql: """
                 SELECT match_key, file_path, file_mtime FROM track_features
                 WHERE ((loudness IS NULL AND loudness_checked_at IS NULL)
-                       OR (energy_model IS NOT ? AND energy_checked_at IS NULL))
+                       OR (energy_model NOT IN (?, ?) AND energy_checked_at IS NULL))
                   AND bpm IS NOT NULL AND file_path IS NOT NULL AND file_path != ''
                 LIMIT ?
-            """, arguments: [EnergyAnalyzer.model, limit])
+            """, arguments: [EnergyAnalyzer.model, SoundCalibration.energyModel, limit])
         })?.compactMap { r in
             guard let mk = r["match_key"] as String?, let p = r["file_path"] as String? else { return nil }
             return LoudnessTrack(matchKey: mk, filePath: p, mtime: r["file_mtime"] as Double? ?? 0)
@@ -1281,17 +1287,21 @@ public final class FeatureStore {
     /// One backfill result: loudness (only filled where it was missing — an existing
     /// value is kept) and energy on the current scale. Both get their `_checked_at`
     /// stamp, so a file that cannot be decoded is never retried in a loop.
+    /// Energy from the calibration (`SoundCalibration.energyModel`) is already current: it is never replaced
+    /// by the level-based value, and such rows are not selected for an energy pass at all (otherwise every
+    /// calibrated row is decoded again, flipped to the level scale and calibrated back).
     public func setBackfill(matchKey: String, loudness: Double?, energy: Double?, checkedAt: String) throws {
         try dbQueue.write { db in
             try db.execute(sql: """
                 UPDATE track_features SET
-                  loudness = COALESCE(loudness, ?),
-                  loudness_checked_at = COALESCE(loudness_checked_at, ?),
-                  energy = COALESCE(?, energy),
-                  energy_model = CASE WHEN ? IS NOT NULL THEN ? ELSE energy_model END,
-                  energy_checked_at = ?
-                WHERE match_key = ?
-            """, arguments: [loudness, checkedAt, energy, energy, EnergyAnalyzer.model, checkedAt, matchKey])
+                  loudness = COALESCE(loudness, :l),
+                  loudness_checked_at = COALESCE(loudness_checked_at, :at),
+                  energy = CASE WHEN energy_model = :cal THEN energy ELSE COALESCE(:e, energy) END,
+                  energy_model = CASE WHEN energy_model = :cal OR :e IS NULL THEN energy_model ELSE :model END,
+                  energy_checked_at = :at
+                WHERE match_key = :mk
+            """, arguments: ["l": loudness, "at": checkedAt, "e": energy, "cal": SoundCalibration.energyModel,
+                             "model": EnergyAnalyzer.model, "mk": matchKey])
         }
     }
 
