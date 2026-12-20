@@ -131,8 +131,15 @@ struct LooseValue: Decodable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
-        if c.decodeNil() { double = nil; string = nil }
-        else if let d = try? c.decode(Double.self) { double = d; string = nil }
-        else { string = try? c.decode(String.self); double = nil }
+        if c.decodeNil() {
+            double = nil
+            string = nil
+        } else if let d = try? c.decode(Double.self) {
+            double = d
+            string = nil
+        } else {
+            string = try? c.decode(String.self)
+            double = nil
+        }
     }
 }
