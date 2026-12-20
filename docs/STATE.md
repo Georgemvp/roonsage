@@ -23,6 +23,19 @@ het streamen en de sonische analyse; de analyzer voegt BPM/Camelot/vectoren toe 
 DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 
 ## Now
+**Release 2026-12-20 (PR #29 + #30): analyzer-v1.1.236 — UITGEROLD op de mini** (via 1.1.235; CI-DMG
+geverifieerd, oude apps `.bak-1.1.234` en `.bak-1.1.235`, bootout → ditto → bootstrap; 1 PID, /health 5766+5767).
+- Eigen toonsoortbepaling (`CLAPEngine/KeyAnalyzer.swift`, `model` `hpcp-learned-v1`): 36-bin HPCP, gecorreleerd met
+  sjablonen geleerd uit 2.000 nummers die Essentia duidelijk mat (`KeyTemplates.swift`, gegenereerd door
+  `native/scripts/key-lab/train.py`). Held-out 67% exact gelijk aan Essentia (oud 32% op dezelfde nummers), 83% bij
+  zekerheid ≥ 0,7. Swift↔Python-pariteit: profielcorrelatie 0,996. Geen Essentia-code (AGPL) in de app.
+- `key_confidence`/`key_model` per rij; onder een Essentia-override bewaard in `native_key_*`.
+- `KeyBackfill` (na de loudness-pass, 1 bestand tegelijk, `key_checked_at`) zet oude rijen om; ontbrekende
+  bestanden worden gemarkeerd en overgeslagen.
+- Fix #30: de loudness-backfill decodeerde sinds 1.1.234 de 62k gekalibreerde rijen opnieuw (energie heen en
+  terug). Trigger nu `tf_calibration_stale_v2`, gaat alleen af op een echte waardewijziging.
+- MediaSage (d526244) vertrouwt `hpcp-learned-v1` met zekerheid ≥ 0,7 als zekere toonsoort.
+
 **Release 2026-12-20 (PR #28): analyzer-v1.1.234 — UITGEROLD op de mini** (CI-DMG, Developer ID 5W3QDZ94FH
 geverifieerd, oude app als `/Applications/RoonSage Analyzer.app.bak-1.1.233`, bootout → ditto → bootstrap; 1 PID,
 /health 5766+5767 200). Kalibratie `22bac2b779e0` binnen ~2 min op alle 81.216 rijen: energy_model
