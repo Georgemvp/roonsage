@@ -196,6 +196,38 @@ public final class FeatureStore {
                     try upd.execute(arguments: [EnergyAnalyzer.fromLegacyRMS(e), EnergyAnalyzer.estimatedModel, mk])
                 }
             }
+            // Calibration (SoundCalibration / CalibrationBackfill): energy and valence from trained heads,
+            // tempo and key confirmed by Essentia/Deezer. The analyzer's own tempo/key stay in native_*;
+            // `calibration_version` is the calibration file a row was last brought in line with.
+            try addColumn("native_bpm", "REAL")
+            try addColumn("native_bpm_confidence", "REAL")
+            try addColumn("native_camelot", "TEXT")
+            try addColumn("native_key_root", "TEXT")
+            try addColumn("native_key_mode", "TEXT")
+            try addColumn("key_confidence", "REAL")
+            try addColumn("calibration_version", "TEXT")
+            try addColumn("calibrated_at", "TEXT")
+            // Any OTHER writer of these columns (a re-analysis, the loudness/energy backfill, an attribute
+            // refresh — a dozen code paths) makes the row stale, so the next calibration pass redoes it. A new
+            // tempo/key from a re-analysis also replaces the stored native value. The calibration's own writes
+            // run while the row's calibrated_at is '~applying', so they do not trip it.
+            try db.execute(sql: """
+                CREATE TRIGGER IF NOT EXISTS tf_calibration_stale
+                AFTER UPDATE OF bpm, bpm_confidence, camelot, energy, attributes, embedding ON track_features
+                WHEN NEW.calibrated_at IS NOT '~applying'
+                  AND (OLD.calibration_version IS NOT NULL OR OLD.native_bpm_confidence IS NOT NULL
+                       OR OLD.native_camelot IS NOT NULL)
+                BEGIN
+                  UPDATE track_features SET
+                    calibration_version = NULL,
+                    native_bpm = CASE WHEN NEW.bpm IS NOT OLD.bpm THEN NULL ELSE native_bpm END,
+                    native_bpm_confidence = CASE WHEN NEW.bpm IS NOT OLD.bpm THEN NULL ELSE native_bpm_confidence END,
+                    native_camelot = CASE WHEN NEW.camelot IS NOT OLD.camelot THEN NULL ELSE native_camelot END,
+                    native_key_root = CASE WHEN NEW.camelot IS NOT OLD.camelot THEN NULL ELSE native_key_root END,
+                    native_key_mode = CASE WHEN NEW.camelot IS NOT OLD.camelot THEN NULL ELSE native_key_mode END
+                  WHERE match_key = NEW.match_key;
+                END
+            """)
             // Dataset-sidecar identity (offline MusicMoveArr dumps). `isrc` and
             // `recording_mbid` are hard cross-source identity; `deezer_bpm` /
             // `deezer_gain` are the dump's DJ metrics (a cross-check next to the
@@ -1182,6 +1214,123 @@ public final class FeatureStore {
                 WHERE match_key = ?
             """, arguments: [loudness, checkedAt, energy, energy, EnergyAnalyzer.model, checkedAt, matchKey])
         }
+    }
+
+    // MARK: - Calibration (SoundCalibration)
+
+    public struct CalibrationRow: Sendable {
+        public let matchKey: String
+        public let embedding: [Float]?
+        public let embeddingModel: String?
+    }
+
+    public struct CalibrationUpdate: Sendable {
+        public let matchKey: String
+        public var energy: Double?
+        public var valence: Double?
+        public var override: SoundCalibration.Override?
+
+        public init(matchKey: String, energy: Double? = nil, valence: Double? = nil,
+                    override: SoundCalibration.Override? = nil) {
+            self.matchKey = matchKey
+            self.energy = energy
+            self.valence = valence
+            self.override = override
+        }
+    }
+
+    /// Up to `limit` rows not yet brought in line with calibration `version` (new rows, stale rows, or all of
+    /// them after a new calibration). Ordered by match_key so a batch loop walks forward deterministically.
+    public func rowsNeedingCalibration(version: String, after: String = "", limit: Int) -> [CalibrationRow] {
+        (try? dbQueue.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT match_key, embedding, embedding_model FROM track_features
+                WHERE calibration_version IS NOT ? AND match_key > ?
+                ORDER BY match_key LIMIT ?
+            """, arguments: [version, after, limit])
+        })?.compactMap { r in
+            guard let mk = r["match_key"] as String? else { return nil }
+            let data = r["embedding"] as Data?
+            return CalibrationRow(matchKey: mk, embedding: data.map(Self.floats), embeddingModel: r["embedding_model"])
+        } ?? []
+    }
+
+    /// Apply one batch in ONE transaction and stamp every row with `version` (also rows with nothing to
+    /// change, so they are not visited again).
+    /// - energy replaces the level-based value (energy_model `clap-moods-v1`); valence goes into attributes.valence.
+    /// - an override moves the analyzer's own tempo/key into native_* the first time (never an earlier override);
+    ///   a row that had an override but no longer does gets its own measurement back.
+    /// Each row is first marked '~applying' (calibrated_at), so the stale-trigger ignores these writes.
+    public func applyCalibration(_ updates: [CalibrationUpdate], version: String, at: String) throws {
+        guard !updates.isEmpty else { return }
+        try dbQueue.write { db in
+            let unstamp = try db.makeStatement(sql: """
+                UPDATE track_features SET calibration_version = NULL, calibrated_at = '~applying' WHERE match_key = ?
+            """)
+            let energy = try db.makeStatement(sql: "UPDATE track_features SET energy = ?, energy_model = ? WHERE match_key = ?")
+            let valence = try db.makeStatement(sql: """
+                UPDATE track_features SET attributes = json_set(COALESCE(attributes, '{}'), '$.valence', ?) WHERE match_key = ?
+            """)
+            // native_bpm_confidence -1 = "the analyzer had no confidence"; its presence marks a kept native tempo
+            let bpm = try db.makeStatement(sql: """
+                UPDATE track_features SET
+                  native_bpm = CASE WHEN native_bpm_confidence IS NULL THEN bpm ELSE native_bpm END,
+                  native_bpm_confidence = COALESCE(native_bpm_confidence, bpm_confidence, -1),
+                  bpm = ?, bpm_confidence = ?
+                WHERE match_key = ?
+            """)
+            let restoreBpm = try db.makeStatement(sql: """
+                UPDATE track_features SET bpm = native_bpm, bpm_confidence = NULLIF(native_bpm_confidence, -1),
+                  native_bpm = NULL, native_bpm_confidence = NULL
+                WHERE match_key = ? AND native_bpm_confidence IS NOT NULL
+            """)
+            // native_camelot '' = "the analyzer had no key"; its presence marks a kept native key
+            let key = try db.makeStatement(sql: """
+                UPDATE track_features SET
+                  native_key_root = CASE WHEN native_camelot IS NULL THEN key_root ELSE native_key_root END,
+                  native_key_mode = CASE WHEN native_camelot IS NULL THEN key_mode ELSE native_key_mode END,
+                  native_camelot = COALESCE(native_camelot, camelot, ''),
+                  camelot = ?, key_root = ?, key_mode = ?, key_confidence = ?
+                WHERE match_key = ?
+            """)
+            let restoreKey = try db.makeStatement(sql: """
+                UPDATE track_features SET camelot = NULLIF(native_camelot, ''), key_root = native_key_root,
+                  key_mode = native_key_mode, key_confidence = NULL,
+                  native_camelot = NULL, native_key_root = NULL, native_key_mode = NULL
+                WHERE match_key = ? AND native_camelot IS NOT NULL
+            """)
+            let stamp = try db.makeStatement(sql: """
+                UPDATE track_features SET calibration_version = ?, calibrated_at = ? WHERE match_key = ?
+            """)
+            for u in updates {
+                try unstamp.execute(arguments: [u.matchKey])
+                if let e = u.energy {
+                    try energy.execute(arguments: [e, SoundCalibration.energyModel, u.matchKey])
+                }
+                if let v = u.valence {
+                    try valence.execute(arguments: [v, u.matchKey])
+                }
+                if let b = u.override?.bpm {
+                    try bpm.execute(arguments: [b, u.override?.bpmConfidence, u.matchKey])
+                } else {
+                    try restoreBpm.execute(arguments: [u.matchKey])
+                }
+                if let c = u.override?.camelot, let rm = SoundCalibration.keyRootMode(camelot: c) {
+                    try key.execute(arguments: [c, rm.root, rm.mode, u.override?.keyConfidence, u.matchKey])
+                } else {
+                    try restoreKey.execute(arguments: [u.matchKey])
+                }
+                try stamp.execute(arguments: [version, at, u.matchKey])
+            }
+        }
+    }
+
+    /// Rows brought in line with calibration `version` (for progress).
+    public func calibratedCount(version: String) -> Int {
+        (try? dbQueue.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_features WHERE calibration_version = ?",
+                             arguments: [version]) ?? 0
+        }) ?? 0
     }
 
     /// How many rows already carry energy on the current scale (for progress).

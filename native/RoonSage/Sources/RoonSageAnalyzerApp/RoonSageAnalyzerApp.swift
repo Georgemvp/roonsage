@@ -57,6 +57,7 @@ struct RoonSageAnalyzerApp: App {
         model.autoPreviewIfEnabled()         // embed file-less (Qobuz) tracks
         model.autoDeezerGenreIfEnabled()     // backfill Deezer genres
         model.autoArousalRefreshIfNeeded()   // one-time perceptual-energy axis
+        model.autoCalibrationLoop()          // energy/valence heads + confirmed tempo/key (calibration.json)
         model.loadCLAPIfNeeded()             // start loading CLAP immediately
         model.startServingIfNeeded()         // the :5766 analyzer/audio server
     }

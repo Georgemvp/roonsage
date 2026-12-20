@@ -23,6 +23,19 @@ het streamen en de sonische analyse; de analyzer voegt BPM/Camelot/vectoren toe 
 DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 
 ## Now
+**Branch `feat/analyse-kalibratie` (2026-12-20, lokaal, NIET gepusht/getagd/uitgerold — wacht op Casper):**
+analyzer past MediaSage's kalibratie toe (`AnalyzerCore/SoundCalibration.swift`, `CalibrationBackfill.swift`).
+- Bron: `~/Library/Application Support/RoonSageAnalyzer/calibration.json`, door de statusdienst gekopieerd uit
+  `~/mediasage-docker/data/analyzer-calibration.json` (MediaSage schrijft die na elke klankimport).
+- energy = CLAP-kop getraind op Plex-moods (CV AUC 0,92; `energy_model` `clap-moods-v1`), attributes.valence
+  = CLAP-kop (0,845 i.p.v. 0,74), BPM/toonsoort waar Essentia/Deezer ze bevestigden; eigen meting in `native_*`.
+- Trigger `tf_calibration_stale`: elke andere schrijver (heranalyse, loudness-backfill, attribuutverversing)
+  maakt de rij weer "te doen"; de lus draait bij start, na een analyse en elk half uur.
+- Bewijs: `swift test` 1170 groen, release-build ok, l10n 0 missend. Proef op kopie van de echte analyzer.db:
+  81.137 rijen in 24 s (debug), 2e ronde 0; energie per genre klassiek 0,34 … metal 0,82 (oud: 0,49 … 0,77,
+  ambient boven jazz); 22.537 toonsoorten door Essentia vervangen (30% gelijk aan de analyzer).
+- Uitrollen = analyzer-release (tag `analyzer-v…`) en de app op de mini vervangen.
+
 **Release 2026-12-18 (PR #26):** v1.10.301 (macOS) — databaseback-ups: standaard 2 i.p.v. 7
 (`DatabaseManager.runBackup(keep:)`, test `testRunBackupKeepsTwoByDefault`). Elke back-up is ~650 MB; de
 mini liep vol. Back-ups op de mini met de hand al teruggebracht naar 2.
@@ -112,6 +125,8 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 - CLAPEngine mag NOOIT een dependency van RoonSageCore/RoonSageUI worden: dat blaast elke client weer op met ~746 MB
 
 ## Decisions
+- DECISION: kalibratie leeft in MediaSage, de analyzer past alleen toe (dot product per rij) — trainen vraagt
+  Plex-moods en Essentia, die de analyzer niet heeft; toepassen kost geen model en geen geheugen.
 - **BESLIST 2026-08-23 (user: "Ja"):** Alchemy, Song Paths en Sonic DNA blijven → CLAPEngine blijft, de analyzer krimpt tot batchjob i.p.v. server, en vergelijkbaar/radio delegeert naar Plex. Plan: `native/docs/PLEX_MIGRATION.md`. Getoetst: Plex' `/nearest` geeft HTTP 200 vanuit een gewone client (99,94% van de tracks geanalyseerd), maar levert géén BPM/toonsoort/loudness en géén ruwe vectoren.
 - Sonic-fit CLAP zit achter `SonicFitScoring`; alleen `ClapSonicFit` in de analyzer-app registreert. Client = provider nil = pre-sonische ordening (2026-08-23).
 
