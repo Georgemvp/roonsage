@@ -106,6 +106,8 @@ final class AnalyzerModel {
     private(set) var isDeezerGenreEnriching = false
     private(set) var deezerGenreCount = 0
     private(set) var isServing = false
+    private(set) var calibration: CalibrationProgress?
+    private(set) var isCalibrating = false
     var status = ""
 
     private let store: FeatureStore?
@@ -114,6 +116,8 @@ final class AnalyzerModel {
     private var enricher: GenreEnricher?
     private var popularityEnricher: PopularityEnricher?
     private var loudnessBackfill: LoudnessBackfill?
+    private var calibrationBackfill: CalibrationBackfill?
+    private var calibrationLoop: Task<Void, Never>?
     private var identityBackfill: IdentityBackfill?
     private var lyricsBackfill: LyricsBackfill?
     private var previewBackfill: PreviewEmbeddingBackfill?
@@ -228,6 +232,8 @@ final class AnalyzerModel {
             autoIdentityIfEnabled()
             // Words the files already carry (.lrc sidecars, SYLT/USLT frames).
             autoLyricsIfEnabled()
+            // New rows: energy/valence from the calibration heads, confirmed tempo/key.
+            startCalibration()
         }
     }
 
@@ -361,6 +367,38 @@ final class AnalyzerModel {
     }
 
     func cancelLoudness() { loudnessBackfill?.cancel() }
+
+    // MARK: - Calibration (energy/valence heads, confirmed tempo/key — see SoundCalibration)
+
+    /// One pass over the rows not yet in line with `calibration.json`. No audio, no model: seconds of CPU.
+    func startCalibration() {
+        guard let store, !isCalibrating else { return }
+        isCalibrating = true
+        let b = CalibrationBackfill(store: store)
+        calibrationBackfill = b
+        Task {
+            let outcome = await b.run { p in Task { @MainActor in self.calibration = p } }
+            isCalibrating = false
+            if let error = outcome.error {
+                Log.error("Kalibratie \(outcome.version ?? "?") mislukt: \(error)", category: .audio)
+            } else if outcome.updated > 0 {
+                Log.info("Kalibratie \(outcome.version ?? "?"): \(outcome.updated) tracks bijgewerkt.", category: .audio)
+                refresh()
+            }
+        }
+    }
+
+    /// At launch and every 30 minutes: a new calibration file (MediaSage writes one after each import) or
+    /// rows un-stamped by a re-analysis are picked up without a restart. Idempotent.
+    func autoCalibrationLoop() {
+        guard calibrationLoop == nil, store != nil else { return }
+        calibrationLoop = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.startCalibration()
+                try? await Task.sleep(nanoseconds: 30 * 60 * 1_000_000_000)
+            }
+        }
+    }
 
     /// Trickle the loudness backfill in the background when enabled. Exits fast when
     /// coverage is complete, so it's cheap to call on every launch.
