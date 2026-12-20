@@ -92,6 +92,8 @@ final class AnalyzerModel {
     private(set) var popularityCount = 0
     private(set) var loudness: LoudnessProgress?
     private(set) var isLoudnessBackfilling = false
+    private(set) var isKeyBackfilling = false
+    private(set) var keyProgress: KeyBackfillProgress?
     private(set) var identity: IdentityProgress?
     private(set) var isIdentityBackfilling = false
     private(set) var hardIdentityCount = 0
@@ -116,6 +118,7 @@ final class AnalyzerModel {
     private var enricher: GenreEnricher?
     private var popularityEnricher: PopularityEnricher?
     private var loudnessBackfill: LoudnessBackfill?
+    private var keyBackfill: KeyBackfill?
     private var calibrationBackfill: CalibrationBackfill?
     private var calibrationLoop: Task<Void, Never>?
     private var identityBackfill: IdentityBackfill?
@@ -363,10 +366,29 @@ final class AnalyzerModel {
             isLoudnessBackfilling = false
             refresh()
             status = "Loudness: \(loudnessCount)/\(trackCount) tracks."
+            // Same disk, so after (not next to) the loudness pass: one decoder on the drive at a time.
+            if autoLoudness { startKeys() }
         }
     }
 
-    func cancelLoudness() { loudnessBackfill?.cancel() }
+    func cancelLoudness() { loudnessBackfill?.cancel(); keyBackfill?.cancel() }
+
+    /// Move rows analysed before the learned key estimator to it (KeyBackfill). Disk-gentle, resumable,
+    /// exits at once when every row is on the current model.
+    func startKeys() {
+        guard let store, !isKeyBackfilling, !isLoudnessBackfilling else { return }
+        isKeyBackfilling = true
+        let b = KeyBackfill(store: store, sampleRate: analysisSampleRate)
+        keyBackfill = b
+        Task {
+            let attempted = await b.run { p in Task { @MainActor in self.keyProgress = p } }
+            isKeyBackfilling = false
+            if attempted > 0 {
+                Log.info("Toonsoort opnieuw bepaald voor \(attempted) tracks (\(KeyAnalyzer.model)).", category: .audio)
+                refresh()
+            }
+        }
+    }
 
     // MARK: - Calibration (energy/valence heads, confirmed tempo/key — see SoundCalibration)
 

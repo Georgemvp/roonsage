@@ -75,6 +75,8 @@ public struct SoundCalibration: Decodable, Sendable {
 
     /// `energy_model` value of a calibrated row.
     public static let energyModel = "clap-moods-v1"
+    /// `key_model` of a key taken over from the calibration file (Essentia's measurement).
+    public static let overrideKeyModel = "essentia-calibration"
 
     enum CodingKeys: String, CodingKey {
         case format, version, energy, valence, tracks

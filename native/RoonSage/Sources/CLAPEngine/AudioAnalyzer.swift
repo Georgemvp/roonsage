@@ -8,6 +8,8 @@ public struct AudioFeatures: Sendable, Codable {
     public var keyRoot: String       // "C", "C#", …
     public var keyMode: String       // "major" | "minor"
     public var camelot: String       // "8A", "5B", …
+    /// Chance the key agrees with Essentia's KeyExtractor (KeyAnalyzer.Estimate); nil for older payloads.
+    public var keyConfidence: Double?
     public var energy: Double        // perceptual 0…1 (EnergyAnalyzer, AudioMuse-style dBFS)
     public var durationSec: Double
     public var loudness: Double?     // K-weighted LUFS (BS.1770); nil when uncomputed
@@ -19,12 +21,14 @@ public struct AudioFeatures: Sendable, Codable {
     public var embeddingModelVersion: String = ""      // e.g. "clap-…-v1"
 
     public init(bpm: Double, bpmConfidence: Double, keyRoot: String, keyMode: String,
-                camelot: String, energy: Double, durationSec: Double, loudness: Double? = nil,
+                camelot: String, keyConfidence: Double? = nil, energy: Double, durationSec: Double,
+                loudness: Double? = nil,
                 embedding: [Float] = [], moods: [String: Float] = [:],
                 attributes: [String: Float] = [:],
                 embeddingModelVersion: String = "") {
         self.bpm = bpm; self.bpmConfidence = bpmConfidence
         self.keyRoot = keyRoot; self.keyMode = keyMode; self.camelot = camelot
+        self.keyConfidence = keyConfidence
         self.energy = energy; self.durationSec = durationSec; self.loudness = loudness
         self.embedding = embedding; self.moods = moods; self.attributes = attributes
         self.embeddingModelVersion = embeddingModelVersion
@@ -38,6 +42,7 @@ public struct AudioFeatures: Sendable, Codable {
         keyRoot = try c.decode(String.self, forKey: .keyRoot)
         keyMode = try c.decode(String.self, forKey: .keyMode)
         camelot = try c.decode(String.self, forKey: .camelot)
+        keyConfidence = try c.decodeIfPresent(Double.self, forKey: .keyConfidence)
         energy = try c.decode(Double.self, forKey: .energy)
         durationSec = try c.decode(Double.self, forKey: .durationSec)
         embedding = try c.decodeIfPresent([Float].self, forKey: .embedding) ?? []
@@ -73,7 +78,7 @@ public struct AudioAnalyzer {
         )
         let (bpm, conf) = TempoAnalyzer.bpm(audio.samples, sampleRate: audio.sampleRate,
                                             minBpm: minBpm, maxBpm: maxBpm, priorCenter: priorBpm)
-        let key = KeyAnalyzer.detect(audio.samples, sampleRate: audio.sampleRate)
+        let key = KeyAnalyzer.estimate(audio.samples, sampleRate: audio.sampleRate)
 
         var embedding: [Float] = []
         var moods: [String: Float] = [:]
@@ -92,6 +97,7 @@ public struct AudioAnalyzer {
             keyRoot: Camelot.note(rootIndex: key.rootIndex),
             keyMode: key.mode,
             camelot: Camelot.code(rootIndex: key.rootIndex, mode: key.mode),
+            keyConfidence: key.confidence,
             energy: EnergyAnalyzer.perceptual(audio.samples),
             durationSec: audio.fullDurationSec > 0 ? audio.fullDurationSec : audio.duration,
             loudness: LoudnessAnalyzer.integratedLUFS(audio.samples, sampleRate: audio.sampleRate),
