@@ -23,6 +23,10 @@ het streamen en de sonische analyse; de analyzer voegt BPM/Camelot/vectoren toe 
 DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 
 ## Now
+**Release 2026-12-21 (PR #31): analyzer-v1.1.237 — UITGEROLD** (bak-1.1.235/236). KeyBackfill decodeert 2 bestanden
+tegelijk; met 1 ging het na de Essentia-meting ~1.000–1.200/uur (de helft van de pogingen zijn rijen waarvan het
+bestand niet meer bestaat). Essentia-meting klaar: 76.807 van 76.810.
+
 **Release 2026-12-20 (PR #29 + #30): analyzer-v1.1.236 — UITGEROLD op de mini** (via 1.1.235; CI-DMG
 geverifieerd, oude apps `.bak-1.1.234` en `.bak-1.1.235`, bootout → ditto → bootstrap; 1 PID, /health 5766+5767).
 - Eigen toonsoortbepaling (`CLAPEngine/KeyAnalyzer.swift`, `model` `hpcp-learned-v1`): 36-bin HPCP, gecorreleerd met
