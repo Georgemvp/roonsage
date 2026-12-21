@@ -10,8 +10,8 @@ public struct KeyBackfillProgress: Sendable {
 /// Re-estimates the key of rows analysed before the learned estimator (`KeyAnalyzer.model`), so the whole
 /// library moves to it without a full re-analysis (no CLAP, no tempo: only the key needs the audio again).
 ///
-/// Same manners as LoudnessBackfill: one file at a time with a pause, because the library is on a slow
-/// external drive. Resumable and idempotent: every attempted row gets `key_checked_at` (also on a failed
+/// Gentle like LoudnessBackfill: `workers` files at a time (default 2) with a pause, because the library
+/// is on a slow external drive. Resumable and idempotent: every attempted row gets `key_checked_at` (also on a failed
 /// decode) and rows already on the current model are never selected. A key the calibration took over from
 /// Essentia stays visible; the new estimate is kept underneath (see FeatureStore.setKeyBackfill).
 public final class KeyBackfill {
@@ -20,16 +20,20 @@ public final class KeyBackfill {
     private let maxSeconds: Double
     private let sampleRate: Double
     private let throttleNanos: UInt64
+    private let workers: Int
     private var cancelled = false
 
     /// `maxSeconds` 360 is the window the templates were trained on (native/scripts/key-lab/features.py).
+    /// `workers` files are decoded at the same time: 2 measured as the useful maximum on the mini
+    /// (one decode keeps ~1.3 cores busy; the drive still has room).
     public init(store: FeatureStore, batch: Int = 50, maxSeconds: Double = 360,
-                sampleRate: Double = 22050, throttleMs: UInt64 = 120) {
+                sampleRate: Double = 22050, throttleMs: UInt64 = 120, workers: Int = 2) {
         self.store = store
         self.batch = max(1, batch)
         self.maxSeconds = maxSeconds
         self.sampleRate = sampleRate
         self.throttleNanos = throttleMs * 1_000_000
+        self.workers = max(1, workers)
     }
 
     public func cancel() { cancelled = true }
@@ -43,16 +47,31 @@ public final class KeyBackfill {
         while !cancelled {
             let tracks = store.tracksNeedingKey(limit: batch)
             if tracks.isEmpty { break }
-            for t in tracks {
+            let (maxSeconds, sampleRate) = (self.maxSeconds, self.sampleRate)
+            for start in stride(from: 0, to: tracks.count, by: workers) {
                 if cancelled { break }
-                let e = Self.estimate(path: t.filePath, maxSeconds: maxSeconds, sampleRate: sampleRate)
-                try? store.setKeyBackfill(
-                    matchKey: t.matchKey,
-                    camelot: e.map { Camelot.code(rootIndex: $0.rootIndex, mode: $0.mode) },
-                    root: e.map { Camelot.note(rootIndex: $0.rootIndex) }, mode: e?.mode,
-                    confidence: e?.confidence, checkedAt: Self.now())
-                attempted += 1
-                if attempted % 25 == 0 { onProgress(KeyBackfillProgress(done: store.currentKeyCount(), total: total)) }
+                let chunk = Array(tracks[start..<min(start + workers, tracks.count)])
+                let results = await withTaskGroup(of: (String, KeyAnalyzer.Estimate?).self) { group in
+                    for t in chunk {
+                        group.addTask {
+                            (t.matchKey, Self.estimate(path: t.filePath, maxSeconds: maxSeconds, sampleRate: sampleRate))
+                        }
+                    }
+                    var out: [(String, KeyAnalyzer.Estimate?)] = []
+                    for await r in group { out.append(r) }
+                    return out
+                }
+                for (matchKey, e) in results {
+                    try? store.setKeyBackfill(
+                        matchKey: matchKey,
+                        camelot: e.map { Camelot.code(rootIndex: $0.rootIndex, mode: $0.mode) },
+                        root: e.map { Camelot.note(rootIndex: $0.rootIndex) }, mode: e?.mode,
+                        confidence: e?.confidence, checkedAt: Self.now())
+                    attempted += 1
+                    if attempted % 25 == 0 {
+                        onProgress(KeyBackfillProgress(done: store.currentKeyCount(), total: total))
+                    }
+                }
                 if throttleNanos > 0 { try? await Task.sleep(nanoseconds: throttleNanos) }
             }
         }

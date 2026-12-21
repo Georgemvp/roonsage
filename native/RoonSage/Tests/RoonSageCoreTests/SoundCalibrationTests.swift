@@ -227,6 +227,14 @@ final class SoundCalibrationTests: XCTestCase {
         XCTAssertTrue(store.tracksNeedingLoudness(limit: 10).isEmpty)
     }
 
+    func testKeyBackfillWorksThroughEveryRowWithTwoWorkers() async throws {
+        let store = try FeatureStore(path: dir + "/analyzer.db")
+        try store.upsertBatch((0..<5).map { row("m\($0)") })     // files that do not exist
+        let attempted = await KeyBackfill(store: store, batch: 3, throttleMs: 0, workers: 2).run { _ in }
+        XCTAssertEqual(attempted, 5)
+        XCTAssertTrue(store.tracksNeedingKey(limit: 10).isEmpty, "each attempted row is stamped, also a failed one")
+    }
+
     func testNoCalibrationFileDoesNothing() async throws {
         let store = try FeatureStore(path: dir + "/analyzer.db")
         try store.upsertBatch([row("a")])
