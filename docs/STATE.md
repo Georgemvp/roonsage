@@ -84,7 +84,7 @@ PID-check + /health 5766/5767 ok; oude 1.1.232 als reserve in een Claude-scratch
   CONTROLEER: `sqlite3 "file:$HOME/Library/Application Support/RoonSage/library.db?mode=ro" "SELECT source,COUNT(*) FROM tracks GROUP BY source"` → local hoort ~24k.
 - Xcode 27.2 + iOS 27.2-sim staan op de mini (DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer;
   xcode-select wijst nog naar CLT). `native/scripts/ui-verify.sh` → 7/7 XCUITests.
-- Open: mini als release-runner (runner `mac-mini-casper` is online, label nog `xcode-26`) — de ≥25 GB vrije
+- Vervallen (2026-12-22, runner losgekoppeld: de repo is openbaar): mini als release-runner — de ≥25 GB vrije
   schijf is er sinds de opruiming van 2026-12-18 (26 GB vrij). Krap: elke build kost ~2 GB.
 
 **Release 2026-12-10** — Mistral als AI-provider + chat-DJ (PR #10, commit `e6997a9`):
