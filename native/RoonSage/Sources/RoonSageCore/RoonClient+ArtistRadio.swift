@@ -1,5 +1,6 @@
 import Accelerate
 import Foundation
+import os
 
 // MARK: - AI Artist Radios → Qobuz
 //
@@ -1615,6 +1616,8 @@ extension RoonClient {
         Task { await TaskScheduler.shared.unregister(Self.artistRadioRefreshTaskName) }
     }
 
+    private static let qobuzMissingLogged = OSAllocatedUnfairLock(initialState: false)
+
     /// One pass of the Qobuz radio mirror. Lifted out of the old `while true` body
     /// unchanged — same branches, same log lines — so the scheduler can drive it
     /// and report on it.
@@ -1623,7 +1626,10 @@ extension RoonClient {
                 if !self.radioSyncEnabled {
                     Log.info("AI radio auto-sync staat uit (Instellingen → Radio's).", category: .network)
                 } else if !self.qobuzConfigured {
-                    Log.warning("AI radio auto-sync overgeslagen — Qobuz is niet ingesteld op de server (Instellingen → Server).", category: .network)
+                    // Een instelling, geen storing: één keer per start melden (1.534 van deze regels tot 2026-12-22).
+                    if Self.qobuzMissingLogged.withLock({ logged in defer { logged = true }; return !logged }) {
+                        Log.warning("AI radio auto-sync overgeslagen — Qobuz is niet ingesteld op de server (Instellingen → Server).", category: .network)
+                    }
                 } else if let selection = self.radioSyncSelection {
                     // Explicit per-radio selection: mirror exactly those radios; no
                     // daypart rotation. An empty selection clears our Qobuz mirror.

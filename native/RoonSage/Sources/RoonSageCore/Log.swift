@@ -50,7 +50,7 @@ public enum LogLevel: Int, Comparable, Sendable {
 
 /// Vaste categorieën zodat het bestand consistent gefilterd kan worden.
 /// Voeg gerust toe — het is een gewone string-enum.
-public enum LogCategory: String, Sendable {
+public enum LogCategory: String, Sendable, CaseIterable {
     case app, roon, sync, audio, network, db, ui, llm, scrobble
 }
 
@@ -140,11 +140,11 @@ final class LogStore: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "com.roonsage.log", qos: .utility)
     private let fileManager = FileManager.default
-    private let maxBytes = 5 * 1024 * 1024          // roteer bij ~5 MB
-    private let subsystem = Bundle.main.bundleIdentifier ?? "com.roonsage"
+    private let maxBytes: Int
 
     private var handle: FileHandle?
-    private var loggers: [LogCategory: Logger] = [:]
+    /// Vooraf gemaakt: er wordt vanaf elke thread gelogd, en een dictionary die onderweg groeit kan dan crashen.
+    private let loggers: [LogCategory: Logger]
 
     let directory: URL
     let currentFileURL: URL
@@ -157,11 +157,24 @@ final class LogStore: @unchecked Sendable {
         return f
     }()
 
-    private init() {
-        // Zelfde conventie als RoonClient.databaseURL: Application Support/RoonSage/.
+    /// Zelfde conventie als RoonClient.databaseURL: Application Support/RoonSage/. Tests krijgen een eigen map: hun
+    /// opzettelijke fouten stonden anders als "disk I/O error" in het echte logboek (2026-12-22).
+    static var defaultDirectory: URL {
+        if NSClassFromString("XCTestCase") != nil {
+            return FileManager.default.temporaryDirectory.appendingPathComponent("RoonSage-testlogs", isDirectory: true)
+        }
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        directory = appSupport.appendingPathComponent("RoonSage/logs", isDirectory: true)
+        return appSupport.appendingPathComponent("RoonSage/logs", isDirectory: true)
+    }
+
+    init(directory: URL = LogStore.defaultDirectory, maxBytes: Int = 5 * 1024 * 1024) {     // roteer bij ~5 MB
+        self.directory = directory
+        self.maxBytes = maxBytes
+        let subsystem = Bundle.main.bundleIdentifier ?? "com.roonsage"
+        loggers = Dictionary(uniqueKeysWithValues: LogCategory.allCases.map {
+            ($0, Logger(subsystem: subsystem, category: $0.rawValue))
+        })
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         currentFileURL = directory.appendingPathComponent("roonsage.log")
         rotatedFileURL = directory.appendingPathComponent("roonsage.log.1")
@@ -169,12 +182,7 @@ final class LogStore: @unchecked Sendable {
     }
 
     func osLogger(_ category: LogCategory) -> Logger {
-        // os.Logger is goedkoop maar we cachen per categorie. Toegang is alleen
-        // vanaf de aanroeper-thread; race is onschadelijk (idempotente init).
-        if let l = loggers[category] { return l }
-        let l = Logger(subsystem: subsystem, category: category.rawValue)
-        loggers[category] = l
-        return l
+        loggers[category] ?? Logger()
     }
 
     func append(level: LogLevel, category: LogCategory, message: String, file: String, line: Int) {
@@ -187,27 +195,40 @@ final class LogStore: @unchecked Sendable {
     private func write(_ text: String) {
         guard let data = text.data(using: .utf8) else { return }
         let fh = openHandle()
-        fh?.write(data)
+        try? fh?.write(contentsOf: data)     // write(_:) stopt de app met een exception als de schijf vol is
         rotateIfNeeded(fh)
     }
 
     private func openHandle() -> FileHandle? {
         if let handle { return handle }
-        if !fileManager.fileExists(atPath: currentFileURL.path) {
-            fileManager.createFile(atPath: currentFileURL.path, contents: nil)
-        }
-        handle = try? FileHandle(forWritingTo: currentFileURL)
-        _ = try? handle?.seekToEnd()
+        // O_APPEND: de app en de analyzer schrijven in hetzelfde bestand. Met elk een eigen positie overschreven ze
+        // elkaars regels.
+        let fd = open(currentFileURL.path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+        guard fd >= 0 else { return nil }
+        handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         return handle
     }
 
     private func rotateIfNeeded(_ fh: FileHandle?) {
         guard let size = try? fh?.offset(), size > UInt64(maxBytes) else { return }
+        let current = Self.fileNumber(atPath: currentFileURL.path), mine = fh.flatMap(Self.fileNumber(of:))
         try? handle?.close()
         handle = nil
+        // Heeft de andere app al geroteerd, dan is alleen opnieuw openen genoeg; anders verdween het vorige bestand.
+        guard current == mine else { return }
         try? fileManager.removeItem(at: rotatedFileURL)
         try? fileManager.moveItem(at: currentFileURL, to: rotatedFileURL)
         writeHeader()
+    }
+
+    private static func fileNumber(atPath path: String) -> ino_t? {
+        var info = stat()
+        return stat(path, &info) == 0 ? info.st_ino : nil
+    }
+
+    private static func fileNumber(of handle: FileHandle) -> ino_t? {
+        var info = stat()
+        return fstat(handle.fileDescriptor, &info) == 0 ? info.st_ino : nil
     }
 
     /// Eén kopregel per (her)start zodat sessies in het bestand herkenbaar zijn.

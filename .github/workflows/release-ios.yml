@@ -15,13 +15,12 @@ on:
         required: true
         default: '1.6.2'
       runner:
-        description: 'Waar bouwen: self-hosted (de mini) of een GitHub-machine (Apple silicon, nooit Intel)'
+        description: 'Op welke GitHub-machine bouwen (Apple silicon, nooit Intel)'
         type: choice
         default: macos-26
         options:
           - macos-26
           - macos-15
-          - self-hosted
       upload:
         description: 'Naar TestFlight uploaden (uit = alleen archief bouwen, als proef)'
         type: boolean
@@ -36,8 +35,8 @@ jobs:
     # Standaard op een GitHub-machine (Apple silicon, macos-26: daar staat Xcode 27, sinds
     # april 2027 verplicht voor App Store-uploads). Xcode tekent dan via de App Store
     # Connect-sleutel (cloud-signing), of met APPLE_DISTRIBUTION_CERTIFICATE als dat secret
-    # bestaat. De self-hosted mini blijft handmatig te kiezen.
-    runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.runner == 'self-hosted') && fromJSON('["self-hosted","macOS","xcode-26"]') || (github.event_name == 'workflow_dispatch' && inputs.runner) || 'macos-26' }}
+    # bestaat. Geen eigen runner: deze repo is openbaar (zie native/scripts/check-local.sh).
+    runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.runner) || 'macos-26' }}
     timeout-minutes: 60
 
     steps:
@@ -110,18 +109,6 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" build.keychain >/dev/null
           security list-keychains -d user -s build.keychain login.keychain-db
           rm -f /tmp/dist.p12
-
-      - name: Unlock login keychain for code signing
-        if: runner.environment == 'self-hosted'
-        env:
-          RUNNER_KEYCHAIN_PASSWORD: ${{ secrets.RUNNER_KEYCHAIN_PASSWORD }}
-        run: |
-          # Self-hosted runner: the login keychain is locked for background launchd services.
-          # Unlock it so codesign can access/create the Distribution private key.
-          security unlock-keychain -p "$RUNNER_KEYCHAIN_PASSWORD" ~/Library/Keychains/login.keychain-db
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$RUNNER_KEYCHAIN_PASSWORD" \
-            ~/Library/Keychains/login.keychain-db >/dev/null 2>&1 || true
-          security list-keychains -s ~/Library/Keychains/login.keychain-db
 
       - name: Build archive
         run: |
