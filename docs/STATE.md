@@ -27,7 +27,8 @@ DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 opnieuw (`LibraryWalker.isMoved` + `FeatureStore.relink`); 27.625 rijen zijn al vooraf herkoppeld, back-ups in `~/Backups/analyzer/`.
 `contentSignature` telt toon/kalibratie mee. Er blijven 17.788 rijen zonder bestand (6.456 met de oude driedelige sleutel).
 
-**2026-12-22, branch `feat/analyzer-robuust` (PR #33) — analyzer 1.1.239 UITGEROLD, lokaal gebouwd:** auditpunten 3 t/m 6 (`native/docs/ANALYZER_AUDIT_2026-12-22.md`) in
+**2026-12-22 (PR #33): analyzer 1.1.240 — UITGEROLD, lokaal gebouwd.** Toonmeting van ~430 naar ~7.200 nummers per uur: `FilePrefetch`
+leest elk bestand eerst in één keer, 4 workers, en de ronde door de muziekmap wacht op de toonmeting (`waitForBackfills`, max 6 uur). Verder: auditpunten 3 t/m 6 (`native/docs/ANALYZER_AUDIT_2026-12-22.md`) in
 `AnalyzerCore/AnalyzerUpkeep.swift`: dagelijkse ronde, stoppen zonder stempelen als het volume weg is, fouten in log en `/health`,
 wekelijkse back-up (`~/Library/Application Support/RoonSageAnalyzer/backups`, 2 bewaard). Databasewachttijd 15 s: zonder faalde elke
 schrijfactie die een lezer tegenkwam direct. `swift test`: 1191 uitgevoerd, 0 fouten. Uitrollen kan nu zonder GitHub-runner:
