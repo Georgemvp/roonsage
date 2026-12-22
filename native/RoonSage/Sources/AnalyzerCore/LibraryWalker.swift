@@ -87,7 +87,7 @@ public final class LibraryWalker {
     private enum WalkResult: Sendable {
         case full(TrackFeatureRow)
         case embeddingOnly(matchKey: String, embedding: [Float]?, model: String, moods: String?, attributes: String?)
-        case failed
+        case failed(String)
     }
 
     public func cancel() { cancelled = true }
@@ -119,7 +119,7 @@ public final class LibraryWalker {
             var pendingFull: [TrackFeatureRow] = []
             func flush() {
                 guard !pendingFull.isEmpty else { return }
-                try? store.upsertBatch(pendingFull)
+                AnalyzerIssues.shared.write("\(pendingFull.count) analyses") { try store.upsertBatch(pendingFull) }
                 pendingFull.removeAll(keepingCapacity: true)
             }
             func drainOne() async {
@@ -130,8 +130,13 @@ public final class LibraryWalker {
                     pendingFull.append(row); done += 1
                     if pendingFull.count >= 64 { flush() }
                 case .embeddingOnly(let key, let e, let mv, let mo, let at):
-                    try? store.setEmbedding(matchKey: key, embedding: e, model: mv, moods: mo, attributes: at); done += 1
-                case .failed: failed += 1
+                    AnalyzerIssues.shared.write("klankvector \(key)") {
+                        try store.setEmbedding(matchKey: key, embedding: e, model: mv, moods: mo, attributes: at)
+                    }
+                    done += 1
+                case .failed(let path):
+                    failed += 1
+                    AnalyzerIssues.shared.record("analysis", "mislukt: \(path)")
                 }
                 let processed = done + failed
                 let rate = Double(processed) / max(0.001, Date().timeIntervalSince(t0))
@@ -164,14 +169,15 @@ public final class LibraryWalker {
                 let row = store.rowState(matchKey: key)
                 if Self.isMoved(row: row, path: url.path) {
                     do { try store.relink(matchKey: key, path: url.path, mtime: mtime); relinked += 1 }
-                    catch { NSLog("[walker] relink failed for \(url.path): \(error)") }
+                    catch { AnalyzerIssues.shared.record("write", "nieuw pad \(url.path): \(error)") }
                 }
                 guard case .analyze(let mode) = Self.decide(row: row,
                                                             path: url.path, mtime: mtime,
                                                             currentModel: currentModel) else { continue }
                 discovered += 1
                 let clap = self.clap
-                group.addTask { Self.process(url, mtime: mtime, mode: mode, meta: meta, matchKey: key,
+                group.addTask { await FilePrefetch.load(url.path)
+                    return Self.process(url, mtime: mtime, mode: mode, meta: meta, matchKey: key,
                                              clap: clap, excerptSeconds: excerpt, sampleRate: sr,
                                              minBpm: bpmLo, maxBpm: bpmHi, priorBpm: bpmPrior, isoFormatter: iso) }
                 inFlight += 1
@@ -209,7 +215,7 @@ public final class LibraryWalker {
             // Scalars already stored — only (re)compute the embedding. We mark
             // the row with the current model version even on failure so a
             // permanently-unembeddable file isn't retried every run.
-            guard let clap else { return .failed }
+            guard let clap else { return .failed(url.path) }
             if let emb = try? clap.embed(url: url) {
                 return .embeddingOnly(matchKey: matchKey, embedding: emb,
                                       model: clap.modelVersion,
@@ -219,11 +225,11 @@ public final class LibraryWalker {
             return .embeddingOnly(matchKey: matchKey, embedding: nil,
                                   model: clap.modelVersion, moods: nil, attributes: nil)
         case .full:
-            guard !matchKey.replacingOccurrences(of: "\u{1f}", with: "").isEmpty else { return .failed }
+            guard !matchKey.replacingOccurrences(of: "\u{1f}", with: "").isEmpty else { return .failed(url.path) }
             guard let f = try? AudioAnalyzer.analyze(url: url, sampleRate: sampleRate,
                                                      excerptSeconds: excerptSeconds,
                                                      minBpm: minBpm, maxBpm: maxBpm, priorBpm: priorBpm,
-                                                     clap: clap) else { return .failed }
+                                                     clap: clap) else { return .failed(url.path) }
             return .full(TrackFeatureRow(
                 matchKey: matchKey, artist: meta.artist, title: meta.title, album: meta.album, year: meta.year,
                 filePath: url.path, fileMtime: mtime,

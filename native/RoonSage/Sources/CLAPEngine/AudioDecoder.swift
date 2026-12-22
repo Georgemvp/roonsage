@@ -99,6 +99,11 @@ public struct AudioDecoder {
         }
     }
 
+    /// A failed read with under a second to go is the end of the track; with more to go the file is damaged or cut off.
+    static func isEndOfTrack(missing: AVAudioFrameCount, of total: AVAudioFrameCount, sampleRate: Double) -> Bool {
+        missing < total && Double(missing) < sampleRate
+    }
+
     /// Shared read+convert engine for `decode` and `decodeWindows`. Reads the file
     /// in chunks, converts to mono Float32 at `targetSampleRate`, and hands each
     /// produced buffer to `onChunk`. `onEstimate` (optional) receives an output-size
@@ -167,7 +172,9 @@ public struct AudioDecoder {
                     return nil
                 }
                 do { try file.read(into: inBuf, frameCount: toRead) } catch {
-                    readError = error
+                    // FLAC in a fragmented MP4 (downloads from streaming services): `length` counts up to one block too
+                    // many, so the last read fails — without an NSError — with everything else already decoded.
+                    if isEndOfTrack(missing: remaining, of: framesToRead, sampleRate: inFormat.sampleRate) { remaining = 0 } else { readError = error }
                     outStatus.pointee = .endOfStream
                     return nil
                 }

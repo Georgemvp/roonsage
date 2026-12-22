@@ -121,6 +121,8 @@ final class AnalyzerModel {
     private var keyBackfill: KeyBackfill?
     private var calibrationBackfill: CalibrationBackfill?
     private var calibrationLoop: Task<Void, Never>?
+    private var upkeepLoop: Task<Void, Never>?
+    private var lastWalkEnd: Date?
     private var identityBackfill: IdentityBackfill?
     private var lyricsBackfill: LyricsBackfill?
     private var previewBackfill: PreviewEmbeddingBackfill?
@@ -208,6 +210,7 @@ final class AnalyzerModel {
             // scalar-only analyseren — de race die de eerste heranalyse-run
             // op 2026-07-13 166 embeddings kostte.
             let clap = await awaitCLAP()
+            await waitForBackfills()
             if clap == nil { Log.info("Analyse start zonder CLAP-model (niet geïnstalleerd?) — scalar-only.", category: .audio) }
             let w = LibraryWalker(store: store, concurrency: walkerConcurrency, clap: clap,
                                   excerptSeconds: excerptSeconds, sampleRate: analysisSampleRate,
@@ -217,6 +220,7 @@ final class AnalyzerModel {
                 Task { @MainActor in self.analyze = p }
             }
             isAnalyzing = false
+            lastWalkEnd = Date()
             refresh()
             status = "Analyzed \(ok), \(failed) failed. \(trackCount) tracks total."
             // Newly analyzed tracks have no MusicBrainz genres / popularity yet —
@@ -241,6 +245,16 @@ final class AnalyzerModel {
     }
 
     func cancelAnalyze() { walker?.cancel() }
+
+    /// The walk and the audio backfills share one spinning disk: next to a walk the key pass did ~430 tracks per hour,
+    /// alone thousands. The backfill goes first, at most six hours, so new music never waits longer than that.
+    private func waitForBackfills() async {
+        let limit = Date().addingTimeInterval(6 * 3600)
+        while isLoudnessBackfilling || isKeyBackfilling, Date() < limit {
+            status = "Wacht met zoeken naar nieuwe muziek tot de toonmeting klaar is…"
+            try? await Task.sleep(nanoseconds: 15 * 1_000_000_000)
+        }
+    }
 
     /// Volledige heranalyse (AudioMuse-pariteit): markeer alle rows en start de
     /// walker — scalars én embedding worden opnieuw uit de volledige track
@@ -422,14 +436,36 @@ final class AnalyzerModel {
         }
     }
 
+    /// Every hour: a new walk when the last one ended a day ago (music added while the app stays up was only seen
+    /// after a restart), and the weekly database snapshot. Both wait for a pass that is still running.
+    func autoUpkeepLoop() {
+        guard upkeepLoop == nil, let store else { return }
+        AnalyzerIssues.shared.onIssue = { Log.error($0, category: .audio) }
+        let backups = (store.databasePath as NSString).deletingLastPathComponent + "/backups"
+        upkeepLoop = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3600 * 1_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                guard !isAnalyzing, !isLoudnessBackfilling, !isKeyBackfilling else { continue }
+                await Task.detached(priority: .background) {
+                    do {
+                        if let path = try AnalyzerBackup.runIfDue(store: store, directory: backups) {
+                            Log.info("Back-up van analyzer.db: \(path)", category: .audio)
+                        }
+                    } catch { AnalyzerIssues.shared.record("backup", "\(error)") }
+                }.value
+                if let end = lastWalkEnd, Date().timeIntervalSince(end) >= 86_400,
+                   !MusicVolume.isMissing(for: musicPath) { autoStartIfEnabled() }
+            }
+        }
+    }
+
     /// Trickle the loudness backfill in the background when enabled. Exits fast when
     /// coverage is complete, so it's cheap to call on every launch.
     ///
-    /// It runs ALONGSIDE the analysis walk rather than waiting for it: the walk
-    /// re-enumerates the whole (large, USB-resident) tree on every launch, which
-    /// would otherwise keep the backfill permanently starved. The backfill is
-    /// single-threaded with a per-file pause, so the extra disk load stays modest
-    /// even during a walk. `refresh()` first so a launch call before the initial
+    /// The analysis walk waits for it (`waitForBackfills`), not the other way round: the
+    /// walk re-enumerates the whole (large, USB-resident) tree on every launch, which
+    /// would otherwise starve the backfill. `refresh()` first so a launch call before the initial
     /// count is populated still proceeds.
     func autoLoudnessIfEnabled() {
         guard autoLoudness, !isLoudnessBackfilling, store != nil else { return }
