@@ -10,6 +10,8 @@ Gemeten op de mini (analyzer 1.1.237, 31 uur aan) en op een kopie van `analyzer.
 
 > Punten 3 t/m 6 zijn gebouwd in `feat/analyzer-robuust` (analyzer 1.1.239), inclusief een databasewachttijd van 15 s.
 > Nog met `try?`: de netwerkverrijkers (genres, populariteit) en de tagger.
+> Punt 7 is opgelost bij het exporteren (niets verwijderd uit de database) en punt 9 deels: `/features` is gecomprimeerd (85 → 18 MB);
+> `/embeddings` (177 MB) laat zich niet comprimeren en gaat nog steeds in zijn geheel.
 
 ## Open, op volgorde van belang
 | # | Bevinding | Bewijs | Voorstel | Omvang |

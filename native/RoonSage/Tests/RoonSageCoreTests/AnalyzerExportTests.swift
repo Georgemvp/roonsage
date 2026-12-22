@@ -3,7 +3,7 @@
 import AVFoundation
 import XCTest
 
-/// What the analyzer hands to its clients: one row per track, compressed, and also for files with a wrong extension.
+/// What the analyzer hands to its clients (one row per track, compressed) and files it used to give up on.
 final class AnalyzerExportTests: XCTestCase {
     private var dir = ""
 
@@ -54,25 +54,9 @@ final class AnalyzerExportTests: XCTestCase {
         XCTAssertFalse(Gzip.isAccepted(nil))
     }
 
-    func testAnMP4NamedFLACIsDecodedAndLeavesNoLinkBehind() throws {
-        let m4a = URL(fileURLWithPath: dir + "/a.m4a"), flac = URL(fileURLWithPath: dir + "/a.flac")
-        try autoreleasepool {
-            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
-            let file = try AVAudioFile(forWriting: m4a, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100,
-                                                                   AVNumberOfChannelsKey: 1])
-            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 88_200))
-            buffer.frameLength = 88_200
-            for i in 0..<88_200 { buffer.floatChannelData?[0][i] = sin(Float(i) * 0.06) * 0.5 }
-            try file.write(from: buffer)
-        }
-        try FileManager.default.moveItem(at: m4a, to: flac)
-        XCTAssertTrue(MislabelledAudio.isMP4NamedFLAC(flac))
-        XCTAssertEqual(try AudioDecoder.decode(url: flac).duration, 2, accuracy: 0.2)
-
-        var link: URL?
-        MislabelledAudio.withReadableURL(flac) { link = $0 }
-        XCTAssertEqual(link?.pathExtension, "m4a")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: link?.path ?? ""))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: flac.path))
+    func testAFailedReadIsOnlyTheEndWhenUnderASecondIsMissing() {
+        XCTAssertTrue(AudioDecoder.isEndOfTrack(missing: 2_050, of: 13_438_976, sampleRate: 44_100))
+        XCTAssertFalse(AudioDecoder.isEndOfTrack(missing: 44_100 * 30, of: 13_438_976, sampleRate: 44_100), "cut off halfway")
+        XCTAssertFalse(AudioDecoder.isEndOfTrack(missing: 2_050, of: 2_050, sampleRate: 44_100), "nothing was read at all")
     }
 }

@@ -114,10 +114,6 @@ public struct MetadataReader {
     }
 
     public static func read(url: URL) -> TrackMetadata {
-        MislabelledAudio.withReadableURL(url) { readReadable(url: $0) }
-    }
-
-    private static func readReadable(url: URL) -> TrackMetadata {
         let asset = AVURLAsset(url: url)
         var m = TrackMetadata()
 

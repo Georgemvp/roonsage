@@ -27,7 +27,11 @@ DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 opnieuw (`LibraryWalker.isMoved` + `FeatureStore.relink`); 27.625 rijen zijn al vooraf herkoppeld, back-ups in `~/Backups/analyzer/`.
 `contentSignature` telt toon/kalibratie mee. Er blijven 17.788 rijen zonder bestand (6.456 met de oude driedelige sleutel).
 
-**2026-12-22 (PR #33): analyzer 1.1.240 — UITGEROLD, lokaal gebouwd.** Toonmeting van ~430 naar ~7.200 nummers per uur: `FilePrefetch`
+**2026-12-22, branch `feat/analyzer-export`: analyzer 1.1.242 — UITGEROLD, lokaal gebouwd.** `/features` heeft één rij per nummer (4.983 dubbele
+weg, database ongewijzigd) en gaat met gzip van 85 naar 18 MB. FLAC in gefragmenteerde MP4 (streamingdownloads) wordt nu gelezen:
+AVAudioFile faalt daar op de laatste ~2.000 frames, zonder NSError (`AudioDecoder.isEndOfTrack`). `swift test`: 1196 uitgevoerd, 0 fouten.
+
+**2026-12-22 (PR #33): analyzer 1.1.240 — vervangen door 1.1.242, lokaal gebouwd.** Toonmeting van ~430 naar ~7.200 nummers per uur: `FilePrefetch`
 leest elk bestand eerst in één keer, 4 workers, en de ronde door de muziekmap wacht op de toonmeting (`waitForBackfills`, max 6 uur). Verder: auditpunten 3 t/m 6 (`native/docs/ANALYZER_AUDIT_2026-12-22.md`) in
 `AnalyzerCore/AnalyzerUpkeep.swift`: dagelijkse ronde, stoppen zonder stempelen als het volume weg is, fouten in log en `/health`,
 wekelijkse back-up (`~/Library/Application Support/RoonSageAnalyzer/backups`, 2 bewaard). Databasewachttijd 15 s: zonder faalde elke
