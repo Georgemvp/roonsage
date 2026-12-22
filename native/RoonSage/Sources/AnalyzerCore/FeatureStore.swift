@@ -518,6 +518,21 @@ public final class FeatureStore {
         return (row["embedding_model"] as String?, row["file_path"] as String?, row["file_mtime"] as Double? ?? 0)
     }
 
+    /// Point a row at the file's new location. The measurements stay (same recording); passes that already gave up
+    /// on the old path get another try, except a key that the current estimator did determine.
+    public func relink(matchKey: String, path: String, mtime: Double) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: """
+                UPDATE track_features SET file_path = ?, file_mtime = ?,
+                  key_checked_at = CASE
+                    WHEN (CASE WHEN native_camelot IS NOT NULL THEN native_key_model ELSE key_model END) IS ?
+                    THEN key_checked_at ELSE NULL END,
+                  loudness_checked_at = CASE WHEN loudness IS NULL THEN NULL ELSE loudness_checked_at END
+                WHERE match_key = ?
+                """, arguments: [path, mtime, KeyAnalyzer.model, matchKey])
+        }
+    }
+
     /// Embedding-only update keyed on `match_key` — the counterpart of
     /// `rowState(matchKey:)` for the walker's `.embeddingOnly` mode, so the write
     /// lands on the row the skip-check actually consulted.
@@ -708,7 +723,9 @@ public final class FeatureStore {
                        COUNT(mb_genres) AS g, COUNT(popularity) AS p,
                        SUM(CASE WHEN attributes LIKE '%"arousal"%' THEN 1 ELSE 0 END) AS ar,
                        SUM(CASE WHEN tags_model = ? THEN 1 ELSE 0 END) AS tm,
-                       COUNT(identity_checked_at) AS id
+                       COUNT(identity_checked_at) AS id,
+                       MAX(MAX(COALESCE(key_checked_at, ''), COALESCE(calibrated_at, ''))) AS k,
+                       strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-10 minutes') AS quiet
                 FROM track_features
             """, arguments: [ClapTagVocabulary.version])
             // `g`/`p` fold in MB + popularity progress. `ar` (arousal coverage)
@@ -722,8 +739,13 @@ public final class FeatureStore {
             // in place on rows that already had a dataset value, so COUNT(isrc)
             // can stay flat while the corpus genuinely changed. Without this term
             // clients would never re-pull the corrected identity.
-            return "\(r?["c"] as Int? ?? 0)/\(r?["e"] as Int? ?? 0)/\(r?["t"] as Int? ?? 0)/\(r?["a"] as Int? ?? 0)/\(r?["g"] as Int? ?? 0)/\(r?["p"] as Int? ?? 0)/\(r?["ar"] as Int? ?? 0)/\(r?["tm"] as Int? ?? 0)/\(r?["id"] as Int? ?? 0)"
-        }) ?? "0/0/0/0/0/0/0/0/0"
+            // `k` is that trap for the key: KeyBackfill and the calibration replace camelot/bpm/energy in place, so
+            // no COUNT moves (2026-12-22: 4.544 tracks served with an outdated key). By the hour while such a pass
+            // runs — a client must not re-pull the whole corpus every 30 s — and exact once it has gone quiet.
+            let stamp = r?["k"] as String? ?? "", quiet = r?["quiet"] as String? ?? ""
+            let keys = stamp < quiet ? stamp : String(stamp.prefix(13))
+            return "\(r?["c"] as Int? ?? 0)/\(r?["e"] as Int? ?? 0)/\(r?["t"] as Int? ?? 0)/\(r?["a"] as Int? ?? 0)/\(r?["g"] as Int? ?? 0)/\(r?["p"] as Int? ?? 0)/\(r?["ar"] as Int? ?? 0)/\(r?["tm"] as Int? ?? 0)/\(r?["id"] as Int? ?? 0)/\(keys)"
+        }) ?? "0/0/0/0/0/0/0/0/0/"
     }
 
     /// Resolve a streamable on-disk file for a track's match key — backs the

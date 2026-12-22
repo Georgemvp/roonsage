@@ -235,6 +235,29 @@ final class SoundCalibrationTests: XCTestCase {
         XCTAssertTrue(store.tracksNeedingKey(limit: 10).isEmpty, "each attempted row is stamped, also a failed one")
     }
 
+    func testANewKeyChangesTheContentSignatureSoClientsPullIt() throws {
+        let store = try FeatureStore(path: dir + "/analyzer.db")
+        try store.upsertBatch([row("a"), row("b")])
+        func check(_ key: String, _ at: String) throws {
+            try store.setKeyBackfill(matchKey: key, camelot: "5A", root: "C", mode: "minor", confidence: 0.7, checkedAt: at)
+        }
+        let before = store.contentSignature()
+        try check("a", "2026-12-20T12:00:00Z")
+        let after = store.contentSignature()
+        XCTAssertNotEqual(before, after)
+        XCTAssertEqual(after, store.contentSignature(), "stable while nothing changes")
+        try check("b", "2026-12-20T12:00:05Z")
+        XCTAssertNotEqual(after, store.contentSignature(), "a finished pass counts to the second")
+
+        // A pass that is still running: at most one new signature per hour.
+        try check("a", "2999-01-01T10:00:00Z")
+        let running = store.contentSignature()
+        try check("b", "2999-01-01T10:20:00Z")
+        XCTAssertEqual(running, store.contentSignature())
+        try check("b", "2999-01-01T11:00:00Z")
+        XCTAssertNotEqual(running, store.contentSignature())
+    }
+
     func testNoCalibrationFileDoesNothing() async throws {
         let store = try FeatureStore(path: dir + "/analyzer.db")
         try store.upsertBatch([row("a")])
