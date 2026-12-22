@@ -61,12 +61,20 @@ public final class KeyBackfill {
                     for await r in group { out.append(r) }
                     return out
                 }
+                if results.contains(where: { $0.1 == nil }), MusicVolume.isMissing(for: chunk[0].filePath) {
+                    AnalyzerIssues.shared.record("volume", "muziekschijf niet aangekoppeld, toonmeting gestopt")
+                    cancelled = true
+                    break
+                }
                 for (matchKey, e) in results {
-                    try? store.setKeyBackfill(
+                    if e == nil, let t = chunk.first(where: { $0.matchKey == matchKey }) {
+                        AnalyzerIssues.shared.record("key", "niet te lezen: \(t.filePath)")
+                    }
+                    AnalyzerIssues.shared.write("toon \(matchKey)") { try store.setKeyBackfill(
                         matchKey: matchKey,
                         camelot: e.map { Camelot.code(rootIndex: $0.rootIndex, mode: $0.mode) },
                         root: e.map { Camelot.note(rootIndex: $0.rootIndex) }, mode: e?.mode,
-                        confidence: e?.confidence, checkedAt: Self.now())
+                        confidence: e?.confidence, checkedAt: Self.now()) }
                     attempted += 1
                     if attempted % 25 == 0 {
                         onProgress(KeyBackfillProgress(done: store.currentKeyCount(), total: total))

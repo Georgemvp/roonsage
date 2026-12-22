@@ -52,7 +52,16 @@ public final class LoudnessBackfill {
                 // One decode, two results: loudness where it was missing, and energy
                 // on the AudioMuse v3.4.0 scale (EnergyAnalyzer) for older rows.
                 let m = Self.measure(path: t.filePath, excerptSeconds: excerptSeconds, sampleRate: sampleRate)
-                try? store.setBackfill(matchKey: t.matchKey, loudness: m?.lufs, energy: m?.energy, checkedAt: Self.now())
+                if m == nil {
+                    if MusicVolume.isMissing(for: t.filePath) {
+                        AnalyzerIssues.shared.record("volume", "muziekschijf niet aangekoppeld, loudness gestopt")
+                        return
+                    }
+                    AnalyzerIssues.shared.record("loudness", "niet te lezen: \(t.filePath)")
+                }
+                AnalyzerIssues.shared.write("loudness \(t.matchKey)") {
+                    try store.setBackfill(matchKey: t.matchKey, loudness: m?.lufs, energy: m?.energy, checkedAt: Self.now())
+                }
                 onProgress(LoudnessProgress(done: store.loudnessCount(), total: total))
                 if throttleNanos > 0 { try? await Task.sleep(nanoseconds: throttleNanos) }
             }

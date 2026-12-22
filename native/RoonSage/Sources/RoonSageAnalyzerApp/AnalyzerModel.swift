@@ -121,6 +121,8 @@ final class AnalyzerModel {
     private var keyBackfill: KeyBackfill?
     private var calibrationBackfill: CalibrationBackfill?
     private var calibrationLoop: Task<Void, Never>?
+    private var upkeepLoop: Task<Void, Never>?
+    private var lastWalkEnd: Date?
     private var identityBackfill: IdentityBackfill?
     private var lyricsBackfill: LyricsBackfill?
     private var previewBackfill: PreviewEmbeddingBackfill?
@@ -217,6 +219,7 @@ final class AnalyzerModel {
                 Task { @MainActor in self.analyze = p }
             }
             isAnalyzing = false
+            lastWalkEnd = Date()
             refresh()
             status = "Analyzed \(ok), \(failed) failed. \(trackCount) tracks total."
             // Newly analyzed tracks have no MusicBrainz genres / popularity yet —
@@ -418,6 +421,30 @@ final class AnalyzerModel {
             while !Task.isCancelled {
                 self?.startCalibration()
                 try? await Task.sleep(nanoseconds: 30 * 60 * 1_000_000_000)
+            }
+        }
+    }
+
+    /// Every hour: a new walk when the last one ended a day ago (music added while the app stays up was only seen
+    /// after a restart), and the weekly database snapshot. Both wait for a pass that is still running.
+    func autoUpkeepLoop() {
+        guard upkeepLoop == nil, let store else { return }
+        AnalyzerIssues.shared.onIssue = { Log.error($0, category: .audio) }
+        let backups = (store.databasePath as NSString).deletingLastPathComponent + "/backups"
+        upkeepLoop = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3600 * 1_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                guard !isAnalyzing, !isLoudnessBackfilling, !isKeyBackfilling else { continue }
+                await Task.detached(priority: .background) {
+                    do {
+                        if let path = try AnalyzerBackup.runIfDue(store: store, directory: backups) {
+                            Log.info("Back-up van analyzer.db: \(path)", category: .audio)
+                        }
+                    } catch { AnalyzerIssues.shared.record("backup", "\(error)") }
+                }.value
+                if let end = lastWalkEnd, Date().timeIntervalSince(end) >= 86_400,
+                   !MusicVolume.isMissing(for: musicPath) { autoStartIfEnabled() }
             }
         }
     }

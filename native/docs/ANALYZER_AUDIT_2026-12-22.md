@@ -8,6 +8,9 @@ Gemeten op de mini (analyzer 1.1.237, 31 uur aan) en op een kopie van `analyzer.
 | 1 | Verplaatste bestanden houden hun oude pad; toon- en loudnessmeting en `/audio` lopen daar stil op stuk | 45.413 van 85.060 rijen met een dood pad (steekproef 0 van 60 bestond nog) |
 | 2 | Clients krijgen verouderde tonen: `contentSignature` telde toon en kalibratie niet mee, dus `/features` bleef uit de cache komen | 4.544 tracks met een andere toon dan de database, 4.347 daarvan door KeyBackfill nagelopen |
 
+> Punten 3 t/m 6 zijn gebouwd in `feat/analyzer-robuust` (analyzer 1.1.239), inclusief een databasewachttijd van 15 s.
+> Nog met `try?`: de netwerkverrijkers (genres, populariteit) en de tagger.
+
 ## Open, op volgorde van belang
 | # | Bevinding | Bewijs | Voorstel | Omvang |
 |---|---|---|---|---|

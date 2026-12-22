@@ -103,7 +103,11 @@ public final class FeatureStore {
 
     public init(path: String) throws {
         databasePath = path
-        dbQueue = try DatabaseQueue(path: path)
+        // Other processes read this file too (statusdienst, MediaSage, the CLI). Without a timeout a write that meets
+        // one of them fails at once with SQLITE_BUSY.
+        var config = Configuration()
+        config.busyMode = .timeout(15)
+        dbQueue = try DatabaseQueue(path: path, configuration: config)
         try migrate()
     }
 
@@ -118,6 +122,16 @@ public final class FeatureStore {
     public func backup(toPath path: String) throws {
         let escaped = path.replacingOccurrences(of: "'", with: "''")
         try dbQueue.writeWithoutTransaction { db in try db.execute(sql: "VACUUM INTO '\(escaped)'") }
+    }
+
+    /// Throws unless the database at `path` passes SQLite's integrity check.
+    static func verify(path: String) throws {
+        var config = Configuration()
+        config.readonly = true
+        let result = try DatabaseQueue(path: path, configuration: config).read { db in
+            try String.fetchOne(db, sql: "PRAGMA quick_check(1)")
+        }
+        guard result == "ok" else { throw DatabaseError(resultCode: .SQLITE_CORRUPT, message: result) }
     }
 
     public static func defaultPath() -> String {

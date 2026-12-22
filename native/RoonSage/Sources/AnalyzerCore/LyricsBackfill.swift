@@ -51,14 +51,20 @@ public final class LyricsBackfill {
             if rows.isEmpty { break }
             for row in rows {
                 if cancelled { break }
-                // A missing file still gets stamped: the volume can be
-                // unmounted, and retrying every launch would re-walk the whole
-                // library each time it is.
+                // A file that is gone gets stamped, so it is not retried every
+                // launch. A volume that is not mounted is something else: stop, and
+                // leave the rows for the next run.
+                if MusicVolume.isMissing(for: row.filePath) {
+                    AnalyzerIssues.shared.record("volume", "muziekschijf niet aangekoppeld, songteksten gestopt")
+                    return found
+                }
                 let resolved = FileManager.default.fileExists(atPath: row.filePath)
                     ? LyricsProvider.lyrics(forFileAt: URL(fileURLWithPath: row.filePath))
                     : nil
                 if resolved?.hasContent == true { found += 1 }
-                try? store.setLyrics(matchKey: row.matchKey, lyrics: resolved, checkedAt: Self.now())
+                AnalyzerIssues.shared.write("songtekst \(row.matchKey)") {
+                    try store.setLyrics(matchKey: row.matchKey, lyrics: resolved, checkedAt: Self.now())
+                }
             }
             let counts = store.lyricsCounts()
             onProgress(LyricsProgress(checked: counts.checked, withLyrics: counts.withLyrics, total: total))

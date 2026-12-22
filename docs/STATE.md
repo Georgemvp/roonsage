@@ -23,12 +23,14 @@ het streamen en de sonische analyse; de analyzer voegt BPM/Camelot/vectoren toe 
 DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 
 ## Now
-**2026-12-22, branch `fix/analyzer-verplaatste-bestanden` (PR #32, nog niet uitgerold):** de walker koppelt verplaatste
-bestanden opnieuw (`LibraryWalker.isMoved` + `FeatureStore.relink`). Beets hernoemt albums; de walker vond de rij op `match_key`,
-sloeg hem over en liet `file_path` op het dode pad staan. Daardoor mislukte KeyBackfill stil op 45.413 van 85.060 rijen
-(38.957 met de huidige sleutel, 6.456 restanten van de oude driedelige sleutel). Ook: `contentSignature` telt toon/kalibratie mee (4.544 tracks
-kregen een verouderde toon uit de cache). `swift test`: 1186 uitgevoerd, 0 fouten.
-Audit met open punten: `native/docs/ANALYZER_AUDIT_2026-12-22.md`. Volgende: merge, tag `analyzer-v1.1.238`, uitrollen zoals 1.1.237.
+**Release 2026-12-22 (PR #32): analyzer-v1.1.238 — UITGEROLD** (bak-1.1.237). De walker koppelt door Beets verplaatste bestanden
+opnieuw (`LibraryWalker.isMoved` + `FeatureStore.relink`); 27.625 rijen zijn al vooraf herkoppeld, back-ups in `~/Backups/analyzer/`.
+`contentSignature` telt toon/kalibratie mee. Er blijven 17.788 rijen zonder bestand (6.456 met de oude driedelige sleutel).
+
+**2026-12-22, branch `feat/analyzer-robuust` (nog niet uitgerold):** auditpunten 3 t/m 6 (`native/docs/ANALYZER_AUDIT_2026-12-22.md`) in
+`AnalyzerCore/AnalyzerUpkeep.swift`: dagelijkse ronde, stoppen zonder stempelen als het volume weg is, fouten in log en `/health`,
+wekelijkse back-up (`~/Library/Application Support/RoonSageAnalyzer/backups`, 2 bewaard). Databasewachttijd 15 s: zonder faalde elke
+schrijfactie die een lezer tegenkwam direct. `swift test`: 1191 uitgevoerd, 0 fouten. Volgende: tag `analyzer-v1.1.239`, uitrollen.
 
 **Release 2026-12-21 (PR #31): analyzer-v1.1.237 — UITGEROLD** (bak-1.1.235/236). KeyBackfill decodeert 2 bestanden
 tegelijk; met 1 ging het na de Essentia-meting ~1.000–1.200/uur (de helft van de pogingen zijn rijen waarvan het

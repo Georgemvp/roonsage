@@ -465,8 +465,14 @@ public final class HTTPServer {
             }
             return ("200 OK", LyricsProvider.jsonBody(resolved), "application/json")
         }
-        if path.hasPrefix("/health") { return ("200 OK", Data("{\"status\":\"ok\",\"tracks\":\(store.count())}".utf8), "application/json") }
+        if path.hasPrefix("/health") { return ("200 OK", Self.healthBody(tracks: store.count(), issues: AnalyzerIssues.shared.snapshot()), "application/json") }
         return ("404 Not Found", Data("not found".utf8), "text/plain")
+    }
+
+    /// `issues` holds counts per kind since launch, never paths: `/health` is public.
+    static func healthBody(tracks: Int, issues: [String: Int]) -> Data {
+        let list = issues.sorted { $0.key < $1.key }.map { "\"\($0.key)\":\($0.value)" }.joined(separator: ",")
+        return Data("{\"status\":\"ok\",\"tracks\":\(tracks),\"issues\":{\(list)}}".utf8)
     }
 
     /// Read a header value (case-insensitive) from the raw request string.
