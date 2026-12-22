@@ -23,6 +23,12 @@ het streamen en de sonische analyse; de analyzer voegt BPM/Camelot/vectoren toe 
 DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 
 ## Now
+**2026-12-22, branch `fix/analyzer-verplaatste-bestanden` (lokaal, nog niet gepusht of uitgerold):** de walker koppelt verplaatste
+bestanden opnieuw (`LibraryWalker.isMoved` + `FeatureStore.relink`). Beets hernoemt albums; de walker vond de rij op `match_key`,
+sloeg hem over en liet `file_path` op het dode pad staan. Daardoor mislukte KeyBackfill stil op 45.413 van 85.060 rijen
+(38.957 met de huidige sleutel, 6.456 restanten van de oude driedelige sleutel). `swift test`: 1185 uitgevoerd, 0 fouten.
+Volgende: PR, tag `analyzer-v1.1.238`, uitrollen zoals 1.1.237.
+
 **Release 2026-12-21 (PR #31): analyzer-v1.1.237 — UITGEROLD** (bak-1.1.235/236). KeyBackfill decodeert 2 bestanden
 tegelijk; met 1 ging het na de Essentia-meting ~1.000–1.200/uur (de helft van de pogingen zijn rijen waarvan het
 bestand niet meer bestaat). Essentia-meting klaar: 76.807 van 76.810.

@@ -518,6 +518,21 @@ public final class FeatureStore {
         return (row["embedding_model"] as String?, row["file_path"] as String?, row["file_mtime"] as Double? ?? 0)
     }
 
+    /// Point a row at the file's new location. The measurements stay (same recording); passes that already gave up
+    /// on the old path get another try, except a key that the current estimator did determine.
+    public func relink(matchKey: String, path: String, mtime: Double) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: """
+                UPDATE track_features SET file_path = ?, file_mtime = ?,
+                  key_checked_at = CASE
+                    WHEN (CASE WHEN native_camelot IS NOT NULL THEN native_key_model ELSE key_model END) IS ?
+                    THEN key_checked_at ELSE NULL END,
+                  loudness_checked_at = CASE WHEN loudness IS NULL THEN NULL ELSE loudness_checked_at END
+                WHERE match_key = ?
+                """, arguments: [path, mtime, KeyAnalyzer.model, matchKey])
+        }
+    }
+
     /// Embedding-only update keyed on `match_key` — the counterpart of
     /// `rowState(matchKey:)` for the walker's `.embeddingOnly` mode, so the write
     /// lands on the row the skip-check actually consulted.

@@ -74,6 +74,16 @@ public final class LibraryWalker {
         return row.model == currentModel ? .skip : .analyze(.embeddingOnly)
     }
 
+    /// A known track found at another path while the row's own file is gone: the file was moved or renamed (Beets
+    /// does this to whole albums). The row must follow it, or every later pass that reads audio (KeyBackfill,
+    /// LoudnessBackfill) fails on the dead path. A twin whose file still exists keeps the row — see `decide`.
+    static func isMoved(row: (model: String?, filePath: String?, fileMtime: Double)?, path: String,
+                        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Bool {
+        guard let row, row.fileMtime >= 0, let old = row.filePath, !old.isEmpty, old != path,
+              !old.hasPrefix(FeatureStore.previewPathPrefix) else { return false }
+        return !fileExists(old)
+    }
+
     private enum WalkResult: Sendable {
         case full(TrackFeatureRow)
         case embeddingOnly(matchKey: String, embedding: [Float]?, model: String, moods: String?, attributes: String?)
@@ -90,7 +100,7 @@ public final class LibraryWalker {
         cancelled = false
         let iso = ISO8601DateFormatter()
         let t0 = Date()
-        var done = 0, failed = 0, discovered = 0
+        var done = 0, failed = 0, discovered = 0, relinked = 0
 
         guard let en = FileManager.default.enumerator(
             at: URL(fileURLWithPath: musicDir),
@@ -151,7 +161,12 @@ public final class LibraryWalker {
                 // re-analysing a whole track costs seconds.
                 let meta = MetadataReader.read(url: url)
                 let key = TrackIdentity.matchKey(artist: meta.artist, album: meta.album, title: meta.title)
-                guard case .analyze(let mode) = Self.decide(row: store.rowState(matchKey: key),
+                let row = store.rowState(matchKey: key)
+                if Self.isMoved(row: row, path: url.path) {
+                    do { try store.relink(matchKey: key, path: url.path, mtime: mtime); relinked += 1 }
+                    catch { NSLog("[walker] relink failed for \(url.path): \(error)") }
+                }
+                guard case .analyze(let mode) = Self.decide(row: row,
                                                             path: url.path, mtime: mtime,
                                                             currentModel: currentModel) else { continue }
                 discovered += 1
@@ -173,6 +188,7 @@ public final class LibraryWalker {
         // ends, so hand them back now — stops idle RSS from ratcheting up to each
         // walk's allocation peak. goal 0 = release as much as possible.
         let freedMB = malloc_zone_pressure_relief(nil, 0) / 1_048_576
+        if relinked > 0 { NSLog("[walker] \(relinked) moved files relinked to their new path") }
         NSLog("[walker] walk done — pressure relief returned \(freedMB) MB to the OS")
         return (done, failed)
     }

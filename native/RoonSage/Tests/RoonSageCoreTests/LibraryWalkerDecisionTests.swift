@@ -1,4 +1,5 @@
 @testable import AnalyzerCore
+import CLAPEngine
 import XCTest
 
 /// The walk's per-file decision (`LibraryWalker.decide`). This is where the
@@ -77,5 +78,50 @@ final class LibraryWalkerDecisionTests: XCTestCase {
                        .skip)
         XCTAssertEqual(LibraryWalker.decide(row: nil, path: "/m/a.flac", mtime: 100, currentModel: nil),
                        .analyze(.full), "but an unknown file is still analysed")
+    }
+
+    // MARK: - Moved files
+
+    func testKnownTrackWhoseOwnFileIsGoneCountsAsMoved() {
+        let row: Row = (model, "/m/old.flac", 100)
+        XCTAssertTrue(LibraryWalker.isMoved(row: row, path: "/m/new.flac", fileExists: { _ in false }))
+    }
+
+    /// The 2026-07-17 ping-pong must not return: a twin never takes over a row whose file still exists.
+    func testTwinDoesNotTakeOverARowWhoseFileStillExists() {
+        let row: Row = (model, "/m/24bit.flac", 100)
+        XCTAssertFalse(LibraryWalker.isMoved(row: row, path: "/m/16bit.flac", fileExists: { $0 == "/m/24bit.flac" }))
+    }
+
+    func testOwnPathUnknownTrackSentinelAndPreviewAreNotMoved() {
+        XCTAssertFalse(LibraryWalker.isMoved(row: nil, path: "/m/a.flac", fileExists: { _ in false }))
+        XCTAssertFalse(LibraryWalker.isMoved(row: (model, "/m/a.flac", 100), path: "/m/a.flac", fileExists: { _ in false }))
+        XCTAssertFalse(LibraryWalker.isMoved(row: (model, "/m/b.flac", -1), path: "/m/a.flac", fileExists: { _ in false }))
+        XCTAssertFalse(LibraryWalker.isMoved(row: (model, FeatureStore.previewPathPrefix + "deezer/1", 0), path: "/m/a.flac",
+                                             fileExists: { _ in false }))
+    }
+
+    func testRelinkKeepsMeasurementsAndReopensOnlyTheFailedKeyCheck() throws {
+        let dir = NSTemporaryDirectory() + "relink-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let store = try FeatureStore(path: dir + "/analyzer.db")
+        func row(_ key: String, keyModel: String?) -> TrackFeatureRow {
+            TrackFeatureRow(matchKey: key, artist: "a", title: key, album: "b", year: nil, filePath: "/old/\(key).flac",
+                            fileMtime: 100, bpm: 120, bpmConfidence: 1, keyRoot: "D", keyMode: "major", camelot: "10B",
+                            energy: 0.5, duration: 200, tags: nil, analyzedAt: "2026-01-01T00:00:00Z", embedding: nil,
+                            embeddingModel: model, moods: nil, attributes: nil, keyModel: keyModel)
+        }
+        try store.upsertBatch([row("failed", keyModel: nil), row("current", keyModel: KeyAnalyzer.model)])
+        try store.setKeyBackfill(matchKey: "failed", camelot: nil, root: nil, mode: nil, confidence: nil,
+                                 checkedAt: "2026-12-21T00:00:00Z")
+        XCTAssertTrue(store.tracksNeedingKey(limit: 10).isEmpty)
+
+        try store.relink(matchKey: "failed", path: "/new/failed.flac", mtime: 222)
+        try store.relink(matchKey: "current", path: "/new/current.flac", mtime: 333)
+
+        XCTAssertEqual(store.tracksNeedingKey(limit: 10).map(\.filePath), ["/new/failed.flac"])
+        XCTAssertTrue(store.isAnalyzed(path: "/new/current.flac", mtime: 333), "the next walk skips it on the fast path")
+        XCTAssertEqual(store.rowState(matchKey: "failed")?.model, model, "the analysis itself is kept")
     }
 }
