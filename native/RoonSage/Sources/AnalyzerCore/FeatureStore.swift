@@ -723,7 +723,9 @@ public final class FeatureStore {
                        COUNT(mb_genres) AS g, COUNT(popularity) AS p,
                        SUM(CASE WHEN attributes LIKE '%"arousal"%' THEN 1 ELSE 0 END) AS ar,
                        SUM(CASE WHEN tags_model = ? THEN 1 ELSE 0 END) AS tm,
-                       COUNT(identity_checked_at) AS id
+                       COUNT(identity_checked_at) AS id,
+                       MAX(MAX(COALESCE(key_checked_at, ''), COALESCE(calibrated_at, ''))) AS k,
+                       strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-10 minutes') AS quiet
                 FROM track_features
             """, arguments: [ClapTagVocabulary.version])
             // `g`/`p` fold in MB + popularity progress. `ar` (arousal coverage)
@@ -737,8 +739,13 @@ public final class FeatureStore {
             // in place on rows that already had a dataset value, so COUNT(isrc)
             // can stay flat while the corpus genuinely changed. Without this term
             // clients would never re-pull the corrected identity.
-            return "\(r?["c"] as Int? ?? 0)/\(r?["e"] as Int? ?? 0)/\(r?["t"] as Int? ?? 0)/\(r?["a"] as Int? ?? 0)/\(r?["g"] as Int? ?? 0)/\(r?["p"] as Int? ?? 0)/\(r?["ar"] as Int? ?? 0)/\(r?["tm"] as Int? ?? 0)/\(r?["id"] as Int? ?? 0)"
-        }) ?? "0/0/0/0/0/0/0/0/0"
+            // `k` is that trap for the key: KeyBackfill and the calibration replace camelot/bpm/energy in place, so
+            // no COUNT moves (2026-12-22: 4.544 tracks served with an outdated key). By the hour while such a pass
+            // runs — a client must not re-pull the whole corpus every 30 s — and exact once it has gone quiet.
+            let stamp = r?["k"] as String? ?? "", quiet = r?["quiet"] as String? ?? ""
+            let keys = stamp < quiet ? stamp : String(stamp.prefix(13))
+            return "\(r?["c"] as Int? ?? 0)/\(r?["e"] as Int? ?? 0)/\(r?["t"] as Int? ?? 0)/\(r?["a"] as Int? ?? 0)/\(r?["g"] as Int? ?? 0)/\(r?["p"] as Int? ?? 0)/\(r?["ar"] as Int? ?? 0)/\(r?["tm"] as Int? ?? 0)/\(r?["id"] as Int? ?? 0)/\(keys)"
+        }) ?? "0/0/0/0/0/0/0/0/0/"
     }
 
     /// Resolve a streamable on-disk file for a track's match key — backs the
