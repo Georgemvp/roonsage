@@ -13,7 +13,7 @@ unlock() { security unlock-keychain -p "$(cat "$KEYS/wachtwoord")" "$CHAIN"; }
 # codesign only finds identities in keychains on the search list; keep the existing ones.
 search_list() {
   local list=(); while IFS= read -r k; do list+=("$k"); done < <(security list-keychains -d user | sed 's/^ *"//; s/"$//')
-  printf '%s\n' "${list[@]}" | grep -qxF "$CHAIN" || security list-keychains -d user -s "${list[@]}" "$CHAIN"
+  [[ $'\n'"$(printf '%s\n' "${list[@]}")"$'\n' == *$'\n'"$CHAIN"$'\n'* ]] || security list-keychains -d user -s "${list[@]}" "$CHAIN"
 }
 identity() { security find-identity -v -p codesigning "$CHAIN" | awk '/Developer ID Application/ {print $2; exit}'; }
 
@@ -44,7 +44,8 @@ export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Develope
 (cd "$NATIVE" && SIGN_IDENTITY="$ID" ./scripts/build-analyzer-release.sh "$VERSION")
 APP="$NATIVE/build/RoonSage Analyzer.app"
 codesign --verify --deep --strict "$APP"
-codesign -dvv "$APP" 2>&1 | grep -q "Authority=Developer ID Application" || die "Not signed with Developer ID"
+# No `codesign | grep -q`: grep stops at the first match, codesign gets SIGPIPE and pipefail calls that a failure.
+[[ "$(codesign -dvv "$APP" 2>&1)" == *"Authority=Developer ID Application"* ]] || die "Not signed with Developer ID"
 [[ "${2:-}" == --build-only ]] && { echo "✓ built $VERSION: $APP"; exit 0; }
 
 running() { pgrep -f "RoonSage Analyzer.app/Contents/MacOS/RoonSageAnalyzerApp" >/dev/null; }

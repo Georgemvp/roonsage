@@ -27,10 +27,11 @@ DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 opnieuw (`LibraryWalker.isMoved` + `FeatureStore.relink`); 27.625 rijen zijn al vooraf herkoppeld, back-ups in `~/Backups/analyzer/`.
 `contentSignature` telt toon/kalibratie mee. Er blijven 17.788 rijen zonder bestand (6.456 met de oude driedelige sleutel).
 
-**2026-12-22, branch `feat/analyzer-robuust` (nog niet uitgerold):** auditpunten 3 t/m 6 (`native/docs/ANALYZER_AUDIT_2026-12-22.md`) in
+**2026-12-22, branch `feat/analyzer-robuust` (PR #33) — analyzer 1.1.239 UITGEROLD, lokaal gebouwd:** auditpunten 3 t/m 6 (`native/docs/ANALYZER_AUDIT_2026-12-22.md`) in
 `AnalyzerCore/AnalyzerUpkeep.swift`: dagelijkse ronde, stoppen zonder stempelen als het volume weg is, fouten in log en `/health`,
 wekelijkse back-up (`~/Library/Application Support/RoonSageAnalyzer/backups`, 2 bewaard). Databasewachttijd 15 s: zonder faalde elke
-schrijfactie die een lezer tegenkwam direct. `swift test`: 1191 uitgevoerd, 0 fouten. Volgende: tag `analyzer-v1.1.239`, uitrollen.
+schrijfactie die een lezer tegenkwam direct. `swift test`: 1191 uitgevoerd, 0 fouten. Uitrollen kan nu zonder GitHub-runner:
+`native/scripts/deploy-analyzer-local.sh <versie>` (Developer ID in `~/.roonsage-signing`, geldig t/m 2028-01-21; oude versie komt terug als de nieuwe niet antwoordt).
 
 **Release 2026-12-21 (PR #31): analyzer-v1.1.237 — UITGEROLD** (bak-1.1.235/236). KeyBackfill decodeert 2 bestanden
 tegelijk; met 1 ging het na de Essentia-meting ~1.000–1.200/uur (de helft van de pogingen zijn rijen waarvan het
