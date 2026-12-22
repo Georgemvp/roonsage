@@ -176,7 +176,8 @@ public final class LibraryWalker {
                                                             currentModel: currentModel) else { continue }
                 discovered += 1
                 let clap = self.clap
-                group.addTask { Self.process(url, mtime: mtime, mode: mode, meta: meta, matchKey: key,
+                group.addTask { await FilePrefetch.load(url.path)
+                    return Self.process(url, mtime: mtime, mode: mode, meta: meta, matchKey: key,
                                              clap: clap, excerptSeconds: excerpt, sampleRate: sr,
                                              minBpm: bpmLo, maxBpm: bpmHi, priorBpm: bpmPrior, isoFormatter: iso) }
                 inFlight += 1

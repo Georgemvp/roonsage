@@ -210,6 +210,7 @@ final class AnalyzerModel {
             // scalar-only analyseren — de race die de eerste heranalyse-run
             // op 2026-07-13 166 embeddings kostte.
             let clap = await awaitCLAP()
+            await waitForBackfills()
             if clap == nil { Log.info("Analyse start zonder CLAP-model (niet geïnstalleerd?) — scalar-only.", category: .audio) }
             let w = LibraryWalker(store: store, concurrency: walkerConcurrency, clap: clap,
                                   excerptSeconds: excerptSeconds, sampleRate: analysisSampleRate,
@@ -244,6 +245,16 @@ final class AnalyzerModel {
     }
 
     func cancelAnalyze() { walker?.cancel() }
+
+    /// The walk and the audio backfills share one spinning disk: next to a walk the key pass did ~430 tracks per hour,
+    /// alone thousands. The backfill goes first, at most six hours, so new music never waits longer than that.
+    private func waitForBackfills() async {
+        let limit = Date().addingTimeInterval(6 * 3600)
+        while isLoudnessBackfilling || isKeyBackfilling, Date() < limit {
+            status = "Wacht met zoeken naar nieuwe muziek tot de toonmeting klaar is…"
+            try? await Task.sleep(nanoseconds: 15 * 1_000_000_000)
+        }
+    }
 
     /// Volledige heranalyse (AudioMuse-pariteit): markeer alle rows en start de
     /// walker — scalars én embedding worden opnieuw uit de volledige track
@@ -452,11 +463,9 @@ final class AnalyzerModel {
     /// Trickle the loudness backfill in the background when enabled. Exits fast when
     /// coverage is complete, so it's cheap to call on every launch.
     ///
-    /// It runs ALONGSIDE the analysis walk rather than waiting for it: the walk
-    /// re-enumerates the whole (large, USB-resident) tree on every launch, which
-    /// would otherwise keep the backfill permanently starved. The backfill is
-    /// single-threaded with a per-file pause, so the extra disk load stays modest
-    /// even during a walk. `refresh()` first so a launch call before the initial
+    /// The analysis walk waits for it (`waitForBackfills`), not the other way round: the
+    /// walk re-enumerates the whole (large, USB-resident) tree on every launch, which
+    /// would otherwise starve the backfill. `refresh()` first so a launch call before the initial
     /// count is populated still proceeds.
     func autoLoudnessIfEnabled() {
         guard autoLoudness, !isLoudnessBackfilling, store != nil else { return }

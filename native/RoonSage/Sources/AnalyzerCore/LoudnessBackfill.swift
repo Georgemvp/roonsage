@@ -51,6 +51,7 @@ public final class LoudnessBackfill {
                 // checked so it isn't retried.
                 // One decode, two results: loudness where it was missing, and energy
                 // on the AudioMuse v3.4.0 scale (EnergyAnalyzer) for older rows.
+                await FilePrefetch.load(t.filePath)
                 let m = Self.measure(path: t.filePath, excerptSeconds: excerptSeconds, sampleRate: sampleRate)
                 if m == nil {
                     if MusicVolume.isMissing(for: t.filePath) {

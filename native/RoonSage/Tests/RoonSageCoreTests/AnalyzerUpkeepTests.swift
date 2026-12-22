@@ -1,4 +1,5 @@
 @testable import AnalyzerCore
+@testable import CLAPEngine
 import XCTest
 
 /// The audit of 2026-12-22: passes that gave up in silence, and a database nobody copied.
@@ -62,6 +63,16 @@ final class AnalyzerUpkeepTests: XCTestCase {
         try AnalyzerBackup.runIfDue(store: store, directory: b, now: t0.addingTimeInterval(2 * week))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: b).filter { $0.hasSuffix(".db") }.count, 2)
         XCTAssertFalse(FileManager.default.fileExists(atPath: first), "the oldest one is rotated out")
+    }
+
+    func testPrefetchReadsTheWholeFileAndIgnoresAMissingOne() async throws {
+        let path = dir + "/groot.bin", size = (4 << 20) + 123          // just over one read
+        try Data(count: size).write(to: URL(fileURLWithPath: path))
+        XCTAssertEqual(FilePrefetch.read(path), size)
+        XCTAssertEqual(FilePrefetch.read(dir + "/weg.flac"), 0)
+        await withTaskGroup(of: Void.self) { g in                       // the gate lets everyone through in the end
+            for i in 0..<20 { g.addTask { await FilePrefetch.load("/Volumes/bestaat-niet/\(i)") } }
+        }
     }
 
     func testADamagedSnapshotIsRejected() throws {

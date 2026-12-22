@@ -10,8 +10,8 @@ public struct KeyBackfillProgress: Sendable {
 /// Re-estimates the key of rows analysed before the learned estimator (`KeyAnalyzer.model`), so the whole
 /// library moves to it without a full re-analysis (no CLAP, no tempo: only the key needs the audio again).
 ///
-/// Gentle like LoudnessBackfill: `workers` files at a time (default 2) with a pause, because the library
-/// is on a slow external drive. Resumable and idempotent: every attempted row gets `key_checked_at` (also on a failed
+/// `workers` files at a time (default 4), each read in one go first (FilePrefetch), because the library is on a
+/// slow external drive. Resumable and idempotent: every attempted row gets `key_checked_at` (also on a failed
 /// decode) and rows already on the current model are never selected. A key the calibration took over from
 /// Essentia stays visible; the new estimate is kept underneath (see FeatureStore.setKeyBackfill).
 public final class KeyBackfill {
@@ -24,10 +24,10 @@ public final class KeyBackfill {
     private var cancelled = false
 
     /// `maxSeconds` 360 is the window the templates were trained on (native/scripts/key-lab/features.py).
-    /// `workers` files are decoded at the same time: 2 measured as the useful maximum on the mini
-    /// (one decode keeps ~1.3 cores busy; the drive still has room).
+    /// `workers` files are decoded at the same time: 4 measured as the optimum on the mini with a prefetch
+    /// (numbers in FilePrefetch).
     public init(store: FeatureStore, batch: Int = 50, maxSeconds: Double = 360,
-                sampleRate: Double = 22050, throttleMs: UInt64 = 120, workers: Int = 2) {
+                sampleRate: Double = 22050, throttleMs: UInt64 = 20, workers: Int = 4) {
         self.store = store
         self.batch = max(1, batch)
         self.maxSeconds = maxSeconds
@@ -54,7 +54,8 @@ public final class KeyBackfill {
                 let results = await withTaskGroup(of: (String, KeyAnalyzer.Estimate?).self) { group in
                     for t in chunk {
                         group.addTask {
-                            (t.matchKey, Self.estimate(path: t.filePath, maxSeconds: maxSeconds, sampleRate: sampleRate))
+                            await FilePrefetch.load(t.filePath)
+                            return (t.matchKey, Self.estimate(path: t.filePath, maxSeconds: maxSeconds, sampleRate: sampleRate))
                         }
                     }
                     var out: [(String, KeyAnalyzer.Estimate?)] = []
