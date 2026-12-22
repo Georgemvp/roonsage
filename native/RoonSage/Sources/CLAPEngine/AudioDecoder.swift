@@ -114,6 +114,20 @@ public struct AudioDecoder {
         onEstimate: (_ estimatedOutputSamples: Int) -> Void = { _ in },
         onChunk: (_ chunk: UnsafeBufferPointer<Float>) throws -> Void
     ) throws -> Double {
+        try MislabelledAudio.withReadableURL(url) {
+            try streamConvertReadable(url: $0, targetSampleRate: targetSampleRate, maxSeconds: maxSeconds,
+                                      startFraction: startFraction, onEstimate: onEstimate, onChunk: onChunk)
+        }
+    }
+
+    private static func streamConvertReadable(
+        url: URL,
+        targetSampleRate: Double,
+        maxSeconds: Double,
+        startFraction: Double,
+        onEstimate: (_ estimatedOutputSamples: Int) -> Void,
+        onChunk: (_ chunk: UnsafeBufferPointer<Float>) throws -> Void
+    ) throws -> Double {
         let file = try AVAudioFile(forReading: url)
         let inFormat = file.processingFormat
         let totalFrames = AVAudioFrameCount(file.length)

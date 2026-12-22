@@ -1704,17 +1704,22 @@ public final class FeatureStore {
     /// track — large, so off by default; the binary `/embeddings` endpoint is
     /// the preferred bulk path. `moods` + `embedding_model` are always included
     /// (small) and backward-compatible (older clients ignore unknown keys).
+    ///
+    /// One object per key: rows under an older key scheme come out with the same fresh key as the current row (4.983
+    /// keys were in here twice on 2026-12-22, some with a different key or tempo), and which one a client kept
+    /// depended on the order. The current row wins; fields only the older one has are kept.
     public func exportJSON(includeEmbedding: Bool = false) -> Data {
         let rows = (try? dbQueue.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT match_key, artist, title, album, year, bpm, bpm_confidence, camelot, key_root, key_mode, energy, duration,
                        tags, moods, attributes, mb_genres, popularity, loudness, isrc, recording_mbid, deezer_bpm,
                        album_upc, label, release_date, explicit, deezer_genres, embedding_model, tags_model\(includeEmbedding ? ", embedding" : "")
-                FROM track_features WHERE bpm IS NOT NULL
+                FROM track_features WHERE bpm IS NOT NULL ORDER BY analyzed_at DESC, rowid DESC
             """)
         }) ?? []
         var arr: [[String: Any]] = []
         arr.reserveCapacity(rows.count)
+        var position = [String: Int](minimumCapacity: rows.count)
         for r in rows {
             // Compute the match key fresh from artist/title so it always reflects
             // the current TrackIdentity scheme — the stored PK may predate a
@@ -1766,6 +1771,12 @@ public final class FeatureStore {
             if includeEmbedding, let blob = r["embedding"] as Data? {
                 obj["embedding"] = blob.base64EncodedString()
             }
+            if let i = position[matchKey] {
+                arr[i] = r["match_key"] as String? == matchKey ? obj.merging(arr[i]) { mine, _ in mine }
+                                                               : arr[i].merging(obj) { kept, _ in kept }
+                continue
+            }
+            position[matchKey] = arr.count
             arr.append(obj)
         }
         return (try? JSONSerialization.data(withJSONObject: arr)) ?? Data("[]".utf8)
@@ -1776,14 +1787,25 @@ public final class FeatureStore {
     public func allEmbeddings() -> [(matchKey: String, embedding: [Float])] {
         let rows = (try? dbQueue.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT artist, album, title, embedding FROM track_features WHERE embedding IS NOT NULL
+                SELECT match_key, artist, album, title, embedding FROM track_features
+                WHERE embedding IS NOT NULL ORDER BY analyzed_at DESC, rowid DESC
             """)
         }) ?? []
-        return rows.compactMap { r in
-            guard let blob = r["embedding"] as Data? else { return nil }
+        // One vector per key, by the same rule as exportJSON.
+        var out: [(matchKey: String, embedding: [Float])] = []
+        out.reserveCapacity(rows.count)
+        var position = [String: Int](minimumCapacity: rows.count)
+        for r in rows {
+            guard let blob = r["embedding"] as Data? else { continue }
             let key = TrackIdentity.matchKey(artist: r["artist"], album: r["album"], title: r["title"])
-            return (key, Self.floats(blob))
+            if let i = position[key] {
+                if r["match_key"] as String? == key { out[i].embedding = Self.floats(blob) }
+                continue
+            }
+            position[key] = out.count
+            out.append((key, Self.floats(blob)))
         }
+        return out
     }
 
     /// Compact binary embedding bundle for the `/embeddings` endpoint:

@@ -57,6 +57,7 @@ public final class HTTPServer {
     private var featuresCacheSig = ""
     private var embeddingsCache: Data?
     private var embeddingsCacheSig = ""
+    private var gzipCache: (plain: Data, packed: Data)?
 
     private func cachedFeatures(includeEmbedding: Bool) -> Data {
         let sig = store.contentSignature()
@@ -70,6 +71,16 @@ public final class HTTPServer {
         featuresCache[key] = data
         cacheLock.unlock()
         return data
+    }
+
+    /// Compressing takes a moment on ~80 MB, so the last result is kept with the body it belongs to.
+    private func gzipped(_ body: Data) -> Data? {
+        cacheLock.lock()
+        if let hit = gzipCache, hit.plain == body { cacheLock.unlock(); return hit.packed }
+        cacheLock.unlock()
+        guard let packed = Gzip.compress(body) else { return nil }
+        cacheLock.lock(); gzipCache = (body, packed); cacheLock.unlock()
+        return packed
     }
 
     private func cachedEmbeddings() -> Data {
@@ -168,9 +179,15 @@ public final class HTTPServer {
                 }
                 return
             }
-            let (status, body, ctype) = self.route(target, request: req, loopback: loopback, peerIP: peerIP)
+            let (status, plain, ctype) = self.route(target, request: req, loopback: loopback, peerIP: peerIP)
+            // The feature list is JSON of ~80 MB; the vectors are random floats and do not get smaller.
+            let packed = status == "200 OK" && path == "/features" && Gzip.isAccepted(Self.headerValue("Accept-Encoding", in: req))
+                ? self.gzipped(plain) : nil
+            let body = packed ?? plain
             var header = "HTTP/1.1 \(status)\r\n"
             header += "Content-Type: \(ctype)\r\n"
+            if packed != nil { header += "Content-Encoding: gzip\r\n" }
+            if path == "/features" { header += "Vary: Accept-Encoding\r\n" }
             header += "Content-Length: \(body.count)\r\n"
             header += "Access-Control-Allow-Origin: *\r\n"
             header += "Connection: close\r\n\r\n"
