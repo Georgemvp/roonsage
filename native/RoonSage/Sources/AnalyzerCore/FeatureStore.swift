@@ -325,6 +325,18 @@ public final class FeatureStore {
                 )
             """)
 
+            // Files the walk could not analyse (nearly always damaged audio). Without this memory every daily walk
+            // decoded them again, and the only list of them was the log. Read by the status service.
+            try db.execute(sql: """
+                CREATE TABLE IF NOT EXISTS unreadable_files (
+                    path       TEXT PRIMARY KEY,
+                    file_mtime REAL NOT NULL,
+                    attempts   INTEGER NOT NULL DEFAULT 1,
+                    first_at   TEXT NOT NULL,
+                    last_at    TEXT NOT NULL
+                )
+            """)
+
             // Preview-embedding backfill memo: which library-only tracks (no local
             // file — Qobuz-added) we already tried to resolve to a Deezer 30s
             // preview, INCLUDING "looked, found nothing" — so the trickle worker
@@ -545,6 +557,47 @@ public final class FeatureStore {
                 WHERE match_key = ?
                 """, arguments: [path, mtime, KeyAnalyzer.model, matchKey])
         }
+    }
+
+    /// Attempts at an unchanged file before the walk leaves it alone. The second one covers a hiccup of the drive.
+    static let unreadableAttempts = 2
+
+    /// Remembers that this version of the file could not be analysed. A changed file starts counting again.
+    public func markUnreadable(path: String, mtime: Double, at now: String) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: """
+                INSERT INTO unreadable_files (path, file_mtime, attempts, first_at, last_at) VALUES (?, ?, 1, ?, ?)
+                ON CONFLICT(path) DO UPDATE SET
+                  attempts = CASE WHEN ABS(file_mtime - excluded.file_mtime) < 0.5 THEN attempts + 1 ELSE 1 END,
+                  first_at = CASE WHEN ABS(file_mtime - excluded.file_mtime) < 0.5 THEN first_at ELSE excluded.first_at END,
+                  file_mtime = excluded.file_mtime, last_at = excluded.last_at
+                """, arguments: [path, mtime, now, now])
+        }
+    }
+
+    /// True when this exact version of the file failed often enough to skip it.
+    public func isUnreadable(path: String, mtime: Double) -> Bool {
+        (try? dbQueue.read { db in
+            try Bool.fetchOne(db, sql: """
+                SELECT attempts >= ? FROM unreadable_files WHERE path = ? AND ABS(file_mtime - ?) < 0.5
+                """, arguments: [Self.unreadableAttempts, path, mtime])
+        }) ?? nil ?? false
+    }
+
+    /// Drops the files that are readable again, replaced by a good copy or gone.
+    @discardableResult
+    public func pruneUnreadable(fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) throws -> Int {
+        let paths = try dbQueue.read { db in try String.fetchAll(db, sql: "SELECT path FROM unreadable_files") }
+        let gone = paths.filter { !fileExists($0) }
+        try dbQueue.write { db in
+            for path in gone { try db.execute(sql: "DELETE FROM unreadable_files WHERE path = ?", arguments: [path]) }
+            try db.execute(sql: """
+                DELETE FROM unreadable_files WHERE EXISTS (
+                  SELECT 1 FROM track_features t WHERE t.file_path = unreadable_files.path
+                    AND t.analyzed_at > unreadable_files.last_at)
+                """)
+        }
+        return gone.count
     }
 
     /// Embedding-only update keyed on `match_key` — the counterpart of

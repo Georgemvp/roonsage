@@ -87,7 +87,7 @@ public final class LibraryWalker {
     private enum WalkResult: Sendable {
         case full(TrackFeatureRow)
         case embeddingOnly(matchKey: String, embedding: [Float]?, model: String, moods: String?, attributes: String?)
-        case failed(String)
+        case failed(String, mtime: Double)
     }
 
     public func cancel() { cancelled = true }
@@ -104,7 +104,7 @@ public final class LibraryWalker {
 
         guard let en = FileManager.default.enumerator(
             at: URL(fileURLWithPath: musicDir),
-            includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]
+            includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]
         ) else { return (0, 0) }
 
         let currentModel = clap?.modelVersion
@@ -134,9 +134,15 @@ public final class LibraryWalker {
                         try store.setEmbedding(matchKey: key, embedding: e, model: mv, moods: mo, attributes: at)
                     }
                     done += 1
-                case .failed(let path):
+                case .failed(let path, let mtime):
                     failed += 1
                     AnalyzerIssues.shared.record("analysis", "mislukt: \(path)")
+                    // Not when the drive or the file is gone: that says nothing about the audio.
+                    if !MusicVolume.isMissing(for: path), FileManager.default.fileExists(atPath: path) {
+                        AnalyzerIssues.shared.write("onleesbaar bestand \(path)") {
+                            try store.markUnreadable(path: path, mtime: mtime, at: iso.string(from: Date()))
+                        }
+                    }
                 }
                 let processed = done + failed
                 let rate = Double(processed) / max(0.001, Date().timeIntervalSince(t0))
@@ -148,7 +154,7 @@ public final class LibraryWalker {
 
             for case let url as URL in en {
                 if cancelled { break }
-                guard Self.audioExtensions.contains(url.pathExtension.lowercased()) else { continue }
+                guard Self.isAudioFile(url) else { continue }
                 guard let mtime = Self.mtime(url) else { continue }
 
                 // Fast path: this exact file, unchanged, already carries the current
@@ -160,6 +166,8 @@ public final class LibraryWalker {
                 } else if store.isAnalyzed(path: url.path, mtime: mtime) {
                     continue
                 }
+
+                if store.isUnreadable(path: url.path, mtime: mtime) { continue }
 
                 // Decide on the STORAGE key, so the skip-check and the upsert agree
                 // (see FeatureStore.rowState(matchKey:)): reading tags costs a few ms,
@@ -185,6 +193,9 @@ public final class LibraryWalker {
             }
             while inFlight > 0 { await drainOne() }
             flush()   // persist the tail (also covers the cancel path)
+            if !MusicVolume.isMissing(for: musicDir) {
+                AnalyzerIssues.shared.write("lijst met onleesbare bestanden") { try store.pruneUnreadable() }
+            }
             group.cancelAll()
         }
         // A walk allocates/frees a lot of transient audio + CoreML memory; libmalloc
@@ -215,7 +226,7 @@ public final class LibraryWalker {
             // Scalars already stored — only (re)compute the embedding. We mark
             // the row with the current model version even on failure so a
             // permanently-unembeddable file isn't retried every run.
-            guard let clap else { return .failed(url.path) }
+            guard let clap else { return .failed(url.path, mtime: mtime) }
             if let emb = try? clap.embed(url: url) {
                 return .embeddingOnly(matchKey: matchKey, embedding: emb,
                                       model: clap.modelVersion,
@@ -225,11 +236,11 @@ public final class LibraryWalker {
             return .embeddingOnly(matchKey: matchKey, embedding: nil,
                                   model: clap.modelVersion, moods: nil, attributes: nil)
         case .full:
-            guard !matchKey.replacingOccurrences(of: "\u{1f}", with: "").isEmpty else { return .failed(url.path) }
+            guard !matchKey.replacingOccurrences(of: "\u{1f}", with: "").isEmpty else { return .failed(url.path, mtime: mtime) }
             guard let f = try? AudioAnalyzer.analyze(url: url, sampleRate: sampleRate,
                                                      excerptSeconds: excerptSeconds,
                                                      minBpm: minBpm, maxBpm: maxBpm, priorBpm: priorBpm,
-                                                     clap: clap) else { return .failed(url.path) }
+                                                     clap: clap) else { return .failed(url.path, mtime: mtime) }
             return .full(TrackFeatureRow(
                 matchKey: matchKey, artist: meta.artist, title: meta.title, album: meta.album, year: meta.year,
                 filePath: url.path, fileMtime: mtime,
@@ -322,15 +333,21 @@ public final class LibraryWalker {
         return total
     }
 
+    /// An audio extension on something that is not a folder: an album called "Flux Pavilion - .Wav" is a folder.
+    static func isAudioFile(_ url: URL) -> Bool {
+        audioExtensions.contains(url.pathExtension.lowercased())
+            && (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true
+    }
+
     public static func mtime(_ url: URL) -> Double? {
         (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)?.timeIntervalSince1970
     }
 
     public static func findAudioFiles(_ root: URL) -> [URL] {
         var result: [URL] = []
-        guard let en = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey],
+        guard let en = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey],
                                                       options: [.skipsHiddenFiles]) else { return [] }
-        for case let url as URL in en where audioExtensions.contains(url.pathExtension.lowercased()) {
+        for case let url as URL in en where isAudioFile(url) {
             result.append(url)
         }
         return result
