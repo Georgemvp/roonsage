@@ -23,6 +23,12 @@ het streamen en de sonische analyse; de analyzer voegt BPM/Camelot/vectoren toe 
 DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 
 ## Now
+**2026-12-23, branch `fix/analyzer-unreadable`: analyzer 1.1.244, lokaal gebouwd.** De ronde onthoudt bestanden die niet te analyseren zijn
+(tabel `unreadable_files`: na 2 pogingen overgeslagen tot het bestand verandert) en ziet een map als "Flux Pavilion - .Wav" niet meer als
+bestand. Van de 241 mislukte is bij een steekproef ~95% echt beschadigd (`flac -t`). Titels zonder één Latijnse letter krijgen een eigen
+sleutel (deelden er één per artiest). Onderzocht, geen fout: ~11.800 bestanden zonder eigen rij zijn tweede exemplaren (sleutel = artiest + titel).
+MediaSage nam 16.000 klankvectoren niet over; dat zat in MediaSage zelf en is daar hersteld (56.791 → 72.693).
+
 **Release 2026-12-22 (PR #32): analyzer-v1.1.238 — UITGEROLD** (bak-1.1.237). De walker koppelt door Beets verplaatste bestanden
 opnieuw (`LibraryWalker.isMoved` + `FeatureStore.relink`); 27.625 rijen zijn al vooraf herkoppeld, back-ups in `~/Backups/analyzer/`.
 `contentSignature` telt toon/kalibratie mee. Er blijven 17.788 rijen zonder bestand (6.456 met de oude driedelige sleutel).

@@ -9,7 +9,8 @@ import Foundation
 /// and "(feat. …)" credits stripped. Both sides run this same Swift normaliser.
 public enum TrackIdentity {
 
-    /// Lowercase, fold diacritics to ASCII, collapse non-alphanumerics to spaces.
+    /// Lowercase, fold diacritics to ASCII, collapse non-alphanumerics to spaces. Text without any ASCII letter or
+    /// digit keeps its own letters.
     public static func normalise(_ text: String?) -> String {
         guard let text, !text.isEmpty else { return "" }
         let folded = text.folding(options: [.diacriticInsensitive, .widthInsensitive],
@@ -26,7 +27,11 @@ public enum TrackIdentity {
                 lastWasSpace = true
             }
         }
-        return out.trimmingCharacters(in: .whitespaces)
+        let latin = out.trimmingCharacters(in: .whitespaces)
+        guard latin.isEmpty else { return latin }
+        // Nothing left: another script (久石譲, מאיר). Every such title of an artist shared one empty key, so only one of
+        // them was ever analysed. Only this case changes; keys that already had a letter or digit stay as they are.
+        return folded.split { !($0.isLetter || $0.isNumber) }.joined(separator: " ")
     }
 
     /// Strip a leading Roon track/disc-number prefix that the album browse
