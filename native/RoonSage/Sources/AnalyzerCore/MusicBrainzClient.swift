@@ -26,12 +26,15 @@ public actor MusicBrainzClient {
     private let userAgent: String
     private let session: URLSession
     nonisolated let gate: ProviderGate
+    private let pause: @Sendable (TimeInterval) async -> Void
 
     public init(userAgent: String = "RoonSage/2.0 ( https://github.com/georgemvp/roonsage )",
-                session: URLSession = .shared, gate: ProviderGate = .shared) {
+                session: URLSession = .shared, gate: ProviderGate = .shared,
+                pause: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }) {
         self.userAgent = userAgent
         self.session = session
         self.gate = gate
+        self.pause = pause
     }
 
     // MARK: - Genres for an album / track
@@ -186,10 +189,10 @@ public actor MusicBrainzClient {
     // MARK: - HTTP
 
     /// Reserve the next rate-limit slot, sleep until it, then fetch + decode JSON.
-    /// Retries once on 503 (rate limited). nil only when MusicBrainz itself says there
+    /// Sits out a 503 (`BusyRetry`). nil only when MusicBrainz itself says there
     /// is nothing (400/404/410); anything else without a usable body throws.
     private func getJSON(_ url: URL) async throws -> [String: Any]? {
-        for attempt in 0..<2 {
+        for attempt in 0..<BusyRetry.attempts {
             guard await gate.awaitSlot(for: Self.service) else { throw unavailable("paused after errors") }
             var req = URLRequest(url: url, timeoutInterval: 30)
             req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
@@ -208,11 +211,11 @@ public actor MusicBrainzClient {
                 await gate.recordSuccess(for: Self.service)
                 return nil
             }
-            await gate.recordFailure(for: Self.service, error: "HTTP \(code)")
-            if code == 503, attempt == 0 {
-                try? await Task.sleep(for: .seconds(2))   // back off, then retry once
+            if code == 503, attempt < BusyRetry.attempts - 1, !Task.isCancelled {
+                await pause(BusyRetry.delay(attempt: attempt, response: resp as? HTTPURLResponse))
                 continue
             }
+            await gate.recordFailure(for: Self.service, error: "HTTP \(code)")
             throw unavailable("HTTP \(code)")
         }
         throw unavailable("HTTP 503")

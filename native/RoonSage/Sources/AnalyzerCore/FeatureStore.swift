@@ -433,6 +433,13 @@ public final class FeatureStore {
                 try db.execute(sql: "INSERT INTO analyzer_meta (key, value) VALUES ('fruitless_lookups_reset', '1')")
             }
 
+            // Up to 2.1.0 the tag reader took an artist id for the artist and the album artist for the album. The file
+            // still has the right names, so every row is read once more and repaired (`IdentityBackfill`).
+            if try String.fetchOne(db, sql: "SELECT value FROM analyzer_meta WHERE key = 'names_reread'") == nil {
+                try db.execute(sql: "UPDATE track_features SET identity_checked_at = NULL")
+                try db.execute(sql: "INSERT INTO analyzer_meta (key, value) VALUES ('names_reread', '1')")
+            }
+
             // Files the walk could not analyse (nearly always damaged audio). Without this memory every daily walk
             // decoded them again, and the only list of them was the log. Read by the status service.
             try db.execute(sql: """
@@ -1889,6 +1896,7 @@ public final class FeatureStore {
         public let filePath: String
         public let artist: String?
         public let album: String?
+        public let title: String?
     }
 
     /// Rows whose tags have never been read for identity. Resumable: a row is
@@ -1897,7 +1905,7 @@ public final class FeatureStore {
     public func tracksNeedingIdentity(limit: Int) -> [IdentityCandidate] {
         (try? dbWriter.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT match_key, file_path, artist, album FROM track_features
+                SELECT match_key, file_path, artist, album, title FROM track_features
                 WHERE identity_checked_at IS NULL
                   AND file_path IS NOT NULL AND file_path != ''
                 LIMIT ?
@@ -1905,7 +1913,8 @@ public final class FeatureStore {
         })?.compactMap { r in
             guard let mk = r["match_key"] as String?, let p = r["file_path"] as String? else { return nil }
             return IdentityCandidate(matchKey: mk, filePath: p,
-                                     artist: r["artist"] as String?, album: r["album"] as String?)
+                                     artist: r["artist"] as String?, album: r["album"] as String?,
+                                     title: r["title"] as String?)
         } ?? []
     }
 
@@ -1973,26 +1982,37 @@ public final class FeatureStore {
         }
     }
 
-    /// Outcome of repairing a row whose artist/album held a MusicBrainz id
-    /// instead of a name (the MetadataReader bug — 412 rows in the real library).
+    /// Outcome of repairing a row whose artist, album or title held something else
+    /// than the name (an id, or the artist as album; see `IdentityBackfill`).
     public enum IdentityRepair: String, Sendable { case renamed, rekeyed, droppedDuplicate }
 
     /// Put the real names back, and move the row to the key those names produce.
     ///
-    /// The stored key was built from a UUID, so the correct key is a different
+    /// If the key was built from the wrong name, the correct key is a different
     /// string — and `match_key` is the primary key. Three outcomes: the key is
     /// unchanged (just rename), the correct key is free (rename + rekey), or a
     /// correct row already exists (this one is a duplicate of it — drop it, or
     /// the library shows the track twice).
+    ///
+    /// Lookups that found nothing under the old name are asked again.
+    /// `title` nil keeps the stored title.
     @discardableResult
-    public func repairIdentityNames(matchKey: String, artist: String?, album: String?,
+    public func repairIdentityNames(matchKey: String, artist: String?, album: String?, title: String? = nil,
                                     newMatchKey: String) throws -> IdentityRepair {
-        try dbWriter.write { db in
+        let askAgain = """
+            mb_checked_at = CASE WHEN mb_genres IS NULL THEN NULL ELSE mb_checked_at END,
+            mb_artist_checked_at = CASE WHEN mb_genres IS NULL THEN NULL ELSE mb_artist_checked_at END,
+            deezer_genre_checked_at = CASE WHEN deezer_genres IS NULL THEN NULL ELSE deezer_genre_checked_at END,
+            popularity_checked_at = CASE WHEN popularity IS NULL THEN NULL ELSE popularity_checked_at END
+            """
+        return try dbWriter.write { db in
             let updatedAt = Self.nowISO()
             guard newMatchKey != matchKey,
                   !newMatchKey.replacingOccurrences(of: "\u{1f}", with: "").isEmpty else {
-                try db.execute(sql: "UPDATE track_features SET artist = ?, album = ?, updated_at = ? WHERE match_key = ?",
-                               arguments: [artist, album, updatedAt, matchKey])
+                try db.execute(sql: """
+                    UPDATE track_features SET artist = ?, album = ?, title = COALESCE(?, title), updated_at = ?, \(askAgain)
+                    WHERE match_key = ?
+                """, arguments: [artist, album, title, updatedAt, matchKey])
                 return .renamed
             }
             let taken = try Bool.fetchOne(
@@ -2000,11 +2020,15 @@ public final class FeatureStore {
                 arguments: [newMatchKey]) ?? false
             if taken {
                 try db.execute(sql: "DELETE FROM track_features WHERE match_key = ?", arguments: [matchKey])
+                try db.execute(sql: "DELETE FROM track_lyrics WHERE match_key = ?", arguments: [matchKey])
                 return .droppedDuplicate
             }
             try db.execute(sql: """
-                UPDATE track_features SET match_key = ?, artist = ?, album = ?, updated_at = ? WHERE match_key = ?
-            """, arguments: [newMatchKey, artist, album, updatedAt, matchKey])
+                UPDATE track_features SET match_key = ?, artist = ?, album = ?, title = COALESCE(?, title), updated_at = ?,
+                \(askAgain) WHERE match_key = ?
+            """, arguments: [newMatchKey, artist, album, title, updatedAt, matchKey])
+            try db.execute(sql: "UPDATE OR REPLACE track_lyrics SET match_key = ? WHERE match_key = ?",
+                           arguments: [newMatchKey, matchKey])
             return .rekeyed
         }
     }

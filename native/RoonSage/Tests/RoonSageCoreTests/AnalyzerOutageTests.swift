@@ -87,6 +87,41 @@ final class AnalyzerOutageTests: XCTestCase {
         }
     }
 
+    /// MusicBrainz refuses everybody for a second when it is busy. With the real limits of `ProviderGate` such a
+    /// refusal may not start the cooldown for outages.
+    func testABusyMusicBrainzIsAskedAgainWithoutACooldown() async throws {
+        let waits = OSAllocatedUnfairLock(initialState: [TimeInterval]())
+        let gate = ProviderGate()
+        await gate.configure(provider: "musicbrainz", config: .init(minInterval: 0, failureThreshold: 3, initialCooldown: 15))
+        let busy = MusicBrainzClient(session: StubProtocol.session { _ in
+            StubProtocol.asked.count < 5 ? .http(503, "{}") : .http(200, #"{"releases":[]}"#)
+        }, gate: gate, pause: { s in waits.withLock { $0.append(s) } })
+        let genres = try await busy.genresForAlbum(artist: "A", album: "B")
+        XCTAssertEqual(genres, [])
+        XCTAssertEqual(waits.withLock { $0.count }, 4)
+        let afterwards = await gate.status(for: "musicbrainz")
+        XCTAssertEqual(afterwards.consecutiveFailures, 0)
+
+        // Busy for longer is an outage: one failure, and no answer.
+        let down = MusicBrainzClient(session: StubProtocol.session { _ in .http(503, "{}") }, gate: gate, pause: { _ in })
+        await assertUnavailable { try await down.genresForAlbum(artist: "A", album: "B") }
+        XCTAssertEqual(StubProtocol.asked.count, BusyRetry.attempts)
+        let failed = await gate.status(for: "musicbrainz")
+        XCTAssertEqual(failed.consecutiveFailures, 1)
+    }
+
+    func testTheWaitFollowsWhatTheServerAsks() throws {
+        func response(_ retryAfter: String?) -> HTTPURLResponse? {
+            URL(string: "https://e.example").flatMap {
+                HTTPURLResponse(url: $0, statusCode: 503, httpVersion: nil, headerFields: retryAfter.map { ["Retry-After": $0] })
+            }
+        }
+        XCTAssertTrue((1..<1.5).contains(BusyRetry.delay(attempt: 0, response: response("1"))))
+        XCTAssertTrue((7..<7.5).contains(BusyRetry.delay(attempt: 4, response: response("5"))))
+        XCTAssertTrue((30..<30.5).contains(BusyRetry.delay(attempt: 0, response: response("86400"))))
+        XCTAssertTrue((2..<2.5).contains(BusyRetry.delay(attempt: 0, response: response(nil))))
+    }
+
     func testClosedGateIsNoAnswerAndSendsNothing() async {
         let gate = ProviderGate()
         await gate.configure(provider: "musicbrainz", config: .init(minInterval: 0, failureThreshold: 1))

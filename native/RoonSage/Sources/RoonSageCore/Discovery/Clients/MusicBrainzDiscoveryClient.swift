@@ -253,9 +253,9 @@ public actor MusicBrainzDiscoveryClient {
         static let studio: TimeInterval = 6 * 3600
     }
 
-    /// Rate-limited raw fetch (200 → body, one retry on 503).
+    /// Rate-limited raw fetch (200 → body). Sits out a 503 (`BusyRetry`).
     private func getData(_ url: URL) async -> Data? {
-        for attempt in 0..<2 {
+        for attempt in 0..<BusyRetry.attempts {
             guard await ProviderGate.shared.awaitSlot(for: "musicbrainz") else { return nil }
             var req = URLRequest(url: url, timeoutInterval: 30)
             req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
@@ -270,8 +270,11 @@ public actor MusicBrainzDiscoveryClient {
                 await ProviderGate.shared.recordSuccess(for: "musicbrainz")
                 return code == 200 ? data : nil
             }
+            if code == 503, attempt < BusyRetry.attempts - 1, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(BusyRetry.delay(attempt: attempt, response: resp as? HTTPURLResponse)))
+                continue
+            }
             await ProviderGate.shared.recordFailure(for: "musicbrainz", error: "HTTP \(code)")
-            if code == 503, attempt == 0 { try? await Task.sleep(nanoseconds: 2_000_000_000); continue }
             return nil
         }
         return nil

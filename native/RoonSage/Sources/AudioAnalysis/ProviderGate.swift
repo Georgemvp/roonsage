@@ -1,5 +1,20 @@
 import Foundation
 
+/// How to sit out a "currently busy" answer (HTTP 503) of MusicBrainz.
+///
+/// That answer is usually not about us: MusicBrainz has one limit for all its users together, and once it is used up
+/// everybody gets a 503 with `Retry-After: 1` until the next second. On a busy evening that hits about half of the
+/// requests, so it may not count as an outage: with the cooldown of `ProviderGate` a pass came to a standstill.
+public enum BusyRetry {
+    public static let attempts = 6
+
+    /// Seconds until the next attempt (`attempt` counts from 0): what the server asks for, a little more every time.
+    public static func delay(attempt: Int, response: HTTPURLResponse?) -> TimeInterval {
+        let asked = response?.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init) ?? 2
+        return min(max(asked, 1), 30) + 0.5 * Double(max(0, attempt)) + Double.random(in: 0..<0.5)
+    }
+}
+
 /// Central outgoing rate-limiting and provider degradation tracking (S5).
 /// Shared across AnalyzerCore (MusicBrainz, Deezer) and RoonSageCore (Discogs, Qobuz, LRCLIB).
 ///

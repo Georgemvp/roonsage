@@ -58,6 +58,32 @@ final class TrackIdentityTagsTests: XCTestCase {
         XCTAssertEqual(m.album, "Time Takes Time")
     }
 
+    /// The order of the tags in files that SoulSync wrote: ids first, album artist before the album.
+    func testOnlyATagThatHoldsTheNameGivesTheName() {
+        let m = route([
+            ("DEEZER_ARTIST_ID", "1032"), ("QOBUZ_ARTIST_ID", "53672"), ("ITUNES_ALBUM_ID", "1440798820"),
+            ("ALBUM_ARTIST_URL", "https://example.com/artist/2935"), ("ARTISTSORT", "Sinatra, Nancy"),
+            ("DISCSUBTITLE", "Extras"), ("REPLAYGAIN_ALBUM_GAIN", "-4.19 dB"),
+            ("ARTIST", "Nancy Sinatra"), ("ALBUMARTIST", "Nancy Sinatra"), ("ALBUM ARTIST", "Nancy Sinatra"),
+            ("ALBUM", "Start Walkin’ 1965–1976"), ("TITLE", "Jackson"),
+        ])
+        XCTAssertEqual(m.artist, "Nancy Sinatra")
+        XCTAssertEqual(m.album, "Start Walkin’ 1965–1976")
+        XCTAssertEqual(m.title, "Jackson")
+    }
+
+    func testARelatedTagIsOnlyUsedWhenTheNameIsMissing() {
+        var m = route([("ALBUMARTISTS", "Reflekt"), ("ALBUMTITLE", "Need to Feel Loved"), ("DEEZER_ARTIST_ID", "966")])
+        XCTAssertNil(m.artist)
+        for (k, v) in [("DEEZER_ARTIST_ID", "966"), ("DEEZER_ALBUM_ID", "302127"), ("ARTISTSORT", "Reflekt, DJ"),
+                       ("ALBUMARTISTS", "Reflekt"), ("ALBUMTITLE", "Need to Feel Loved"), ("SUBTITLE", "Remix")] {
+            MetadataReader.applyLooseName(k, v, into: &m)
+        }
+        XCTAssertEqual(m.artist, "Reflekt")
+        XCTAssertEqual(m.album, "Need to Feel Loved")
+        XCTAssertNil(m.title)
+    }
+
     // MARK: - What we now harvest
 
     func testReadsTheIdentityTagsThatAreActuallyInTheseFiles() {

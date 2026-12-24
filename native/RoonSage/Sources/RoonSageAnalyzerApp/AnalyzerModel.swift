@@ -892,11 +892,23 @@ final class AnalyzerModel {
         stats = fresh
         guard fresh.total > 0 || !musicPath.isEmpty else { return }
         enrichmentIncomplete = false
+        await awaitRepairedNames(store: store)
+        if Task.isCancelled || isPausedAll { return }
         if autoEnrich { await runMBEnrichStage(store: store) }
         if Task.isCancelled || isPausedAll { return }
         if autoDeezerGenre { await runDeezerGenreStage(store: store) }
         if Task.isCancelled || isPausedAll { return }
         if autoPopularity { await runPopularityStage(store: store) }
+    }
+
+    /// After an update that reads the names in the files again, a lookup has to wait for the right name. Only while the
+    /// disk pipeline is busy: without it (no drive, no folder) nothing is going to change the names.
+    private func awaitRepairedNames(store: FeatureStore) async {
+        while autoIdentity, diskPipelineTask != nil, !isPausedAll, !Task.isCancelled {
+            let waiting = await Task.detached(priority: .utility) { !store.tracksNeedingIdentity(limit: 1).isEmpty }.value
+            guard waiting else { return }
+            try? await Task.sleep(for: .seconds(10))
+        }
     }
 
     func startEnrich() {
