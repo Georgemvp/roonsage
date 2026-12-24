@@ -524,7 +524,7 @@ public final class LibraryShareServer: @unchecked Sendable {
                 default: break
                 }
             }
-            Log.info("share-server: eventstream geopend voor \(peerIP)\(zone.map { " (zone \($0))" } ?? "")", category: .network)
+            Log.info("share-server: event stream opened for \(peerIP)\(zone.map { " (zone \($0))" } ?? "")", category: .network)
         }
     }
 
@@ -717,7 +717,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         let client = Self.headerValue(Self.tokenHeader, in: header).map(SecretsEnvelope.tokenHash)
             ?? peerIP
         if let wait = await Self.requestLimiter.consume(client: client, path: path) {
-            Log.warning("share-server: budget op voor \(method) \(path) (\(peerIP)) — \(Int(wait))s wachten", category: .network)
+            Log.warning("share-server: budget used up for \(method) \(path) (\(peerIP)), wait \(Int(wait)) s", category: .network)
             return ("429 Too Many Requests",
                     Data("{\"error\":\"rate limited\",\"retryAfter\":\(Int(wait))}".utf8),
                     "application/json")

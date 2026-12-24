@@ -160,7 +160,7 @@ public final class LibraryWalker {
                     AnalyzerIssues.shared.record("analysis", "failed (\(reason)): \(path)")
                     // Not when the drive or the file is gone: that says nothing about the audio.
                     if !MusicVolume.isMissing(for: path), FileManager.default.fileExists(atPath: path) {
-                        AnalyzerIssues.shared.write("onleesbaar bestand \(path)") {
+                        AnalyzerIssues.shared.write("unreadable file \(path)") {
                             try store.markUnreadable(path: path, mtime: mtime, at: iso.string(from: Date()), reason: reason)
                         }
                     }
@@ -170,7 +170,7 @@ public final class LibraryWalker {
 
             /// Looks at the next file. Everything here is synchronous, so it can and must run in an autorelease pool:
             /// reading tags pulls the embedded artwork into memory, and this task has no run loop that drains it. A
-            /// round that read the tags of 12.000 files held 4,5 GB.
+            /// round that read the tags of 12,000 files held 4.5 GB.
             func nextStep() -> Step {
                 guard let url = en.nextObject() as? URL else { return .end }
                 if MusicVolume.isMissing(for: musicDir) { return .driveGone }

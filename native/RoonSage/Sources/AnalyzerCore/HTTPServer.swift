@@ -764,7 +764,7 @@ public final class HTTPServer: @unchecked Sendable {
                 resolved = stored
             } else {
                 let fresh = LyricsProvider.lyrics(matchKey: key, store: store)
-                AnalyzerIssues.shared.write("songtekst \(key)") {
+                AnalyzerIssues.shared.write("lyrics \(key)") {
                     try store.setLyrics(matchKey: key, lyrics: fresh, checkedAt: Date().ISO8601Format())
                 }
                 resolved = fresh

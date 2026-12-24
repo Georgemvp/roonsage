@@ -23,6 +23,13 @@ het streamen en de sonische analyse; de analyzer voegt BPM/Camelot/vectoren toe 
 DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 
 ## Now
+**2026-12-24, branch `fix/analyzer-publicatieklaar` (bovenop `docs/analyzer-v2.1-docs-screenshots`): audit "kan de analyzer gepubliceerd worden" —
+gebouwd en getest, lokaal gecommit, NIET gepusht en NIET uitgerold.** Rapport: `native/docs/ANALYZER_AUDIT_2026-12-24.md` (16 punten opgelost).
+- Bij de eerste start zoekt deze versie 51.105 nummers zonder genre eenmalig opnieuw op bij MusicBrainz (1 verzoek per seconde, enkele uren).
+- Wacht op Casper: (1) CLAP-model als release `clap-coreml-v1.0.0` plaatsen, (2) release `dataset-v1` offline halen en de knop verbergen,
+  (3) "Thuisnetwerk vertrouwen" standaard aan of uit bij nieuwe installaties, (4) LICENSE-regel, (5) uitrollen en releasen als analyzer 2.2.0.
+- Pas te bevestigen bij de volgende tag: ondertekening en notarisatie van de CLI, goedkeuringsbewijs aan de app zelf.
+
 **2026-12-24, branch `docs/analyzer-v2.1-docs-screenshots`: documentatie & v2.1-screenshots bijgewerkt (nog niet gepusht).**
 - 6 geanonimiseerde `@2x` SwiftUI-screenshots gerenderd via `--screenshot-demo` (gebruikt `AnalyzerModel(demoShowcase: true)` + `RoonClient(demoMode: true)`, raakt live DB/Keychain/`UserDefaults`/poorten niet) in `docs/images/analyzer/` (`overview`, `pipeline`, `diagnostics`, `network`, `settings`, `onboarding`), plus kleine UI-polish (`DiagnosticsView` 5 KPI-tegels op 1 rij, `AnalyzerUpdater.currentVersion` fallback `2.1.0`).
 - `README.md`, `README.nl.md` (dubbele `## Audio Analyzer`-sectie opgeruimd), `SETUP.md` (echte paden, 4 settings-tabs, diagnostiek & CLI, geen Qobuz/Ollama-tagger in Analyzer), `native/README.md`, `docs/API.md` en `SECURITY.md` bijgewerkt.
