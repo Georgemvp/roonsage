@@ -5,6 +5,19 @@ import SwiftUI
 
 @MainActor
 @main
+enum AnalyzerEntry {
+    static func main() {
+        let args = CommandLine.arguments
+        if let idx = args.firstIndex(of: "--screenshot-demo"), idx + 1 < args.count {
+            let outDir = URL(fileURLWithPath: args[idx + 1], isDirectory: true)
+            ScreenshotGenerator.renderAll(to: outDir)
+            return
+        }
+        RoonSageAnalyzerApp.main()
+    }
+}
+
+@MainActor
 struct RoonSageAnalyzerApp: App {
     @State private var model: AnalyzerModel
     @State private var updater: AnalyzerUpdater

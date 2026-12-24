@@ -13,7 +13,7 @@ import RoonSageUI
 final class AnalyzerUpdater {
 
     static var currentVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.0.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.1.0"
     }
 
     struct UpdateInfo: Equatable, Sendable {

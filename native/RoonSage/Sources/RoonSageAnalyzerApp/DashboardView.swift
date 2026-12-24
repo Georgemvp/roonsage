@@ -246,10 +246,10 @@ struct DashboardView: View {
     }
 
     private var integrationsCard: some View {
-        let approved = LibraryShareServer.approvedDevices().count
-        let pending = LibraryShareServer.pendingDevices().count
-        let plexLinked = client.plexLinked
-        let roonConfigured = client.savedHost != nil || client.connectionState.isConnected
+        let approved = model.isDemoMode ? model.demoApprovedDevices.count : LibraryShareServer.approvedDevices().count
+        let pending = model.isDemoMode ? model.demoPendingDevices.count : LibraryShareServer.pendingDevices().count
+        let plexLinked = model.isDemoMode ? true : client.plexLinked
+        let roonConfigured = model.isDemoMode ? false : (client.savedHost != nil || client.connectionState.isConnected)
 
         return AnalyzerCard(
             title: LS("analyzer.card.integrations"),

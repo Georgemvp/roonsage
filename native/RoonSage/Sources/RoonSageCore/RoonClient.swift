@@ -560,6 +560,12 @@ public final class RoonClient {
     var serverRoonConnectTask: Task<Void, Never>?
     #endif
 
+    /// Side-effect-free client for offscreen UI previews / screenshot rendering.
+    public init(demoMode: Bool) {
+        _ = demoMode
+        database = nil
+    }
+
     public init() {
         database = DatabaseManager.open(url: Self.databaseURL)
         // Restore the last explicitly-chosen zone so a play action targets the

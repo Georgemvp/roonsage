@@ -14,6 +14,19 @@ The Analyzer serves analyzed audio features, CLAP embeddings, artwork, lyrics, a
 
 ## Endpoints
 
+| Method | Path | Auth | Purpose |
+|--------|------|------|---------|
+| `GET`/`HEAD` | `/health` | Public | Fast non-blocking status (`tracks`, `clapReady`, `alerts`, `issues`) |
+| `GET`/`HEAD` | `/diagnostics` | Token/LAN | Live automatic diagnostics snapshot (`pretty=0\|1`, `no-store`) |
+| `GET`/`HEAD` | `/features` | Token/LAN | Deduplicated JSON features (`embed=1`, `since=<ISO>`, gzip, `ETag`/`304` on full export) |
+| `GET`/`HEAD` | `/embeddings` | Token/LAN | Binary RSEB v1 vector bundle (`since=<ISO>`, `ETag`/`304`) |
+| `GET` | `/genres` | Token/LAN | MusicBrainz genre hierarchy |
+| `GET` | `/text-embed?q=…` | Token/LAN | 512-dim CLAP text embedding |
+| `POST` | `/audio-embed` | Token/LAN | 512-dim CLAP embedding for uploaded clip (max 10 MB, 60 s timeout) |
+| `GET`/`HEAD` | `/audio?match_key=…` | Token/LAN | Range-aware 512 KB chunked stream (optional `format=aac\|opus&bitrate=<kbps>`) |
+| `GET` | `/artwork?match_key=…&size=…` | Token/LAN | Downscaled embedded/sidecar cover art |
+| `GET` | `/lyrics?matchKey=…` | Token/LAN | `.lrc` sidecar or embedded lyrics JSON |
+
 ### `GET /health` · `HEAD /health`
 Returns server status, cached track count, CLAP readiness, active diagnostic alert count, and issue counts since launch (never exposes file paths).
 

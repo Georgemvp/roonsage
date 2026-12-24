@@ -9,7 +9,7 @@ build/run instructions see the root **[README](../README.md)**.
 
 | Path | What it is |
 |------|------------|
-| `RoonSage/` | Shared SPM package. Targets: **RoonSageCore** (Roon client, sync, DB, services), **RoonSageUI** (SwiftUI views, shared by both apps), **RoonSageMCP** (Claude Desktop stdio bridge), **AudioAnalysis** (DSP/ML), **AnalyzerCore** (analyzer orchestration + feature server), and the app/CLI executables (`RoonSage`, `RoonSageAnalyzerApp`, `roonsage-analyzer`, `roonsage-mcp`). |
+| `RoonSage/` | Shared SPM package. Targets: **RoonSageCore** (Roon client, sync, DB, services), **RoonSageUI** (SwiftUI views, shared by both apps), **RoonSageMCP** (Claude Desktop stdio bridge), **AudioAnalysis** (lightweight DSP/identity, no Core ML models), **CLAPEngine** (CLAP Core ML models + single-pass decoder, Analyzer-only), **AnalyzerCore** (WAL `FeatureStore`, orchestration, HTTP v2 server, `AnalyzerDiagnostics`), and the app/CLI executables (`RoonSage`, `RoonSageAnalyzerApp`, `roonsage-analyzer`, `roonsage-mcp`). |
 | `RoonProtocol/` | Dependency-free Roon transport protocol codec (MOO/SOOD) + `protocol-check`. |
 | `iosapp/` | iOS/iPadOS app (xcodegen — `project.yml` is the source of truth; the `.xcodeproj` is generated, not committed). Includes the Widgets/Live-Activity extension. |
 | `assets/` | App icons + generators (`make-icon.swift`, `make-analyzer-icon.swift`, `make-launch-logo.swift`, `make-icns.sh`). |
@@ -20,11 +20,15 @@ build/run instructions see the root **[README](../README.md)**.
 
 ```bash
 # Tests (run from each package dir)
-cd RoonSage      && swift test
+cd RoonSage      && ROONSAGE_CLAP_CPU_ONLY=1 swift test
 cd RoonProtocol  && swift test
 
 # Release-build sanity (CI is stricter than debug — run before tagging)
-cd RoonSage && swift build -c release
+cd RoonSage && swift build -c release -Xswiftc -strict-concurrency=complete
+
+# Localization & full local CI verification (clean checkout, all 4 release builds + iOS sim)
+./scripts/check-localization.sh --strict
+./scripts/check-local.sh HEAD --no-report
 
 # Lint (config at repo root)
 swiftlint lint --config ../.swiftlint.yml

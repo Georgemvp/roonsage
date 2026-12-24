@@ -180,6 +180,12 @@ struct DevicesNetworkView: View {
     }
 
     private func reload() {
+        if model.isDemoMode {
+            pending = model.demoPendingDevices
+            approved = model.demoApprovedDevices
+            enforce = true
+            return
+        }
         pending = LibraryShareServer.pendingDevices()
         approved = LibraryShareServer.approvedDevices()
         enforce = LibraryShareServer.enforceToken

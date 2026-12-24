@@ -64,6 +64,21 @@ public struct OperationStats: Codable, Sendable, Identifiable, Equatable {
     public let p50Ms: Double
     public let p95Ms: Double
     public let maxMs: Double
+
+    public init(key: String, category: String, operation: String, count: Int,
+                errorCount: Int, slowCount: Int, avgMs: Double, p50Ms: Double,
+                p95Ms: Double, maxMs: Double) {
+        self.key = key
+        self.category = category
+        self.operation = operation
+        self.count = count
+        self.errorCount = errorCount
+        self.slowCount = slowCount
+        self.avgMs = avgMs
+        self.p50Ms = p50Ms
+        self.p95Ms = p95Ms
+        self.maxMs = maxMs
+    }
 }
 
 public struct ErrorCluster: Codable, Sendable, Identifiable, Equatable {
@@ -112,6 +127,26 @@ public struct DiagnosticsMetrics: Codable, Sendable, Equatable {
     public let httpErrorCount: Int
     public let slowOperationCount: Int
     public let totalErrorEvents: Int
+
+    public init(memoryMB: Int, peakMemoryMB: Int, walSizeBytes: Int64, databaseSizeBytes: Int64,
+                httpCacheEntries: Int, httpCacheBytes: Int, httpCacheHitRate: Double, httpCacheCoalesced: Int,
+                uiHitchCount: Int, maxUiHitchMs: Double, totalHttpRequests: Int, httpErrorCount: Int,
+                slowOperationCount: Int, totalErrorEvents: Int) {
+        self.memoryMB = memoryMB
+        self.peakMemoryMB = peakMemoryMB
+        self.walSizeBytes = walSizeBytes
+        self.databaseSizeBytes = databaseSizeBytes
+        self.httpCacheEntries = httpCacheEntries
+        self.httpCacheBytes = httpCacheBytes
+        self.httpCacheHitRate = httpCacheHitRate
+        self.httpCacheCoalesced = httpCacheCoalesced
+        self.uiHitchCount = uiHitchCount
+        self.maxUiHitchMs = maxUiHitchMs
+        self.totalHttpRequests = totalHttpRequests
+        self.httpErrorCount = httpErrorCount
+        self.slowOperationCount = slowOperationCount
+        self.totalErrorEvents = totalErrorEvents
+    }
 }
 
 public struct DiagnosticsSnapshot: Codable, Sendable, Equatable {
@@ -124,6 +159,21 @@ public struct DiagnosticsSnapshot: Codable, Sendable, Equatable {
     public let errorClusters: [ErrorCluster]
     public let recentEvents: [DiagnosticEvent]
     public let samples: [ResourceSample]
+
+    public init(generatedAt: String, uptimeSeconds: Double, overallStatus: String,
+                activeAlerts: [DiagnosticAlert], metrics: DiagnosticsMetrics,
+                slowestOperations: [OperationStats], errorClusters: [ErrorCluster],
+                recentEvents: [DiagnosticEvent], samples: [ResourceSample]) {
+        self.generatedAt = generatedAt
+        self.uptimeSeconds = uptimeSeconds
+        self.overallStatus = overallStatus
+        self.activeAlerts = activeAlerts
+        self.metrics = metrics
+        self.slowestOperations = slowestOperations
+        self.errorClusters = errorClusters
+        self.recentEvents = recentEvents
+        self.samples = samples
+    }
 }
 
 // MARK: - Automatic Diagnostics, Slowdown & Bug Detector
