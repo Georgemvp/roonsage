@@ -30,7 +30,7 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>RoonSage contributors. MIT License.</string>
+	<string>Copyright © 2026 Casper Jansen. MIT License.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>RoonSage Analyzer serves analyzed audio features to the RoonSage app on your network.</string>
 </dict>

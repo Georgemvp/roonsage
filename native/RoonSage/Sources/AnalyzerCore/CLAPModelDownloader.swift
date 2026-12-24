@@ -105,13 +105,21 @@ public enum CLAPModelDownloader {
         try await ReleaseLookup.newest(tagPrefix: tagPrefix, parse: newestAsset(fromReleasesJSON:))
     }
 
-    /// Downloads, verifies SHA-256 (a published checksum must be readable and match), unpacks atomically, validates
+    /// Downloads, verifies SHA-256 (the release must have a checksum, and it must match), unpacks atomically, validates
     /// the `.mlpackage` files + `clap_mel.json`, and moves them into `destination`.
     public static func downloadAndInstall(
         _ asset: ReleaseAsset,
         to destination: URL = defaultInstallDir(),
         onProgress: @escaping @Sendable (Double) -> Void
     ) async throws {
+        // First the checksum: without it the large download is of no use.
+        guard let shaURL = asset.sha256URL,
+              let (shaData, shaResp) = try? await URLSession.shared.data(from: shaURL),
+              (shaResp as? HTTPURLResponse)?.statusCode == 200,
+              let expected = parseSHA256(String(bytes: shaData, encoding: .utf8) ?? "", forFile: asset.archiveName) else {
+            throw DownloadError.checksumUnavailable
+        }
+
         let delegate = ProgressDelegate(onProgress: onProgress)
         let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
@@ -129,16 +137,9 @@ public enum CLAPModelDownloader {
         let archive = staging.appendingPathComponent(asset.archiveName)
         try fm.moveItem(at: tmpFile, to: archive)
 
-        if let shaURL = asset.sha256URL {
-            guard let (shaData, shaResp) = try? await URLSession.shared.data(from: shaURL),
-                  (shaResp as? HTTPURLResponse)?.statusCode == 200,
-                  let expected = parseSHA256(String(bytes: shaData, encoding: .utf8) ?? "", forFile: asset.archiveName) else {
-                throw DownloadError.checksumUnavailable
-            }
-            let actual = try sha256Hex(of: archive)
-            guard actual == expected else {
-                throw DownloadError.checksumMismatch(expected: expected, actual: actual)
-            }
+        let actual = try sha256Hex(of: archive)
+        guard actual == expected else {
+            throw DownloadError.checksumMismatch(expected: expected, actual: actual)
         }
 
         let extracted = staging.appendingPathComponent("extracted", isDirectory: true)

@@ -257,12 +257,12 @@ final class AnalyzerOutageTests: XCTestCase {
     func testReleaseLookupSkipsATagWithoutARelease() async throws {
         let session = StubProtocol.session { url in
             if url.path.contains("matching-refs") {
-                return .http(200, #"[{"ref":"refs/tags/dataset-v1"},{"ref":"refs/tags/dataset-v2"}]"#)
+                return .http(200, #"[{"ref":"refs/tags/clap-coreml-v1"},{"ref":"refs/tags/clap-coreml-v2"}]"#)
             }
-            return url.path.hasSuffix("dataset-v2") ? .http(404, "{}") : .http(200, #"{"tag_name":"dataset-v1","assets":[{"name":"metadata.db.gz","browser_download_url":"https://e.example/m"}]}"#)
+            return url.path.hasSuffix("clap-coreml-v2") ? .http(404, "{}") : .http(200, #"{"tag_name":"clap-coreml-v1","assets":[{"name":"model.tar.gz","browser_download_url":"https://e.example/m"}]}"#)
         }
-        let found = try await ReleaseLookup.newest(tagPrefix: "dataset-v", session: session,
-                                                   parse: DatasetFetcher.newestRelease(fromReleasesJSON:))
+        let found = try await ReleaseLookup.newest(tagPrefix: "clap-coreml-v", session: session,
+                                                   parse: CLAPModelDownloader.newestAsset(fromReleasesJSON:))
         XCTAssertEqual(found?.version, "1")
     }
 

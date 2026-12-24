@@ -71,7 +71,7 @@ final class AnalyzerModel {
     }
     /// Devices on the home network and the tailnet come in without a token (`TrustedNetwork`).
     var trustHomeNetwork: Bool {
-        get { isDemoMode ? true : TrustedNetwork.enabled }
+        get { isDemoMode ? false : TrustedNetwork.enabled }
         set { guard !isDemoMode else { return }; TrustedNetwork.enabled = newValue }
     }
     var datasetSidecarPath: String {
@@ -113,8 +113,6 @@ final class AnalyzerModel {
     private(set) var calibration: CalibrationProgress?
     private(set) var isCalibrating = false
     private(set) var isServing = false
-    private(set) var isFetchingDataset = false
-    private(set) var datasetFetchStatus: String?
     private(set) var maintenanceStatus: String?
     /// Why the database can't be used: it doesn't open, or it failed its integrity check. Without this the app looked
     /// like a fresh install: empty, and no server.
@@ -1168,40 +1166,6 @@ final class AnalyzerModel {
             guard let self else { return }
             self.maintenanceStatus = msg
             self.refresh()
-        }
-    }
-
-    func downloadCuratedDataset() {
-        guard let store, !isFetchingDataset else { return }
-        isFetchingDataset = true
-        datasetFetchStatus = LS("analyzer.dataset.searching")
-        Task { [weak self] in
-            do {
-                guard let release = try await DatasetFetcher.fetchLatestRelease() else {
-                    guard let self else { return }
-                    self.isFetchingDataset = false
-                    self.datasetFetchStatus = LS("analyzer.dataset.none")
-                    return
-                }
-                self?.datasetFetchStatus = String(format: LS("analyzer.dataset.downloading"), release.version)
-                let path = DatasetFetcher.defaultSidecarPath()
-                try await DatasetFetcher.download(release, to: path)
-                let importer = try DatasetImporter(store: store, sidecarPath: path)
-                try await importer.run { p in
-                    Task { @MainActor [weak self] in
-                        self?.datasetFetchStatus = "\(p.matched)/\(p.checked) (\(p.total))"
-                    }
-                }
-                guard let self else { return }
-                self.datasetSidecarPath = path
-                self.refresh()
-                self.isFetchingDataset = false
-                self.datasetFetchStatus = String(format: LS("analyzer.dataset.done"), release.version)
-            } catch {
-                guard let self else { return }
-                self.isFetchingDataset = false
-                self.datasetFetchStatus = error.localizedDescription
-            }
         }
     }
 

@@ -61,23 +61,36 @@ final class PublicReadinessTests: XCTestCase {
         XCTAssertTrue(denied("POST", "/command", host: "evil.example", loopback: false, ip: "192.168.1.9"))
         XCTAssertFalse(denied("GET", "/health", host: "evil.example", loopback: false, ip: "192.168.1.9"))
         // The rule for the home network itself has not changed.
-        XCTAssertEqual(denied("GET", "/library", host: "192.168.1.4:5767", loopback: false, ip: "192.168.1.9"),
-                       !TrustedNetwork.enabled)
+        withHomeNetworkTrusted(true) {
+            XCTAssertFalse(denied("GET", "/library", host: "192.168.1.4:5767", loopback: false, ip: "192.168.1.9"))
+            XCTAssertTrue(denied("GET", "/library", host: "evil.example", loopback: false, ip: "192.168.1.9"))
+        }
+        withHomeNetworkTrusted(false) {
+            XCTAssertTrue(denied("GET", "/library", host: "192.168.1.4:5767", loopback: false, ip: "192.168.1.9"))
+        }
+    }
+
+    private func withHomeNetworkTrusted(_ trusted: Bool, _ body: () -> Void) {
+        let before = UserDefaults.standard.object(forKey: TrustedNetwork.key)
+        defer { UserDefaults.standard.set(before, forKey: TrustedNetwork.key) }
+        TrustedNetwork.enabled = trusted
+        body()
     }
 
     /// A website in a browser at home can send a command without reading the answer.
-    func testAWebsiteCannotSendCommandsFromTheHomeNetwork() throws {
-        try XCTSkipUnless(TrustedNetwork.enabled, "the home network is not trusted on this Mac")
+    func testAWebsiteCannotSendCommandsFromTheHomeNetwork() {
         func denied(origin: String?) -> Bool {
             let line = origin.map { "Origin: \($0)\r\n" } ?? ""
             return LibraryShareServer.authorize(method: "POST", path: "/command",
                                                 header: "POST /command HTTP/1.1\r\nHost: 192.168.1.4:5767\r\n" + line,
                                                 loopback: false, peerIP: "192.168.1.9") != nil
         }
-        XCTAssertFalse(denied(origin: nil), "the apps send no Origin")
-        XCTAssertFalse(denied(origin: "http://mini.local:8080"))
-        XCTAssertTrue(denied(origin: "https://evil.example"))
-        XCTAssertTrue(denied(origin: "null"))
+        withHomeNetworkTrusted(true) {
+            XCTAssertFalse(denied(origin: nil), "the apps send no Origin")
+            XCTAssertFalse(denied(origin: "http://mini.local:8080"))
+            XCTAssertTrue(denied(origin: "https://evil.example"))
+            XCTAssertTrue(denied(origin: "null"))
+        }
     }
 
     // MARK: - Finding a release

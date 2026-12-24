@@ -229,7 +229,9 @@ CI: `.github/workflows/native-tests.yml` (primair) draait de Swift-suites; de wo
 
 ## Licentie & credits
 
-MIT — zie [LICENSE](LICENSE).
+MIT — zie [LICENSE](LICENSE). Licenties van meegeleverde software: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+De afgeschafte webapp in `legacy-docker/`, de handleidingen `docs/synology-setup-guide.md` en `docs/gemini-free-credit-guide.md`, en de oudere screenshots van die webapp zijn begonnen met werk van Eric Wilson. Dat deel houdt zijn eigen MIT-tekst: [legacy-docker/LICENSE](legacy-docker/LICENSE).
 
 - [Roon Labs](https://roon.app) voor de Extension-, Browse- en discovery-API's (SOOD/MOO)
 - [GRDB.swift](https://github.com/groue/GRDB.swift) voor de lokale database

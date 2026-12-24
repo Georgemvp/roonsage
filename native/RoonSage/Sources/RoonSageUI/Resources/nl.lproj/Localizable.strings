@@ -1563,7 +1563,7 @@
 "analyzer.onboarding.start" = "Start analyseren";
 "analyzer.onboarding.lookups" = "Zoek genres en populariteit online op";
 "analyzer.onboarding.lookupsHelp" = "Stuurt artiest, titel en album van je nummers naar MusicBrainz en Deezer. Je muziekbestanden verlaten deze Mac nooit.";
-"analyzer.onboarding.trustHomeHelp" = "Elk apparaat op je netwerk kan dan zonder token verbinden. Zet dit uit als je het netwerk met anderen deelt.";
+"analyzer.onboarding.trustHomeHelp" = "Uit: je keurt elk nieuw apparaat één keer goed, bij Apparaten. Aan: elk apparaat op je netwerk verbindt zonder token. Zet dit alleen aan als je het netwerk niet met anderen deelt.";
 "analyzer.settings.tabAnalysis" = "Analyse";
 "analyzer.settings.tabServer" = "Server";
 "analyzer.settings.tabIntegrations" = "Koppelingen";
@@ -1593,8 +1593,7 @@
 "analyzer.settings.lastfmFailed" = "Last.fm-koppeling mislukt.";
 "analyzer.settings.lastfmApprove" = "Keur goed in de browser en klik daarna op Rond koppeling af.";
 "analyzer.settings.dataset" = "Offline dataset (MusicMoveArr)";
-"analyzer.settings.datasetHelp" = "%d / %d tracks hebben een ISRC.";
-"analyzer.settings.datasetFetch" = "Haal dataset op";
+"analyzer.settings.datasetHelp" = "%d / %d tracks hebben een ISRC. Optioneel: het pad naar een metadata.db die je zelf hebt gemaakt met native/scripts/distill-datasets.sh.";
 "analyzer.settings.discovery" = "Ontdek Wekelijks & Ontdekkingen";
 "analyzer.settings.dwEnabled" = "Ontdek Wekelijks inschakelen";
 "analyzer.settings.dwInterval" = "Ververs elke %d dagen";
@@ -1637,10 +1636,6 @@
 "analyzer.maintenance.backup" = "Maak back-up";
 "analyzer.maintenance.vacuum" = "Optimaliseer database";
 "analyzer.maintenance.revealData" = "Toon datamap";
-"analyzer.dataset.searching" = "Zoeken naar dataset-release…";
-"analyzer.dataset.none" = "Geen dataset-release gevonden.";
-"analyzer.dataset.downloading" = "Dataset v%@ downloaden…";
-"analyzer.dataset.done" = "Dataset v%@ actief.";
 "analyzer.update.checkFailed" = "Kon updates niet controleren.";
 "analyzer.update.available" = "Update beschikbaar: v%@";
 "analyzer.update.upToDate" = "Je draait de nieuwste versie.";

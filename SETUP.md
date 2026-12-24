@@ -84,7 +84,7 @@ The macOS and iOS apps are **remote clients** that talk to the Analyzer over HTT
    - **Music folder path** — where your FLAC/MP3/M4A files live (e.g. `/Volumes/Music`)
    - **Online lookups** — genres and popularity from MusicBrainz and Deezer, which receive the artist, title and album of your tracks. On by default
    - **CLAP Sonic Engine** — 1-click download inside the app (optional; BPM/key/loudness work without it)
-   - **Trust my home network** — on by default: devices on your own network connect without a token. Turn it off on a shared network
+   - **Trust my home network** — off by default: you approve each new device once under **Devices**. Turn it on to let every device on your own network in without a token; leave it off on a network that you share
    - **Optional integrations** — Plex, optional Roon Core, LLM provider, Last.fm, ListenBrainz, Discogs (Qobuz and the legacy Ollama tagger are no longer used in the Analyzer)
 
 The app is signed and approved by Apple, so it opens without a security warning. See a warning anyway? Then the download is damaged or not from this repository: check it against `SHA256SUMS.txt`.
@@ -484,7 +484,7 @@ These unlock extra features but RoonSage works fine without them.
 |-----|--------------|
 | **Analysis** | Parallel analyses (workers), excerpt length (full track default), sample rate, FSEvents live folder watch, auto-start at launch, BPM min/max/prior, 1-click CLAP model download/folder/reload |
 | **Server** | Feature API port (`:5766`) start/stop, Share Server (`:5767`) toggle, access token reveal/copy, enforce device approval, launch at login |
-| **Integrations** | Plex PIN sign-in & import, optional Roon Core sync/reauthorize, LLM provider (Ollama, Anthropic, OpenAI, Gemini, Custom), ListenBrainz token/loves/playlists, Last.fm auth/history/playlists, Discogs PAT, curated dataset import, Discovery source toggles & Discover Weekly tuning *(no Qobuz, no Ollama tagger)* |
+| **Integrations** | Plex PIN sign-in & import, optional Roon Core sync/reauthorize, LLM provider (Ollama, Anthropic, OpenAI, Gemini, Custom), ListenBrainz token/loves/playlists, Last.fm auth/history/playlists, Discogs PAT, path of a metadata database that you built yourself (`native/scripts/distill-datasets.sh`), Discovery source toggles & Discover Weekly tuning *(no Qobuz, no Ollama tagger)* |
 | **Maintenance** | UI language (**System / English / Nederlands**), log level, Log Console viewer, DB size & memory usage, manual backup, vacuum, reveal data folder, SHA-256-verified app updater |
 
 ### macOS/iOS Client Settings

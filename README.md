@@ -241,6 +241,8 @@ CI: `.github/workflows/native-tests.yml` (primary) runs the Swift suites; the `r
 
 MIT — see [LICENSE](LICENSE). Licences of included software: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
+The retired web app in `legacy-docker/`, the guides `docs/synology-setup-guide.md` and `docs/gemini-free-credit-guide.md`, and the older screenshots of that web app started from work by Eric Wilson. That part keeps its own MIT notice: [legacy-docker/LICENSE](legacy-docker/LICENSE).
+
 - [Roon Labs](https://roon.app) for the Extension, Browse, and discovery (SOOD/MOO) APIs
 - [GRDB.swift](https://github.com/groue/GRDB.swift) for the local database
 - [ListenBrainz](https://listenbrainz.org) for open listening data

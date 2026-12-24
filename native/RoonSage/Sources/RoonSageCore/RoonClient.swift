@@ -589,8 +589,10 @@ public final class RoonClient {
         // without the user flipping a toggle first; an explicit opt-out (key
         // set to false) is still honoured. Gated to macOS — RoonClient.shared
         // also exists on iOS, which must not start a share server.
-        let shareEnabled = UserDefaults.standard.object(forKey: "library_share_enabled") as? Bool ?? true
-        if shareEnabled {
+        let storedSharing = UserDefaults.standard.object(forKey: "library_share_enabled") as? Bool
+        // Every earlier start stored that key, so it tells an existing install from a new one.
+        TrustedNetwork.settleDefault(existingInstall: storedSharing != nil)
+        if storedSharing ?? true {
             setLibrarySharing(enabled: true)
         }
         // Resume the daily ListenBrainz playlist import if the user enabled it.

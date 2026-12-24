@@ -1563,7 +1563,7 @@
 "analyzer.onboarding.start" = "Start analyzing";
 "analyzer.onboarding.lookups" = "Look up genres and popularity online";
 "analyzer.onboarding.lookupsHelp" = "Sends the artist, title and album of your tracks to MusicBrainz and Deezer. Your audio files never leave this Mac.";
-"analyzer.onboarding.trustHomeHelp" = "Every device on your network can then connect without a token. Turn this off if you share the network with others.";
+"analyzer.onboarding.trustHomeHelp" = "Off: you approve each new device once, under Devices. On: every device on your network connects without a token. Only turn this on if you do not share the network with others.";
 "analyzer.settings.tabAnalysis" = "Analysis";
 "analyzer.settings.tabServer" = "Server";
 "analyzer.settings.tabIntegrations" = "Integrations";
@@ -1593,8 +1593,7 @@
 "analyzer.settings.lastfmFailed" = "Last.fm link failed.";
 "analyzer.settings.lastfmApprove" = "Approve in your browser, then click Finish linking.";
 "analyzer.settings.dataset" = "Offline Dataset (MusicMoveArr)";
-"analyzer.settings.datasetHelp" = "%d / %d tracks have an ISRC.";
-"analyzer.settings.datasetFetch" = "Fetch dataset";
+"analyzer.settings.datasetHelp" = "%d / %d tracks have an ISRC. Optional: the path of a metadata.db that you built yourself with native/scripts/distill-datasets.sh.";
 "analyzer.settings.discovery" = "Discover Weekly & Discovery";
 "analyzer.settings.dwEnabled" = "Enable Discover Weekly";
 "analyzer.settings.dwInterval" = "Refresh every %d days";
@@ -1637,10 +1636,6 @@
 "analyzer.maintenance.backup" = "Create backup";
 "analyzer.maintenance.vacuum" = "Optimize database";
 "analyzer.maintenance.revealData" = "Reveal data folder";
-"analyzer.dataset.searching" = "Checking for dataset release…";
-"analyzer.dataset.none" = "No dataset release found.";
-"analyzer.dataset.downloading" = "Downloading dataset v%@…";
-"analyzer.dataset.done" = "Dataset v%@ active.";
 "analyzer.update.checkFailed" = "Could not check for updates.";
 "analyzer.update.available" = "Update available: v%@";
 "analyzer.update.upToDate" = "You are running the latest version.";

@@ -8,10 +8,12 @@ import Darwin
 /// Pairing every phone and Mac with a token (and approving it under "Apparaten")
 /// turned out to be the hardest part of using RoonSage at home: on 2026-12-10 an
 /// iPhone sat on the connect screen for an hour because the only place to paste
-/// a token was a settings page that rendered blank. For a server that only your
-/// own devices can reach, a token adds a step without adding protection.
+/// a token was a settings page that rendered blank. On a network with only your
+/// own devices, a token adds a step without adding protection.
 ///
-/// So a peer on a private network is trusted without a token:
+/// That only holds when nobody else is on the network, so the owner decides: the
+/// switch is off for a new install, and the setup wizard offers it. When it is on,
+/// a peer on a private network is trusted without a token:
 ///   - IPv4 private ranges (10/8, 172.16/12, 192.168/16), link-local 169.254/16
 ///   - 100.64/10: the carrier-grade-NAT range Tailscale hands out to tailnet devices
 ///   - IPv6 link-local fe80::/10 and unique-local fc00::/7 (Tailscale uses fd7a:115c:a1e0::/48)
@@ -22,11 +24,20 @@ import Darwin
 /// Secrets in `/settings` are never sent to a trusted-but-tokenless peer: they are
 /// only sealed for a caller that presents a valid token (see `SecretsEnvelope`).
 public enum TrustedNetwork {
-    /// On by default. `share_trust_home_network = NO` restores the strict
-    /// "token for everything" behaviour.
+    static let key = "share_trust_home_network"
+
+    /// Off by default: every device needs a token or an approval.
     public static var enabled: Bool {
-        get { UserDefaults.standard.object(forKey: "share_trust_home_network") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "share_trust_home_network") }
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+
+    /// Records the choice once, at the first start of a version with this rule. Up to
+    /// analyzer 2.1 the switch was on unless the user turned it off, and devices that
+    /// came in that way have no approval: an existing install therefore keeps it on.
+    static func settleDefault(existingInstall: Bool, in defaults: UserDefaults = .standard) {
+        guard defaults.object(forKey: key) == nil else { return }
+        defaults.set(existingInstall, forKey: key)
     }
 
     /// True when `ip` (as the share servers render a peer: dotted IPv4, or IPv6

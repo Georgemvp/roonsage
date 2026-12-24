@@ -412,15 +412,6 @@ struct AnalyzerSettingsView: View {
         Section(LS("analyzer.settings.dataset")) {
             Text(String(format: LS("analyzer.settings.datasetHelp"), model.stats.isrc, model.stats.total))
                 .font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Button(model.isFetchingDataset ? "…" : LS("analyzer.settings.datasetFetch")) {
-                    model.downloadCuratedDataset()
-                }
-                .disabled(model.isFetchingDataset)
-                if let s = model.datasetFetchStatus {
-                    Text(s).font(.caption).foregroundStyle(.secondary)
-                }
-            }
             TextField("metadata.db", text: Binding(
                 get: { model.datasetSidecarPath },
                 set: { model.datasetSidecarPath = $0 }

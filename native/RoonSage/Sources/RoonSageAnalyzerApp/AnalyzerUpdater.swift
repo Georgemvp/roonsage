@@ -137,18 +137,16 @@ final class AnalyzerUpdater {
             return
         }
 
-        // A published checksum that can't be fetched or read counts as a mismatch.
-        if let shaURLStr = info.sha256URL {
-            guard let shaURL = URL(string: shaURLStr),
-                  let (shaData, shaResp) = try? await URLSession.shared.data(from: shaURL),
-                  (shaResp as? HTTPURLResponse)?.statusCode == 200,
-                  let expected = CLAPModelDownloader.parseSHA256(String(bytes: shaData, encoding: .utf8) ?? "", forFile: info.dmgName),
-                  let actual = try? CLAPModelDownloader.sha256Hex(of: dmg), actual == expected else {
-                try? FileManager.default.removeItem(at: dmg)
-                statusMessage = LS("analyzer.update.checksumFailed")
-                isInstalling = false
-                return
-            }
+        // A checksum that is missing or can't be read counts as a mismatch.
+        guard let shaURL = info.sha256URL.flatMap(URL.init(string:)),
+              let (shaData, shaResp) = try? await URLSession.shared.data(from: shaURL),
+              (shaResp as? HTTPURLResponse)?.statusCode == 200,
+              let expected = CLAPModelDownloader.parseSHA256(String(bytes: shaData, encoding: .utf8) ?? "", forFile: info.dmgName),
+              let actual = try? CLAPModelDownloader.sha256Hex(of: dmg), actual == expected else {
+            try? FileManager.default.removeItem(at: dmg)
+            statusMessage = LS("analyzer.update.checksumFailed")
+            isInstalling = false
+            return
         }
 
         do {

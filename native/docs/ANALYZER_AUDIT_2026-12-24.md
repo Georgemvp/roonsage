@@ -3,7 +3,8 @@
 Vraag: wat moet er gebeuren voordat anderen de analyzer 2.1.0 kunnen gebruiken? Gemeten op de mini, op kopieën van `analyzer.db`
 (92.007 nummers) en op de gepubliceerde release. Bewijs per punt.
 
-**Oordeel:** nog niet publiceren. Drie keuzes staan open (onderaan). De fouten hieronder zijn opgelost in `fix/analyzer-publicatieklaar`.
+**Oordeel:** klaar om te publiceren als 2.2.0. De fouten hieronder zijn opgelost in `fix/analyzer-publicatieklaar`, de keuzes zijn gemaakt (onder *Besloten*).
+Wat onder *Open* staat, houdt publicatie niet tegen.
 
 ## Opgelost
 | # | Bevinding | Bewijs | Oplossing |
@@ -39,13 +40,17 @@ Zelfde map, zelfde database zonder `known_twins`, alleen de CLI verschilt (footp
 Beide na 15 minuten gestopt. De oude versie had toen 6.198 dubbele bestanden vastgelegd, de nieuwe 10.658; de tweede meting kan hebben
 geprofiteerd van bestanden die nog in het geheugen van macOS stonden, dus dit zegt niets over de snelheid.
 
+## Besloten
+| Punt | Wat er is gedaan |
+|---|---|
+| **CLAP-model stond nergens**, dus de knop "Download" werkte voor niemand | release `clap-coreml-v1.0.0` (720 MB, Apache-2.0, licentietekst in het archief). Getest als nieuwe gebruiker met een lege thuismap: gevonden, gecontroleerd en geïnstalleerd in 33 s; dezelfde uitkomsten als het originele model |
+| **`dataset-v1` was openbaar**: 115 MB metadata van derden, verspreidingsrecht niet nagegaan | release verwijderd, knop en downloadcode weg. Het zelf maken met `distill-datasets.sh` blijft |
+| **Thuisnetwerk vertrouwen** stond standaard aan | uit bij een nieuwe installatie; een bestaande houdt het aan (`TrustedNetwork.settleDefault`) |
+| LICENSE noemde alleen Eric Wilson | nu Casper Jansen. De oude webapp in `legacy-docker/` begon als zijn werk en houdt zijn eigen MIT-tekst |
+
 ## Open
 | Punt | Waarom |
 |---|---|
-| **CLAP-model staat nergens** | er is geen `clap-coreml-v*`-release, dus de knop "Download" werkt voor niemand: geen klankvectoren, geen zoeken op tekst, geen tags. Licentie van het model (Apache-2.0) staat verspreiding toe |
-| **`dataset-v1` is openbaar** | 115 MB metadata van derden; of die verspreid mag worden is niet nagegaan |
-| **Thuisnetwerk vertrouwen** | staat standaard aan; voor nieuwe gebruikers is dat een keuze |
-| LICENSE | noemt alleen de oorspronkelijke auteur |
 | `/features?since=` meldt geen verwijderde nummers | een client die alleen wijzigingen haalt, houdt ze |
 | ≈17.800 rijen zonder bestand | uit eerdere verplaatsingen |
 | Ogg, Opus, WMA, APE en DSD | worden overgeslagen; staat nu in SETUP |
