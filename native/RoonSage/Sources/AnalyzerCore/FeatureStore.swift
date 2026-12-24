@@ -2,6 +2,7 @@ import AudioAnalysis
 import CLAPEngine
 import Foundation
 import GRDB
+import os
 
 extension Data {
     /// Append a fixed-width unsigned integer in little-endian byte order.
@@ -84,8 +85,11 @@ public struct TrackFeatureRow: Sendable {
 }
 
 public final class FeatureStore {
-    private let dbQueue: DatabaseQueue
+    private let dbWriter: any DatabaseWriter
     public let databasePath: String
+    private let cachedCount = OSAllocatedUnfairLock<Int>(initialState: 0)
+
+    private static func nowISO() -> String { Date().ISO8601Format() }
 
     // (PERF-H1) Memoized current-scheme [matchKey → real file_path] map. The
     // `/audio` endpoint resolves a client's CURRENT-scheme key; when it doesn't
@@ -107,21 +111,51 @@ public final class FeatureStore {
         // one of them fails at once with SQLITE_BUSY.
         var config = Configuration()
         config.busyMode = .timeout(15)
-        dbQueue = try DatabaseQueue(path: path, configuration: config)
+        if path == ":memory:" {
+            dbWriter = try DatabaseQueue(path: path, configuration: config)
+        } else {
+            config.prepareDatabase { db in
+                try db.execute(sql: "PRAGMA synchronous=NORMAL")
+            }
+            dbWriter = try DatabasePool(path: path, configuration: config)
+        }
         try migrate()
+        let initial = (try? dbWriter.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_features") ?? 0 }) ?? 0
+        cachedCount.withLock { $0 = initial }
+    }
+
+    /// Lock-free cached track count for `/health` so probes stay responsive even during heavy writes.
+    public func fastCount() -> Int {
+        cachedCount.withLock { $0 }
+    }
+
+    /// Runs SQLite's quick integrity check against the live store.
+    public func verifyIntegrity() -> String {
+        (try? dbWriter.read { db in try String.fetchOne(db, sql: "PRAGMA quick_check(1)") ?? "unknown" }) ?? "error"
+    }
+
+    /// File size of the database on disk (including active WAL/SHM sidecars).
+    public func databaseSizeBytes() -> Int64 {
+        guard databasePath != ":memory:" else { return 0 }
+        let fm = FileManager.default
+        return ["", "-wal", "-shm"].reduce(Int64(0)) { sum, suffix in
+            let p = databasePath + suffix
+            let bytes = (try? fm.attributesOfItem(atPath: p)[.size] as? NSNumber)?.int64Value ?? 0
+            return sum + bytes
+        }
     }
 
     /// Reclaim free pages / defragment the file. Safe maintenance; can take a
     /// while on a big DB. The server-of-record's analyses live here.
     public func vacuum() throws {
-        try dbQueue.writeWithoutTransaction { db in try db.execute(sql: "VACUUM") }
+        try dbWriter.writeWithoutTransaction { db in try db.execute(sql: "VACUUM") }
     }
 
     /// Write a consistent snapshot copy to `path` (clean, defragmented). Uses
     /// `VACUUM INTO`, which is transactional — no need to stop the server.
     public func backup(toPath path: String) throws {
         let escaped = path.replacingOccurrences(of: "'", with: "''")
-        try dbQueue.writeWithoutTransaction { db in try db.execute(sql: "VACUUM INTO '\(escaped)'") }
+        try dbWriter.writeWithoutTransaction { db in try db.execute(sql: "VACUUM INTO '\(escaped)'") }
     }
 
     /// Throws unless the database at `path` passes SQLite's integrity check.
@@ -142,7 +176,7 @@ public final class FeatureStore {
     }
 
     private func migrate() throws {
-        try dbQueue.write { db in
+        try dbWriter.write { db in
             try db.execute(sql: """
                 CREATE TABLE IF NOT EXISTS track_features (
                     match_key      TEXT PRIMARY KEY,
@@ -315,6 +349,26 @@ public final class FeatureStore {
                 )
             """)
 
+            // Incremental sync cursor: bumped on any mutation so `/features?since=`
+            // and `/embeddings?since=` can serve deltas instead of the full corpus.
+            let updatedIsNew = !cols.contains("updated_at")
+            try addColumn("updated_at", "TEXT")
+            if updatedIsNew {
+                try db.execute(sql: "UPDATE track_features SET updated_at = analyzed_at WHERE updated_at IS NULL")
+            }
+            try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_tf_updated_at ON track_features(updated_at)")
+
+            // Duplicate/twin paths that share a `match_key` owned by another file.
+            // Remembering them lets subsequent walks skip the tag read completely.
+            try db.execute(sql: """
+                CREATE TABLE IF NOT EXISTS known_twins (
+                    path       TEXT PRIMARY KEY,
+                    file_mtime REAL NOT NULL,
+                    match_key  TEXT NOT NULL
+                )
+            """)
+            try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_kt_match_key ON known_twins(match_key)")
+
             // Small key/value table for analyzer-internal flags — e.g. whether the
             // full MusicBrainz genre vocabulary has been fetched completely (so a
             // partial fetch is retried instead of cementing a broken hierarchy).
@@ -375,7 +429,7 @@ public final class FeatureStore {
     /// A row with `found = 0` returns a `Resolved` with no content — that is how
     /// the caller tells "checked, none" from "never checked".
     public func lyrics(matchKey: String) -> LyricsProvider.Resolved? {
-        (try? dbQueue.read { db -> LyricsProvider.Resolved? in
+        (try? dbWriter.read { db -> LyricsProvider.Resolved? in
             guard let row = try Row.fetchOne(db,
                 sql: "SELECT plain, synced, source FROM track_lyrics WHERE match_key = ?",
                 arguments: [matchKey]) else { return nil }
@@ -401,7 +455,7 @@ public final class FeatureStore {
             .map { lines in lines.map { ["time": $0.time, "text": $0.text] as [String: Any] } }
             .flatMap { try? JSONSerialization.data(withJSONObject: $0) }
             .flatMap { String(data: $0, encoding: .utf8) }
-        try dbQueue.write { db in
+        try dbWriter.write { db in
             try db.execute(sql: """
                 INSERT INTO track_lyrics (match_key, plain, synced, source, found, checked_at)
                 VALUES (?, ?, ?, ?, ?, ?)
@@ -416,7 +470,7 @@ public final class FeatureStore {
     /// Rows with a real on-disk file that have never been checked for lyrics.
     /// Preview-analysed rows are excluded — there is no file to read.
     public func tracksNeedingLyrics(limit: Int) -> [(matchKey: String, filePath: String)] {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT f.match_key AS mk, f.file_path AS path
                 FROM track_features f
@@ -433,7 +487,7 @@ public final class FeatureStore {
 
     /// (tracks with lyrics, tracks checked, total analysed) — the coverage readout.
     public func lyricsCounts() -> (withLyrics: Int, checked: Int, total: Int) {
-        (try? dbQueue.read { db -> (Int, Int, Int) in
+        (try? dbWriter.read { db -> (Int, Int, Int) in
             let found = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_lyrics WHERE found = 1") ?? 0
             let checked = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_lyrics") ?? 0
             let total = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_features") ?? 0
@@ -450,21 +504,21 @@ public final class FeatureStore {
     public static let previewPathPrefix = "preview://deezer/"
 
     public func hasRow(matchKey: String) -> Bool {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Bool.fetchOne(db, sql: "SELECT 1 FROM track_features WHERE match_key = ?",
                               arguments: [matchKey]) ?? false
         }) ?? false
     }
 
     public func previewChecked(matchKey: String) -> Bool {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Bool.fetchOne(db, sql: "SELECT 1 FROM preview_lookups WHERE match_key = ?",
                               arguments: [matchKey]) ?? false
         }) ?? false
     }
 
     public func markPreviewChecked(matchKey: String, found: Bool, checkedAt: String) throws {
-        try dbQueue.write { db in
+        try dbWriter.write { db in
             try db.execute(sql: """
                 INSERT INTO preview_lookups (match_key, found, checked_at) VALUES (?, ?, ?)
                 ON CONFLICT(match_key) DO UPDATE SET found=excluded.found, checked_at=excluded.checked_at
@@ -474,7 +528,7 @@ public final class FeatureStore {
 
     /// Analyzed-from-preview rows currently in the store.
     public func previewRowCount() -> Int {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_features WHERE file_path LIKE ?",
                              arguments: [Self.previewPathPrefix + "%"]) ?? 0
         }) ?? 0
@@ -482,7 +536,7 @@ public final class FeatureStore {
 
     /// Preview lookups attempted (found or not) — the worker's resumability meter.
     public func previewCheckedCount() -> Int {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM preview_lookups") ?? 0
         }) ?? 0
     }
@@ -504,7 +558,7 @@ public final class FeatureStore {
     private static let mtimeMatchSQL = "abs(file_mtime - ?) < 0.5"
 
     public func isAnalyzed(path: String, mtime: Double) -> Bool {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Bool.fetchOne(db, sql: "SELECT 1 FROM track_features WHERE file_path = ? AND \(Self.mtimeMatchSQL)",
                               arguments: [path, mtime]) ?? false
         }) ?? false
@@ -514,7 +568,7 @@ public final class FeatureStore {
     /// Lets the walker re-process for embeddings *without* recomputing scalars:
     /// `exists && model == currentVersion` ⇒ fully done; otherwise process.
     public func rowState(path: String, mtime: Double) -> (exists: Bool, model: String?) {
-        let r = try? dbQueue.read { db in
+        let r = try? dbWriter.read { db in
             try Row.fetchOne(db, sql: "SELECT embedding_model FROM track_features WHERE file_path = ? AND \(Self.mtimeMatchSQL)",
                              arguments: [path, mtime])
         }
@@ -535,7 +589,7 @@ public final class FeatureStore {
     ///
     /// Returns nil when no row carries this key.
     public func rowState(matchKey: String) -> (model: String?, filePath: String?, fileMtime: Double)? {
-        let r = try? dbQueue.read { db in
+        let r = try? dbWriter.read { db in
             try Row.fetchOne(db, sql: """
                 SELECT embedding_model, file_path, file_mtime FROM track_features WHERE match_key = ?
                 """, arguments: [matchKey])
@@ -547,16 +601,186 @@ public final class FeatureStore {
     /// Point a row at the file's new location. The measurements stay (same recording); passes that already gave up
     /// on the old path get another try, except a key that the current estimator did determine.
     public func relink(matchKey: String, path: String, mtime: Double) throws {
-        try dbQueue.write { db in
+        let updatedAt = Self.nowISO()
+        try dbWriter.write { db in
             try db.execute(sql: """
                 UPDATE track_features SET file_path = ?, file_mtime = ?,
                   key_checked_at = CASE
                     WHEN (CASE WHEN native_camelot IS NOT NULL THEN native_key_model ELSE key_model END) IS ?
                     THEN key_checked_at ELSE NULL END,
-                  loudness_checked_at = CASE WHEN loudness IS NULL THEN NULL ELSE loudness_checked_at END
+                  loudness_checked_at = CASE WHEN loudness IS NULL THEN NULL ELSE loudness_checked_at END,
+                  updated_at = ?
                 WHERE match_key = ?
-                """, arguments: [path, mtime, KeyAnalyzer.model, matchKey])
+                """, arguments: [path, mtime, KeyAnalyzer.model, updatedAt, matchKey])
         }
+    }
+
+    // MARK: - Known twin paths (avoids re-reading tags of duplicate files)
+
+    /// True when `path` at `mtime` is a remembered duplicate whose owning row
+    /// is already up to date (so the walk can skip reading its tags from disk).
+    public func isKnownTwin(path: String, mtime: Double, currentModel: String?) -> Bool {
+        (try? dbWriter.read { db in
+            if let currentModel {
+                return try Bool.fetchOne(db, sql: """
+                    SELECT 1 FROM known_twins k
+                    JOIN track_features t ON t.match_key = k.match_key
+                    WHERE k.path = ? AND ABS(k.file_mtime - ?) < 0.5
+                      AND t.file_mtime >= 0 AND t.embedding_model = ?
+                    """, arguments: [path, mtime, currentModel]) ?? false
+            } else {
+                return try Bool.fetchOne(db, sql: """
+                    SELECT 1 FROM known_twins k
+                    JOIN track_features t ON t.match_key = k.match_key
+                    WHERE k.path = ? AND ABS(k.file_mtime - ?) < 0.5
+                      AND t.file_mtime >= 0
+                    """, arguments: [path, mtime]) ?? false
+            }
+        }) ?? false
+    }
+
+    public func markKnownTwin(path: String, mtime: Double, matchKey: String) throws {
+        try dbWriter.write { db in
+            try db.execute(sql: """
+                INSERT INTO known_twins (path, file_mtime, match_key) VALUES (?, ?, ?)
+                ON CONFLICT(path) DO UPDATE SET file_mtime = excluded.file_mtime, match_key = excluded.match_key
+                """, arguments: [path, mtime, matchKey])
+        }
+    }
+
+    @discardableResult
+    public func pruneKnownTwins(fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) throws -> Int {
+        let paths = try dbWriter.read { db in try String.fetchAll(db, sql: "SELECT path FROM known_twins") }
+        let gone = paths.filter { !fileExists($0) }
+        guard !gone.isEmpty else { return 0 }
+        try dbWriter.write { db in
+            for path in gone {
+                try db.execute(sql: "DELETE FROM known_twins WHERE path = ?", arguments: [path])
+            }
+        }
+        return gone.count
+    }
+
+    // MARK: - Unreadable files (memory + UI management)
+
+    public struct UnreadableFile: Sendable, Equatable, Identifiable {
+        public var id: String { path }
+        public let path: String
+        public let mtime: Double
+        public let attempts: Int
+        public let firstAt: String
+        public let lastAt: String
+    }
+
+    public func unreadableFiles(limit: Int = 500) -> [UnreadableFile] {
+        (try? dbWriter.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT path, file_mtime, attempts, first_at, last_at
+                FROM unreadable_files
+                ORDER BY last_at DESC
+                LIMIT ?
+                """, arguments: [limit]).map { r in
+                UnreadableFile(
+                    path: r["path"] ?? "",
+                    mtime: r["file_mtime"] ?? 0,
+                    attempts: r["attempts"] ?? 0,
+                    firstAt: r["first_at"] ?? "",
+                    lastAt: r["last_at"] ?? ""
+                )
+            }
+        }) ?? []
+    }
+
+    public func clearUnreadable(path: String) throws {
+        try dbWriter.write { db in
+            try db.execute(sql: "DELETE FROM unreadable_files WHERE path = ?", arguments: [path])
+        }
+    }
+
+    public func clearAllUnreadable() throws {
+        try dbWriter.write { db in
+            try db.execute(sql: "DELETE FROM unreadable_files")
+        }
+    }
+
+    // MARK: - Single-query stats snapshot
+
+    public struct AnalyzerStats: Sendable, Equatable {
+        public var total: Int = 0
+        public var embedded: Int = 0
+        public var clapV3: Int = 0
+        public var tagged: Int = 0
+        public var clapTagged: Int = 0
+        public var missingAttributes: Int = 0
+        public var missingArousal: Int = 0
+        public var mbGenres: Int = 0
+        public var deezerGenres: Int = 0
+        public var popularity: Int = 0
+        public var loudness: Int = 0
+        public var currentKey: Int = 0
+        public var hardIdentity: Int = 0
+        public var isrc: Int = 0
+        public var lyricsFound: Int = 0
+        public var lyricsChecked: Int = 0
+        public var unreadableCount: Int = 0
+        public var databaseSizeBytes: Int64 = 0
+
+        public init() {}
+    }
+
+    /// Reads all dashboard/pipeline counters in one aggregate pass instead of 11 separate queries.
+    public func stats() -> AnalyzerStats {
+        var s = AnalyzerStats()
+        if let res = try? dbWriter.read({ db -> AnalyzerStats in
+            var st = AnalyzerStats()
+            if let r = try Row.fetchOne(db, sql: """
+                SELECT
+                    COUNT(*) AS total,
+                    COUNT(embedding) AS embedded,
+                    SUM(CASE WHEN embedding_model LIKE '%-v3' THEN 1 ELSE 0 END) AS clap_v3,
+                    COUNT(tags) AS tagged,
+                    SUM(CASE WHEN tags_model = ? THEN 1 ELSE 0 END) AS clap_tagged,
+                    SUM(CASE WHEN embedding IS NOT NULL AND attributes IS NULL THEN 1 ELSE 0 END) AS missing_attrs,
+                    SUM(CASE WHEN embedding IS NOT NULL AND attributes IS NOT NULL AND attributes NOT LIKE '%"arousal"%' THEN 1 ELSE 0 END) AS missing_arousal,
+                    COUNT(mb_genres) AS mb_genres,
+                    COUNT(deezer_genres) AS deezer_genres,
+                    COUNT(popularity) AS popularity,
+                    COUNT(loudness) AS loudness,
+                    SUM(CASE WHEN (CASE WHEN native_camelot IS NOT NULL THEN native_key_model ELSE key_model END) = ? THEN 1 ELSE 0 END) AS current_key,
+                    SUM(CASE WHEN (isrc IS NOT NULL AND isrc != '') OR (recording_mbid IS NOT NULL AND recording_mbid != '') OR (release_track_mbid IS NOT NULL AND release_track_mbid != '') THEN 1 ELSE 0 END) AS hard_id,
+                    SUM(CASE WHEN isrc IS NOT NULL AND isrc != '' THEN 1 ELSE 0 END) AS isrc_count
+                FROM track_features
+                """, arguments: [ClapTagVocabulary.version, KeyAnalyzer.model]) {
+                st.total = r["total"] ?? 0
+                st.embedded = r["embedded"] ?? 0
+                st.clapV3 = r["clap_v3"] ?? 0
+                st.tagged = r["tagged"] ?? 0
+                st.clapTagged = r["clap_tagged"] ?? 0
+                st.missingAttributes = r["missing_attrs"] ?? 0
+                st.missingArousal = r["missing_arousal"] ?? 0
+                st.mbGenres = r["mb_genres"] ?? 0
+                st.deezerGenres = r["deezer_genres"] ?? 0
+                st.popularity = r["popularity"] ?? 0
+                st.loudness = r["loudness"] ?? 0
+                st.currentKey = r["current_key"] ?? 0
+                st.hardIdentity = r["hard_id"] ?? 0
+                st.isrc = r["isrc_count"] ?? 0
+            }
+            if let l = try Row.fetchOne(db, sql: """
+                SELECT COUNT(*) AS checked, SUM(CASE WHEN found = 1 THEN 1 ELSE 0 END) AS found FROM track_lyrics
+                """) {
+                st.lyricsChecked = l["checked"] ?? 0
+                st.lyricsFound = l["found"] ?? 0
+            }
+            st.unreadableCount = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM unreadable_files") ?? 0
+            return st
+        }) {
+            s = res
+        }
+        s.databaseSizeBytes = databaseSizeBytes()
+        let totalCount = s.total
+        cachedCount.withLock { $0 = totalCount }
+        return s
     }
 
     /// Attempts at an unchanged file before the walk leaves it alone. The second one covers a hiccup of the drive.
@@ -564,7 +788,7 @@ public final class FeatureStore {
 
     /// Remembers that this version of the file could not be analysed. A changed file starts counting again.
     public func markUnreadable(path: String, mtime: Double, at now: String) throws {
-        try dbQueue.write { db in
+        try dbWriter.write { db in
             try db.execute(sql: """
                 INSERT INTO unreadable_files (path, file_mtime, attempts, first_at, last_at) VALUES (?, ?, 1, ?, ?)
                 ON CONFLICT(path) DO UPDATE SET
@@ -577,7 +801,7 @@ public final class FeatureStore {
 
     /// True when this exact version of the file failed often enough to skip it.
     public func isUnreadable(path: String, mtime: Double) -> Bool {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Bool.fetchOne(db, sql: """
                 SELECT attempts >= ? FROM unreadable_files WHERE path = ? AND ABS(file_mtime - ?) < 0.5
                 """, arguments: [Self.unreadableAttempts, path, mtime])
@@ -587,9 +811,9 @@ public final class FeatureStore {
     /// Drops the files that are readable again, replaced by a good copy or gone.
     @discardableResult
     public func pruneUnreadable(fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) throws -> Int {
-        let paths = try dbQueue.read { db in try String.fetchAll(db, sql: "SELECT path FROM unreadable_files") }
+        let paths = try dbWriter.read { db in try String.fetchAll(db, sql: "SELECT path FROM unreadable_files") }
         let gone = paths.filter { !fileExists($0) }
-        try dbQueue.write { db in
+        try dbWriter.write { db in
             for path in gone { try db.execute(sql: "DELETE FROM unreadable_files WHERE path = ?", arguments: [path]) }
             try db.execute(sql: """
                 DELETE FROM unreadable_files WHERE EXISTS (
@@ -606,11 +830,12 @@ public final class FeatureStore {
     public func setEmbedding(matchKey: String,
                              embedding: [Float]?, model: String, moods: String?,
                              attributes: String? = nil) throws {
-        try dbQueue.write { db in
+        let updatedAt = Self.nowISO()
+        try dbWriter.write { db in
             try db.execute(sql: """
-                UPDATE track_features SET embedding = ?, embedding_model = ?, moods = ?, attributes = ?
+                UPDATE track_features SET embedding = ?, embedding_model = ?, moods = ?, attributes = ?, updated_at = ?
                 WHERE match_key = ?
-                """, arguments: [embedding.map(Self.blob), model, moods, attributes, matchKey])
+                """, arguments: [embedding.map(Self.blob), model, moods, attributes, updatedAt, matchKey])
         }
     }
 
@@ -619,11 +844,12 @@ public final class FeatureStore {
     public func setEmbedding(path: String, mtime: Double,
                              embedding: [Float]?, model: String, moods: String?,
                              attributes: String? = nil) throws {
-        try dbQueue.write { db in
+        let updatedAt = Self.nowISO()
+        try dbWriter.write { db in
             try db.execute(sql: """
-                UPDATE track_features SET embedding = ?, embedding_model = ?, moods = ?, attributes = ?
+                UPDATE track_features SET embedding = ?, embedding_model = ?, moods = ?, attributes = ?, updated_at = ?
                 WHERE file_path = ? AND \(Self.mtimeMatchSQL)
-                """, arguments: [embedding.map(Self.blob), model, moods, attributes, path, mtime])
+                """, arguments: [embedding.map(Self.blob), model, moods, attributes, updatedAt, path, mtime])
         }
     }
 
@@ -631,7 +857,7 @@ public final class FeatureStore {
     /// set. Returns (path, mtime, embedding) so attributes can be derived from the
     /// stored vector without touching the audio file.
     public func attributeBackfillRows(limit: Int) -> [(path: String, mtime: Double, embedding: [Float])] {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT file_path, file_mtime, embedding FROM track_features
                 WHERE embedding IS NOT NULL AND attributes IS NULL LIMIT ?
@@ -653,7 +879,7 @@ public final class FeatureStore {
     /// crawl. Returns the max rowid seen so the caller advances past it.
     public func attributeRefreshRows(missingKey key: String, afterRowid: Int64, limit: Int)
         -> [(rowid: Int64, path: String, mtime: Double, embedding: [Float])] {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT rowid, file_path, file_mtime, embedding FROM track_features
                 WHERE rowid > ?
@@ -670,7 +896,7 @@ public final class FeatureStore {
 
     /// The largest rowid in the table — the pagination end sentinel.
     public func maxRowid() -> Int64 {
-        (try? dbQueue.read { db in try Int64.fetchOne(db, sql: "SELECT MAX(rowid) FROM track_features") ?? 0 }) ?? 0
+        (try? dbWriter.read { db in try Int64.fetchOne(db, sql: "SELECT MAX(rowid) FROM track_features") ?? 0 }) ?? 0
     }
 
     /// Write many (path, mtime → attributes) in ONE transaction — the re-derive
@@ -678,17 +904,18 @@ public final class FeatureStore {
     /// thousands of WAL commits contending with the live server.
     public func setAttributesBatch(_ rows: [(path: String, mtime: Double, attributes: String)]) throws {
         guard !rows.isEmpty else { return }
-        try dbQueue.write { db in
+        let updatedAt = Self.nowISO()
+        try dbWriter.write { db in
             for r in rows {
-                try db.execute(sql: "UPDATE track_features SET attributes = ? WHERE file_path = ? AND file_mtime = ?",
-                               arguments: [r.attributes, r.path, r.mtime])
+                try db.execute(sql: "UPDATE track_features SET attributes = ?, updated_at = ? WHERE file_path = ? AND file_mtime = ?",
+                               arguments: [r.attributes, updatedAt, r.path, r.mtime])
             }
         }
     }
 
     /// Count of embedded rows whose attributes lack `key` (drives the re-derive UI).
     public func attributesMissingKeyCount(_ key: String) -> Int {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Int.fetchOne(db, sql: """
                 SELECT COUNT(*) FROM track_features
                 WHERE embedding IS NOT NULL AND attributes IS NOT NULL AND attributes NOT LIKE ?
@@ -697,15 +924,16 @@ public final class FeatureStore {
     }
 
     public func setAttributes(path: String, mtime: Double, attributes: String) throws {
-        try dbQueue.write { db in
-            try db.execute(sql: "UPDATE track_features SET attributes = ? WHERE file_path = ? AND file_mtime = ?",
-                           arguments: [attributes, path, mtime])
+        let updatedAt = Self.nowISO()
+        try dbWriter.write { db in
+            try db.execute(sql: "UPDATE track_features SET attributes = ?, updated_at = ? WHERE file_path = ? AND file_mtime = ?",
+                           arguments: [attributes, updatedAt, path, mtime])
         }
     }
 
     /// Count of embedded rows still missing attributes (drives the backfill UI).
     public func missingAttributesCount() -> Int {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_features WHERE embedding IS NOT NULL AND attributes IS NULL") ?? 0
         }) ?? 0
     }
@@ -719,7 +947,8 @@ public final class FeatureStore {
     /// many commits. The walker buffers results and flushes through here.
     public func upsertBatch(_ rows: [TrackFeatureRow]) throws {
         guard !rows.isEmpty else { return }
-        try dbQueue.write { db in
+        let updatedAt = Self.nowISO()
+        let total = try dbWriter.write { db -> Int in
             for r in rows {
                 try db.execute(sql: """
                     INSERT INTO track_features
@@ -727,8 +956,8 @@ public final class FeatureStore {
                        bpm, bpm_confidence, key_root, key_mode, camelot, energy, duration, tags, analyzed_at,
                        embedding, embedding_model, moods, attributes, loudness,
                        isrc, recording_mbid, release_track_mbid, album_mbid, artist_mbid,
-                       identity_source, identity_checked_at, energy_model, key_confidence, key_model)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                       identity_source, identity_checked_at, energy_model, key_confidence, key_model, updated_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     ON CONFLICT(match_key) DO UPDATE SET
                       artist=excluded.artist, title=excluded.title, album=excluded.album, year=excluded.year,
                       file_path=excluded.file_path, file_mtime=excluded.file_mtime,
@@ -748,17 +977,20 @@ public final class FeatureStore {
                       album_mbid=COALESCE(excluded.album_mbid, album_mbid),
                       artist_mbid=COALESCE(excluded.artist_mbid, artist_mbid),
                       identity_source=COALESCE(excluded.identity_source, identity_source),
-                      identity_checked_at=excluded.identity_checked_at
+                      identity_checked_at=excluded.identity_checked_at,
+                      updated_at=excluded.updated_at
                 """, arguments: [
                     r.matchKey, r.artist, r.title, r.album, r.year, r.filePath, r.fileMtime,
                     r.bpm, r.bpmConfidence, r.keyRoot, r.keyMode, r.camelot, r.energy, r.duration, r.tags, r.analyzedAt,
                     r.embedding.map(Self.blob), r.embeddingModel, r.moods, r.attributes, r.loudness,
                     r.isrc, r.recordingMBID, r.releaseTrackMBID, r.albumMBID, r.artistMBID,
                     r.hasHardIdentity ? Self.identitySourceTag : nil, r.analyzedAt, r.energyModel,
-                    r.keyConfidence, r.keyModel,
+                    r.keyConfidence, r.keyModel, updatedAt,
                 ])
             }
+            return try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_features") ?? 0
         }
+        cachedCount.withLock { $0 = total }
     }
 
     /// Mark EVERY row for full re-analysis on the next library walk. The walker
@@ -773,7 +1005,7 @@ public final class FeatureStore {
     /// tags/mb_genres/popularity. Returns the number of rows marked.
     @discardableResult
     public func markAllForReanalysis() throws -> Int {
-        try dbQueue.write { db in
+        try dbWriter.write { db in
             try db.execute(sql: "UPDATE track_features SET file_mtime = -1")
             return db.changesCount
         }
@@ -784,7 +1016,7 @@ public final class FeatureStore {
     /// or attribute-backfill changes one of the COUNTs, so a stale cache is never
     /// served and clients re-pull.
     public func contentSignature() -> String {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             let r = try Row.fetchOne(db, sql: """
                 SELECT COUNT(*) AS c, COUNT(embedding) AS e, COUNT(tags) AS t, COUNT(attributes) AS a,
                        COUNT(mb_genres) AS g, COUNT(popularity) AS p,
@@ -829,7 +1061,7 @@ public final class FeatureStore {
             guard let p, !p.isEmpty, !p.hasPrefix(Self.previewPathPrefix) else { return nil }
             return p
         }
-        if let p = real((try? dbQueue.read { db in
+        if let p = real((try? dbWriter.read { db in
             try String.fetchOne(db, sql: "SELECT file_path FROM track_features WHERE match_key = ?",
                                 arguments: [key])
         }) ?? nil) { return p }
@@ -848,7 +1080,7 @@ public final class FeatureStore {
         if pathMapSig == sig, let cached = pathMap { pathMapLock.unlock(); return cached }
         pathMapLock.unlock()
 
-        let built: [String: String] = (try? dbQueue.read { db -> [String: String] in
+        let built: [String: String] = (try? dbWriter.read { db -> [String: String] in
             let rows = try Row.fetchAll(db, sql: "SELECT artist, album, title, file_path FROM track_features")
             var m = [String: String](minimumCapacity: rows.count)
             for r in rows {
@@ -877,37 +1109,39 @@ public final class FeatureStore {
     /// Full row for a (path, mtime), including the embedding BLOB. Used by tests
     /// and the `/embeddings` export.
     public func featureRow(path: String, mtime: Double) -> TrackFeatureRow? {
-        try? dbQueue.read { db in
+        try? dbWriter.read { db in
             try Row.fetchOne(db, sql: "SELECT * FROM track_features WHERE file_path = ? AND file_mtime = ?",
                              arguments: [path, mtime]).map(Self.row)
         }
     }
 
     public func count() -> Int {
-        (try? dbQueue.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_features") ?? 0 }) ?? 0
+        let c = (try? dbWriter.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_features") ?? 0 }) ?? 0
+        cachedCount.withLock { $0 = c }
+        return c
     }
 
     /// Number of tracks that carry a CLAP embedding — used to build the
     /// analyzer's feature-revision signature.
     public func embeddedCount() -> Int {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_features WHERE embedding IS NOT NULL") ?? 0
         }) ?? 0
     }
 
     public func taggedCount() -> Int {
-        (try? dbQueue.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_features WHERE tags IS NOT NULL") ?? 0 }) ?? 0
+        (try? dbWriter.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_features WHERE tags IS NOT NULL") ?? 0 }) ?? 0
     }
 
     public func untagged(limit: Int) -> [TrackFeatureRow] {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Row.fetchAll(db, sql: "SELECT * FROM track_features WHERE tags IS NULL AND bpm IS NOT NULL LIMIT ?",
                              arguments: [limit]).map(Self.row)
         }) ?? []
     }
 
     public func setTags(matchKey: String, tags: String) throws {
-        try dbQueue.write { db in
+        try dbWriter.write { db in
             try db.execute(sql: "UPDATE track_features SET tags = ? WHERE match_key = ?", arguments: [tags, matchKey])
         }
     }
@@ -918,7 +1152,7 @@ public final class FeatureStore {
     /// vocabulary, or no tags at all. Only embedded rows qualify — the tagger
     /// scores audio, not metadata.
     public func rowsNeedingClapTags(version: String, limit: Int) -> [(matchKey: String, embedding: [Float])] {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT match_key, embedding FROM track_features
                 WHERE embedding IS NOT NULL AND (tags_model IS NULL OR tags_model <> ?)
@@ -933,7 +1167,7 @@ public final class FeatureStore {
     /// An evenly-spread sample of embeddings for per-term calibration —
     /// deterministic (rowid stride), no ORDER BY RANDOM() churn.
     public func embeddingSample(limit: Int) -> [[Float]] {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             let n = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_features WHERE embedding IS NOT NULL") ?? 0
             guard n > 0 else { return [] }
             let step = max(1, n / max(1, limit))
@@ -949,17 +1183,18 @@ public final class FeatureStore {
 
     /// Batch-write one tagging pass: tags + version stamp in a single write.
     public func setClapTags(_ updates: [(matchKey: String, tags: String)], model: String) throws {
-        try dbQueue.write { db in
+        let updatedAt = Self.nowISO()
+        try dbWriter.write { db in
             for u in updates {
-                try db.execute(sql: "UPDATE track_features SET tags = ?, tags_model = ? WHERE match_key = ?",
-                               arguments: [u.tags, model, u.matchKey])
+                try db.execute(sql: "UPDATE track_features SET tags = ?, tags_model = ?, updated_at = ? WHERE match_key = ?",
+                               arguments: [u.tags, model, updatedAt, u.matchKey])
             }
         }
     }
 
     /// Rows already stamped with `version` — the tagger's resumability meter.
     public func clapTaggedCount(version: String) -> Int {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_features WHERE tags_model = ?",
                              arguments: [version]) ?? 0
         }) ?? 0
@@ -979,7 +1214,7 @@ public final class FeatureStore {
     /// album so they're all marked done in one write. Resumable: an interrupted
     /// run just re-selects the albums it didn't reach.
     public func albumsNeedingMBGenres(limit: Int) -> [MBAlbumGroup] {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             let albums = try Row.fetchAll(db, sql: """
                 SELECT artist, album FROM track_features
                 WHERE mb_checked_at IS NULL AND bpm IS NOT NULL
@@ -1003,7 +1238,7 @@ public final class FeatureStore {
 
     /// Tracks with no album that still need a recording-level lookup (fallback).
     public func tracksNeedingMBGenres(limit: Int) -> [TrackFeatureRow] {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT * FROM track_features
                 WHERE mb_checked_at IS NULL AND bpm IS NOT NULL
@@ -1020,18 +1255,18 @@ public final class FeatureStore {
         guard !matchKeys.isEmpty else { return }
         let value: String? = genres.isEmpty ? nil
             : (try? JSONSerialization.data(withJSONObject: genres)).flatMap { String(data: $0, encoding: .utf8) }
-        try dbQueue.write { db in
+        try dbWriter.write { db in
             // match_keys per album are few; well under SQLite's 999-variable cap.
             let ph = matchKeys.map { _ in "?" }.joined(separator: ",")
-            var args: [DatabaseValueConvertible?] = [value, checkedAt]
+            var args: [DatabaseValueConvertible?] = [value, checkedAt, checkedAt]
             args.append(contentsOf: matchKeys as [DatabaseValueConvertible])
-            try db.execute(sql: "UPDATE track_features SET mb_genres = ?, mb_checked_at = ? WHERE match_key IN (\(ph))",
+            try db.execute(sql: "UPDATE track_features SET mb_genres = ?, mb_checked_at = ?, updated_at = ? WHERE match_key IN (\(ph))",
                            arguments: StatementArguments(args))
         }
     }
 
     public func mbEnrichedCount() -> Int {
-        (try? dbQueue.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(mb_genres) FROM track_features") ?? 0 }) ?? 0
+        (try? dbWriter.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(mb_genres) FROM track_features") ?? 0 }) ?? 0
     }
 
     // MARK: - Deezer genre backfill
@@ -1049,7 +1284,7 @@ public final class FeatureStore {
     /// in one write. Resumable: an interrupted run just re-selects the albums it
     /// didn't reach.
     public func albumsNeedingDeezerGenre(limit: Int) -> [DeezerAlbumGroup] {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             let albums = try Row.fetchAll(db, sql: """
                 SELECT artist, album FROM track_features
                 WHERE deezer_genre_checked_at IS NULL AND bpm IS NOT NULL
@@ -1082,21 +1317,21 @@ public final class FeatureStore {
         guard !matchKeys.isEmpty else { return }
         let value: String? = genres.isEmpty ? nil
             : (try? JSONSerialization.data(withJSONObject: genres)).flatMap { String(data: $0, encoding: .utf8) }
-        try dbQueue.write { db in
+        try dbWriter.write { db in
             let ph = matchKeys.map { _ in "?" }.joined(separator: ",")
-            var args: [DatabaseValueConvertible?] = [value, checkedAt]
+            var args: [DatabaseValueConvertible?] = [value, checkedAt, checkedAt]
             args.append(contentsOf: matchKeys as [DatabaseValueConvertible])
-            try db.execute(sql: "UPDATE track_features SET deezer_genres = ?, deezer_genre_checked_at = ? WHERE match_key IN (\(ph))",
+            try db.execute(sql: "UPDATE track_features SET deezer_genres = ?, deezer_genre_checked_at = ?, updated_at = ? WHERE match_key IN (\(ph))",
                            arguments: StatementArguments(args))
         }
     }
 
     public func deezerGenreEnrichedCount() -> Int {
-        (try? dbQueue.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(deezer_genres) FROM track_features") ?? 0 }) ?? 0
+        (try? dbWriter.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(deezer_genres) FROM track_features") ?? 0 }) ?? 0
     }
 
     public func deezerGenreCheckedCount() -> Int {
-        (try? dbQueue.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(deezer_genre_checked_at) FROM track_features") ?? 0 }) ?? 0
+        (try? dbWriter.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(deezer_genre_checked_at) FROM track_features") ?? 0 }) ?? 0
     }
 
     /// One artist whose tracks still lack genres after the album + recording passes.
@@ -1110,7 +1345,7 @@ public final class FeatureStore {
     /// MB lookup per artist covers all their genre-less tracks. Resumable via
     /// `mb_artist_checked_at`; re-runs over the existing checked-but-empty backlog.
     public func artistsNeedingMBGenres(limit: Int) -> [MBArtistGroup] {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             let artists = try Row.fetchAll(db, sql: """
                 SELECT artist FROM track_features
                 WHERE mb_genres IS NULL AND mb_checked_at IS NOT NULL AND mb_artist_checked_at IS NULL
@@ -1139,12 +1374,12 @@ public final class FeatureStore {
         guard !matchKeys.isEmpty else { return }
         let value: String? = genres.isEmpty ? nil
             : (try? JSONSerialization.data(withJSONObject: genres)).flatMap { String(data: $0, encoding: .utf8) }
-        try dbQueue.write { db in
+        try dbWriter.write { db in
             for chunk in stride(from: 0, to: matchKeys.count, by: 400).map({ Array(matchKeys[$0..<min($0 + 400, matchKeys.count)]) }) {
                 let ph = chunk.map { _ in "?" }.joined(separator: ",")
-                var args: [DatabaseValueConvertible?] = [value, checkedAt]
+                var args: [DatabaseValueConvertible?] = [value, checkedAt, checkedAt]
                 args.append(contentsOf: chunk as [DatabaseValueConvertible])
-                try db.execute(sql: "UPDATE track_features SET mb_genres = ?, mb_artist_checked_at = ? WHERE match_key IN (\(ph))",
+                try db.execute(sql: "UPDATE track_features SET mb_genres = ?, mb_artist_checked_at = ?, updated_at = ? WHERE match_key IN (\(ph))",
                                arguments: StatementArguments(args))
             }
         }
@@ -1163,7 +1398,7 @@ public final class FeatureStore {
     /// One Deezer search per track; resumable — an interrupted run just re-selects
     /// the tracks it didn't reach (rows with `popularity_checked_at IS NULL`).
     public func tracksNeedingPopularity(limit: Int) -> [PopularityTrack] {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT match_key, artist, title FROM track_features
                 WHERE popularity_checked_at IS NULL AND bpm IS NOT NULL
@@ -1181,24 +1416,24 @@ public final class FeatureStore {
     /// stamps `popularity_checked_at` (so a fruitless lookup isn't retried) but
     /// leaves the value NULL.
     public func setPopularity(matchKey: String, popularity: Int?, checkedAt: String) throws {
-        try dbQueue.write { db in
-            try db.execute(sql: "UPDATE track_features SET popularity = ?, popularity_checked_at = ? WHERE match_key = ?",
-                           arguments: [popularity, checkedAt, matchKey])
+        try dbWriter.write { db in
+            try db.execute(sql: "UPDATE track_features SET popularity = ?, popularity_checked_at = ?, updated_at = ? WHERE match_key = ?",
+                           arguments: [popularity, checkedAt, checkedAt, matchKey])
         }
     }
 
     /// Tracks looked up (incl. fruitless) — drives the enricher's progress UI.
     public func popularityCheckedCount() -> Int {
-        (try? dbQueue.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(popularity_checked_at) FROM track_features") ?? 0 }) ?? 0
+        (try? dbWriter.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(popularity_checked_at) FROM track_features") ?? 0 }) ?? 0
     }
 
     /// Tracks that got a non-NULL popularity value.
     public func popularityCount() -> Int {
-        (try? dbQueue.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(popularity) FROM track_features") ?? 0 }) ?? 0
+        (try? dbWriter.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(popularity) FROM track_features") ?? 0 }) ?? 0
     }
 
     public func mbCheckedCount() -> Int {
-        (try? dbQueue.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(mb_checked_at) FROM track_features") ?? 0 }) ?? 0
+        (try? dbWriter.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(mb_checked_at) FROM track_features") ?? 0 }) ?? 0
     }
 
     // MARK: - Dataset-sidecar import (MusicMoveArr)
@@ -1214,7 +1449,7 @@ public final class FeatureStore {
     /// Up to `limit` tracks not yet matched against the dataset sidecar
     /// (`dataset_checked_at IS NULL`). Resumable, like the other enrichers.
     public func tracksNeedingDatasetCheck(limit: Int) -> [DatasetTrack] {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT match_key, artist, title, album FROM track_features
                 WHERE dataset_checked_at IS NULL
@@ -1238,7 +1473,7 @@ public final class FeatureStore {
                                    albumUpc: String? = nil, label: String? = nil,
                                    releaseDate: String? = nil, explicit: Bool? = nil,
                                    checkedAt: String) throws {
-        try dbQueue.write { db in
+        try dbWriter.write { db in
             try db.execute(sql: """
                 UPDATE track_features SET
                     isrc = COALESCE(?, isrc),
@@ -1250,22 +1485,23 @@ public final class FeatureStore {
                     label = COALESCE(?, label),
                     release_date = COALESCE(?, release_date),
                     explicit = COALESCE(?, explicit),
-                    dataset_checked_at = ?
+                    dataset_checked_at = ?,
+                    updated_at = ?
                 WHERE match_key = ?
             """, arguments: [isrc, recordingMbid, deezerBpm, deezerGain, popularity,
                              albumUpc, label, releaseDate, explicit.map { $0 ? 1 : 0 },
-                             checkedAt, matchKey])
+                             checkedAt, checkedAt, matchKey])
         }
     }
 
     /// Rows matched against the sidecar (incl. "no match") — progress meter.
     public func datasetCheckedCount() -> Int {
-        (try? dbQueue.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(dataset_checked_at) FROM track_features") ?? 0 }) ?? 0
+        (try? dbWriter.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(dataset_checked_at) FROM track_features") ?? 0 }) ?? 0
     }
 
     /// Rows that got an ISRC — the identity yield of the import.
     public func isrcCount() -> Int {
-        (try? dbQueue.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(isrc) FROM track_features") ?? 0 }) ?? 0
+        (try? dbWriter.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(isrc) FROM track_features") ?? 0 }) ?? 0
     }
 
     // MARK: - Key backfill (learned HPCP estimator)
@@ -1273,7 +1509,7 @@ public final class FeatureStore {
     /// Up to `limit` file-backed rows whose key was not estimated by the current `KeyAnalyzer.model` and that
     /// the key backfill has not attempted yet (`key_checked_at`, also stamped on a failed decode).
     public func tracksNeedingKey(limit: Int) -> [LoudnessTrack] {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT match_key, file_path, file_mtime FROM track_features
                 WHERE (CASE WHEN native_camelot IS NOT NULL THEN native_key_model ELSE key_model END) IS NOT ?
@@ -1289,7 +1525,7 @@ public final class FeatureStore {
 
     /// Rows whose key comes from the current estimator (visible or kept under a calibration override).
     public func currentKeyCount() -> Int {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Int.fetchOne(db, sql: """
                 SELECT COUNT(*) FROM track_features
                 WHERE (CASE WHEN native_camelot IS NOT NULL THEN native_key_model ELSE key_model END) = ?
@@ -1303,15 +1539,19 @@ public final class FeatureStore {
     /// only stamps `key_checked_at`, so the file is not retried in a loop.
     public func setKeyBackfill(matchKey: String, camelot: String?, root: String?, mode: String?,
                                confidence: Double?, checkedAt: String) throws {
-        try dbQueue.write { db in
-            guard let camelot else {
-                try db.execute(sql: "UPDATE track_features SET key_checked_at = ? WHERE match_key = ?",
-                               arguments: [checkedAt, matchKey])
-                return
-            }
-            let stamp: String? = try String.fetchOne(db, sql: "SELECT calibrated_at FROM track_features WHERE match_key = ?",
-                                                     arguments: [matchKey])
-            try db.execute(sql: """
+        try setKeyBackfillBatch([(matchKey: matchKey, camelot: camelot, root: root, mode: mode, confidence: confidence)],
+                                checkedAt: checkedAt)
+    }
+
+    public func setKeyBackfillBatch(
+        _ updates: [(matchKey: String, camelot: String?, root: String?, mode: String?, confidence: Double?)],
+        checkedAt: String
+    ) throws {
+        guard !updates.isEmpty else { return }
+        try dbWriter.write { db in
+            let failed = try db.makeStatement(sql: "UPDATE track_features SET key_checked_at = ?, updated_at = ? WHERE match_key = ?")
+            let readStamp = try db.makeStatement(sql: "SELECT calibrated_at FROM track_features WHERE match_key = ?")
+            let writeKey = try db.makeStatement(sql: """
                 UPDATE track_features SET
                   calibrated_at = '~applying',
                   camelot = CASE WHEN native_camelot IS NULL THEN :c ELSE camelot END,
@@ -1324,12 +1564,21 @@ public final class FeatureStore {
                   native_key_mode = CASE WHEN native_camelot IS NULL THEN NULL ELSE :m END,
                   native_key_confidence = CASE WHEN native_camelot IS NULL THEN NULL ELSE :k END,
                   native_key_model = CASE WHEN native_camelot IS NULL THEN NULL ELSE :model END,
-                  key_checked_at = :at
+                  key_checked_at = :at,
+                  updated_at = :at
                 WHERE match_key = :mk
-            """, arguments: ["c": camelot, "r": root, "m": mode, "k": confidence, "model": KeyAnalyzer.model,
-                             "at": checkedAt, "mk": matchKey])
-            try db.execute(sql: "UPDATE track_features SET calibrated_at = ? WHERE match_key = ?",
-                           arguments: [stamp, matchKey])
+            """)
+            let restoreStamp = try db.makeStatement(sql: "UPDATE track_features SET calibrated_at = ? WHERE match_key = ?")
+            for u in updates {
+                guard let camelot = u.camelot else {
+                    try failed.execute(arguments: [checkedAt, checkedAt, u.matchKey])
+                    continue
+                }
+                let stamp: String? = try String.fetchOne(readStamp, arguments: [u.matchKey])
+                try writeKey.execute(arguments: ["c": camelot, "r": u.root, "m": u.mode, "k": u.confidence,
+                                                 "model": KeyAnalyzer.model, "at": checkedAt, "mk": u.matchKey])
+                try restoreStamp.execute(arguments: [stamp, u.matchKey])
+            }
         }
     }
 
@@ -1350,7 +1599,7 @@ public final class FeatureStore {
     /// an unreadable file is never retried in a loop. Freshly-analyzed rows already
     /// have `loudness` set, so they're excluded up front.
     public func tracksNeedingLoudness(limit: Int) -> [LoudnessTrack] {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT match_key, file_path, file_mtime FROM track_features
                 WHERE ((loudness IS NULL AND loudness_checked_at IS NULL)
@@ -1367,9 +1616,9 @@ public final class FeatureStore {
     /// Store a track's loudness and mark it attempted. A nil `loudness` (decode
     /// failed) still stamps `loudness_checked_at` so the file isn't re-decoded.
     public func setLoudness(matchKey: String, loudness: Double?, checkedAt: String) throws {
-        try dbQueue.write { db in
-            try db.execute(sql: "UPDATE track_features SET loudness = ?, loudness_checked_at = ? WHERE match_key = ?",
-                           arguments: [loudness, checkedAt, matchKey])
+        try dbWriter.write { db in
+            try db.execute(sql: "UPDATE track_features SET loudness = ?, loudness_checked_at = ?, updated_at = ? WHERE match_key = ?",
+                           arguments: [loudness, checkedAt, checkedAt, matchKey])
         }
     }
 
@@ -1380,17 +1629,30 @@ public final class FeatureStore {
     /// by the level-based value, and such rows are not selected for an energy pass at all (otherwise every
     /// calibrated row is decoded again, flipped to the level scale and calibrated back).
     public func setBackfill(matchKey: String, loudness: Double?, energy: Double?, checkedAt: String) throws {
-        try dbQueue.write { db in
-            try db.execute(sql: """
+        try setBackfillBatch([(matchKey: matchKey, loudness: loudness, energy: energy)], checkedAt: checkedAt)
+    }
+
+    public func setBackfillBatch(
+        _ updates: [(matchKey: String, loudness: Double?, energy: Double?)],
+        checkedAt: String
+    ) throws {
+        guard !updates.isEmpty else { return }
+        try dbWriter.write { db in
+            let stmt = try db.makeStatement(sql: """
                 UPDATE track_features SET
                   loudness = COALESCE(loudness, :l),
                   loudness_checked_at = COALESCE(loudness_checked_at, :at),
                   energy = CASE WHEN energy_model = :cal THEN energy ELSE COALESCE(:e, energy) END,
                   energy_model = CASE WHEN energy_model = :cal OR :e IS NULL THEN energy_model ELSE :model END,
-                  energy_checked_at = :at
+                  energy_checked_at = :at,
+                  updated_at = :at
                 WHERE match_key = :mk
-            """, arguments: ["l": loudness, "at": checkedAt, "e": energy, "cal": SoundCalibration.energyModel,
-                             "model": EnergyAnalyzer.model, "mk": matchKey])
+            """)
+            for u in updates {
+                try stmt.execute(arguments: ["l": u.loudness, "at": checkedAt, "e": u.energy,
+                                             "cal": SoundCalibration.energyModel,
+                                             "model": EnergyAnalyzer.model, "mk": u.matchKey])
+            }
         }
     }
 
@@ -1420,7 +1682,7 @@ public final class FeatureStore {
     /// Up to `limit` rows not yet brought in line with calibration `version` (new rows, stale rows, or all of
     /// them after a new calibration). Ordered by match_key so a batch loop walks forward deterministically.
     public func rowsNeedingCalibration(version: String, after: String = "", limit: Int) -> [CalibrationRow] {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT match_key, embedding, embedding_model FROM track_features
                 WHERE calibration_version IS NOT ? AND match_key > ?
@@ -1441,7 +1703,7 @@ public final class FeatureStore {
     /// Each row is first marked '~applying' (calibrated_at), so the stale-trigger ignores these writes.
     public func applyCalibration(_ updates: [CalibrationUpdate], version: String, at: String) throws {
         guard !updates.isEmpty else { return }
-        try dbQueue.write { db in
+        try dbWriter.write { db in
             let unstamp = try db.makeStatement(sql: """
                 UPDATE track_features SET calibration_version = NULL, calibrated_at = '~applying' WHERE match_key = ?
             """)
@@ -1481,7 +1743,7 @@ public final class FeatureStore {
                 WHERE match_key = ? AND native_camelot IS NOT NULL
             """)
             let stamp = try db.makeStatement(sql: """
-                UPDATE track_features SET calibration_version = ?, calibrated_at = ? WHERE match_key = ?
+                UPDATE track_features SET calibration_version = ?, calibrated_at = ?, updated_at = ? WHERE match_key = ?
             """)
             for u in updates {
                 try unstamp.execute(arguments: [u.matchKey])
@@ -1502,14 +1764,14 @@ public final class FeatureStore {
                 } else {
                     try restoreKey.execute(arguments: [u.matchKey])
                 }
-                try stamp.execute(arguments: [version, at, u.matchKey])
+                try stamp.execute(arguments: [version, at, at, u.matchKey])
             }
         }
     }
 
     /// Rows brought in line with calibration `version` (for progress).
     public func calibratedCount(version: String) -> Int {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_features WHERE calibration_version = ?",
                              arguments: [version]) ?? 0
         }) ?? 0
@@ -1517,7 +1779,7 @@ public final class FeatureStore {
 
     /// How many rows already carry energy on the current scale (for progress).
     public func energyCurrentCount() -> Int {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track_features WHERE energy_model = ?",
                              arguments: [EnergyAnalyzer.model]) ?? 0
         }) ?? 0
@@ -1541,7 +1803,7 @@ public final class FeatureStore {
     /// stamped `identity_checked_at` even when the file carries nothing, so it is
     /// never re-read.
     public func tracksNeedingIdentity(limit: Int) -> [IdentityCandidate] {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT match_key, file_path, artist, album FROM track_features
                 WHERE identity_checked_at IS NULL
@@ -1562,10 +1824,19 @@ public final class FeatureStore {
     public func setIdentity(matchKey: String, isrc: String?, recordingMBID: String?,
                             releaseTrackMBID: String?, albumMBID: String?, artistMBID: String?,
                             checkedAt: String) throws {
-        let found = isrc != nil || recordingMBID != nil || releaseTrackMBID != nil
-            || albumMBID != nil || artistMBID != nil
-        try dbQueue.write { db in
-            try db.execute(sql: """
+        try setIdentityBatch([(matchKey: matchKey, isrc: isrc, recordingMBID: recordingMBID,
+                               releaseTrackMBID: releaseTrackMBID, albumMBID: albumMBID, artistMBID: artistMBID)],
+                             checkedAt: checkedAt)
+    }
+
+    public func setIdentityBatch(
+        _ updates: [(matchKey: String, isrc: String?, recordingMBID: String?,
+                     releaseTrackMBID: String?, albumMBID: String?, artistMBID: String?)],
+        checkedAt: String
+    ) throws {
+        guard !updates.isEmpty else { return }
+        try dbWriter.write { db in
+            let stmt = try db.makeStatement(sql: """
                 UPDATE track_features SET
                   isrc = COALESCE(?, isrc),
                   recording_mbid = COALESCE(?, recording_mbid),
@@ -1573,10 +1844,40 @@ public final class FeatureStore {
                   album_mbid = COALESCE(?, album_mbid),
                   artist_mbid = COALESCE(?, artist_mbid),
                   identity_source = CASE WHEN ? THEN ? ELSE identity_source END,
-                  identity_checked_at = ?
+                  identity_checked_at = ?,
+                  updated_at = ?
                 WHERE match_key = ?
-            """, arguments: [isrc, recordingMBID, releaseTrackMBID, albumMBID, artistMBID,
-                             found, Self.identitySourceTag, checkedAt, matchKey])
+            """)
+            for u in updates {
+                let found = u.isrc != nil || u.recordingMBID != nil || u.releaseTrackMBID != nil
+                    || u.albumMBID != nil || u.artistMBID != nil
+                try stmt.execute(arguments: [u.isrc, u.recordingMBID, u.releaseTrackMBID, u.albumMBID, u.artistMBID,
+                                             found, Self.identitySourceTag, checkedAt, checkedAt, u.matchKey])
+            }
+        }
+    }
+
+    public func setLyricsBatch(
+        _ updates: [(matchKey: String, lyrics: LyricsProvider.Resolved?)],
+        checkedAt: String
+    ) throws {
+        guard !updates.isEmpty else { return }
+        try dbWriter.write { db in
+            let stmt = try db.makeStatement(sql: """
+                INSERT INTO track_lyrics (match_key, plain, synced, source, found, checked_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(match_key) DO UPDATE SET
+                  plain=excluded.plain, synced=excluded.synced, source=excluded.source,
+                  found=excluded.found, checked_at=excluded.checked_at
+            """)
+            for u in updates {
+                let syncedJSON = u.lyrics?.synced
+                    .map { lines in lines.map { ["time": $0.time, "text": $0.text] as [String: Any] } }
+                    .flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+                    .flatMap { String(data: $0, encoding: .utf8) }
+                try stmt.execute(arguments: [u.matchKey, u.lyrics?.plain, syncedJSON, u.lyrics?.source,
+                                             (u.lyrics?.hasContent ?? false) ? 1 : 0, checkedAt])
+            }
         }
     }
 
@@ -1594,11 +1895,12 @@ public final class FeatureStore {
     @discardableResult
     public func repairIdentityNames(matchKey: String, artist: String?, album: String?,
                                     newMatchKey: String) throws -> IdentityRepair {
-        try dbQueue.write { db in
+        try dbWriter.write { db in
+            let updatedAt = Self.nowISO()
             guard newMatchKey != matchKey,
                   !newMatchKey.replacingOccurrences(of: "\u{1f}", with: "").isEmpty else {
-                try db.execute(sql: "UPDATE track_features SET artist = ?, album = ? WHERE match_key = ?",
-                               arguments: [artist, album, matchKey])
+                try db.execute(sql: "UPDATE track_features SET artist = ?, album = ?, updated_at = ? WHERE match_key = ?",
+                               arguments: [artist, album, updatedAt, matchKey])
                 return .renamed
             }
             let taken = try Bool.fetchOne(
@@ -1609,22 +1911,22 @@ public final class FeatureStore {
                 return .droppedDuplicate
             }
             try db.execute(sql: """
-                UPDATE track_features SET match_key = ?, artist = ?, album = ? WHERE match_key = ?
-            """, arguments: [newMatchKey, artist, album, matchKey])
+                UPDATE track_features SET match_key = ?, artist = ?, album = ?, updated_at = ? WHERE match_key = ?
+            """, arguments: [newMatchKey, artist, album, updatedAt, matchKey])
             return .rekeyed
         }
     }
 
     /// Rows whose tags have been read — drives the backfill progress UI.
     public func identityCheckedCount() -> Int {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(identity_checked_at) FROM track_features") ?? 0
         }) ?? 0
     }
 
     /// Rows carrying at least one hard identifier — the number that matters.
     public func hardIdentityCount() -> Int {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try Int.fetchOne(db, sql: """
                 SELECT COUNT(*) FROM track_features
                 WHERE (isrc IS NOT NULL AND isrc != '')
@@ -1636,14 +1938,14 @@ public final class FeatureStore {
 
     /// Tracks that have a non-NULL loudness value — drives the backfill progress UI.
     public func loudnessCount() -> Int {
-        (try? dbQueue.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(loudness) FROM track_features") ?? 0 }) ?? 0
+        (try? dbWriter.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(loudness) FROM track_features") ?? 0 }) ?? 0
     }
 
     /// Distinct genre names appearing across all enriched tracks — the set whose
     /// parents are worth resolving (we don't fetch relations for the ~2000 genres
     /// nobody in this library uses).
     public func genresInUse() -> Set<String> {
-        let rows = (try? dbQueue.read { db in
+        let rows = (try? dbWriter.read { db in
             try String.fetchAll(db, sql: "SELECT mb_genres FROM track_features WHERE mb_genres IS NOT NULL")
         }) ?? []
         var set = Set<String>()
@@ -1660,7 +1962,7 @@ public final class FeatureStore {
     /// Upsert the flat genre vocabulary (name + MBID), leaving `parent` untouched.
     public func upsertGenres(_ nodes: [MusicBrainzClient.GenreNode]) throws {
         guard !nodes.isEmpty else { return }
-        try dbQueue.write { db in
+        try dbWriter.write { db in
             for n in nodes {
                 try db.execute(sql: """
                     INSERT INTO genre_taxonomy (genre, mbid) VALUES (?, ?)
@@ -1671,7 +1973,7 @@ public final class FeatureStore {
     }
 
     public func setGenreParent(genre: String, parent: String?) throws {
-        try dbQueue.write { db in
+        try dbWriter.write { db in
             try db.execute(sql: """
                 INSERT INTO genre_taxonomy (genre, parent) VALUES (?, ?)
                 ON CONFLICT(genre) DO UPDATE SET parent = excluded.parent
@@ -1680,7 +1982,7 @@ public final class FeatureStore {
     }
 
     public func genreMBID(_ genre: String) -> String? {
-        (try? dbQueue.read { db in
+        (try? dbWriter.read { db in
             try String.fetchOne(db, sql: "SELECT mbid FROM genre_taxonomy WHERE genre = ?", arguments: [genre])
         }) ?? nil
     }
@@ -1691,14 +1993,14 @@ public final class FeatureStore {
     /// re-queried every run.
     public func unresolvedParentGenres(_ names: Set<String>) -> [String] {
         guard !names.isEmpty else { return [] }
-        let resolved = Set((try? dbQueue.read { db in
+        let resolved = Set((try? dbWriter.read { db in
             try String.fetchAll(db, sql: "SELECT genre FROM genre_taxonomy WHERE parent IS NOT NULL")
         }) ?? [])
         return names.filter { !resolved.contains($0) }
     }
 
     public func taxonomyCount() -> Int {
-        (try? dbQueue.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM genre_taxonomy") ?? 0 }) ?? 0
+        (try? dbWriter.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM genre_taxonomy") ?? 0 }) ?? 0
     }
 
     /// Whether the full MusicBrainz genre vocabulary has been fetched COMPLETELY at
@@ -1707,14 +2009,14 @@ public final class FeatureStore {
     /// transient failure skipped. Replaces the old `taxonomyCount() == 0` guard,
     /// which let one successful page declare the whole vocabulary done.
     public func taxonomyComplete() -> Bool {
-        let v = (try? dbQueue.read { db in
+        let v = (try? dbWriter.read { db in
             try String.fetchOne(db, sql: "SELECT value FROM analyzer_meta WHERE key = 'taxonomy_complete'")
         }) ?? nil
         return v == "1"
     }
 
     public func markTaxonomyComplete() throws {
-        try dbQueue.write { db in
+        try dbWriter.write { db in
             try db.execute(sql: """
                 INSERT INTO analyzer_meta (key, value) VALUES ('taxonomy_complete', '1')
                 ON CONFLICT(key) DO UPDATE SET value = '1'
@@ -1729,7 +2031,7 @@ public final class FeatureStore {
     /// relation lookup per current root and heals an already-corrupted tree without
     /// a manual DB wipe.
     public func resetProvisionalRoots() throws {
-        try dbQueue.write { db in
+        try dbWriter.write { db in
             try db.execute(sql: "UPDATE genre_taxonomy SET parent = NULL WHERE parent = ''")
         }
     }
@@ -1738,7 +2040,7 @@ public final class FeatureStore {
     /// endpoint. Only genres that have a parent OR appear in the library matter
     /// to clients, but the vocabulary is small (~2000) so we serve it whole.
     public func taxonomyJSON() -> Data {
-        let rows = (try? dbQueue.read { db in
+        let rows = (try? dbWriter.read { db in
             try Row.fetchAll(db, sql: "SELECT genre, parent, mbid FROM genre_taxonomy")
         }) ?? []
         var arr: [[String: Any]] = []
@@ -1761,14 +2063,19 @@ public final class FeatureStore {
     /// One object per key: rows under an older key scheme come out with the same fresh key as the current row (4.983
     /// keys were in here twice on 2026-12-22, some with a different key or tempo), and which one a client kept
     /// depended on the order. The current row wins; fields only the older one has are kept.
-    public func exportJSON(includeEmbedding: Bool = false) -> Data {
-        let rows = (try? dbQueue.read { db in
-            try Row.fetchAll(db, sql: """
+    public func exportJSON(includeEmbedding: Bool = false, since: String? = nil) -> Data {
+        let sinceFilter = (since?.isEmpty == false) ? since : nil
+        let rows: [Row] = (try? dbWriter.read { db -> [Row] in
+            let whereClause = sinceFilter != nil
+                ? "WHERE bpm IS NOT NULL AND COALESCE(updated_at, analyzed_at) > ?"
+                : "WHERE bpm IS NOT NULL"
+            let args: StatementArguments = sinceFilter.map { StatementArguments([$0]) } ?? StatementArguments()
+            return try Row.fetchAll(db, sql: """
                 SELECT match_key, artist, title, album, year, bpm, bpm_confidence, camelot, key_root, key_mode, energy, duration,
                        tags, moods, attributes, mb_genres, popularity, loudness, isrc, recording_mbid, deezer_bpm,
                        album_upc, label, release_date, explicit, deezer_genres, embedding_model, tags_model\(includeEmbedding ? ", embedding" : "")
-                FROM track_features WHERE bpm IS NOT NULL ORDER BY analyzed_at DESC, rowid DESC
-            """)
+                FROM track_features \(whereClause) ORDER BY analyzed_at DESC, rowid DESC
+            """, arguments: args)
         }) ?? []
         var arr: [[String: Any]] = []
         arr.reserveCapacity(rows.count)
@@ -1837,12 +2144,17 @@ public final class FeatureStore {
 
     /// All (match_key, embedding) pairs that have an embedding. match_key is
     /// recomputed fresh from artist/title to match the current scheme.
-    public func allEmbeddings() -> [(matchKey: String, embedding: [Float])] {
-        let rows = (try? dbQueue.read { db in
-            try Row.fetchAll(db, sql: """
+    public func allEmbeddings(since: String? = nil) -> [(matchKey: String, embedding: [Float])] {
+        let sinceFilter = (since?.isEmpty == false) ? since : nil
+        let rows: [Row] = (try? dbWriter.read { db -> [Row] in
+            let whereClause = sinceFilter != nil
+                ? "WHERE embedding IS NOT NULL AND COALESCE(updated_at, analyzed_at) > ?"
+                : "WHERE embedding IS NOT NULL"
+            let args: StatementArguments = sinceFilter.map { StatementArguments([$0]) } ?? StatementArguments()
+            return try Row.fetchAll(db, sql: """
                 SELECT match_key, artist, album, title, embedding FROM track_features
-                WHERE embedding IS NOT NULL ORDER BY analyzed_at DESC, rowid DESC
-            """)
+                \(whereClause) ORDER BY analyzed_at DESC, rowid DESC
+            """, arguments: args)
         }) ?? []
         // One vector per key, by the same rule as exportJSON.
         var out: [(matchKey: String, embedding: [Float])] = []
@@ -1864,8 +2176,8 @@ public final class FeatureStore {
     /// Compact binary embedding bundle for the `/embeddings` endpoint:
     ///   "RSEB" | ver:UInt8=1 | dim:UInt32LE | count:UInt32LE
     ///   then count × ( keyLen:UInt16LE | key:UTF8 | dim×Float32LE )
-    public func embeddingsBlob() -> Data {
-        let all = allEmbeddings()
+    public func embeddingsBlob(since: String? = nil) -> Data {
+        let all = allEmbeddings(since: since)
         let dim = UInt32(all.first?.embedding.count ?? CLAPModel.embeddingDim)
         var out = Data("RSEB".utf8)
         out.append(1)
@@ -1878,6 +2190,164 @@ public final class FeatureStore {
             vec.withUnsafeBytes { out.append(contentsOf: $0) }
         }
         return out
+    }
+
+    // MARK: - In-process sync (zero HTTP JSON / RSEB round-trip)
+
+    public struct SyncFeatureExport: Sendable {
+        public var matchKey: String
+        public var artist: String?
+        public var title: String?
+        public var album: String?
+        public var year: Int?
+        public var bpm: Double
+        public var bpmConfidence: Double?
+        public var camelot: String
+        public var keyRoot: String
+        public var keyMode: String
+        public var energy: Double
+        public var duration: Double
+        public var loudness: Double?
+        public var tags: String?
+        public var tagsModel: String?
+        public var moods: String?
+        public var attributes: String?
+        public var popularity: Int?
+        public var isrc: String?
+        public var recordingMBID: String?
+        public var deezerBPM: Double?
+        public var albumUPC: String?
+        public var label: String?
+        public var releaseDate: String?
+        public var explicit: Bool?
+        public var mbGenres: [String]
+        public var deezerGenres: [String]
+    }
+
+    /// Exports deduplicated rows and the genre taxonomy directly in Swift structs
+    /// so the analyzer app can sync into its own `DatabaseManager` without
+    /// serializing 85 MB of JSON over localhost HTTP.
+    public func exportForLocalSync() -> (features: [SyncFeatureExport], taxonomy: [(genre: String, parent: String?, mbid: String?)]) {
+        let result = try? dbWriter.read { db -> ([SyncFeatureExport], [(String, String?, String?)]) in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT match_key, artist, title, album, year, bpm, bpm_confidence, camelot, key_root, key_mode,
+                       energy, duration, tags, moods, attributes, mb_genres, popularity, loudness, isrc,
+                       recording_mbid, deezer_bpm, album_upc, label, release_date, explicit, deezer_genres, tags_model
+                FROM track_features WHERE bpm IS NOT NULL ORDER BY analyzed_at DESC, rowid DESC
+            """)
+            var out: [SyncFeatureExport] = []
+            out.reserveCapacity(rows.count)
+            var position = [String: Int](minimumCapacity: rows.count)
+
+            func decodeArray(_ s: String?) -> [String] {
+                guard let s, let d = s.data(using: .utf8),
+                      let arr = try? JSONSerialization.jsonObject(with: d) as? [String] else { return [] }
+                return arr
+            }
+
+            for r in rows {
+                let storedKey: String = r["match_key"] ?? ""
+                let artist: String? = r["artist"]
+                let title: String? = r["title"]
+                let album: String? = r["album"]
+                let matchKey = TrackIdentity.matchKey(artist: artist, album: album, title: title)
+                guard !matchKey.isEmpty else { continue }
+                let item = SyncFeatureExport(
+                    matchKey: matchKey,
+                    artist: artist,
+                    title: title,
+                    album: album,
+                    year: (r["year"] as Int?).flatMap { $0 > 1900 ? $0 : nil },
+                    bpm: r["bpm"] as Double? ?? 0,
+                    bpmConfidence: r["bpm_confidence"],
+                    camelot: r["camelot"] as String? ?? "",
+                    keyRoot: r["key_root"] as String? ?? "",
+                    keyMode: r["key_mode"] as String? ?? "",
+                    energy: r["energy"] as Double? ?? 0,
+                    duration: r["duration"] as Double? ?? 0,
+                    loudness: r["loudness"],
+                    tags: r["tags"],
+                    tagsModel: (r["tags_model"] as String?).flatMap { $0.isEmpty ? nil : $0 },
+                    moods: r["moods"],
+                    attributes: r["attributes"],
+                    popularity: (r["popularity"] as Int?).flatMap { $0 > 0 ? $0 : nil },
+                    isrc: (r["isrc"] as String?).flatMap { $0.isEmpty ? nil : $0 },
+                    recordingMBID: (r["recording_mbid"] as String?).flatMap { $0.isEmpty ? nil : $0 },
+                    deezerBPM: (r["deezer_bpm"] as Double?).flatMap { $0 > 0 ? $0 : nil },
+                    albumUPC: (r["album_upc"] as String?).flatMap { $0.isEmpty ? nil : $0 },
+                    label: (r["label"] as String?).flatMap { $0.isEmpty ? nil : $0 },
+                    releaseDate: (r["release_date"] as String?).flatMap { $0.isEmpty ? nil : $0 },
+                    explicit: (r["explicit"] as Int?).map { $0 != 0 },
+                    mbGenres: decodeArray(r["mb_genres"]),
+                    deezerGenres: decodeArray(r["deezer_genres"])
+                )
+                if let i = position[matchKey] {
+                    if storedKey == matchKey {
+                        var merged = item
+                        let old = out[i]
+                        if merged.year == nil { merged.year = old.year }
+                        if merged.bpmConfidence == nil { merged.bpmConfidence = old.bpmConfidence }
+                        if merged.loudness == nil { merged.loudness = old.loudness }
+                        if merged.tags == nil { merged.tags = old.tags; merged.tagsModel = old.tagsModel }
+                        if merged.moods == nil { merged.moods = old.moods }
+                        if merged.attributes == nil { merged.attributes = old.attributes }
+                        if merged.popularity == nil { merged.popularity = old.popularity }
+                        if merged.isrc == nil { merged.isrc = old.isrc }
+                        if merged.recordingMBID == nil { merged.recordingMBID = old.recordingMBID }
+                        if merged.deezerBPM == nil { merged.deezerBPM = old.deezerBPM }
+                        if merged.albumUPC == nil { merged.albumUPC = old.albumUPC }
+                        if merged.label == nil { merged.label = old.label }
+                        if merged.releaseDate == nil { merged.releaseDate = old.releaseDate }
+                        if merged.explicit == nil { merged.explicit = old.explicit }
+                        if merged.mbGenres.isEmpty { merged.mbGenres = old.mbGenres }
+                        if merged.deezerGenres.isEmpty { merged.deezerGenres = old.deezerGenres }
+                        out[i] = merged
+                    }
+                    continue
+                }
+                position[matchKey] = out.count
+                out.append(item)
+            }
+
+            let taxRows = try Row.fetchAll(db, sql: "SELECT genre, parent, mbid FROM genre_taxonomy")
+            let taxonomy: [(String, String?, String?)] = taxRows.compactMap { r in
+                guard let g = r["genre"] as String?, !g.isEmpty else { return nil }
+                return (g, r["parent"] as String?, r["mbid"] as String?)
+            }
+            return (out, taxonomy)
+        }
+        return result ?? ([], [])
+    }
+
+    /// Reads one rowid-paginated batch of raw embedding BLOBs (safe for async callers).
+    public func readEmbeddingBatch(afterRowid: Int64, limit: Int = 2000) throws
+        -> (lastRowid: Int64, items: [(matchKey: String, embedding: Data)]) {
+        let chunk = try dbWriter.read { db -> [(rowid: Int64, matchKey: String, embedding: Data)] in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT rowid, artist, album, title, embedding FROM track_features
+                WHERE rowid > ? AND embedding IS NOT NULL
+                ORDER BY rowid LIMIT ?
+            """, arguments: [afterRowid, max(100, limit)])
+            return rows.compactMap { r in
+                guard let blob = r["embedding"] as Data?,
+                      let rowid = r["rowid"] as Int64? else { return nil }
+                let key = TrackIdentity.matchKey(artist: r["artist"], album: r["album"], title: r["title"])
+                return (rowid, key, blob)
+            }
+        }
+        guard let last = chunk.last else { return (afterRowid, []) }
+        return (last.rowid, chunk.map { (matchKey: $0.matchKey, embedding: $0.embedding) })
+    }
+
+    /// Streams raw embedding BLOBs in bounded batches (no 191 MB spike in RAM).
+    public func forEachEmbeddingBatch(batchSize: Int = 2000, _ body: ([(matchKey: String, embedding: Data)]) throws -> Void) throws {
+        var lastRowid: Int64 = 0
+        while true {
+            let page = try readEmbeddingBatch(afterRowid: lastRowid, limit: batchSize)
+            guard !page.items.isEmpty else { break }
+            lastRowid = page.lastRowid
+            try body(page.items)
+        }
     }
 
     private static func row(_ r: Row) -> TrackFeatureRow {

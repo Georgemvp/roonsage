@@ -17,14 +17,14 @@
 #
 # Usage: native/scripts/distill-datasets.sh [WORKDIR] [LIBRARY_DB]
 #   WORKDIR     dir holding CSV.7z / the extracted CSVs / metadata.db
-#               (default: /Volumes/Elements/roonsage-datasets)
+#               (default: ./roonsage-datasets)
 #   LIBRARY_DB  RoonSage library.db to read owned artists from
 #               (default: ~/Library/Application Support/RoonSage/library.db)
 #
 # Requires: 7zz (sevenzip), duckdb, sqlite3 — `brew install sevenzip duckdb`.
 set -euo pipefail
 
-WORKDIR="${1:-/Volumes/Elements/roonsage-datasets}"
+WORKDIR="${1:-${ROONSAGE_DATASET_WORKDIR:-./roonsage-datasets}}"
 LIBRARY_DB="${2:-$HOME/Library/Application Support/RoonSage/library.db}"
 DATASET_DIR="$WORKDIR/MusicBrainz Tidal Spotify Deezer Dataset 22 Feb 2026"
 ARCHIVE="$DATASET_DIR/CSV.7z"

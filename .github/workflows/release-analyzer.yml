@@ -74,17 +74,25 @@ jobs:
           echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
 
       - name: Build analyzer app DMG
+        env:
+          NOTARIZE: ${{ secrets.APPLE_ID != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APP_PASSWORD != '' && '1' || '0' }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           cd native
           chmod +x scripts/build-analyzer-release.sh
           ./scripts/build-analyzer-release.sh "${{ steps.version.outputs.version }}"
 
-      - name: Build CLI binary
+      - name: Build CLI binary & checksums
         run: |
+          VERSION="${{ steps.version.outputs.version }}"
           cd native/RoonSage
           swift build -c release --product roonsage-analyzer
           cp .build/release/roonsage-analyzer ../build/roonsage-analyzer
-          (cd ../build && zip "roonsage-analyzer-cli-${{ steps.version.outputs.version }}.zip" roonsage-analyzer)
+          cd ../build
+          zip "roonsage-analyzer-cli-${VERSION}.zip" roonsage-analyzer
+          shasum -a 256 "RoonSage-Analyzer-${VERSION}.dmg" "roonsage-analyzer-cli-${VERSION}.zip" > SHA256SUMS.txt
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
@@ -93,20 +101,27 @@ jobs:
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           cat > /tmp/notes.md << 'NOTES'
-          **RoonSage Analyzer** — standalone macOS app that runs on your music
-          host. Analyzes your library (BPM, Camelot key, energy) and generates
-          LLM tags, then serves the data to the RoonSage app over your network.
+          **RoonSage Analyzer** — standalone native macOS audio analyzer and feature/streaming server (macOS 14+).
+
+          ### Highlights
+          - Single-pass audio decoding: BPM, learned HPCP Camelot key, BS.1770 loudness, and 512-dim CLAP embeddings
+          - Zero-shot audio-grounded tagging (library-relative z-score calibration) — no Ollama tagger required
+          - WAL-backed SQLite `DatabasePool`, batched backfills, FSEvents live folder watching, and known-twin caching
+          - Incremental HTTP API (`:5766`) with gzip, `ETag`/`304`, `?since=`, and chunked Range streaming
+          - Direct in-process sync into the companion database (no localhost HTTP round-trip)
+          - Redesigned native macOS UI (EN + NL) with onboarding wizard, 9-stage pipeline, problem-files view, QR pairing, and 1-click CLAP model download
+          - Verified auto-updater (paginated GitHub releases, SHA-256 + `codesign --verify`)
+          - CLI binary (`roonsage-analyzer`) with `stats`, `unreadable`, `backup`, `vacuum`, `analyze`, and `serve`
 
           ### Install
-          1. Download the DMG, drag **RoonSage Analyzer** to Applications
-          2. First launch: right-click → Open (unsigned app)
-          3. Choose your music folder → Analyze → Generate tags → Start serving
-          4. In RoonSage: Settings → Audio Analyzer → `http://THIS-MAC-IP:5766`
-
-          Auto-updates from future `analyzer-v*` releases. A CLI build is attached too.
+          1. Download `RoonSage-Analyzer-<version>.dmg` (and optionally verify against `SHA256SUMS.txt`).
+          2. Drag **RoonSage Analyzer** to `/Applications` and launch.
+          3. Follow the 3-step onboarding wizard (music folder, optional 1-click CLAP model download, network endpoints).
+          4. Connect your RoonSage Mac/iOS client or any tool consuming `:5766`.
           NOTES
           gh release create "analyzer-v${VERSION}" \
             --title "RoonSage Analyzer v${VERSION}" \
             --notes-file /tmp/notes.md \
             "native/build/RoonSage-Analyzer-${VERSION}.dmg" \
-            "native/build/roonsage-analyzer-cli-${VERSION}.zip"
+            "native/build/roonsage-analyzer-cli-${VERSION}.zip" \
+            "native/build/SHA256SUMS.txt"

@@ -2,64 +2,382 @@ import RoonSageCore
 import RoonSageUI
 import SwiftUI
 
-/// At-a-glance status of the always-on server: Roon, analysis, the feature server,
-/// Qobuz and the radio mirror — each a card with the live state.
 @MainActor
 struct DashboardView: View {
     @Environment(RoonClient.self) private var client
     @Environment(AnalyzerModel.self) private var model
     @Environment(AnalyzerUpdater.self) private var updater
+    var navigateTo: (AnalyzerRootView.Section) -> Void = { _ in }
 
-    private let columns = [GridItem(.adaptive(minimum: 240), spacing: Spacing.lg)]
+    private let columns = [
+        GridItem(.adaptive(minimum: 320), spacing: 16)
+    ]
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Spacing.xl) {
+            VStack(alignment: .leading, spacing: 20) {
                 header
-                if let u = updater.available { updateBanner(u) }
-                LazyVGrid(columns: columns, alignment: .leading, spacing: Spacing.lg) {
-                    roonCard
+
+                if let u = updater.available {
+                    updateBanner(u)
+                }
+
+                if model.volumeMissing {
+                    warningBanner(
+                        icon: "externaldrive.badge.exclamationmark",
+                        color: .red,
+                        title: LS("analyzer.banner.volumeMissingTitle"),
+                        message: String(format: LS("analyzer.banner.volumeMissingBody"), model.musicPath)
+                    )
+                } else if model.totalIssueCount > 0 || model.stats.unreadableCount > 0 {
+                    warningBanner(
+                        icon: "exclamationmark.triangle.fill",
+                        color: .orange,
+                        title: String(format: LS("analyzer.banner.issuesTitle"), model.stats.unreadableCount, model.totalIssueCount),
+                        message: LS("analyzer.banner.issuesBody"),
+                        actionTitle: LS("analyzer.banner.viewProblems"),
+                        action: { navigateTo(.analysis) }
+                    )
+                }
+
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
                     libraryCard
+                    clapCard
                     serverCard
-                    qobuzCard
-                    radioCard
+                    integrationsCard
+                }
+
+                if model.isAnyWorkerActive {
+                    activePipelineCard
+                }
+
+                if !model.status.isEmpty {
+                    Text(model.status)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
                 }
             }
-            .padding(Spacing.xl)
+            .padding(24)
         }
-        .navigationTitle("Dashboard")
+        .navigationTitle(LS("analyzer.nav.overview"))
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if model.isAnyWorkerActive && !model.isPausedAll {
+                    Button {
+                        model.pauseAll()
+                    } label: {
+                        Label(LS("analyzer.action.pauseAll"), systemImage: "pause.fill")
+                    }
+                } else {
+                    Button {
+                        model.runFullPipeline()
+                    } label: {
+                        Label(LS("analyzer.action.analyzeNow"), systemImage: "play.fill")
+                    }
+                    .disabled(model.musicPath.isEmpty)
+                }
+
+                Button {
+                    model.refresh()
+                    model.refreshVolumeState()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .help(LS("analyzer.action.refresh"))
+            }
+        }
+        .onAppear {
+            model.refresh()
+            model.refreshVolumeState()
+        }
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("RoonSage Analyzer").font(.title2.bold())
-            Text("v\(AnalyzerUpdater.currentVersion) · always-on server — analyse, tags & sonische radio's")
-                .font(.caption).foregroundStyle(.secondary)
+        HStack(alignment: .center, spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.14))
+                    .frame(width: 44, height: 44)
+                Image(systemName: "waveform.path.ecg")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text("RoonSage Analyzer")
+                        .font(.title2.bold())
+                    StatusPill(text: overallStatusLabel, color: overallStatusColor)
+                }
+                Text(String(format: LS("analyzer.dashboard.subtitle"), AnalyzerUpdater.currentVersion))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
         }
     }
 
-    // MARK: Cards
+    private var overallStatusLabel: String {
+        if model.volumeMissing { return LS("analyzer.state.volumeMissing") }
+        if model.isPausedAll { return LS("analyzer.state.paused") }
+        if model.isAnyWorkerActive { return LS("analyzer.state.working") }
+        if model.isServing { return LS("analyzer.state.active") }
+        return LS("analyzer.state.idle")
+    }
 
-    private var roonCard: some View {
-        StatusCard(title: "Roon", icon: "link", tint: client.connectionState.isConnected ? .green : .orange) {
-            HStack(spacing: Spacing.sm) {
-                if client.connectionState.isBusy { ProgressView().controlSize(.small) }
-                Text(client.connectionState.label).font(.headline)
+    private var overallStatusColor: Color {
+        if model.volumeMissing { return .red }
+        if model.isPausedAll { return .orange }
+        if model.isAnyWorkerActive { return .blue }
+        if model.isServing { return .green }
+        return .secondary
+    }
+
+    // MARK: - 2×2 KPI Cards
+
+    private var libraryCard: some View {
+        let pct = model.stats.total > 0 ? Int((Double(model.stats.clapV3) / Double(model.stats.total) * 100).rounded()) : 0
+        return AnalyzerCard(
+            title: LS("analyzer.card.library"),
+            icon: "music.note.list",
+            tint: .blue,
+            trailingBadge: model.isWatchingFolder ? LS("analyzer.card.liveWatch") : nil,
+            trailingColor: .green
+        ) {
+            Text(String(format: LS("analyzer.card.tracksAnalyzed"), model.stats.total))
+                .font(.title3.bold().monospacedDigit())
+            Text(String(format: LS("analyzer.card.clapCoverage"), model.stats.clapV3, pct))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(String(format: LS("analyzer.card.taggedAndLoudness"), model.stats.clapTagged, model.stats.loudness))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Button(LS("analyzer.card.openPipeline")) { navigateTo(.analysis) }
+                .buttonStyle(.link)
+                .font(.caption)
+        }
+    }
+
+    private var clapCard: some View {
+        let badge: (String, Color) = {
+            switch model.clapLoadState {
+            case .ready:      return (LS("analyzer.clap.badgeReady"), .green)
+            case .loading:    return (LS("analyzer.clap.badgeLoading"), .blue)
+            case .downloading: return (LS("analyzer.clap.badgeDownloading"), .blue)
+            case .missing:    return (LS("analyzer.clap.badgeMissing"), .orange)
+            case .failed:     return (LS("analyzer.clap.badgeError"), .red)
+            case .idle:       return (LS("analyzer.state.idle"), .secondary)
             }
-            if let host = client.coreHost {
-                Text("\(host):\(client.corePort)").font(.caption).foregroundStyle(.secondary)
-            }
-            if !client.connectionState.isConnected {
-                Button("Opnieuw verbinden") { reconnectRoon() }
+        }()
+
+        return AnalyzerCard(
+            title: LS("analyzer.card.clap"),
+            icon: "brain.head.profile",
+            tint: .purple,
+            trailingBadge: badge.0,
+            trailingColor: badge.1
+        ) {
+            switch model.clapLoadState {
+            case .ready(let version, let canText):
+                Text(version).font(.headline)
+                Text(canText ? LS("analyzer.clap.textSearchReady") : LS("analyzer.clap.audioOnly"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .loading:
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(LS("analyzer.clap.loading")).font(.callout)
+                }
+            case .downloading(let progress):
+                ProgressView(value: progress)
+                Text(String(format: LS("analyzer.clap.downloading"), Int((progress * 100).rounded())))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            case .missing, .idle:
+                Text(LS("analyzer.clap.missing"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button(LS("analyzer.clap.downloadButton")) { model.downloadCLAPModel() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+            case .failed(let msg):
+                Text(msg).font(.caption).foregroundStyle(.orange).lineLimit(2)
+                Button(LS("analyzer.clap.retry")) { model.loadCLAPIfNeeded(forceReload: true) }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .padding(.top, 2)
             }
         }
     }
 
-    /// Force an immediate reconnect attempt — breaks a stuck `.connecting` state
-    /// without restarting the app. The background connect loop then takes over.
+    private var serverCard: some View {
+        let host = model.localAddresses.first ?? "127.0.0.1"
+        let endpoint = "http://\(host):\(model.port)"
+        return AnalyzerCard(
+            title: LS("analyzer.card.server"),
+            icon: "dot.radiowaves.left.and.right",
+            tint: model.isServing ? .green : .secondary,
+            trailingBadge: model.isServing ? LS("analyzer.state.active") : LS("analyzer.sidebar.stopped"),
+            trailingColor: model.isServing ? .green : .secondary
+        ) {
+            HStack(spacing: 6) {
+                Text(endpoint)
+                    .font(.callout.monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                CopyButton(text: endpoint)
+            }
+            Text(String(format: LS("analyzer.card.ports"), model.port, "5767"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(String(format: LS("analyzer.card.resources"), model.memoryUsageMB, AnalyzerFormatters.bytes(model.stats.databaseSizeBytes)))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var integrationsCard: some View {
+        let approved = LibraryShareServer.approvedDevices().count
+        let pending = LibraryShareServer.pendingDevices().count
+        let plexLinked = client.plexLinked
+        let roonConfigured = client.savedHost != nil || client.connectionState.isConnected
+
+        return AnalyzerCard(
+            title: LS("analyzer.card.integrations"),
+            icon: "link",
+            tint: .teal,
+            trailingBadge: pending > 0 ? String(format: LS("analyzer.card.pendingCount"), pending) : nil,
+            trailingColor: .orange
+        ) {
+            HStack(spacing: 6) {
+                Circle().fill(plexLinked ? Color.green : Color.secondary).frame(width: 7, height: 7)
+                Text(plexLinked ? LS("analyzer.card.plexLinked") : LS("analyzer.card.plexOptional"))
+                    .font(.caption)
+            }
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(client.connectionState.isConnected ? Color.green : (roonConfigured ? Color.orange : Color.secondary))
+                    .frame(width: 7, height: 7)
+                Text(roonConfigured ? client.connectionState.label : LS("analyzer.card.roonOptional"))
+                    .font(.caption)
+                    .lineLimit(1)
+                if roonConfigured && !client.connectionState.isConnected {
+                    Spacer()
+                    Button(LS("analyzer.action.reconnect")) { reconnectRoon() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                }
+            }
+            Text(String(format: LS("analyzer.card.devicesApproved"), approved))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Button(LS("analyzer.card.manageDevices")) { navigateTo(.network) }
+                .buttonStyle(.link)
+                .font(.caption)
+        }
+    }
+
+    // MARK: - Active Pipeline Card
+
+    @ViewBuilder
+    private var activePipelineCard: some View {
+        AnalyzerCard(
+            title: LS("analyzer.card.activeWork"),
+            icon: "gearshape.2",
+            tint: .blue
+        ) {
+            if model.isAnalyzing, let p = model.analyze {
+                VStack(alignment: .leading, spacing: 4) {
+                    ProgressView(value: p.total > 0 ? Double(p.done + p.failed) / Double(p.total) : 0)
+                    Text(String(format: LS("analyzer.progress.walk"),
+                                p.done + p.failed, p.total, AnalyzerFormatters.tracksPerHour(p.rate),
+                                AnalyzerFormatters.eta(p.etaSeconds), p.failed))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            } else if model.isKeyBackfilling, let p = model.keyProgress {
+                VStack(alignment: .leading, spacing: 4) {
+                    ProgressView(value: p.total > 0 ? Double(p.done) / Double(p.total) : 0)
+                    Text(String(format: LS("analyzer.stage.keysActive"), p.done, p.total))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            } else if model.isLoudnessBackfilling, let p = model.loudness {
+                VStack(alignment: .leading, spacing: 4) {
+                    ProgressView(value: p.total > 0 ? Double(p.done) / Double(p.total) : 0)
+                    Text(String(format: LS("analyzer.stage.loudnessActive"), p.done, p.total))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text(activeSummaryText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var activeSummaryText: String {
+        var parts: [String] = []
+        if model.isTagging { parts.append(LS("analyzer.stage.tags")) }
+        if model.isBackfilling { parts.append(LS("analyzer.stage.attributes")) }
+        if model.isIdentityBackfilling { parts.append(LS("analyzer.stage.identity")) }
+        if model.isLyricsBackfilling { parts.append(LS("analyzer.stage.lyrics")) }
+        if model.isEnriching { parts.append(LS("analyzer.stage.mbGenres")) }
+        if model.isDeezerGenreEnriching { parts.append(LS("analyzer.stage.deezerGenres")) }
+        if model.isPopularityEnriching { parts.append(LS("analyzer.stage.popularity")) }
+        if model.isCalibrating { parts.append(LS("analyzer.stage.calibration")) }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: - Banners
+
+    private func updateBanner(_ info: AnalyzerUpdater.UpdateInfo) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle.fill").foregroundStyle(.blue)
+            Text(String(format: LS("analyzer.update.available"), info.version))
+                .font(.callout.weight(.medium))
+            Spacer()
+            if updater.isInstalling {
+                ProgressView().controlSize(.small)
+            } else {
+                Button(LS("analyzer.update.install")) {
+                    Task { await updater.installUpdate() }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .background(Color.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func warningBanner(icon: String, color: Color, title: String, message: String,
+                               actionTitle: String? = nil, action: (() -> Void)? = nil) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.title3)
+                .foregroundStyle(color)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.callout.weight(.semibold))
+                Text(message).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(color.opacity(0.25), lineWidth: 1)
+        )
+    }
+
     private func reconnectRoon() {
         Task {
             await client.disconnect()
@@ -69,91 +387,5 @@ struct DashboardView: View {
                 await client.discoverAndConnect()
             }
         }
-    }
-
-    private var libraryCard: some View {
-        StatusCard(title: "Analyse", icon: "waveform.path.ecg") {
-            Text("\(model.trackCount) geanalyseerd").font(.headline)
-            Text("\(model.taggedCount) getagd").font(.caption).foregroundStyle(.secondary)
-            if model.isAnalyzing, let p = model.analyze, p.total > 0 {
-                ProgressView(value: Double(p.done + p.failed) / Double(p.total))
-            }
-        }
-    }
-
-    private var serverCard: some View {
-        StatusCard(title: "Feature-server", icon: "dot.radiowaves.left.and.right",
-                   tint: model.isServing ? .green : .secondary) {
-            Text(model.isServing ? "Actief" : "Gestopt").font(.headline)
-            Text(model.isServing ? "Poort \(model.port)" : "Niet actief")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    private var qobuzCard: some View {
-        StatusCard(title: "Qobuz", icon: "music.note.list",
-                   tint: client.qobuzConfigured ? .green : .orange) {
-            Text(client.qobuzConfigured ? "Verbonden" : "Niet ingesteld").font(.headline)
-            Text(client.qobuzConfigured ? "Klaar voor playlist-sync" : "Stel in onder Server")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    private var radioCard: some View {
-        StatusCard(title: "Sonische radio's", icon: "antenna.radiowaves.left.and.right",
-                   tint: client.radioSyncEnabled ? .accentColor : .secondary) {
-            Text(client.radioSyncEnabled ? "Sync aan" : "Sync uit").font(.headline)
-            Text(radioSubtitle).font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    private var radioSubtitle: String {
-        guard client.radioSyncEnabled else { return "Geen mirror naar Qobuz" }
-        if let sel = client.radioSyncSelection {
-            return "\(sel.count) radio('s) geselecteerd"
-        }
-        return "Automatisch (dagdeel-rotatie)"
-    }
-
-    @ViewBuilder
-    private func updateBanner(_ info: AnalyzerUpdater.UpdateInfo) -> some View {
-        HStack {
-            Image(systemName: "arrow.down.circle.fill").foregroundStyle(.blue)
-            Text("Update beschikbaar: v\(info.version)")
-            Spacer()
-            if updater.isInstalling {
-                ProgressView().controlSize(.small)
-            } else {
-                Button("Update & herstart") { Task { await updater.installUpdate() } }
-                    .buttonStyle(.borderedProminent)
-            }
-        }
-        .padding(Spacing.md)
-        .background(.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: Radius.lg))
-    }
-}
-
-/// A simple titled status card used on the dashboard.
-@MainActor
-private struct StatusCard<Content: View>: View {
-    let title: String
-    let icon: String
-    var tint: Color = .accentColor
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.sm) {
-            Label(title, systemImage: icon)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(tint)
-            content
-        }
-        .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
-        .padding(Spacing.lg)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: Radius.lg))
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.lg)
-                .strokeBorder(Color.secondary.opacity(0.12))
-        )
     }
 }

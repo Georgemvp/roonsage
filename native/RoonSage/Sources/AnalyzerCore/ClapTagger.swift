@@ -88,7 +88,7 @@ public final class ClapTagger {
     private let zRelaxed: Float
     private let maxTags: Int
     private let sampleLimit: Int
-    private var cancelled = false
+    private let cancelled = AtomicFlag(false)
 
     public init(store: FeatureStore, clap: CLAPModel, batchSize: Int = 512,
                 zFloor: Float = 2.0, zRelaxed: Float = 1.0, maxTags: Int = 5,
@@ -102,7 +102,7 @@ public final class ClapTagger {
         self.sampleLimit = max(100, sampleLimit)
     }
 
-    public func cancel() { cancelled = true }
+    public func cancel() { cancelled.set(true) }
 
     /// One term's unit text embedding + its cosine distribution over the library.
     struct TermStats {
@@ -133,13 +133,16 @@ public final class ClapTagger {
         }
         calibrate(&terms, sample: sample)
 
-        while !cancelled {
+        cancelled.set(false)
+        var taggedCount = store.clapTaggedCount(version: ClapTagVocabulary.version)
+        var lastReport = Date.distantPast
+        while !cancelled.get() {
             let rows = store.rowsNeedingClapTags(version: ClapTagVocabulary.version, limit: batchSize)
             if rows.isEmpty { break }
             var updates: [(matchKey: String, tags: String)] = []
             updates.reserveCapacity(rows.count)
             for row in rows {
-                if cancelled { break }
+                if cancelled.get() { break }
                 let tags = Self.tags(for: row.embedding, terms: terms,
                                      zFloor: zFloor, zRelaxed: zRelaxed, maxTags: maxTags)
                 guard let json = try? JSONSerialization.data(withJSONObject: tags),
@@ -147,10 +150,17 @@ public final class ClapTagger {
                 updates.append((row.matchKey, s))
             }
             guard !updates.isEmpty else { break }
-            try? store.setClapTags(updates, model: ClapTagVocabulary.version)
-            onProgress(ClapTagProgress(
-                tagged: store.clapTaggedCount(version: ClapTagVocabulary.version), total: total))
+            AnalyzerIssues.shared.write("\(updates.count) CLAP-tags") {
+                try store.setClapTags(updates, model: ClapTagVocabulary.version)
+            }
+            taggedCount += updates.count
+            let now = Date()
+            if now.timeIntervalSince(lastReport) >= 0.25 {
+                lastReport = now
+                onProgress(ClapTagProgress(tagged: min(taggedCount, total), total: total))
+            }
         }
+        onProgress(ClapTagProgress(tagged: store.clapTaggedCount(version: ClapTagVocabulary.version), total: total))
     }
 
     /// Mean-of-phrases unit embedding per vocabulary term (like `prepareProbes`).

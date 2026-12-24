@@ -88,7 +88,57 @@ case "serve":
 
 case "stats":
     let store = try FeatureStore(path: option("--db") ?? FeatureStore.defaultPath())
-    print("tracks: \(store.count())  tagged: \(store.taggedCount())")
+    let s = store.stats()
+    let mb = Double(s.databaseSizeBytes) / (1024.0 * 1024.0)
+    print(String(format: """
+    tracks:         %d
+    embeddings:     %d (v3: %d)
+    tags:           %d (CLAP: %d)
+    loudness:       %d
+    current key:    %d
+    MB genres:      %d
+    Deezer genres:  %d
+    popularity:     %d
+    hard identity:  %d (ISRC: %d)
+    lyrics:         %d / %d checked
+    unreadable:     %d
+    database size:  %.1f MB
+    integrity:      %@
+    """, s.total, s.embedded, s.clapV3, s.tagged, s.clapTagged, s.loudness,
+         s.currentKey, s.mbGenres, s.deezerGenres, s.popularity,
+         s.hardIdentity, s.isrc, s.lyricsFound, s.lyricsChecked,
+         s.unreadableCount, mb, store.verifyIntegrity()))
+
+case "issues", "unreadable":
+    let store = try FeatureStore(path: option("--db") ?? FeatureStore.defaultPath())
+    if args.contains("--clear") {
+        try store.clearAllUnreadable()
+        print("Cleared all unreadable file records.")
+    } else {
+        let items = store.unreadableFiles(limit: option("--limit").flatMap(Int.init) ?? 500)
+        if items.isEmpty {
+            print("No unreadable files recorded.")
+        } else {
+            for item in items {
+                print("[\(item.attempts)x] \(item.lastAt)  \(item.path)")
+            }
+            print("Total: \(items.count)")
+        }
+    }
+
+case "backup":
+    guard args.count >= 3 else {
+        print("usage: roonsage-analyzer backup <dest.db> [--db <path>]"); exit(1)
+    }
+    let store = try FeatureStore(path: option("--db") ?? FeatureStore.defaultPath())
+    let dest = args[2]
+    try store.backup(toPath: dest)
+    print("Backup created and queued for verification: \(dest)")
+
+case "vacuum":
+    let store = try FeatureStore(path: option("--db") ?? FeatureStore.defaultPath())
+    try store.vacuum()
+    print("Database vacuumed. Size: \(String(format: "%.1f MB", Double(store.databaseSizeBytes()) / (1024.0 * 1024.0)))")
 
 case "matchcheck":
     // Measure analyzer↔library match rate on the real DBs (E1 proof).
@@ -160,7 +210,10 @@ case "":
       enrich [--db path] [--user-agent ua]             MusicBrainz genre enrichment + hierarchy
       import-dataset --sidecar <metadata.db> [--db path]  offline ISRC/MBID/Deezer-metrics import
       serve [--db path] [--port 5766]                  serve features over HTTP
-      stats [--db path]                                show counts
+      stats [--db path]                                show full library coverage & integrity
+      unreadable [--db path] [--clear]                 list or reset unreadable files
+      backup <dest.db> [--db path]                     write a consistent VACUUM INTO snapshot
+      vacuum [--db path]                               reclaim free pages in analyzer.db
       matchcheck --library <library.db> [--db path]    measure analyzer↔library match rate
       validate <musicdir> --reference <csv> [--limit N]  measure BPM/key accuracy
       key <audiofile> … [--max-seconds N]              key estimate + pitch profile as JSON lines

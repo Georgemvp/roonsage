@@ -27,29 +27,45 @@ public final class CLAPModel: @unchecked Sendable {
     // MARK: - Loading
 
     /// Resolve the directory holding the `.mlpackage` files + resources.
-    /// Order: `ROONSAGE_CLAP_DIR` env → the installed location populated by
-    /// `scripts/setup_clap_models.sh` (Application Support) → dev path next to
-    /// this source file. A model marker (`clap_mel.json`) must be present.
-    static func resourceDir() -> URL? {
+    /// Order: explicit override → `ROONSAGE_CLAP_DIR` env → UserDefaults
+    /// `clap_model_dir` → the installed location populated by the in-app
+    /// downloader or `scripts/setup_clap_models.sh` (Application Support) →
+    /// dev path next to this source file. A model marker (`clap_mel.json`) must
+    /// be present.
+    public static func defaultInstallDir() -> URL {
         let fm = FileManager.default
-        func valid(_ u: URL) -> Bool { fm.fileExists(atPath: u.appendingPathComponent("clap_mel.json").path) }
+        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        return support.appendingPathComponent("RoonSageAnalyzer/CLAP", isDirectory: true)
+    }
 
+    public static func resourceDir(customDir: URL? = nil) -> URL? {
+        let fm = FileManager.default
+        func valid(_ u: URL) -> Bool {
+            fm.fileExists(atPath: u.appendingPathComponent("clap_mel.json").path)
+                && fm.fileExists(atPath: u.appendingPathComponent("CLAPAudio.mlpackage").path)
+                && fm.fileExists(atPath: u.appendingPathComponent("CLAPText.mlpackage").path)
+        }
+
+        if let customDir, valid(customDir) { return customDir }
         if let env = ProcessInfo.processInfo.environment["ROONSAGE_CLAP_DIR"], !env.isEmpty {
             let u = URL(fileURLWithPath: env)
             if valid(u) { return u }
         }
-        if let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            let u = support.appendingPathComponent("RoonSageAnalyzer/CLAP", isDirectory: true)
+        if let stored = UserDefaults.standard.string(forKey: "clap_model_dir"), !stored.isEmpty {
+            let u = URL(fileURLWithPath: stored)
             if valid(u) { return u }
         }
+        let installed = defaultInstallDir()
+        if valid(installed) { return installed }
         let dev = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .appendingPathComponent("Resources/CLAP", isDirectory: true)
         return valid(dev) ? dev : nil
     }
 
-    public static func load() -> CLAPModel? {
-        guard let dir = resourceDir() else {
+    public static func load(from customDir: URL? = nil) -> CLAPModel? {
+        guard let dir = resourceDir(customDir: customDir) else {
             NSLog("[CLAP] no model directory found — embeddings disabled")
             return nil
         }
@@ -207,6 +223,19 @@ public final class CLAPModel: @unchecked Sendable {
     /// this value; the cap now only bounds CPU (windows embedded) on pathological
     /// hour-long files.
     static let maxEmbedSeconds: Double = 1800
+
+    /// Accumulate one 10 s 48 kHz window into a running centroid sum (used by
+    /// `AudioDecoder.decodeSinglePass` so audio is decoded once for both DSP and CLAP).
+    public func accumulateWindow(_ window: [Float], into sum: inout [Float]) -> Bool {
+        guard let e = try? embed(samples: window), e.count == Self.embeddingDim else { return false }
+        vDSP_vadd(sum, 1, e, 1, &sum, 1, vDSP_Length(Self.embeddingDim))
+        return true
+    }
+
+    /// Unit-normalizes an accumulated window sum into the final embedding.
+    public static func finalizeAccumulated(_ sum: [Float]) -> [Float] {
+        l2(sum)
+    }
 
     /// Stream the whole track's windows in bounded memory and embed their mean
     /// direction. Falls back to three seeked 10 s windows (25/50/75%), then to a

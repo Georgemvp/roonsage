@@ -65,16 +65,22 @@ fi
 
 echo "── Step 3: codesign"
 SIGN_IDENTITY="${SIGN_IDENTITY:-}"
+NOTARIZE="${NOTARIZE:-0}"
 if [[ -z "$SIGN_IDENTITY" ]]; then
   # Ad-hoc: no entitlements (the shared keychain group needs a real identity;
   # KeychainStore falls back to a group-less query on unsigned builds).
   codesign --deep --force --sign - "$APP_PATH"
+elif [[ "$NOTARIZE" == "1" ]]; then
+  # Notarization requires a secure timestamp.
+  "$(dirname "${BASH_SOURCE[0]}")/codesign-retry.sh" --deep --force \
+    --sign "$SIGN_IDENTITY" \
+    --options runtime \
+    --entitlements "$ENTITLEMENTS" \
+    --timestamp \
+    "$APP_PATH"
 else
-  # --timestamp=none: the analyzer is never notarized (spctl: "Unnotarized Developer
-  # ID" since 1.1.x), so Apple's timestamp service adds nothing here — and on
-  # 2026-12-10/11 it hung codesign 10+ min per attempt and killed analyzer-v1.1.227
-  # and -1.1.229. The Developer ID signature itself (what keeps the Keychain from
-  # prompting) is unchanged. The macOS app keeps --timestamp: notarization needs it.
+  # Local fast build without notarization: skip Apple's timestamp service so
+  # builds never stall offline or during TSA hiccups.
   "$(dirname "${BASH_SOURCE[0]}")/codesign-retry.sh" --deep --force \
     --sign "$SIGN_IDENTITY" \
     --options runtime \
@@ -105,5 +111,18 @@ for attempt in 1 2 3; do
 done
 rm -rf "$STAGING"
 
+if [[ "$NOTARIZE" == "1" && -n "${APPLE_ID:-}" && -n "${APPLE_TEAM_ID:-}" && -n "${APPLE_APP_PASSWORD:-}" ]]; then
+  echo "── Step 5: notarize & staple DMG"
+  xcrun notarytool submit "$DMG_PATH" \
+    --apple-id "$APPLE_ID" \
+    --team-id "$APPLE_TEAM_ID" \
+    --password "$APPLE_APP_PASSWORD" \
+    --wait
+  xcrun stapler staple "$DMG_PATH"
+fi
+
+echo "── Step 6: write SHA-256 checksum"
+(cd "$OUTPUT_DIR" && shasum -a 256 "$(basename "$DMG_PATH")" > "$(basename "$DMG_PATH").sha256")
+
 echo "✓ Done: $DMG_PATH"
-ls -lh "$DMG_PATH"
+ls -lh "$DMG_PATH" "${DMG_PATH}.sha256"

@@ -21,7 +21,7 @@ public final class KeyBackfill {
     private let sampleRate: Double
     private let throttleNanos: UInt64
     private let workers: Int
-    private var cancelled = false
+    private let cancelled = AtomicFlag(false)
 
     /// `maxSeconds` 360 is the window the templates were trained on (native/scripts/key-lab/features.py).
     /// `workers` files are decoded at the same time: 4 measured as the optimum on the mini with a prefetch
@@ -36,26 +36,31 @@ public final class KeyBackfill {
         self.workers = max(1, workers)
     }
 
-    public func cancel() { cancelled = true }
+    public func cancel() { cancelled.set(true) }
 
     /// Returns the number of rows attempted.
     @discardableResult
     public func run(onProgress: @escaping @Sendable (KeyBackfillProgress) -> Void) async -> Int {
+        cancelled.set(false)
         let total = store.count()
         guard total > 0 else { return 0 }
+        var doneCount = store.currentKeyCount()
+        var lastReport = Date.distantPast
         var attempted = 0
-        while !cancelled {
+        while !cancelled.get() {
             let tracks = store.tracksNeedingKey(limit: batch)
             if tracks.isEmpty { break }
             let (maxSeconds, sampleRate) = (self.maxSeconds, self.sampleRate)
             for start in stride(from: 0, to: tracks.count, by: workers) {
-                if cancelled { break }
+                if cancelled.get() { break }
                 let chunk = Array(tracks[start..<min(start + workers, tracks.count)])
                 let results = await withTaskGroup(of: (String, KeyAnalyzer.Estimate?).self) { group in
                     for t in chunk {
                         group.addTask {
                             await FilePrefetch.load(t.filePath)
-                            return (t.matchKey, Self.estimate(path: t.filePath, maxSeconds: maxSeconds, sampleRate: sampleRate))
+                            return autoreleasepool {
+                                (t.matchKey, Self.estimate(path: t.filePath, maxSeconds: maxSeconds, sampleRate: sampleRate))
+                            }
                         }
                     }
                     var out: [(String, KeyAnalyzer.Estimate?)] = []
@@ -64,22 +69,33 @@ public final class KeyBackfill {
                 }
                 if results.contains(where: { $0.1 == nil }), MusicVolume.isMissing(for: chunk[0].filePath) {
                     AnalyzerIssues.shared.record("volume", "muziekschijf niet aangekoppeld, toonmeting gestopt")
-                    cancelled = true
+                    cancelled.set(true)
                     break
                 }
+                var writes: [(matchKey: String, camelot: String?, root: String?, mode: String?, confidence: Double?)] = []
+                writes.reserveCapacity(results.count)
                 for (matchKey, e) in results {
                     if e == nil, let t = chunk.first(where: { $0.matchKey == matchKey }) {
                         AnalyzerIssues.shared.record("key", "niet te lezen: \(t.filePath)")
+                    } else if e != nil {
+                        doneCount += 1
                     }
-                    AnalyzerIssues.shared.write("toon \(matchKey)") { try store.setKeyBackfill(
+                    writes.append((
                         matchKey: matchKey,
                         camelot: e.map { Camelot.code(rootIndex: $0.rootIndex, mode: $0.mode) },
-                        root: e.map { Camelot.note(rootIndex: $0.rootIndex) }, mode: e?.mode,
-                        confidence: e?.confidence, checkedAt: Self.now()) }
+                        root: e.map { Camelot.note(rootIndex: $0.rootIndex) },
+                        mode: e?.mode,
+                        confidence: e?.confidence
+                    ))
                     attempted += 1
-                    if attempted % 25 == 0 {
-                        onProgress(KeyBackfillProgress(done: store.currentKeyCount(), total: total))
-                    }
+                }
+                AnalyzerIssues.shared.write("\(writes.count) toonsoorten") {
+                    try store.setKeyBackfillBatch(writes, checkedAt: Self.now())
+                }
+                let now = Date()
+                if now.timeIntervalSince(lastReport) >= 0.25 {
+                    lastReport = now
+                    onProgress(KeyBackfillProgress(done: min(doneCount, total), total: total))
                 }
                 if throttleNanos > 0 { try? await Task.sleep(nanoseconds: throttleNanos) }
             }

@@ -52,10 +52,16 @@ extension RoonClient {
     /// genre radios. Re-enabling requires scoring on real genre/taste overlap
     /// instead of popularity, not just a lower weight.
     public static var discoveryProducers: [DiscoveryProducer] {
-        [SimilarArtistWebProducer(), ChartsProducer(), ReleaseRadarProducer(),
-         GapFillProducer(), ArtistRelationshipsProducer(), ListenBrainzRadioProducer(),
-         ListenBrainzExplorationProducer(), AIPicksProducer(),
-         DiscogsLabelsProducer(), DeezerRelatedProducer(), QobuzCatalogProducer()]
+        var list: [DiscoveryProducer] = [
+            SimilarArtistWebProducer(), ChartsProducer(), ReleaseRadarProducer(),
+            GapFillProducer(), ArtistRelationshipsProducer(), ListenBrainzRadioProducer(),
+            ListenBrainzExplorationProducer(), AIPicksProducer(),
+            DiscogsLabelsProducer(), DeezerRelatedProducer(),
+        ]
+        if !disableQobuzServerSync {
+            list.append(QobuzCatalogProducer())
+        }
+        return list
     }
 
     /// Whether a Discogs personal access token is configured (Settings → Externe

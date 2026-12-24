@@ -21,24 +21,27 @@ public struct TempoAnalyzer {
 
         var prev = [Float](repeating: 0, count: half)
         var mag = [Float](repeating: 0, count: half)
+        var diff = [Float](repeating: 0, count: half)
         var onset: [Float] = []
         onset.reserveCapacity(samples.count / hop + 1)
         var frame = [Float](repeating: 0, count: frameSize)
+        var zero: Float = 0
 
         var i = 0
-        while i + frameSize <= samples.count {
-            for j in 0..<frameSize { frame[j] = samples[i + j] * window[j] }
-            fft.magnitudes(frame, into: &mag)
-            // half-wave rectified spectral flux via vDSP (replaces scalar loop)
-            var diff = [Float](repeating: 0, count: half)
-            vDSP_vsub(prev, 1, mag, 1, &diff, 1, vDSP_Length(half))
-            var zero: Float = 0
-            vDSP_vthres(diff, 1, &zero, &diff, 1, vDSP_Length(half))
-            var flux: Float = 0
-            vDSP_sve(diff, 1, &flux, vDSP_Length(half))
-            onset.append(flux)
-            swap(&prev, &mag)   // O(1) buffer swap instead of copying the spectrum
-            i += hop
+        samples.withUnsafeBufferPointer { sPtr in
+            guard let sBase = sPtr.baseAddress else { return }
+            while i + frameSize <= samples.count {
+                vDSP_vmul(sBase + i, 1, window, 1, &frame, 1, vDSP_Length(frameSize))
+                fft.magnitudes(frame, into: &mag)
+                // half-wave rectified spectral flux via vDSP (hoisted scratch buffer)
+                vDSP_vsub(prev, 1, mag, 1, &diff, 1, vDSP_Length(half))
+                vDSP_vthres(diff, 1, &zero, &diff, 1, vDSP_Length(half))
+                var flux: Float = 0
+                vDSP_sve(diff, 1, &flux, vDSP_Length(half))
+                onset.append(flux)
+                swap(&prev, &mag)   // O(1) buffer swap instead of copying the spectrum
+                i += hop
+            }
         }
 
         // Detrend: half-wave rectify around the mean.

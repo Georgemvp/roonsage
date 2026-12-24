@@ -19,7 +19,7 @@ public final class DeezerGenreEnricher {
     private let store: FeatureStore
     private let client: DeezerClient
     private let albumBatch: Int
-    private var cancelled = false
+    private let cancelled = AtomicFlag(false)
     private var genreCache: [Int: [String]?] = [:]
 
     public init(store: FeatureStore, client: DeezerClient = .shared, albumBatch: Int = 50) {
@@ -28,26 +28,41 @@ public final class DeezerGenreEnricher {
         self.albumBatch = max(1, albumBatch)
     }
 
-    public func cancel() { cancelled = true }
+    public func cancel() { cancelled.set(true) }
 
     public func run(onProgress: @escaping @Sendable (DeezerGenreProgress) -> Void) async {
+        cancelled.set(false)
         let total = store.count()
         guard total > 0 else { return }
         var albumsDone = 0
+        var enrichedCount = store.deezerGenreEnrichedCount()
+        var checkedCount = store.deezerGenreCheckedCount()
+        var lastReport = Date.distantPast
 
-        while !cancelled {
+        while !cancelled.get() {
             let groups = store.albumsNeedingDeezerGenre(limit: albumBatch)
             if groups.isEmpty { break }
             for g in groups {
-                if cancelled { break }
+                if cancelled.get() { break }
                 let genres = await genres(artist: g.artist, sampleTitle: g.sampleTitle)
-                try? store.setDeezerGenres(matchKeys: g.matchKeys, genres: genres ?? [], checkedAt: Self.now())
+                AnalyzerIssues.shared.write("Deezer-genres \(g.artist) - \(g.album)") {
+                    try store.setDeezerGenres(matchKeys: g.matchKeys, genres: genres ?? [], checkedAt: Self.now())
+                }
+                if let genres, !genres.isEmpty { enrichedCount += g.matchKeys.count }
+                checkedCount += g.matchKeys.count
                 albumsDone += 1
-                onProgress(DeezerGenreProgress(enriched: store.deezerGenreEnrichedCount(),
-                                               checked: store.deezerGenreCheckedCount(),
-                                               albums: albumsDone, total: total))
+                let now = Date()
+                if now.timeIntervalSince(lastReport) >= 0.25 {
+                    lastReport = now
+                    onProgress(DeezerGenreProgress(enriched: min(enrichedCount, total),
+                                                   checked: min(checkedCount, total),
+                                                   albums: albumsDone, total: total))
+                }
             }
         }
+        onProgress(DeezerGenreProgress(enriched: store.deezerGenreEnrichedCount(),
+                                       checked: store.deezerGenreCheckedCount(),
+                                       albums: albumsDone, total: total))
     }
 
     private func genres(artist: String, sampleTitle: String) async -> [String]? {

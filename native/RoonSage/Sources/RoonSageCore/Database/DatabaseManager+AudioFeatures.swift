@@ -264,12 +264,21 @@ extension DatabaseManager {
 
         // Immutable copy + count returned from the closure: the async pool.write
         // closure is @Sendable and may not capture/mutate outer vars.
+        let outPairs = pairs.map { (matchKey: $0.key, embedding: $0.blob) }
+        return try await applyEmbeddingsBatch(outPairs)
+    }
+
+    /// Update raw CLAP embedding BLOBs directly in batches (used by in-process sync
+    /// so the analyzer never serializes/parses the 191 MB RSEB blob over localhost HTTP).
+    @discardableResult
+    public func applyEmbeddingsBatch(_ pairs: [(matchKey: String, embedding: Data)]) async throws -> Int {
+        guard !pairs.isEmpty else { return 0 }
         let outPairs = pairs
         return try await pool.write { db -> Int in
             var updated = 0
+            let stmt = try db.makeStatement(sql: "UPDATE track_audio_features SET embedding = ? WHERE match_key = ?")
             for p in outPairs {
-                try db.execute(sql: "UPDATE track_audio_features SET embedding = ? WHERE match_key = ?",
-                               arguments: [p.blob, p.key])
+                try stmt.execute(arguments: [p.embedding, p.matchKey])
                 updated += db.changesCount
             }
             return updated

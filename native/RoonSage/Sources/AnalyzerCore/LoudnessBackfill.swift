@@ -24,7 +24,7 @@ public final class LoudnessBackfill {
     private let excerptSeconds: Double
     private let sampleRate: Double
     private let throttleNanos: UInt64
-    private var cancelled = false
+    private let cancelled = AtomicFlag(false)
 
     public init(store: FeatureStore, batch: Int = 50, excerptSeconds: Double = 120,
                 sampleRate: Double = 22050, throttleMs: UInt64 = 120) {
@@ -35,38 +35,65 @@ public final class LoudnessBackfill {
         self.throttleNanos = throttleMs * 1_000_000
     }
 
-    public func cancel() { cancelled = true }
+    public func cancel() { cancelled.set(true) }
 
     public func run(onProgress: @escaping @Sendable (LoudnessProgress) -> Void) async {
+        cancelled.set(false)
         let total = store.count()
         guard total > 0 else { return }
+        var doneCount = store.loudnessCount()
+        var lastReport = Date.distantPast
+        var pending: [(matchKey: String, loudness: Double?, energy: Double?)] = []
+        pending.reserveCapacity(25)
 
-        while !cancelled {
+        func flush() {
+            guard !pending.isEmpty else { return }
+            let batchCopy = pending
+            pending.removeAll(keepingCapacity: true)
+            AnalyzerIssues.shared.write("\(batchCopy.count) loudness-metingen") {
+                try store.setBackfillBatch(batchCopy, checkedAt: Self.now())
+            }
+        }
+
+        while !cancelled.get() {
             let tracks = store.tracksNeedingLoudness(limit: batch)
             if tracks.isEmpty { break }
             for t in tracks {
-                if cancelled { break }
+                if cancelled.get() { break }
                 // Decode off the current task hop is fine — one file at a time keeps
                 // the drive from thrashing. A missing/corrupt file → nil → marked
                 // checked so it isn't retried.
                 // One decode, two results: loudness where it was missing, and energy
                 // on the AudioMuse v3.4.0 scale (EnergyAnalyzer) for older rows.
                 await FilePrefetch.load(t.filePath)
-                let m = Self.measure(path: t.filePath, excerptSeconds: excerptSeconds, sampleRate: sampleRate)
+                let m = autoreleasepool {
+                    Self.measure(path: t.filePath, excerptSeconds: excerptSeconds, sampleRate: sampleRate)
+                }
                 if m == nil {
                     if MusicVolume.isMissing(for: t.filePath) {
+                        flush()
                         AnalyzerIssues.shared.record("volume", "muziekschijf niet aangekoppeld, loudness gestopt")
+                        onProgress(LoudnessProgress(done: store.loudnessCount(), total: total))
                         return
                     }
                     AnalyzerIssues.shared.record("loudness", "niet te lezen: \(t.filePath)")
+                } else if m?.lufs != nil {
+                    doneCount += 1
                 }
-                AnalyzerIssues.shared.write("loudness \(t.matchKey)") {
-                    try store.setBackfill(matchKey: t.matchKey, loudness: m?.lufs, energy: m?.energy, checkedAt: Self.now())
+                pending.append((matchKey: t.matchKey, loudness: m?.lufs, energy: m?.energy))
+                if pending.count >= 25 { flush() }
+
+                let now = Date()
+                if now.timeIntervalSince(lastReport) >= 0.25 {
+                    lastReport = now
+                    onProgress(LoudnessProgress(done: min(doneCount, total), total: total))
                 }
-                onProgress(LoudnessProgress(done: store.loudnessCount(), total: total))
                 if throttleNanos > 0 { try? await Task.sleep(nanoseconds: throttleNanos) }
             }
+            flush()
         }
+        flush()
+        onProgress(LoudnessProgress(done: store.loudnessCount(), total: total))
     }
 
     /// Decode the representative excerpt and K-weight it to LUFS. Nil on any decode

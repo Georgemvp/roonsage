@@ -72,24 +72,65 @@ public struct AudioAnalyzer {
         priorBpm: Double = 120,
         clap: CLAPModel? = nil
     ) throws -> AudioFeatures {
-        let audio = try AudioDecoder.decode(
-            url: url, targetSampleRate: sampleRate,
-            maxSeconds: excerptSeconds, startFraction: excerptStart
-        )
-        let (bpm, conf) = TempoAnalyzer.bpm(audio.samples, sampleRate: audio.sampleRate,
-                                            minBpm: minBpm, maxBpm: maxBpm, priorCenter: priorBpm)
-        let key = KeyAnalyzer.estimate(audio.samples, sampleRate: audio.sampleRate)
-
+        let audio: DecodedAudio
         var embedding: [Float] = []
         var moods: [String: Float] = [:]
         var attributes: [String: Float] = [:]
         var modelVersion = ""
-        if let clap, let emb = try? clap.embed(url: url) {
-            embedding = emb
-            moods = clap.moods(forEmbedding: emb)
-            attributes = clap.attributes(forEmbedding: emb)
-            modelVersion = clap.modelVersion
+
+        if let clap, excerptStart == 0 {
+            // Single-pass decode: open and decode the file once at 48 kHz, feeding
+            // CLAP windows directly while downsampling to `sampleRate` in-memory.
+            var sum = [Float](repeating: 0, count: CLAPModel.embeddingDim)
+            var count = 0
+            if let decoded = try? AudioDecoder.decodeSinglePass(
+                url: url,
+                analysisSampleRate: sampleRate,
+                analysisMaxSeconds: excerptSeconds,
+                clapSampleRate: Double(CLAPMel.sampleRate),
+                clapWindowSamples: CLAPModel.windowSamples,
+                clapHopSamples: CLAPModel.windowHopSamples,
+                clapMaxSeconds: CLAPModel.maxEmbedSeconds,
+                onClapWindow: { window in
+                    if clap.accumulateWindow(window, into: &sum) { count += 1 }
+                }
+            ) {
+                audio = decoded
+                if count > 0 {
+                    embedding = CLAPModel.finalizeAccumulated(sum)
+                } else if let fallbackEmb = try? clap.embed(url: url) {
+                    embedding = fallbackEmb
+                }
+            } else {
+                audio = try AudioDecoder.decode(
+                    url: url, targetSampleRate: sampleRate,
+                    maxSeconds: excerptSeconds, startFraction: excerptStart
+                )
+                if let fallbackEmb = try? clap.embed(url: url) {
+                    embedding = fallbackEmb
+                }
+            }
+            if !embedding.isEmpty {
+                moods = clap.moods(forEmbedding: embedding)
+                attributes = clap.attributes(forEmbedding: embedding)
+                modelVersion = clap.modelVersion
+            }
+        } else {
+            audio = try AudioDecoder.decode(
+                url: url, targetSampleRate: sampleRate,
+                maxSeconds: excerptSeconds, startFraction: excerptStart
+            )
+            if let clap, let emb = try? clap.embed(url: url) {
+                embedding = emb
+                moods = clap.moods(forEmbedding: emb)
+                attributes = clap.attributes(forEmbedding: emb)
+                modelVersion = clap.modelVersion
+            }
         }
+
+        let (bpm, conf) = TempoAnalyzer.bpm(audio.samples, sampleRate: audio.sampleRate,
+                                            minBpm: minBpm, maxBpm: maxBpm, priorCenter: priorBpm)
+        let key = KeyAnalyzer.estimate(audio.samples, sampleRate: audio.sampleRate)
 
         return AudioFeatures(
             bpm: bpm,

@@ -1,3 +1,4 @@
+import Accelerate
 import AudioAnalysis
 import Foundation
 
@@ -109,29 +110,34 @@ public struct KeyAnalyzer {
         let k0 = Int(40 * Double(frameSize) / sampleRate)
         let k1 = min(Int(5000 * Double(frameSize) / sampleRate) + 1, frameSize / 2 - 2)
         var out: [[Peak]] = []
+        out.reserveCapacity(max(0, (samples.count - frameSize) / hop + 1))
         var frame = [Float](repeating: 0, count: frameSize)
         var mag = [Float](repeating: 0, count: frameSize / 2)
         var i = 0
-        while i + frameSize <= samples.count {
-            for j in 0..<frameSize { frame[j] = samples[i + j] * window[j] }
-            fft.magnitudes(frame, into: &mag)
-            var found: [Peak] = []
-            for k in max(k0, 1)..<k1 {  // same bins as the lab: k0 … k1-1
-                let a = Double(mag[k - 1]) * 0.5, b = Double(mag[k]) * 0.5, c = Double(mag[k + 1]) * 0.5
-                guard b > a, b >= c, b > 1e-4 else { continue }
-                let la = log(a + 1e-12), lb = log(b + 1e-12), lc = log(c + 1e-12)
-                let den = la - 2 * lb + lc
-                var delta = abs(den) > 1e-12 ? 0.5 * (la - lc) / den : 0
-                delta = min(max(delta.isFinite ? delta : 0, -0.5), 0.5)
-                found.append(Peak(freq: (Double(k) + delta) * sampleRate / Double(frameSize),
-                                  amp: exp(lb - 0.25 * (la - lc) * delta)))
+        samples.withUnsafeBufferPointer { sPtr in
+            guard let sBase = sPtr.baseAddress else { return }
+            while i + frameSize <= samples.count {
+                vDSP_vmul(sBase + i, 1, window, 1, &frame, 1, vDSP_Length(frameSize))
+                fft.magnitudes(frame, into: &mag)
+                var found: [Peak] = []
+                found.reserveCapacity(64)
+                for k in max(k0, 1)..<k1 {  // same bins as the lab: k0 … k1-1
+                    let a = Double(mag[k - 1]) * 0.5, b = Double(mag[k]) * 0.5, c = Double(mag[k + 1]) * 0.5
+                    guard b > a, b >= c, b > 1e-4 else { continue }
+                    let la = log(a + 1e-12), lb = log(b + 1e-12), lc = log(c + 1e-12)
+                    let den = la - 2 * lb + lc
+                    var delta = abs(den) > 1e-12 ? 0.5 * (la - lc) / den : 0
+                    delta = min(max(delta.isFinite ? delta : 0, -0.5), 0.5)
+                    found.append(Peak(freq: (Double(k) + delta) * sampleRate / Double(frameSize),
+                                      amp: exp(lb - 0.25 * (la - lc) * delta)))
+                }
+                if found.count > 60 {
+                    found.sort { $0.amp > $1.amp }
+                    found = Array(found.prefix(60))
+                }
+                out.append(found)
+                i += hop
             }
-            if found.count > 60 {
-                found.sort { $0.amp > $1.amp }
-                found = Array(found.prefix(60))
-            }
-            out.append(found)
-            i += hop
         }
         return out
     }

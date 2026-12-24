@@ -2,42 +2,32 @@ import RoonSageCore
 import RoonSageUI
 import SwiftUI
 
-/// The analyzer/server app shell: a macOS sidebar (NavigationSplitView) with four
-/// sections. The Server section reuses the shared `SettingsView(role: .server)`;
-/// the others are analyzer-app-specific screens.
 @MainActor
 struct AnalyzerRootView: View {
-    @State private var section: Section? = .dashboard
+    @Environment(AnalyzerModel.self) private var model
+    @State private var section: Section? = .overview
+    @State private var pendingCount = 0
+    @State private var showOnboarding = false
 
     enum Section: String, CaseIterable, Identifiable {
-        case dashboard, analyzer, radios, weekly, discovery, devices, server, advanced
+        case overview, analysis, network, settings
         var id: String { rawValue }
 
         var title: String {
             switch self {
-            case .dashboard:  return "Dashboard"
-            case .analyzer:   return "Analyzer"
-            case .radios:     return "Radio's"
-            case .weekly:     return "Ontdek Wekelijks"
-            // Renamed from "Ontdekkingen" so it reads distinctly from the new
-            // library-first "Ontdek Wekelijks": this is the outward engine that
-            // surfaces music you don't own yet.
-            case .discovery:  return "Nieuwe Ontdekkingen"
-            case .devices:    return "Apparaten"
-            case .server:     return "Server"
-            case .advanced:   return "Geavanceerd"
+            case .overview: LS("analyzer.nav.overview")
+            case .analysis: LS("analyzer.nav.analysis")
+            case .network:  LS("analyzer.nav.network")
+            case .settings: LS("analyzer.nav.settings")
             }
         }
+
         var icon: String {
             switch self {
-            case .dashboard:  return "square.grid.2x2"
-            case .analyzer:   return "waveform.path.ecg"
-            case .radios:     return "dot.radiowaves.left.and.right"
-            case .weekly:     return "sparkles"
-            case .discovery:  return "wand.and.stars.inverse"
-            case .devices:    return "laptopcomputer.and.iphone"
-            case .server:     return "gearshape"
-            case .advanced:   return "slider.horizontal.3"
+            case .overview: "square.grid.2x2"
+            case .analysis: "waveform.path.ecg"
+            case .network:  "laptopcomputer.and.iphone"
+            case .settings: "gearshape"
             }
         }
     }
@@ -45,30 +35,73 @@ struct AnalyzerRootView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $section) {
-                ForEach(Section.allCases) { s in
-                    Label(s.title, systemImage: s.icon).tag(s)
+                ForEach(Section.allCases) { item in
+                    Label(item.title, systemImage: item.icon)
+                        .badge(badgeValue(for: item))
+                        .tag(item)
                 }
             }
             .navigationTitle("RoonSage")
-            .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 240)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 204, max: 240)
+            .safeAreaInset(edge: .bottom) {
+                sidebarFooter
+            }
         } detail: {
             NavigationStack {
                 detail
             }
         }
+        .sheet(isPresented: $showOnboarding) {
+            OnboardingWizardView()
+                .environment(model)
+        }
+        .onAppear {
+            pendingCount = LibraryShareServer.pendingDevices().count
+            if model.musicPath.isEmpty && !model.onboardingDismissed {
+                showOnboarding = true
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                pendingCount = LibraryShareServer.pendingDevices().count
+                try? await Task.sleep(for: .seconds(4))
+            }
+        }
+    }
+
+    private func badgeValue(for item: Section) -> Int {
+        switch item {
+        case .network:  return pendingCount
+        case .analysis: return model.stats.unreadableCount
+        default:        return 0
+        }
+    }
+
+    private var sidebarFooter: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(model.isServing ? Color.green : Color.secondary)
+                .frame(width: 7, height: 7)
+            Text(model.isServing ? String(format: LS("analyzer.sidebar.serving"), model.port) : LS("analyzer.sidebar.stopped"))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text("v\(AnalyzerUpdater.currentVersion)")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.bar)
     }
 
     @ViewBuilder
     private var detail: some View {
-        switch section ?? .dashboard {
-        case .dashboard: DashboardView()
-        case .analyzer:  AnalyzerView()
-        case .radios:    SonicRadioSettingsView()
-        case .weekly:    DiscoverWeeklySettingsView()
-        case .discovery: DiscoverySettingsView()
-        case .devices:   DevicesView()
-        case .server:    SettingsView(role: .server)
-        case .advanced:  AdvancedSettingsView()
+        switch section ?? .overview {
+        case .overview: DashboardView(navigateTo: { section = $0 })
+        case .analysis: LibraryAnalysisView()
+        case .network:  DevicesNetworkView()
+        case .settings: AnalyzerSettingsView()
         }
     }
 }

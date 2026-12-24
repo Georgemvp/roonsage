@@ -231,7 +231,7 @@ public final class RoonClient {
         UserDefaults.standard.set(true, forKey: "plex_onboarding_done")
         plexOnboardingDone = true
     }
-    /// Resolved server base URL (e.g. http://10.94.184.22:5767) in server mode.
+    /// Resolved server base URL (e.g. http://192.168.1.10:5767) in server mode.
     var remoteBaseURL: String?
     var remotePollTask: Task<Void, Never>?
     /// The long-lived `GET /events` subscription that replaced most of the poll
@@ -513,6 +513,16 @@ public final class RoonClient {
     /// remotes auto-re-pull when analyses change — WITHOUT a per-poll DB read.
     public var featuresRevision: String = ""
 
+    /// Optional in-process feature-sync handler registered by `RoonSageAnalyzerApp`
+    /// so the server syncs `FeatureStore` → `DatabaseManager` directly without
+    /// serializing 85 MB of JSON and 191 MB of embeddings over localhost HTTP.
+    public typealias LocalFeatureSyncHandler = @Sendable (_ database: DatabaseManager) async -> DatabaseManager.AudioFeatureDiagnostic?
+    @ObservationIgnored public var localFeatureSyncHandler: LocalFeatureSyncHandler?
+
+    /// When true (set by `RoonSageAnalyzerApp`), disables all Qobuz server syncs
+    /// (AI radio mirrors, Qobuz catalog discovery, LB/Last.fm → Qobuz pushes).
+    public static var disableQobuzServerSync = false
+
     // MARK: - ListenBrainz playlist sync (server only)
 
     /// Whether the daily ListenBrainz → playlist-library import is on. Mirrored to
@@ -609,7 +619,7 @@ public final class RoonClient {
         // QobuzClient.deletePlaylistTracks by bypassing the shrink guard exactly
         // once. Self-clears immediately so a later ordinary restart never re-runs
         // it automatically.
-        if UserDefaults.standard.bool(forKey: "qobuz_force_resync_once") {
+        if !Self.disableQobuzServerSync, UserDefaults.standard.bool(forKey: "qobuz_force_resync_once") {
             UserDefaults.standard.set(false, forKey: "qobuz_force_resync_once")
             Task { [weak self] in
                 // Long delay so this never overlaps the routine startup syncs
@@ -661,11 +671,16 @@ public final class RoonClient {
                 return .completed
             }
         }
-        // The server's periodic Qobuz / discovery / lyrics / feature schedules
-        // (each guards against double-start internally).
-        startArtistRadioRefresh()
+        // The server's periodic discovery / lyrics / feature schedules
+        // (each guards against double-start internally). Qobuz radio sync is
+        // skipped when the host app disables Qobuz server sync.
+        if !Self.disableQobuzServerSync {
+            startArtistRadioRefresh()
+        }
         startDiscoveryRefresh()
-        startDigestSchedule()
+        if !Self.disableQobuzServerSync {
+            startDigestSchedule()
+        }
         startDiscoverWeeklySchedule()
         startServerFeatureSync()
         startPlexSync()

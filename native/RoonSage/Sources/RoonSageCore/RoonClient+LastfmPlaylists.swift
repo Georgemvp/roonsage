@@ -85,7 +85,7 @@ extension RoonClient {
             return
         }
 
-        if lastfmQobuzSyncEnabled {
+        if !Self.disableQobuzServerSync, lastfmQobuzSyncEnabled {
             let n = await mirrorExternalPlaylistsToQobuz(imported, namePrefix: Self.lastfmQobuzNamePrefix, forceReplace: forceReplace)
             lastfmPlaylistSyncStatus += n < 0 ? " (Qobuz niet ingesteld.)" : " \(n) naar Qobuz."
         }
