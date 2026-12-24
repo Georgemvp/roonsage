@@ -11,7 +11,7 @@ import UIKit
 // Werkt identiek op macOS en iOS (RoonSageCore.Log doet het zware werk).
 public struct LogConsoleView: View {
     @State private var text: String = ""
-    @State private var snapshotURL: URL = Log.exportSnapshot()
+    @State private var snapshotURL: URL?
     @State private var copied = false
 
     public init() {}
@@ -39,8 +39,10 @@ public struct LogConsoleView: View {
                     Label(copied ? LS("logConsole.copied") : LS("logConsole.copyAll"), systemImage: "doc.on.doc")
                 }
 
-                ShareLink(item: snapshotURL) {
-                    Label(LS("logConsole.shareSave"), systemImage: "square.and.arrow.up")
+                if let snapshotURL {
+                    ShareLink(item: snapshotURL) {
+                        Label(LS("logConsole.shareSave"), systemImage: "square.and.arrow.up")
+                    }
                 }
 
                 #if os(macOS)
@@ -74,19 +76,27 @@ public struct LogConsoleView: View {
     }
 
     private func refresh() {
-        text = Log.fullText()
-        snapshotURL = Log.exportSnapshot()
+        Task {
+            let (full, snap) = await Task.detached(priority: .userInitiated) {
+                (Log.fullText(), Log.exportSnapshot())
+            }.value
+            text = full
+            snapshotURL = snap
+        }
     }
 
     private func copyAll() {
-        let full = Log.fullText()
-        #if os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(full, forType: .string)
-        #else
-        UIPasteboard.general.string = full
-        #endif
-        copied = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+        Task {
+            let full = await Task.detached(priority: .userInitiated) { Log.fullText() }.value
+            #if os(macOS)
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(full, forType: .string)
+            #else
+            UIPasteboard.general.string = full
+            #endif
+            copied = true
+            try? await Task.sleep(for: .seconds(1.5))
+            copied = false
+        }
     }
 }

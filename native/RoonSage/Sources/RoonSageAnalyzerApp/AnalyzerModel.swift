@@ -67,6 +67,7 @@ final class AnalyzerModel {
     // MARK: - Observable State (ZERO SQLite queries on @MainActor!)
 
     private(set) var stats = FeatureStore.AnalyzerStats()
+    private(set) var diagnostics = AnalyzerDiagnostics.shared.snapshot()
     private(set) var unreadableFiles: [FeatureStore.UnreadableFile] = []
     private(set) var issues: [String: Int] = [:]
     private(set) var memoryUsageMB: Int = 0
@@ -158,6 +159,7 @@ final class AnalyzerModel {
     private var calibrationLoop: Task<Void, Never>?
     private var upkeepLoop: Task<Void, Never>?
     private var revisionRefreshTask: Task<Void, Never>?
+    private var watchdog: MainThreadWatchdog?
     private var lastWalkEnd: Date?
 
     // MARK: - Init
@@ -210,6 +212,7 @@ final class AnalyzerModel {
         autoCalibrationLoop()
         autoUpkeepLoop()
         reconfigureWatcher()
+        startWatchdog()
 
         if let store {
             Task.detached(priority: .utility) {
@@ -233,61 +236,100 @@ final class AnalyzerModel {
         issues = AnalyzerIssues.shared.snapshot()
         memoryUsageMB = Self.currentMemoryFootprintMB()
         localAddresses = Self.detectLocalIPv4Addresses()
+        diagnostics = AnalyzerDiagnostics.shared.snapshot()
         guard let store else { return }
-        Task.detached(priority: .utility) { [weak self] in
-            let s = store.stats()
-            await MainActor.run {
-                guard let self else { return }
-                self.stats = s
-                self.publishFeatureRevision()
-            }
+        Task { [weak self] in
+            let s = await Task.detached(priority: .utility) { store.stats() }.value
+            guard let self else { return }
+            self.stats = s
+            self.publishFeatureRevision()
         }
+    }
+
+    func refreshDiagnostics() {
+        diagnostics = AnalyzerDiagnostics.shared.snapshot()
+    }
+
+    func exportDiagnostics(to url: URL) throws {
+        let data = AnalyzerDiagnostics.shared.exportJSON(pretty: true)
+        try data.write(to: url, options: .atomic)
+    }
+
+    func resetDiagnosticsSession() {
+        AnalyzerDiagnostics.shared.resetSession()
+        diagnostics = AnalyzerDiagnostics.shared.snapshot()
+    }
+
+    func activeStageNames() -> [String] {
+        var names: [String] = []
+        if isAnalyzing { names.append("audio") }
+        if isLoudnessBackfilling { names.append("loudness") }
+        if isKeyBackfilling { names.append("keys") }
+        if isIdentityBackfilling { names.append("identity") }
+        if isLyricsBackfilling { names.append("lyrics") }
+        if isBackfilling { names.append("attributes") }
+        if isTagging { names.append("tags") }
+        if isEnriching { names.append("mb_genres") }
+        if isDeezerGenreEnriching { names.append("deezer_genres") }
+        if isPopularityEnriching { names.append("popularity") }
+        if isCalibrating { names.append("calibration") }
+        return names
+    }
+
+    private func startWatchdog() {
+        watchdog?.stop()
+        let dog = MainThreadWatchdog { [weak self] in
+            self?.activeStageNames() ?? []
+        }
+        dog.start()
+        watchdog = dog
     }
 
     func refreshVolumeState() {
         let path = musicPath
         guard !path.isEmpty else { volumeMissing = false; return }
-        Task.detached(priority: .utility) { [weak self] in
-            let missing = MusicVolume.isMissing(for: path)
-            await MainActor.run { self?.volumeMissing = missing }
+        Task { [weak self] in
+            let missing = await Task.detached(priority: .utility) { MusicVolume.isMissing(for: path) }.value
+            self?.volumeMissing = missing
         }
     }
 
     func refreshUnreadableFiles() {
         guard let store else { unreadableFiles = []; return }
-        Task.detached(priority: .utility) { [weak self] in
-            let list = store.unreadableFiles(limit: 500)
-            await MainActor.run { self?.unreadableFiles = list }
+        Task { [weak self] in
+            let list = await Task.detached(priority: .utility) { store.unreadableFiles(limit: 500) }.value
+            self?.unreadableFiles = list
         }
     }
 
     func retryUnreadable(path: String) {
         guard let store else { return }
-        Task.detached(priority: .utility) { [weak self] in
-            AnalyzerIssues.shared.write("clear unreadable \(path)") {
-                try store.clearUnreadable(path: path)
-            }
-            let list = store.unreadableFiles(limit: 500)
-            let s = store.stats()
-            await MainActor.run {
-                self?.unreadableFiles = list
-                self?.stats = s
-            }
+        Task { [weak self] in
+            let (list, s) = await Task.detached(priority: .utility) {
+                AnalyzerIssues.shared.write("clear unreadable \(path)") {
+                    try store.clearUnreadable(path: path)
+                }
+                return (store.unreadableFiles(limit: 500), store.stats())
+            }.value
+            guard let self else { return }
+            self.unreadableFiles = list
+            self.stats = s
         }
     }
 
     func retryAllUnreadable() {
         guard let store else { return }
-        Task.detached(priority: .utility) { [weak self] in
-            AnalyzerIssues.shared.write("clear all unreadable") {
-                try store.clearAllUnreadable()
-            }
-            let s = store.stats()
-            await MainActor.run {
-                self?.unreadableFiles = []
-                self?.stats = s
-                self?.status = LS("analyzer.status.unreadableCleared")
-            }
+        Task { [weak self] in
+            let s = await Task.detached(priority: .utility) {
+                AnalyzerIssues.shared.write("clear all unreadable") {
+                    try store.clearAllUnreadable()
+                }
+                return store.stats()
+            }.value
+            guard let self else { return }
+            self.unreadableFiles = []
+            self.stats = s
+            self.status = LS("analyzer.status.unreadableCleared")
         }
     }
 
@@ -413,13 +455,13 @@ final class AnalyzerModel {
     func reanalyzeAll() {
         guard let store, !musicPath.isEmpty, !isAnalyzing else { return }
         isPausedAll = false
-        Task.detached(priority: .userInitiated) { [weak self] in
-            AnalyzerIssues.shared.write("mark all for reanalysis") {
-                _ = try store.markAllForReanalysis()
-            }
-            await MainActor.run {
-                self?.runFullPipeline()
-            }
+        Task { [weak self] in
+            await Task.detached(priority: .userInitiated) {
+                AnalyzerIssues.shared.write("mark all for reanalysis") {
+                    _ = try store.markAllForReanalysis()
+                }
+            }.value
+            self?.runFullPipeline()
         }
     }
 
@@ -689,18 +731,18 @@ final class AnalyzerModel {
         isCalibrating = true
         let b = CalibrationBackfill(store: store)
         calibrationBackfill = b
-        Task.detached(priority: .utility) { [weak self] in
-            let outcome = await b.run { p in Task { @MainActor [weak self] in self?.calibration = p } }
-            await MainActor.run {
-                guard let self else { return }
-                self.calibrationBackfill = nil
-                self.isCalibrating = false
-                if let error = outcome.error {
-                    Log.error("Calibration \(outcome.version ?? "?") failed: \(error)", category: .audio)
-                } else if outcome.updated > 0 {
-                    Log.info("Calibration \(outcome.version ?? "?"): \(outcome.updated) tracks updated.", category: .audio)
-                    self.refresh()
-                }
+        Task { [weak self] in
+            let outcome = await Task.detached(priority: .utility) {
+                await b.run { p in Task { @MainActor [weak self] in self?.calibration = p } }
+            }.value
+            guard let self else { return }
+            self.calibrationBackfill = nil
+            self.isCalibrating = false
+            if let error = outcome.error {
+                Log.error("Calibration \(outcome.version ?? "?") failed: \(error)", category: .audio)
+            } else if outcome.updated > 0 {
+                Log.info("Calibration \(outcome.version ?? "?"): \(outcome.updated) tracks updated.", category: .audio)
+                self.refresh()
             }
         }
     }
@@ -767,18 +809,16 @@ final class AnalyzerModel {
             return
         }
         clapLoadState = .loading
-        Task.detached(priority: .utility) { [weak self] in
-            let loaded = CLAPModel.load(from: customURL)
-            await MainActor.run {
-                guard let self else { return }
-                self.clap = loaded
-                self.server?.attachCLAP(loaded)
-                if let loaded {
-                    Task { await SonicFit.shared.register(ClapSonicFit(clap: loaded)) }
-                    self.clapLoadState = .ready(modelVersion: loaded.modelVersion, canEmbedText: loaded.canEmbedText)
-                } else {
-                    self.clapLoadState = .failed(LS("analyzer.clap.loadFailed"))
-                }
+        Task { [weak self] in
+            let loaded = await Task.detached(priority: .utility) { CLAPModel.load(from: customURL) }.value
+            guard let self else { return }
+            self.clap = loaded
+            self.server?.attachCLAP(loaded)
+            if let loaded {
+                Task { await SonicFit.shared.register(ClapSonicFit(clap: loaded)) }
+                self.clapLoadState = .ready(modelVersion: loaded.modelVersion, canEmbedText: loaded.canEmbedText)
+            } else {
+                self.clapLoadState = .failed(LS("analyzer.clap.loadFailed"))
             }
         }
     }
@@ -792,12 +832,13 @@ final class AnalyzerModel {
         if case .downloading = clapLoadState { return }
         clapLoadState = .downloading(0)
         status = LS("analyzer.clap.searching")
-        Task.detached(priority: .userInitiated) { [weak self] in
-            guard let release = await CLAPModelDownloader.fetchLatestRelease() else {
-                await MainActor.run {
-                    self?.clapLoadState = .missing
-                    self?.status = LS("analyzer.clap.noRelease")
-                }
+        Task { [weak self] in
+            guard let release = await Task.detached(priority: .userInitiated, operation: {
+                await CLAPModelDownloader.fetchLatestRelease()
+            }).value else {
+                guard let self else { return }
+                self.clapLoadState = .missing
+                self.status = LS("analyzer.clap.noRelease")
                 return
             }
             do {
@@ -806,16 +847,14 @@ final class AnalyzerModel {
                         self?.clapLoadState = .downloading(progress)
                     }
                 }
-                await MainActor.run {
-                    self?.clapModelDir = ""
-                    self?.status = String(format: LS("analyzer.clap.installed"), release.version)
-                    self?.loadCLAPIfNeeded(forceReload: true)
-                }
+                guard let self else { return }
+                self.clapModelDir = ""
+                self.status = String(format: LS("analyzer.clap.installed"), release.version)
+                self.loadCLAPIfNeeded(forceReload: true)
             } catch {
-                await MainActor.run {
-                    self?.clapLoadState = .failed(error.localizedDescription)
-                    self?.status = error.localizedDescription
-                }
+                guard let self else { return }
+                self.clapLoadState = .failed(error.localizedDescription)
+                self.status = error.localizedDescription
             }
         }
     }
@@ -842,35 +881,36 @@ final class AnalyzerModel {
         let src = store.databasePath
         let stamp = Date().ISO8601Format().replacingOccurrences(of: ":", with: "-")
         let dst = (src as NSString).deletingLastPathComponent + "/backups/analyzer-manual-\(stamp).db"
-        Task.detached(priority: .utility) { [weak self] in
-            let msg: String
-            do {
-                let dir = (dst as NSString).deletingLastPathComponent
-                try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-                try store.backup(toPath: dst)
-                msg = String(format: LS("analyzer.maintenance.backupDone"), (dst as NSString).lastPathComponent)
-            } catch {
-                msg = String(format: LS("analyzer.maintenance.backupFailed"), error.localizedDescription)
-            }
-            await MainActor.run { self?.maintenanceStatus = msg }
+        Task { [weak self] in
+            let msg = await Task.detached(priority: .utility) { () -> String in
+                do {
+                    let dir = (dst as NSString).deletingLastPathComponent
+                    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+                    try store.backup(toPath: dst)
+                    return String(format: LS("analyzer.maintenance.backupDone"), (dst as NSString).lastPathComponent)
+                } catch {
+                    return String(format: LS("analyzer.maintenance.backupFailed"), error.localizedDescription)
+                }
+            }.value
+            self?.maintenanceStatus = msg
         }
     }
 
     func vacuumDatabase() {
         guard let store else { return }
         maintenanceStatus = LS("analyzer.maintenance.vacuuming")
-        Task.detached(priority: .utility) { [weak self] in
-            let msg: String
-            do {
-                try store.vacuum()
-                msg = LS("analyzer.maintenance.vacuumDone")
-            } catch {
-                msg = String(format: LS("analyzer.maintenance.vacuumFailed"), error.localizedDescription)
-            }
-            await MainActor.run {
-                self?.maintenanceStatus = msg
-                self?.refresh()
-            }
+        Task { [weak self] in
+            let msg = await Task.detached(priority: .utility) { () -> String in
+                do {
+                    try store.vacuum()
+                    return LS("analyzer.maintenance.vacuumDone")
+                } catch {
+                    return String(format: LS("analyzer.maintenance.vacuumFailed"), error.localizedDescription)
+                }
+            }.value
+            guard let self else { return }
+            self.maintenanceStatus = msg
+            self.refresh()
         }
     }
 
@@ -878,18 +918,17 @@ final class AnalyzerModel {
         guard let store, !isFetchingDataset else { return }
         isFetchingDataset = true
         datasetFetchStatus = LS("analyzer.dataset.searching")
-        Task.detached(priority: .utility) { [weak self] in
+        Task { [weak self] in
             do {
-                guard let release = await DatasetFetcher.fetchLatestRelease() else {
-                    await MainActor.run {
-                        self?.isFetchingDataset = false
-                        self?.datasetFetchStatus = LS("analyzer.dataset.none")
-                    }
+                guard let release = await Task.detached(priority: .utility, operation: {
+                    await DatasetFetcher.fetchLatestRelease()
+                }).value else {
+                    guard let self else { return }
+                    self.isFetchingDataset = false
+                    self.datasetFetchStatus = LS("analyzer.dataset.none")
                     return
                 }
-                await MainActor.run {
-                    self?.datasetFetchStatus = String(format: LS("analyzer.dataset.downloading"), release.version)
-                }
+                self?.datasetFetchStatus = String(format: LS("analyzer.dataset.downloading"), release.version)
                 let path = DatasetFetcher.defaultSidecarPath()
                 try await DatasetFetcher.download(release, to: path)
                 let importer = try DatasetImporter(store: store, sidecarPath: path)
@@ -898,17 +937,15 @@ final class AnalyzerModel {
                         self?.datasetFetchStatus = "\(p.matched)/\(p.checked) (\(p.total))"
                     }
                 }
-                await MainActor.run {
-                    self?.datasetSidecarPath = path
-                    self?.refresh()
-                    self?.isFetchingDataset = false
-                    self?.datasetFetchStatus = String(format: LS("analyzer.dataset.done"), release.version)
-                }
+                guard let self else { return }
+                self.datasetSidecarPath = path
+                self.refresh()
+                self.isFetchingDataset = false
+                self.datasetFetchStatus = String(format: LS("analyzer.dataset.done"), release.version)
             } catch {
-                await MainActor.run {
-                    self?.isFetchingDataset = false
-                    self?.datasetFetchStatus = error.localizedDescription
-                }
+                guard let self else { return }
+                self.isFetchingDataset = false
+                self.datasetFetchStatus = error.localizedDescription
             }
         }
     }
@@ -946,6 +983,7 @@ final class AnalyzerModel {
             startRevisionRefresh()
         } catch {
             status = error.localizedDescription
+            AnalyzerIssues.shared.record("http", "server start failed on :\(p): \(error.localizedDescription)")
         }
     }
 
@@ -957,9 +995,17 @@ final class AnalyzerModel {
         }
     }
 
+    private nonisolated static func recordSyncError(_ step: String, _ error: Error) {
+        Log.error("Local feature sync \(step) failed: \(error)", category: .sync)
+        AnalyzerIssues.shared.record("sync", "\(step): \(error.localizedDescription)")
+    }
+
     private nonisolated static func performLocalFeatureSync(store: FeatureStore, database db: DatabaseManager) async -> DatabaseManager.AudioFeatureDiagnostic? {
-        let diag = await Task.detached(priority: .utility) { () -> DatabaseManager.AudioFeatureDiagnostic? in
-            let (exports, taxonomy) = store.exportForLocalSync()
+        let startedAt = ContinuousClock.now
+        var hadError = false
+        let diag = await Task.detached(priority: .utility) { () -> (DatabaseManager.AudioFeatureDiagnostic?, Bool) in
+            var failed = false
+            var (exports, taxonomy) = store.exportForLocalSync()
             var features: [DatabaseManager.AudioFeatureRow] = []
             var identities: [DatabaseManager.FeatureIdentity] = []
             var years: [(matchKey: String, year: Int)] = []
@@ -1010,31 +1056,58 @@ final class AnalyzerModel {
                     ))
                 }
             }
+            exports.removeAll()
 
-            try? await db.upsertAudioFeatures(features)
-            let d = try? await db.reconcileFeatureMatches(identities, apply: true)
-            _ = try? await db.ingestLocalTracks(localRows)
-            _ = try? await db.applyTrackYears(years)
-            _ = try? await db.upsertMBGenres(genres)
-            _ = try? await db.upsertDeezerGenres(deezerGenres)
+            do { try await db.upsertAudioFeatures(features) } catch { recordSyncError("upsertAudioFeatures", error); failed = true }
+            features.removeAll()
+
+            var d: DatabaseManager.AudioFeatureDiagnostic?
+            do { d = try await db.reconcileFeatureMatches(identities, apply: true) } catch { recordSyncError("reconcileFeatureMatches", error); failed = true }
+            identities.removeAll()
+
+            do { _ = try await db.ingestLocalTracks(localRows) } catch { recordSyncError("ingestLocalTracks", error); failed = true }
+            localRows.removeAll()
+
+            do { _ = try await db.applyTrackYears(years) } catch { recordSyncError("applyTrackYears", error); failed = true }
+            years.removeAll()
+
+            do { _ = try await db.upsertMBGenres(genres) } catch { recordSyncError("upsertMBGenres", error); failed = true }
+            genres.removeAll()
+
+            do { _ = try await db.upsertDeezerGenres(deezerGenres) } catch { recordSyncError("upsertDeezerGenres", error); failed = true }
+            deezerGenres.removeAll()
+
             if !taxonomy.isEmpty {
-                try? await db.upsertGenreTaxonomy(taxonomy)
+                do { try await db.upsertGenreTaxonomy(taxonomy) } catch { recordSyncError("upsertGenreTaxonomy", error); failed = true }
+                taxonomy.removeAll()
             }
-            return d
+            return (d, failed)
         }.value
+        hadError = diag.1
 
         var cursor: Int64 = 0
         while true {
             let currentCursor = cursor
             nonisolated(unsafe) let s = store
-            guard let page = try? await Task.detached(priority: .utility, operation: {
-                try s.readEmbeddingBatch(afterRowid: currentCursor, limit: 2000)
-            }).value, !page.items.isEmpty else { break }
-            cursor = page.lastRowid
-            _ = try? await db.applyEmbeddingsBatch(page.items)
+            do {
+                let page = try await Task.detached(priority: .utility, operation: {
+                    try s.readEmbeddingBatch(afterRowid: currentCursor, limit: 2000)
+                }).value
+                guard !page.items.isEmpty else { break }
+                cursor = page.lastRowid
+                _ = try await db.applyEmbeddingsBatch(page.items)
+            } catch {
+                recordSyncError("embeddingsBatch(cursor=\(currentCursor))", error)
+                hadError = true
+                break
+            }
         }
 
-        return diag
+        _ = malloc_zone_pressure_relief(nil, 0)
+        let elapsed = startedAt.duration(to: .now)
+        let ms = Double(elapsed.components.seconds) * 1_000.0 + Double(elapsed.components.attoseconds) / 1e15
+        AnalyzerDiagnostics.shared.recordDuration(category: "sync", operation: "local_feature_sync", durationMs: ms, isError: hadError)
+        return diag.0
     }
 
     private func publishFeatureRevision() {
@@ -1057,9 +1130,43 @@ final class AnalyzerModel {
                 guard let self, !Task.isCancelled else { return }
                 self.publishFeatureRevision()
                 self.issues = AnalyzerIssues.shared.snapshot()
-                self.memoryUsageMB = Self.currentMemoryFootprintMB()
+                let mem = Self.currentMemoryFootprintMB()
+                self.memoryUsageMB = mem
+                let activeWorkers = self.activeStageNames().count
+                let cache = await self.server?.cacheStats() ?? (entries: 0, bytes: 0, hits: 0, misses: 0, coalesced: 0)
+                if let store = self.store {
+                    let (wal, dbBytes) = await Task.detached(priority: .utility) {
+                        let w = store.walSizeBytes()
+                        if w >= AnalyzerDiagnostics.largeWALWarningBytes {
+                            _ = store.checkpointWAL()
+                        }
+                        return (store.walSizeBytes(), store.databaseSizeBytes())
+                    }.value
+                    AnalyzerDiagnostics.shared.recordResourceSample(
+                        memoryMB: mem, walBytes: wal, dbBytes: dbBytes,
+                        cacheEntries: cache.entries, cacheBytes: cache.bytes,
+                        cacheHits: cache.hits, cacheMisses: cache.misses,
+                        cacheCoalesced: cache.coalesced, activeWorkers: activeWorkers
+                    )
+                }
+                self.updateStageTelemetry()
+                _ = AnalyzerDiagnostics.shared.checkStalledStages()
+                self.diagnostics = AnalyzerDiagnostics.shared.snapshot()
             }
         }
+    }
+
+    private func updateStageTelemetry() {
+        let d = AnalyzerDiagnostics.shared
+        d.updateStageProgress(stage: "audio", done: analyze.map { $0.done + $0.failed } ?? 0, active: isAnalyzing)
+        d.updateStageProgress(stage: "loudness", done: loudness?.done ?? 0, active: isLoudnessBackfilling)
+        d.updateStageProgress(stage: "keys", done: keyProgress?.done ?? 0, active: isKeyBackfilling)
+        d.updateStageProgress(stage: "identity", done: identity?.checked ?? 0, active: isIdentityBackfilling)
+        d.updateStageProgress(stage: "lyrics", done: lyrics?.checked ?? 0, active: isLyricsBackfilling)
+        d.updateStageProgress(stage: "tags", done: tag?.tagged ?? 0, active: isTagging)
+        d.updateStageProgress(stage: "mb_genres", done: enrich?.checked ?? 0, active: isEnriching)
+        d.updateStageProgress(stage: "deezer_genres", done: deezerGenre?.checked ?? 0, active: isDeezerGenreEnriching)
+        d.updateStageProgress(stage: "popularity", done: popularity?.checked ?? 0, active: isPopularityEnriching)
     }
 
     // MARK: - Diagnostics Helpers
@@ -1096,5 +1203,71 @@ final class AnalyzerModel {
             }
         }
         return addrs.sorted()
+    }
+}
+
+/// Measures main-thread scheduling latency every 500 ms from a background timer
+/// and reports hitches >= 150 ms directly to `AnalyzerDiagnostics`.
+final class MainThreadWatchdog: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "com.roonsage.analyzer.watchdog", qos: .utility)
+    private let activeStages: @MainActor @Sendable () -> [String]
+    private var timer: (any DispatchSourceTimer)?
+    private var pending = AtomicFlag(false)
+    private var dispatchedAt: ContinuousClock.Instant?
+
+    init(activeStages: @escaping @MainActor @Sendable () -> [String]) {
+        self.activeStages = activeStages
+    }
+
+    func start() {
+        stop()
+        let source = DispatchSource.makeTimerSource(queue: queue)
+        source.schedule(deadline: .now() + .milliseconds(500), repeating: .milliseconds(500))
+        source.setEventHandler { [weak self] in
+            self?.tick()
+        }
+        timer = source
+        source.resume()
+    }
+
+    func stop() {
+        timer?.cancel()
+        timer = nil
+        pending.set(false)
+        dispatchedAt = nil
+    }
+
+    private func tick() {
+        if pending.get() {
+            // Previous ping still blocked on the main thread — wait until it drains
+            // or log once if it has already stalled >= 1500 ms.
+            if let start = dispatchedAt {
+                let d = start.duration(to: .now)
+                let ms = Double(d.components.seconds) * 1_000.0 + Double(d.components.attoseconds) / 1e15
+                if ms >= 1_500 {
+                    dispatchedAt = .now
+                    AnalyzerDiagnostics.shared.recordUIHitch(durationMs: ms, activeStages: ["main-thread-blocked"])
+                }
+            }
+            return
+        }
+        pending.set(true)
+        let sentAt = ContinuousClock.now
+        dispatchedAt = sentAt
+        let stagesProvider = activeStages
+        DispatchQueue.main.async { [weak self] in
+            let d = sentAt.duration(to: .now)
+            let ms = Double(d.components.seconds) * 1_000.0 + Double(d.components.attoseconds) / 1e15
+            self?.pending.set(false)
+            self?.dispatchedAt = nil
+            if ms >= 150 {
+                let stages = MainActor.assumeIsolated { stagesProvider() }
+                AnalyzerDiagnostics.shared.recordUIHitch(durationMs: ms, activeStages: stages)
+            }
+        }
+    }
+
+    deinit {
+        timer?.cancel()
     }
 }

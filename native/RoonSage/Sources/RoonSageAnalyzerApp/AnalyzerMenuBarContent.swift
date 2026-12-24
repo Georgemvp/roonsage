@@ -19,7 +19,19 @@ struct AnalyzerMenuBarContent: View {
                 servicesRow
                 pipelineSummary
 
-                if model.stats.unreadableCount > 0 || model.totalIssueCount > 0 {
+                if !model.diagnostics.activeAlerts.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "stethoscope")
+                            .font(.caption)
+                            .foregroundStyle(model.diagnostics.overallStatus == "critical" ? .red : .orange)
+                        Text(String(format: LS("analyzer.diagnostics.bannerTitle"), model.diagnostics.activeAlerts.count))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                } else if model.stats.unreadableCount > 0 || model.totalIssueCount > 0 {
                     HStack(spacing: 6) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.caption)

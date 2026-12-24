@@ -16,6 +16,16 @@ The per-tag notes on GitHub are authoritative; the themed highlights below
 summarise the major native milestones. (The `legacy-docker/` entries further
 down document the **deprecated** Docker/Python web app, kept for reference only.)
 
+### Analyzer v2.1 — Automatic Diagnostics & Audit Polish (2026-12-24)
+
+- Added `AnalyzerDiagnostics` telemetry engine (`AnalyzerDiagnostics.swift`): tracks per-operation latencies (avg/p50/p95/max), clusters recurring errors with normalized fingerprints and 5-minute burst detection, monitors memory footprint, idle memory growth, SQLite WAL size, HTTP cache hit rate/coalescing, main-thread UI hitches (`MainThreadWatchdog`), and stalled pipeline stages. Writes rotated JSONL logs (`events.jsonl` + `events.jsonl.1`) off-thread.
+- Added `GET /diagnostics[?pretty=1]` endpoint (auth-gated, no wildcard CORS) and extended `GET /health` with `"alerts"` count.
+- Added native **Diagnostics** tab (`DiagnosticsView.swift`) with EN/NL localization, sidebar alert badge, dashboard/menu bar banners, JSON export, log folder shortcut, and session reset.
+- Added `roonsage-analyzer diagnostics [--url u] [--db path] [--export f] [--tail N]` CLI command with offline fallback to persisted JSONL events and DB integrity/WAL inspection.
+- Added `last_error` column on `unreadable_files`, displaying exact decode/analysis failure reasons in `LibraryAnalysisView` and `roonsage-analyzer unreadable`.
+- Hardened `HTTPServer.start()` to wait synchronously for `NWListener.ready` (throws immediately on occupied ports, eliminates startup `ECONNREFUSED` races), added 60 s body-read timeout on `POST /audio-embed`, and instrumented `ResponseCache` telemetry.
+- Eliminated remaining compiler/Swift 6 warnings across `AnalyzerCore`, `RoonSageAnalyzerApp`, `RoonSageCore/Log.swift`, and `AudioTranscoder.swift`; moved `LogConsoleView` disk reads off `@MainActor`; replaced silent `try?` in `performLocalFeatureSync` with logged error reporting, phased buffer release, and `malloc_zone_pressure_relief`.
+
 ### Analyzer v2.0 (2026-12-24)
 
 **Performance, memory & storage.**

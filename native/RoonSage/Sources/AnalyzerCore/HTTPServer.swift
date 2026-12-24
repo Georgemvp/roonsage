@@ -2,6 +2,7 @@ import AudioAnalysis
 import CLAPEngine
 import Foundation
 import Network
+import os
 
 /// Single-flight, signature-keyed response cache with idle TTL eviction so
 /// concurrent `/features` or `/embeddings` requests never duplicate 100-200 MB
@@ -16,18 +17,24 @@ private actor ResponseCache {
     static let idleTTL: TimeInterval = 5 * 60
     private var entries: [String: Entry] = [:]
     private var inFlight: [String: Task<Data, Never>] = [:]
+    private var hits = 0
+    private var misses = 0
+    private var coalesced = 0
 
     func get(key: String, sig: String, build: @escaping @Sendable () -> Data) async -> Data {
         evictExpired()
         if var hit = entries[key], hit.sig == sig {
             hit.lastAccess = Date()
             entries[key] = hit
+            hits += 1
             return hit.data
         }
         let flightKey = "\(key)|\(sig)"
         if let existing = inFlight[flightKey] {
+            coalesced += 1
             return await existing.value
         }
+        misses += 1
         let task = Task.detached(priority: .userInitiated) {
             build()
         }
@@ -36,6 +43,12 @@ private actor ResponseCache {
         inFlight[flightKey] = nil
         entries[key] = Entry(sig: sig, data: data, lastAccess: Date())
         return data
+    }
+
+    func stats() -> (entries: Int, bytes: Int, hits: Int, misses: Int, coalesced: Int) {
+        evictExpired()
+        let bytes = entries.values.reduce(0) { $0 + $1.data.count }
+        return (entries.count, bytes, hits, misses, coalesced)
     }
 
     func clear() {
@@ -57,7 +70,8 @@ private actor ResponseCache {
 ///   GET/HEAD /audio?match_key=… → Range-aware chunked stream (optional transcode)
 ///   GET  /artwork?match_key=…&size=… → embedded/sidecar cover art
 ///   GET  /lyrics?matchKey=… → `.lrc`-sidecar / embedded SYLT-USLT lyrics
-///   GET/HEAD /health → non-blocking status (track count + issue counts + clapReady)
+///   GET  /diagnostics[?pretty=1] → automatic diagnostics & latency report (auth-gated)
+///   GET/HEAD /health → non-blocking status (track count + issue counts + alerts + clapReady)
 ///
 /// Security: no wildcard CORS headers (prevents arbitrary web pages from reading
 /// loopback endpoints). When `token` is set, every endpoint except `/health`
@@ -99,6 +113,10 @@ public final class HTTPServer: @unchecked Sendable {
         clapLock.lock(); _clap = model; clapLock.unlock()
     }
 
+    public func cacheStats() async -> (entries: Int, bytes: Int, hits: Int, misses: Int, coalesced: Int) {
+        await responseCache.stats()
+    }
+
     public func clearCaches() {
         let cache = responseCache
         Task { await cache.clear() }
@@ -112,8 +130,45 @@ public final class HTTPServer: @unchecked Sendable {
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         let listener = try NWListener(using: params, on: NWEndpoint.Port(rawValue: port)!)
+        let readySem = DispatchSemaphore(value: 0)
+        let startupOutcome = OSAllocatedUnfairLock<Result<Void, Error>?>(initialState: nil)
+        let listenPort = port
+
+        listener.stateUpdateHandler = { state in
+            switch state {
+            case .ready:
+                let shouldSignal = startupOutcome.withLock { current -> Bool in
+                    guard current == nil else { return false }
+                    current = .success(())
+                    return true
+                }
+                if shouldSignal { readySem.signal() }
+            case .failed(let error):
+                let shouldSignal = startupOutcome.withLock { current -> Bool in
+                    guard current == nil else { return false }
+                    current = .failure(error)
+                    return true
+                }
+                if shouldSignal {
+                    readySem.signal()
+                } else {
+                    AnalyzerIssues.shared.record("http", "listener failed on :\(listenPort): \(error)")
+                }
+            default:
+                break
+            }
+        }
         listener.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
         listener.start(queue: .global())
+        if readySem.wait(timeout: .now() + 2.0) == .timedOut {
+            listener.cancel()
+            throw NSError(domain: "com.roonsage.http", code: -1,
+                          userInfo: [NSLocalizedDescriptionKey: "HTTP listener timed out binding port \(port)"])
+        }
+        if case .failure(let error)? = startupOutcome.withLock({ $0 }) {
+            listener.cancel()
+            throw error
+        }
         self.listener = listener
         installMemoryPressureHandler()
     }
@@ -196,19 +251,22 @@ public final class HTTPServer: @unchecked Sendable {
         let method = String(parts[0]).uppercased()
         let target = String(parts[1])
         let path = target.split(separator: "?", maxSplits: 1).first.map(String.init) ?? target
+        let startedAt = ContinuousClock.now
 
         if method == "POST", path == "/audio-embed" {
-            receiveAudioEmbed(conn, head: head, firstBody: firstBody, loopback: loopback, peerIP: peerIP)
+            receiveAudioEmbed(conn, head: head, firstBody: firstBody, loopback: loopback, peerIP: peerIP, startedAt: startedAt)
             return
         }
 
         if path == "/health", method == "GET" || method == "HEAD" {
             let body = Self.healthBody(tracks: store.fastCount(),
                                        issues: AnalyzerIssues.shared.snapshot(),
-                                       clapReady: clap != nil)
+                                       clapReady: clap != nil,
+                                       alerts: AnalyzerDiagnostics.shared.activeAlertCount())
             sendRaw(conn, status: "200 OK",
                     headers: ["Content-Type": "application/json", "Cache-Control": "no-store"],
                     body: body, headOnly: method == "HEAD")
+            Self.recordHTTP(path: "/health", status: "200 OK", startedAt: startedAt)
             return
         }
 
@@ -216,13 +274,23 @@ public final class HTTPServer: @unchecked Sendable {
             sendRaw(conn, status: "405 Method Not Allowed",
                     headers: ["Content-Type": "text/plain"],
                     body: Data("method not allowed".utf8))
+            Self.recordHTTP(path: path, status: "405 Method Not Allowed", startedAt: startedAt)
+            return
+        }
+
+        if path == "/diagnostics" {
+            Task.detached {
+                let (status, headers, body) = self.diagnosticsResponse(target: target, request: head, loopback: loopback, peerIP: peerIP)
+                self.sendRaw(conn, status: status, headers: headers, body: body, headOnly: method == "HEAD")
+                Self.recordHTTP(path: "/diagnostics", status: status, startedAt: startedAt)
+            }
             return
         }
 
         if path == "/audio" {
             Task {
                 await self.serveAudio(conn, target: target, request: head,
-                                      loopback: loopback, peerIP: peerIP, headOnly: method == "HEAD")
+                                      loopback: loopback, peerIP: peerIP, headOnly: method == "HEAD", startedAt: startedAt)
             }
             return
         }
@@ -232,6 +300,7 @@ public final class HTTPServer: @unchecked Sendable {
                 let (status, headers, body) = self.artworkResponse(target: target, request: head,
                                                                    loopback: loopback, peerIP: peerIP)
                 self.sendRaw(conn, status: status, headers: headers, body: body, headOnly: method == "HEAD")
+                Self.recordHTTP(path: "/artwork", status: status, startedAt: startedAt)
             }
             return
         }
@@ -239,7 +308,7 @@ public final class HTTPServer: @unchecked Sendable {
         if path == "/features" || path == "/embeddings" {
             Task {
                 await self.serveCorpus(conn, path: path, target: target, request: head,
-                                       loopback: loopback, peerIP: peerIP, headOnly: method == "HEAD")
+                                       loopback: loopback, peerIP: peerIP, headOnly: method == "HEAD", startedAt: startedAt)
             }
             return
         }
@@ -248,21 +317,51 @@ public final class HTTPServer: @unchecked Sendable {
             let (status, body, ctype) = self.routeSimple(path: path, target: target, request: head,
                                                          loopback: loopback, peerIP: peerIP)
             self.sendRaw(conn, status: status, headers: ["Content-Type": ctype], body: body, headOnly: method == "HEAD")
+            Self.recordHTTP(path: path, status: status, startedAt: startedAt)
+        }
+    }
+
+    private func diagnosticsResponse(target: String, request: String, loopback: Bool, peerIP: String)
+    -> (String, [String: String], Data) {
+        if token != nil, !loopback, !isTrustedPeer(peerIP), authThrottler.isThrottled(peerIP) {
+            return ("429 Too Many Requests", ["Content-Type": "application/json", "Cache-Control": "no-store"],
+                    Data("{\"error\":\"too many attempts\"}".utf8))
+        }
+        guard isAuthorized(path: "/diagnostics", request: request, loopback: loopback, peerIP: peerIP) else {
+            return ("401 Unauthorized", ["Content-Type": "application/json", "Cache-Control": "no-store"],
+                    Data("{\"error\":\"unauthorized\"}".utf8))
+        }
+        let pretty = Self.queryValue("pretty", in: target) != "0"
+        return ("200 OK", ["Content-Type": "application/json", "Cache-Control": "no-store"],
+                AnalyzerDiagnostics.shared.exportJSON(pretty: pretty))
+    }
+
+    private static func recordHTTP(path: String, status: String, startedAt: ContinuousClock.Instant) {
+        let d = startedAt.duration(to: .now)
+        let ms = Double(d.components.seconds) * 1_000.0 + Double(d.components.attoseconds) / 1e15
+        let code = status.split(separator: " ", maxSplits: 1).first.flatMap { Int($0) } ?? 0
+        let isServerError = code >= 500
+        AnalyzerDiagnostics.shared.recordDuration(category: "http", operation: path, durationMs: ms, isError: isServerError)
+        if isServerError {
+            AnalyzerDiagnostics.shared.recordError(category: "http", kind: "http_5xx", message: "\(path) -> \(status)")
         }
     }
 
     // MARK: - Corpus endpoints (/features, /embeddings) with ETag/304, gzip & ?since=
 
     private func serveCorpus(_ conn: NWConnection, path: String, target: String, request: String,
-                             loopback: Bool, peerIP: String, headOnly: Bool) async {
+                             loopback: Bool, peerIP: String, headOnly: Bool,
+                             startedAt: ContinuousClock.Instant) async {
         if token != nil, !loopback, !isTrustedPeer(peerIP), authThrottler.isThrottled(peerIP) {
             sendRaw(conn, status: "429 Too Many Requests", headers: ["Content-Type": "application/json"],
                     body: Data("{\"error\":\"too many attempts\"}".utf8))
+            Self.recordHTTP(path: path, status: "429 Too Many Requests", startedAt: startedAt)
             return
         }
         guard isAuthorized(path: path, request: request, loopback: loopback, peerIP: peerIP) else {
             sendRaw(conn, status: "401 Unauthorized", headers: ["Content-Type": "application/json"],
                     body: Data("{\"error\":\"unauthorized\"}".utf8))
+            Self.recordHTTP(path: path, status: "401 Unauthorized", startedAt: startedAt)
             return
         }
 
@@ -273,6 +372,7 @@ public final class HTTPServer: @unchecked Sendable {
         if since == nil, Self.matchesETag(Self.headerValue("If-None-Match", in: request), current: etag) {
             sendRaw(conn, status: "304 Not Modified",
                     headers: ["ETag": etag, "Cache-Control": "no-cache"], body: Data(), headOnly: true)
+            Self.recordHTTP(path: path, status: "304 Not Modified", startedAt: startedAt)
             return
         }
 
@@ -293,6 +393,7 @@ public final class HTTPServer: @unchecked Sendable {
             ]
             if since == nil { headers["ETag"] = etag }
             sendRaw(conn, status: "200 OK", headers: headers, body: data, headOnly: headOnly)
+            Self.recordHTTP(path: path, status: "200 OK", startedAt: startedAt)
             return
         }
 
@@ -338,6 +439,7 @@ public final class HTTPServer: @unchecked Sendable {
         if since == nil { headers["ETag"] = etag }
         if isGzipped { headers["Content-Encoding"] = "gzip" }
         sendRaw(conn, status: "200 OK", headers: headers, body: body, headOnly: headOnly)
+        Self.recordHTTP(path: path, status: "200 OK", startedAt: startedAt)
     }
 
     // MARK: - Response writers
@@ -416,9 +518,10 @@ public final class HTTPServer: @unchecked Sendable {
     static let maxAudioEmbedBytes = 10 * 1024 * 1024
 
     private func receiveAudioEmbed(_ conn: NWConnection, head: String, firstBody: Data,
-                                   loopback: Bool, peerIP: String) {
+                                   loopback: Bool, peerIP: String, startedAt: ContinuousClock.Instant) {
         @Sendable func reply(_ status: String, _ json: String) {
             sendRaw(conn, status: status, headers: ["Content-Type": "application/json"], body: Data(json.utf8))
+            Self.recordHTTP(path: "/audio-embed", status: status, startedAt: startedAt)
         }
         if token != nil, !loopback, !isTrustedPeer(peerIP), authThrottler.isThrottled(peerIP) {
             return reply("429 Too Many Requests", "{\"error\":\"too many attempts\"}")
@@ -433,7 +536,13 @@ public final class HTTPServer: @unchecked Sendable {
             return reply("413 Payload Too Large", "{\"error\":\"clip too large\"}")
         }
         let ext = Self.audioExtension(for: Self.headerValue("Content-Type", in: head))
+        let bodyTimeout = Task {
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled else { return }
+            conn.cancel()
+        }
         readBody(conn, have: firstBody, need: length) { [weak self] body in
+            bodyTimeout.cancel()
             guard let self else { conn.cancel(); return }
             guard let body else { return reply("400 Bad Request", "{\"error\":\"incomplete body\"}") }
             Task.detached {
@@ -447,6 +556,7 @@ public final class HTTPServer: @unchecked Sendable {
                       let json = try? JSONSerialization.data(withJSONObject: ["embedding": vec.map { Double($0) }])
                 else { return reply("422 Unprocessable Entity", "{\"error\":\"could not decode or embed the clip\"}") }
                 self.sendRaw(conn, status: "200 OK", headers: ["Content-Type": "application/json"], body: json)
+                Self.recordHTTP(path: "/audio-embed", status: "200 OK", startedAt: startedAt)
             }
         }
     }
@@ -520,9 +630,11 @@ public final class HTTPServer: @unchecked Sendable {
     // MARK: - Audio streaming (chunked, Range-aware, optional transcode)
 
     private func serveAudio(_ conn: NWConnection, target: String, request: String,
-                            loopback: Bool, peerIP: String, headOnly: Bool) async {
+                            loopback: Bool, peerIP: String, headOnly: Bool,
+                            startedAt: ContinuousClock.Instant) async {
         func fail(_ status: String, _ msg: String) {
             sendRaw(conn, status: status, headers: ["Content-Type": "text/plain"], body: Data(msg.utf8), headOnly: headOnly)
+            Self.recordHTTP(path: "/audio", status: status, startedAt: startedAt)
         }
         if let token, !loopback, !isTrustedPeer(peerIP) {
             if authThrottler.isThrottled(peerIP) {
@@ -566,20 +678,24 @@ public final class HTTPServer: @unchecked Sendable {
             sendRaw(conn, status: "416 Range Not Satisfiable",
                     headers: ["Content-Type": ctype, "Accept-Ranges": "bytes", "Content-Range": "bytes */\(size)"],
                     body: Data(), headOnly: true)
+            Self.recordHTTP(path: "/audio", status: "416 Range Not Satisfiable", startedAt: startedAt)
         case .full:
             if headOnly {
-                var header = "HTTP/1.1 200 OK\r\nContent-Type: \(ctype)\r\nAccept-Ranges: bytes\r\nContent-Length: \(size)\r\nConnection: close\r\n\r\n"
+                let header = "HTTP/1.1 200 OK\r\nContent-Type: \(ctype)\r\nAccept-Ranges: bytes\r\nContent-Length: \(size)\r\nConnection: close\r\n\r\n"
                 conn.send(content: Data(header.utf8), completion: .contentProcessed { _ in
                     conn.send(content: nil, isComplete: true, completion: .contentProcessed { _ in conn.cancel() })
                 })
+                Self.recordHTTP(path: "/audio", status: "200 OK", startedAt: startedAt)
                 return
             }
             if size > Self.streamChunkBytes {
                 sendFileStream(conn, status: "200 OK",
                                headers: ["Content-Type": ctype, "Accept-Ranges": "bytes"],
                                path: path, start: 0, end: size - 1)
+                Self.recordHTTP(path: "/audio", status: "200 OK", startedAt: startedAt)
             } else if let data = AudioStreaming.readSlice(path: path, start: 0, end: size - 1) {
                 sendRaw(conn, status: "200 OK", headers: ["Content-Type": ctype, "Accept-Ranges": "bytes"], body: data)
+                Self.recordHTTP(path: "/audio", status: "200 OK", startedAt: startedAt)
             } else {
                 fail("500 Internal Server Error", "read failed")
             }
@@ -593,12 +709,15 @@ public final class HTTPServer: @unchecked Sendable {
                 conn.send(content: Data(header.utf8), completion: .contentProcessed { _ in
                     conn.send(content: nil, isComplete: true, completion: .contentProcessed { _ in conn.cancel() })
                 })
+                Self.recordHTTP(path: "/audio", status: "206 Partial Content", startedAt: startedAt)
                 return
             }
             if len > Self.streamChunkBytes {
                 sendFileStream(conn, status: "206 Partial Content", headers: headers, path: path, start: start, end: end)
+                Self.recordHTTP(path: "/audio", status: "206 Partial Content", startedAt: startedAt)
             } else if let data = AudioStreaming.readSlice(path: path, start: start, end: end) {
                 sendRaw(conn, status: "206 Partial Content", headers: headers, body: data)
+                Self.recordHTTP(path: "/audio", status: "206 Partial Content", startedAt: startedAt)
             } else {
                 fail("500 Internal Server Error", "read failed")
             }
@@ -649,12 +768,13 @@ public final class HTTPServer: @unchecked Sendable {
     // MARK: - Helpers
 
     /// `issues` holds counts per kind since launch, never paths: `/health` is public.
-    static func healthBody(tracks: Int, issues: [String: Int], clapReady: Bool? = nil) -> Data {
+    static func healthBody(tracks: Int, issues: [String: Int], clapReady: Bool? = nil, alerts: Int? = nil) -> Data {
         let list = issues.sorted { $0.key < $1.key }.map { "\"\($0.key)\":\($0.value)" }.joined(separator: ",")
-        if let clapReady {
-            return Data("{\"status\":\"ok\",\"tracks\":\(tracks),\"clapReady\":\(clapReady),\"issues\":{\(list)}}".utf8)
-        }
-        return Data("{\"status\":\"ok\",\"tracks\":\(tracks),\"issues\":{\(list)}}".utf8)
+        var fields = ["\"status\":\"ok\"", "\"tracks\":\(tracks)"]
+        if let clapReady { fields.append("\"clapReady\":\(clapReady)") }
+        if let alerts { fields.append("\"alerts\":\(alerts)") }
+        fields.append("\"issues\":{\(list)}")
+        return Data("{\(fields.joined(separator: ","))}".utf8)
     }
 
     static func matchesETag(_ header: String?, current: String) -> Bool {

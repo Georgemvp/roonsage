@@ -120,9 +120,94 @@ case "issues", "unreadable":
             print("No unreadable files recorded.")
         } else {
             for item in items {
-                print("[\(item.attempts)x] \(item.lastAt)  \(item.path)")
+                let errSuffix = item.lastError.map { "  (\($0))" } ?? ""
+                print("[\(item.attempts)x] \(item.lastAt)  \(item.path)\(errSuffix)")
             }
             print("Total: \(items.count)")
+        }
+    }
+
+case "diagnostics":
+    let baseURL = (option("--url") ?? "http://127.0.0.1:5766").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    let exportPath = option("--export")
+    let tailLimit = option("--tail").flatMap(Int.init) ?? 20
+    var fetchedData: Data?
+    if let url = URL(string: "\(baseURL)/diagnostics") {
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 3
+        if let token = ProcessInfo.processInfo.environment["ROONSAGE_SHARE_TOKEN"], !token.isEmpty {
+            req.setValue(token, forHTTPHeaderField: HTTPServer.tokenHeader)
+        }
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 3
+        let session = URLSession(configuration: cfg)
+        if let (data, resp) = try? await session.data(for: req),
+           (resp as? HTTPURLResponse)?.statusCode == 200 {
+            fetchedData = data
+        }
+    }
+    if let data = fetchedData {
+        if let exportPath {
+            try data.write(to: URL(fileURLWithPath: exportPath), options: .atomic)
+            print("Diagnostics JSON exported to: \(exportPath)")
+        }
+        if let snap = try? JSONDecoder().decode(DiagnosticsSnapshot.self, from: data) {
+            print("status:         \(snap.overallStatus)  (uptime \(Int(snap.uptimeSeconds))s)")
+            print("memory:         \(snap.metrics.memoryMB) MB (peak \(snap.metrics.peakMemoryMB) MB)")
+            print("WAL / DB:       \(String(format: "%.1f MB", Double(snap.metrics.walSizeBytes) / 1_048_576)) / \(String(format: "%.1f MB", Double(snap.metrics.databaseSizeBytes) / 1_048_576))")
+            print("HTTP cache:     \(snap.metrics.httpCacheEntries) entries, \(String(format: "%.0f%%", snap.metrics.httpCacheHitRate)) hit rate, \(snap.metrics.httpCacheCoalesced) coalesced")
+            print("UI hitches:     \(snap.metrics.uiHitchCount) (max \(Int(snap.metrics.maxUiHitchMs)) ms)")
+            print("HTTP requests:  \(snap.metrics.totalHttpRequests) (5xx: \(snap.metrics.httpErrorCount), slow ops: \(snap.metrics.slowOperationCount))")
+            if !snap.activeAlerts.isEmpty {
+                print("\nActive alerts (\(snap.activeAlerts.count)):")
+                for a in snap.activeAlerts {
+                    print("  [\(a.severity.rawValue.uppercased())] \(a.title) (x\(a.count)) — \(a.detail)")
+                }
+            }
+            if !snap.slowestOperations.isEmpty {
+                print("\nSlowest operations:")
+                for op in snap.slowestOperations.prefix(10) {
+                    print(String(format: "  %-32s n=%-4d p50=%5.0fms p95=%5.0fms max=%5.0fms slow=%d",
+                                 (op.key as NSString).utf8String!, op.count, op.p50Ms, op.p95Ms, op.maxMs, op.slowCount))
+                }
+            }
+            if !snap.errorClusters.isEmpty {
+                print("\nRecurring errors:")
+                for c in snap.errorClusters.prefix(10) {
+                    print("  [\(c.category)] x\(c.count) (5m: \(c.recent5mCount)) — \(c.sampleMessage)")
+                }
+            }
+            let shown = snap.recentEvents.prefix(max(0, tailLimit))
+            if !shown.isEmpty {
+                print("\nRecent events (\(shown.count)):")
+                for e in shown {
+                    let dur = e.durationMs.map { String(format: " [%.0f ms]", $0) } ?? ""
+                    print("  \(e.timestamp) [\(e.severity.rawValue.uppercased())] [\(e.category)]\(dur) \(e.message)")
+                }
+            }
+        } else {
+            print(String(bytes: data, encoding: .utf8) ?? "")
+        }
+    } else {
+        print("Live server unreachable at \(baseURL)/diagnostics — reading persisted events…")
+        let store = try FeatureStore(path: option("--db") ?? FeatureStore.defaultPath())
+        let walMB = Double(store.walSizeBytes()) / 1_048_576
+        print("DB integrity:   \(store.verifyIntegrity())")
+        print(String(format: "DB WAL size:    %.1f MB", walMB))
+        let events = AnalyzerDiagnostics.readPersistedEvents(limit: tailLimit)
+        if let exportPath {
+            let out = try JSONEncoder().encode(events)
+            try out.write(to: URL(fileURLWithPath: exportPath), options: .atomic)
+            print("Persisted events exported to: \(exportPath)")
+        }
+        if events.isEmpty {
+            print("No persisted diagnostic events found.")
+        } else {
+            print("\nPersisted events (\(events.count)):")
+            for e in events {
+                let dur = e.durationMs.map { String(format: " [%.0f ms]", $0) } ?? ""
+                print("  \(e.timestamp) [\(e.severity.rawValue.uppercased())] [\(e.category)]\(dur) \(e.message)")
+            }
         }
     }
 
@@ -211,6 +296,7 @@ case "":
       import-dataset --sidecar <metadata.db> [--db path]  offline ISRC/MBID/Deezer-metrics import
       serve [--db path] [--port 5766]                  serve features over HTTP
       stats [--db path]                                show full library coverage & integrity
+      diagnostics [--url u] [--db path] [--export f] [--tail N]  show alerts, slow ops, errors & events
       unreadable [--db path] [--clear]                 list or reset unreadable files
       backup <dest.db> [--db path]                     write a consistent VACUUM INTO snapshot
       vacuum [--db path]                               reclaim free pages in analyzer.db

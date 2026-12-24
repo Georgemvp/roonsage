@@ -145,17 +145,58 @@ public final class FeatureStore {
         }
     }
 
+    /// Size of the active SQLite WAL sidecar file in bytes (0 for `:memory:` or when absent).
+    public func walSizeBytes() -> Int64 {
+        guard databasePath != ":memory:" else { return 0 }
+        let p = databasePath + "-wal"
+        return (try? FileManager.default.attributesOfItem(atPath: p)[.size] as? NSNumber)?.int64Value ?? 0
+    }
+
+    /// Runs a non-blocking passive WAL checkpoint to keep `analyzer.db-wal` bounded.
+    @discardableResult
+    public func checkpointWAL() -> Bool {
+        guard databasePath != ":memory:" else { return true }
+        let t0 = ContinuousClock.now
+        let ok = (try? dbWriter.writeWithoutTransaction { db in
+            try db.execute(sql: "PRAGMA wal_checkpoint(PASSIVE)")
+        }) != nil
+        AnalyzerDiagnostics.shared.recordDuration(
+            category: "db", operation: "wal_checkpoint",
+            durationMs: Self.elapsedMs(since: t0), isError: !ok
+        )
+        return ok
+    }
+
+    private static func elapsedMs(since start: ContinuousClock.Instant) -> Double {
+        let d = start.duration(to: .now)
+        return Double(d.components.seconds) * 1_000.0 + Double(d.components.attoseconds) / 1e15
+    }
+
     /// Reclaim free pages / defragment the file. Safe maintenance; can take a
     /// while on a big DB. The server-of-record's analyses live here.
     public func vacuum() throws {
-        try dbWriter.writeWithoutTransaction { db in try db.execute(sql: "VACUUM") }
+        let t0 = ContinuousClock.now
+        do {
+            try dbWriter.writeWithoutTransaction { db in try db.execute(sql: "VACUUM") }
+            AnalyzerDiagnostics.shared.recordDuration(category: "db", operation: "vacuum", durationMs: Self.elapsedMs(since: t0), slowThresholdMs: 120_000)
+        } catch {
+            AnalyzerDiagnostics.shared.recordDuration(category: "db", operation: "vacuum", durationMs: Self.elapsedMs(since: t0), isError: true, slowThresholdMs: 120_000)
+            throw error
+        }
     }
 
     /// Write a consistent snapshot copy to `path` (clean, defragmented). Uses
     /// `VACUUM INTO`, which is transactional — no need to stop the server.
     public func backup(toPath path: String) throws {
+        let t0 = ContinuousClock.now
         let escaped = path.replacingOccurrences(of: "'", with: "''")
-        try dbWriter.writeWithoutTransaction { db in try db.execute(sql: "VACUUM INTO '\(escaped)'") }
+        do {
+            try dbWriter.writeWithoutTransaction { db in try db.execute(sql: "VACUUM INTO '\(escaped)'") }
+            AnalyzerDiagnostics.shared.recordDuration(category: "db", operation: "backup", durationMs: Self.elapsedMs(since: t0), slowThresholdMs: 120_000)
+        } catch {
+            AnalyzerDiagnostics.shared.recordDuration(category: "db", operation: "backup", durationMs: Self.elapsedMs(since: t0), isError: true, slowThresholdMs: 120_000)
+            throw error
+        }
     }
 
     /// Throws unless the database at `path` passes SQLite's integrity check.
@@ -387,9 +428,15 @@ public final class FeatureStore {
                     file_mtime REAL NOT NULL,
                     attempts   INTEGER NOT NULL DEFAULT 1,
                     first_at   TEXT NOT NULL,
-                    last_at    TEXT NOT NULL
+                    last_at    TEXT NOT NULL,
+                    last_error TEXT
                 )
             """)
+            let unreadableCols = try Row.fetchAll(db, sql: "PRAGMA table_info(unreadable_files)")
+                .compactMap { $0["name"] as? String }
+            if !unreadableCols.contains("last_error") {
+                try db.execute(sql: "ALTER TABLE unreadable_files ADD COLUMN last_error TEXT")
+            }
 
             // Preview-embedding backfill memo: which library-only tracks (no local
             // file — Qobuz-added) we already tried to resolve to a Deezer 30s
@@ -670,12 +717,22 @@ public final class FeatureStore {
         public let attempts: Int
         public let firstAt: String
         public let lastAt: String
+        public let lastError: String?
+
+        public init(path: String, mtime: Double, attempts: Int, firstAt: String, lastAt: String, lastError: String? = nil) {
+            self.path = path
+            self.mtime = mtime
+            self.attempts = attempts
+            self.firstAt = firstAt
+            self.lastAt = lastAt
+            self.lastError = lastError
+        }
     }
 
     public func unreadableFiles(limit: Int = 500) -> [UnreadableFile] {
         (try? dbWriter.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT path, file_mtime, attempts, first_at, last_at
+                SELECT path, file_mtime, attempts, first_at, last_at, last_error
                 FROM unreadable_files
                 ORDER BY last_at DESC
                 LIMIT ?
@@ -685,7 +742,8 @@ public final class FeatureStore {
                     mtime: r["file_mtime"] ?? 0,
                     attempts: r["attempts"] ?? 0,
                     firstAt: r["first_at"] ?? "",
-                    lastAt: r["last_at"] ?? ""
+                    lastAt: r["last_at"] ?? "",
+                    lastError: r["last_error"]
                 )
             }
         }) ?? []
@@ -730,6 +788,7 @@ public final class FeatureStore {
 
     /// Reads all dashboard/pipeline counters in one aggregate pass instead of 11 separate queries.
     public func stats() -> AnalyzerStats {
+        let t0 = ContinuousClock.now
         var s = AnalyzerStats()
         if let res = try? dbWriter.read({ db -> AnalyzerStats in
             var st = AnalyzerStats()
@@ -780,6 +839,7 @@ public final class FeatureStore {
         s.databaseSizeBytes = databaseSizeBytes()
         let totalCount = s.total
         cachedCount.withLock { $0 = totalCount }
+        AnalyzerDiagnostics.shared.recordDuration(category: "db", operation: "stats", durationMs: Self.elapsedMs(since: t0), slowThresholdMs: 500)
         return s
     }
 
@@ -787,15 +847,16 @@ public final class FeatureStore {
     static let unreadableAttempts = 2
 
     /// Remembers that this version of the file could not be analysed. A changed file starts counting again.
-    public func markUnreadable(path: String, mtime: Double, at now: String) throws {
+    public func markUnreadable(path: String, mtime: Double, at now: String, reason: String? = nil) throws {
         try dbWriter.write { db in
             try db.execute(sql: """
-                INSERT INTO unreadable_files (path, file_mtime, attempts, first_at, last_at) VALUES (?, ?, 1, ?, ?)
+                INSERT INTO unreadable_files (path, file_mtime, attempts, first_at, last_at, last_error) VALUES (?, ?, 1, ?, ?, ?)
                 ON CONFLICT(path) DO UPDATE SET
                   attempts = CASE WHEN ABS(file_mtime - excluded.file_mtime) < 0.5 THEN attempts + 1 ELSE 1 END,
                   first_at = CASE WHEN ABS(file_mtime - excluded.file_mtime) < 0.5 THEN first_at ELSE excluded.first_at END,
-                  file_mtime = excluded.file_mtime, last_at = excluded.last_at
-                """, arguments: [path, mtime, now, now])
+                  file_mtime = excluded.file_mtime, last_at = excluded.last_at,
+                  last_error = COALESCE(excluded.last_error, last_error)
+                """, arguments: [path, mtime, now, now, reason])
         }
     }
 
@@ -947,6 +1008,10 @@ public final class FeatureStore {
     /// many commits. The walker buffers results and flushes through here.
     public func upsertBatch(_ rows: [TrackFeatureRow]) throws {
         guard !rows.isEmpty else { return }
+        let t0 = ContinuousClock.now
+        defer {
+            AnalyzerDiagnostics.shared.recordDuration(category: "db", operation: "upsert_batch", durationMs: Self.elapsedMs(since: t0), slowThresholdMs: 1_500)
+        }
         let updatedAt = Self.nowISO()
         let total = try dbWriter.write { db -> Int in
             for r in rows {
@@ -2064,6 +2129,13 @@ public final class FeatureStore {
     /// keys were in here twice on 2026-12-22, some with a different key or tempo), and which one a client kept
     /// depended on the order. The current row wins; fields only the older one has are kept.
     public func exportJSON(includeEmbedding: Bool = false, since: String? = nil) -> Data {
+        let t0 = ContinuousClock.now
+        defer {
+            AnalyzerDiagnostics.shared.recordDuration(
+                category: "db", operation: since == nil ? "export_json" : "export_json_since",
+                durationMs: Self.elapsedMs(since: t0), slowThresholdMs: since == nil ? 5_000 : 1_000
+            )
+        }
         let sinceFilter = (since?.isEmpty == false) ? since : nil
         let rows: [Row] = (try? dbWriter.read { db -> [Row] in
             let whereClause = sinceFilter != nil
@@ -2177,6 +2249,13 @@ public final class FeatureStore {
     ///   "RSEB" | ver:UInt8=1 | dim:UInt32LE | count:UInt32LE
     ///   then count × ( keyLen:UInt16LE | key:UTF8 | dim×Float32LE )
     public func embeddingsBlob(since: String? = nil) -> Data {
+        let t0 = ContinuousClock.now
+        defer {
+            AnalyzerDiagnostics.shared.recordDuration(
+                category: "db", operation: since == nil ? "embeddings_blob" : "embeddings_blob_since",
+                durationMs: Self.elapsedMs(since: t0), slowThresholdMs: since == nil ? 5_000 : 1_000
+            )
+        }
         let all = allEmbeddings(since: since)
         let dim = UInt32(all.first?.embedding.count ?? CLAPModel.embeddingDim)
         var out = Data("RSEB".utf8)
@@ -2228,6 +2307,13 @@ public final class FeatureStore {
     /// so the analyzer app can sync into its own `DatabaseManager` without
     /// serializing 85 MB of JSON over localhost HTTP.
     public func exportForLocalSync() -> (features: [SyncFeatureExport], taxonomy: [(genre: String, parent: String?, mbid: String?)]) {
+        let t0 = ContinuousClock.now
+        defer {
+            AnalyzerDiagnostics.shared.recordDuration(
+                category: "db", operation: "export_local_sync",
+                durationMs: Self.elapsedMs(since: t0), slowThresholdMs: 5_000
+            )
+        }
         let result = try? dbWriter.read { db -> ([SyncFeatureExport], [(String, String?, String?)]) in
             let rows = try Row.fetchAll(db, sql: """
                 SELECT match_key, artist, title, album, year, bpm, bpm_confidence, camelot, key_root, key_mode,

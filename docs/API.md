@@ -15,19 +15,26 @@ The Analyzer serves analyzed audio features, CLAP embeddings, artwork, lyrics, a
 ## Endpoints
 
 ### `GET /health` · `HEAD /health`
-Returns server status, cached track count, CLAP readiness, and issue counts since launch (never exposes file paths).
+Returns server status, cached track count, CLAP readiness, active diagnostic alert count, and issue counts since launch (never exposes file paths).
 
 ```json
 {
   "status": "ok",
   "tracks": 92007,
   "clapReady": true,
+  "alerts": 0,
   "issues": {
     "analysis": 0,
     "volume": 0
   }
 }
 ```
+
+### `GET /diagnostics` · `HEAD /diagnostics`
+Auth-gated identically to `/features` (loopback, trusted peer, or valid `X-RoonSage-Token`; never sends wildcard CORS). Returns the live automatic diagnostics snapshot (`overallStatus`, `activeAlerts`, `metrics`, `slowestOperations`, `errorClusters`, `recentEvents`, and `samples`).
+
+- Query parameter: `pretty=0` for compact single-line JSON (defaults to pretty-printed).
+- Response header: `Cache-Control: no-store`.
 
 ### `GET /features` · `HEAD /features`
 Returns a deduplicated JSON array (one row per canonical `match_key`).
@@ -37,7 +44,7 @@ Returns a deduplicated JSON array (one row per canonical `match_key`).
   - `since=<ISO8601>`: incremental delta export (`COALESCE(updated_at, analyzed_at) > since`)
 - Headers:
   - Supports `Accept-Encoding: gzip` (cached by corpus signature)
-  - Supports `ETag` and `If-None-Match` → returns `304 Not Modified` when unchanged
+  - Supports `ETag` and `If-None-Match` → returns `304 Not Modified` when unchanged *(full `/features` only; omitted for `?since=` delta responses)*
   - Includes `X-RoonSage-Signature`
 
 ### `GET /embeddings` · `HEAD /embeddings`

@@ -21,6 +21,7 @@ public final class AnalyzerIssues: @unchecked Sendable {
     public func record(_ kind: String, _ detail: String) {
         let handler = lock.withLock { counts[kind, default: 0] += 1; return self.handler }
         logger.error("\(kind, privacy: .public): \(detail, privacy: .public)")
+        AnalyzerDiagnostics.shared.recordError(category: kind, kind: kind, message: detail)
         handler?("\(kind): \(detail)")
     }
 

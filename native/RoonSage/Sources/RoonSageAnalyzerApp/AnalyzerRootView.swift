@@ -10,24 +10,26 @@ struct AnalyzerRootView: View {
     @State private var showOnboarding = false
 
     enum Section: String, CaseIterable, Identifiable {
-        case overview, analysis, network, settings
+        case overview, analysis, network, diagnostics, settings
         var id: String { rawValue }
 
         var title: String {
             switch self {
-            case .overview: LS("analyzer.nav.overview")
-            case .analysis: LS("analyzer.nav.analysis")
-            case .network:  LS("analyzer.nav.network")
-            case .settings: LS("analyzer.nav.settings")
+            case .overview:    LS("analyzer.nav.overview")
+            case .analysis:    LS("analyzer.nav.analysis")
+            case .network:     LS("analyzer.nav.network")
+            case .diagnostics: LS("analyzer.nav.diagnostics")
+            case .settings:    LS("analyzer.nav.settings")
             }
         }
 
         var icon: String {
             switch self {
-            case .overview: "square.grid.2x2"
-            case .analysis: "waveform.path.ecg"
-            case .network:  "laptopcomputer.and.iphone"
-            case .settings: "gearshape"
+            case .overview:    "square.grid.2x2"
+            case .analysis:    "waveform.path.ecg"
+            case .network:     "laptopcomputer.and.iphone"
+            case .diagnostics: "stethoscope"
+            case .settings:    "gearshape"
             }
         }
     }
@@ -71,9 +73,10 @@ struct AnalyzerRootView: View {
 
     private func badgeValue(for item: Section) -> Int {
         switch item {
-        case .network:  return pendingCount
-        case .analysis: return model.stats.unreadableCount
-        default:        return 0
+        case .network:     return pendingCount
+        case .analysis:    return model.stats.unreadableCount
+        case .diagnostics: return model.diagnostics.activeAlerts.count
+        default:           return 0
         }
     }
 
@@ -98,10 +101,11 @@ struct AnalyzerRootView: View {
     @ViewBuilder
     private var detail: some View {
         switch section ?? .overview {
-        case .overview: DashboardView(navigateTo: { section = $0 })
-        case .analysis: LibraryAnalysisView()
-        case .network:  DevicesNetworkView()
-        case .settings: AnalyzerSettingsView()
+        case .overview:    DashboardView(navigateTo: { section = $0 })
+        case .analysis:    LibraryAnalysisView()
+        case .network:     DevicesNetworkView()
+        case .diagnostics: DiagnosticsView()
+        case .settings:    AnalyzerSettingsView()
         }
     }
 }

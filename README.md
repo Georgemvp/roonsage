@@ -26,7 +26,7 @@ _Connects directly to your Roon Core. No server, no Docker, no Python backend re
 
 - **Fast & smooth:** Single-pass 48 kHz audio decode + in-memory downsampling, WAL-backed SQLite `DatabasePool`, batched backfills, FSEvents live folder watching, known-twin path caching, off-main CLAP loading, and zero SQLite queries on `@MainActor`.
 - **Clean, self-contained:** No Qobuz dependency and no Ollama tagger — audio tagging uses library-relative z-score CLAP zero-shot scoring.
-- **GitHub-ready:** EN + NL localization, 3-step onboarding wizard, 9-stage pipeline view, Problem Files manager, QR pairing, 1-click CLAP model downloader, SHA-256 + `codesign`-verified auto-updater, and full [HTTP API docs](docs/API.md).
+- **GitHub-ready:** EN + NL localization, 3-step onboarding wizard, 9-stage pipeline view, Problem Files manager (with exact failure reasons), automatic **Diagnostics** tab (`GET /diagnostics`, `roonsage-analyzer diagnostics`, rotated JSONL logs, latency/error/UI-hitch/memory/WAL alerts), QR pairing, 1-click CLAP model downloader, SHA-256 + `codesign`-verified auto-updater, and full [HTTP API docs](docs/API.md).
 
 See [`SECURITY.md`](SECURITY.md) for the network/auth threat model and [`docs/API.md`](docs/API.md) for endpoint documentation.
 

@@ -87,7 +87,11 @@ public final class LibraryWalker {
     private enum WalkResult: Sendable {
         case full(TrackFeatureRow)
         case embeddingOnly(matchKey: String, embedding: [Float]?, model: String, moods: String?, attributes: String?)
-        case failed(String, mtime: Double)
+        case failed(String, mtime: Double, reason: String)
+    }
+
+    private static func nextURL(from enumerator: FileManager.DirectoryEnumerator) -> URL? {
+        enumerator.nextObject() as? URL
     }
 
     public func cancel() { cancelled.set(true) }
@@ -146,20 +150,20 @@ public final class LibraryWalker {
                         try store.setEmbedding(matchKey: key, embedding: e, model: mv, moods: mo, attributes: at)
                     }
                     done += 1
-                case .failed(let path, let mtime):
+                case .failed(let path, let mtime, let reason):
                     failed += 1
-                    AnalyzerIssues.shared.record("analysis", "mislukt: \(path)")
+                    AnalyzerIssues.shared.record("analysis", "mislukt (\(reason)): \(path)")
                     // Not when the drive or the file is gone: that says nothing about the audio.
                     if !MusicVolume.isMissing(for: path), FileManager.default.fileExists(atPath: path) {
                         AnalyzerIssues.shared.write("onleesbaar bestand \(path)") {
-                            try store.markUnreadable(path: path, mtime: mtime, at: iso.string(from: Date()))
+                            try store.markUnreadable(path: path, mtime: mtime, at: iso.string(from: Date()), reason: reason)
                         }
                     }
                 }
                 reportProgress()
             }
 
-            for case let url as URL in en {
+            while let url = Self.nextURL(from: en) {
                 if cancelled.get() { break }
                 if MusicVolume.isMissing(for: musicDir) {
                     AnalyzerIssues.shared.record("volume", "muziekschijf niet aangekoppeld, analyse gestopt")
@@ -242,26 +246,53 @@ public final class LibraryWalker {
         // accumulate for the whole walk. Draining per file bounds the footprint to
         // one in-flight track. (CLAP's per-window pool nests inside this one.)
         return autoreleasepool {
+        let t0 = ContinuousClock.now
+        func recordTrackTiming(isError: Bool) {
+            let d = t0.duration(to: .now)
+            let ms = Double(d.components.seconds) * 1_000.0 + Double(d.components.attoseconds) / 1e15
+            AnalyzerDiagnostics.shared.recordDuration(category: "audio", operation: "analyze_track", durationMs: ms, isError: isError)
+        }
         switch mode {
         case .embeddingOnly:
             // Scalars already stored — only (re)compute the embedding. We mark
             // the row with the current model version even on failure so a
             // permanently-unembeddable file isn't retried every run.
-            guard let clap else { return .failed(url.path, mtime: mtime) }
-            if let emb = try? clap.embed(url: url) {
+            guard let clap else {
+                recordTrackTiming(isError: true)
+                return .failed(url.path, mtime: mtime, reason: "CLAP model not loaded")
+            }
+            do {
+                let emb = try clap.embed(url: url)
+                recordTrackTiming(isError: false)
                 return .embeddingOnly(matchKey: matchKey, embedding: emb,
                                       model: clap.modelVersion,
                                       moods: encodeFloatMap(clap.moods(forEmbedding: emb)),
                                       attributes: encodeFloatMap(clap.attributes(forEmbedding: emb)))
+            } catch {
+                recordTrackTiming(isError: true)
+                AnalyzerDiagnostics.shared.recordEvent(
+                    severity: .warning, category: "audio", kind: "embed_failed",
+                    message: "CLAP embed failed for \(url.lastPathComponent): \(error.localizedDescription)"
+                )
+                return .embeddingOnly(matchKey: matchKey, embedding: nil,
+                                      model: clap.modelVersion, moods: nil, attributes: nil)
             }
-            return .embeddingOnly(matchKey: matchKey, embedding: nil,
-                                  model: clap.modelVersion, moods: nil, attributes: nil)
         case .full:
-            guard !matchKey.replacingOccurrences(of: "\u{1f}", with: "").isEmpty else { return .failed(url.path, mtime: mtime) }
-            guard let f = try? AudioAnalyzer.analyze(url: url, sampleRate: sampleRate,
-                                                     excerptSeconds: excerptSeconds,
-                                                     minBpm: minBpm, maxBpm: maxBpm, priorBpm: priorBpm,
-                                                     clap: clap) else { return .failed(url.path, mtime: mtime) }
+            guard !matchKey.replacingOccurrences(of: "\u{1f}", with: "").isEmpty else {
+                recordTrackTiming(isError: true)
+                return .failed(url.path, mtime: mtime, reason: "empty track identity key")
+            }
+            let f: AudioFeatures
+            do {
+                f = try AudioAnalyzer.analyze(url: url, sampleRate: sampleRate,
+                                              excerptSeconds: excerptSeconds,
+                                              minBpm: minBpm, maxBpm: maxBpm, priorBpm: priorBpm,
+                                              clap: clap)
+            } catch {
+                recordTrackTiming(isError: true)
+                return .failed(url.path, mtime: mtime, reason: error.localizedDescription)
+            }
+            recordTrackTiming(isError: false)
             return .full(TrackFeatureRow(
                 matchKey: matchKey, artist: meta.artist, title: meta.title, album: meta.album, year: meta.year,
                 filePath: url.path, fileMtime: mtime,

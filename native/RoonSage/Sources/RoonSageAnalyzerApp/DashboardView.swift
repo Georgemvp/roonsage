@@ -29,6 +29,15 @@ struct DashboardView: View {
                         title: LS("analyzer.banner.volumeMissingTitle"),
                         message: String(format: LS("analyzer.banner.volumeMissingBody"), model.musicPath)
                     )
+                } else if !model.diagnostics.activeAlerts.isEmpty {
+                    warningBanner(
+                        icon: "stethoscope",
+                        color: model.diagnostics.overallStatus == "critical" ? .red : .orange,
+                        title: String(format: LS("analyzer.diagnostics.bannerTitle"), model.diagnostics.activeAlerts.count),
+                        message: model.diagnostics.activeAlerts.first?.detail ?? LS("analyzer.banner.issuesBody"),
+                        actionTitle: LS("analyzer.diagnostics.openButton"),
+                        action: { navigateTo(.diagnostics) }
+                    )
                 } else if model.totalIssueCount > 0 || model.stats.unreadableCount > 0 {
                     warningBanner(
                         icon: "exclamationmark.triangle.fill",

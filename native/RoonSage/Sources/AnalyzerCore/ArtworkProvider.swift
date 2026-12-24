@@ -39,11 +39,16 @@ public enum ArtworkProvider {
     // encode. A library view asks for every visible tile at once and asks again
     // on every scroll back, so without a cache the analyser re-decodes the same
     // covers all day. Bounded by count, not bytes: entries are thumbnails.
-    private static let cache: NSCache<NSString, CacheBox> = {
-        let c = NSCache<NSString, CacheBox>()
-        c.countLimit = 512
-        return c
-    }()
+    private final class ArtworkCache: @unchecked Sendable {
+        let storage: NSCache<NSString, CacheBox> = {
+            let c = NSCache<NSString, CacheBox>()
+            c.countLimit = 512
+            return c
+        }()
+    }
+
+    private static let cacheStore = ArtworkCache()
+    private static var cache: NSCache<NSString, CacheBox> { cacheStore.storage }
 
     private final class CacheBox {
         let image: Image?

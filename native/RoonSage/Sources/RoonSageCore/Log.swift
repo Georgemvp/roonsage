@@ -55,15 +55,20 @@ public enum LogCategory: String, Sendable, CaseIterable {
 }
 
 public enum Log {
-    /// Niveaus onder deze drempel worden genegeerd (zowel os.log als bestand).
-    /// Standaard `.debug` in DEBUG-builds, anders `.info`.
-    public static var minimumLevel: LogLevel = {
+    private static let minimumLevelLock = OSAllocatedUnfairLock<LogLevel>(initialState: {
         #if DEBUG
         return .debug
         #else
         return .info
         #endif
-    }()
+    }())
+
+    /// Niveaus onder deze drempel worden genegeerd (zowel os.log als bestand).
+    /// Standaard `.debug` in DEBUG-builds, anders `.info`.
+    public static var minimumLevel: LogLevel {
+        get { minimumLevelLock.withLock { $0 } }
+        set { minimumLevelLock.withLock { $0 = newValue } }
+    }
 
     public static func debug(_ message: @autoclosure () -> String,
                              category: LogCategory = .app,
