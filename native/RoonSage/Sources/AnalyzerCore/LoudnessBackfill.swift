@@ -72,11 +72,11 @@ public final class LoudnessBackfill {
                 if m == nil {
                     if MusicVolume.isMissing(for: t.filePath) {
                         flush()
-                        AnalyzerIssues.shared.record("volume", "muziekschijf niet aangekoppeld, loudness gestopt")
+                        AnalyzerIssues.shared.record("volume", "music drive not mounted, loudness pass stopped")
                         onProgress(LoudnessProgress(done: store.loudnessCount(), total: total))
                         return
                     }
-                    AnalyzerIssues.shared.record("loudness", "niet te lezen: \(t.filePath)")
+                    AnalyzerIssues.shared.record("loudness", "cannot read: \(t.filePath)")
                 } else if m?.lufs != nil {
                     doneCount += 1
                 }

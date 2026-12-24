@@ -200,7 +200,7 @@ public final class FeatureStore {
     }
 
     /// Throws unless the database at `path` passes SQLite's integrity check.
-    static func verify(path: String) throws {
+    public static func verify(path: String) throws {
         var config = Configuration()
         config.readonly = true
         let result = try DatabaseQueue(path: path, configuration: config).read { db in
@@ -419,6 +419,19 @@ public final class FeatureStore {
                     value TEXT
                 )
             """)
+
+            // Up to 2.1.0 a lookup during an outage was stamped as "looked up, nothing found" (measured: 24,615 rows
+            // stamped faster than MusicBrainz allows, all without genres). Which stamps are false cannot be told
+            // afterwards, so every fruitless one is dropped once and asked again.
+            if try String.fetchOne(db, sql: "SELECT value FROM analyzer_meta WHERE key = 'fruitless_lookups_reset'") == nil {
+                try db.execute(sql: """
+                    UPDATE track_features SET mb_checked_at = NULL, mb_artist_checked_at = NULL
+                    WHERE mb_genres IS NULL AND mb_checked_at IS NOT NULL
+                """)
+                try db.execute(sql: "UPDATE track_features SET deezer_genre_checked_at = NULL WHERE deezer_genres IS NULL")
+                try db.execute(sql: "UPDATE track_features SET popularity_checked_at = NULL WHERE popularity IS NULL")
+                try db.execute(sql: "INSERT INTO analyzer_meta (key, value) VALUES ('fruitless_lookups_reset', '1')")
+            }
 
             // Files the walk could not analyse (nearly always damaged audio). Without this memory every daily walk
             // decoded them again, and the only list of them was the log. Read by the status service.
@@ -1031,8 +1044,18 @@ public final class FeatureStore {
                       key_confidence=excluded.key_confidence, key_model=excluded.key_model,
                       energy=excluded.energy, energy_model=excluded.energy_model,
                       duration=excluded.duration, analyzed_at=excluded.analyzed_at,
-                      embedding=excluded.embedding, embedding_model=excluded.embedding_model, moods=excluded.moods,
-                      attributes=excluded.attributes, loudness=excluded.loudness,
+                      -- An analysis without a vector (no CLAP model, or a failed embed) keeps the vector the
+                      -- row had, with everything derived from it. Without a model the row loses its model name,
+                      -- so the first walk that does have one computes the vector again.
+                      embedding=COALESCE(excluded.embedding, embedding),
+                      embedding_model=CASE WHEN excluded.embedding IS NOT NULL OR embedding IS NULL
+                                             OR excluded.embedding_model IS NULL
+                                           THEN excluded.embedding_model ELSE embedding_model END,
+                      moods=CASE WHEN excluded.embedding IS NULL AND embedding IS NOT NULL
+                                 THEN moods ELSE excluded.moods END,
+                      attributes=CASE WHEN excluded.embedding IS NULL AND embedding IS NOT NULL
+                                      THEN attributes ELSE excluded.attributes END,
+                      loudness=excluded.loudness,
                       -- COALESCE, not overwrite: a file without an ISRC tag must not
                       -- wipe the one the dataset sidecar supplied. A tag that IS
                       -- present wins, because it is in the file itself.
@@ -1084,7 +1107,7 @@ public final class FeatureStore {
         (try? dbWriter.read { db in
             let r = try Row.fetchOne(db, sql: """
                 SELECT COUNT(*) AS c, COUNT(embedding) AS e, COUNT(tags) AS t, COUNT(attributes) AS a,
-                       COUNT(mb_genres) AS g, COUNT(popularity) AS p,
+                       COUNT(mb_genres) AS g, COUNT(popularity) AS p, COUNT(deezer_genres) AS dg,
                        SUM(CASE WHEN attributes LIKE '%"arousal"%' THEN 1 ELSE 0 END) AS ar,
                        SUM(CASE WHEN tags_model = ? THEN 1 ELSE 0 END) AS tm,
                        COUNT(identity_checked_at) AS id,
@@ -1092,7 +1115,7 @@ public final class FeatureStore {
                        strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-10 minutes') AS quiet
                 FROM track_features
             """, arguments: [ClapTagVocabulary.version])
-            // `g`/`p` fold in MB + popularity progress. `ar` (arousal coverage)
+            // `g`/`p`/`dg` fold in MB, popularity and Deezer-genre progress. `ar` (arousal coverage)
             // is folded in because adding a NEW attribute AXIS to already-populated
             // `attributes` JSON leaves COUNT(attributes) unchanged — without this
             // term a re-derived axis would never propagate to clients / library.db.
@@ -1108,9 +1131,12 @@ public final class FeatureStore {
             // runs — a client must not re-pull the whole corpus every 30 s — and exact once it has gone quiet.
             let stamp = r?["k"] as String? ?? "", quiet = r?["quiet"] as String? ?? ""
             let keys = stamp < quiet ? stamp : String(stamp.prefix(13))
-            return "\(r?["c"] as Int? ?? 0)/\(r?["e"] as Int? ?? 0)/\(r?["t"] as Int? ?? 0)/\(r?["a"] as Int? ?? 0)/\(r?["g"] as Int? ?? 0)/\(r?["p"] as Int? ?? 0)/\(r?["ar"] as Int? ?? 0)/\(r?["tm"] as Int? ?? 0)/\(r?["id"] as Int? ?? 0)/\(keys)"
-        }) ?? "0/0/0/0/0/0/0/0/0/"
+            return "\(r?["c"] as Int? ?? 0)/\(r?["e"] as Int? ?? 0)/\(r?["t"] as Int? ?? 0)/\(r?["a"] as Int? ?? 0)/\(r?["g"] as Int? ?? 0)/\(r?["p"] as Int? ?? 0)/\(r?["ar"] as Int? ?? 0)/\(r?["tm"] as Int? ?? 0)/\(r?["id"] as Int? ?? 0)/\(r?["dg"] as Int? ?? 0)/\(keys)"
+        }) ?? Self.unreadableSignature
     }
+
+    /// The content signature when the database could not be read. An empty library has a normal signature.
+    public static let unreadableSignature = "unreadable"
 
     /// Resolve a streamable on-disk file for a track's match key — backs the
     /// `/audio` endpoint (local playback on the phone). Tries the stored PK
@@ -1315,7 +1341,8 @@ public final class FeatureStore {
 
     /// Store the genres for a set of tracks and mark them enriched. An empty
     /// `genres` still stamps `mb_checked_at` (so a fruitless lookup isn't retried)
-    /// but leaves `mb_genres` NULL.
+    /// and leaves `mb_genres` as it was: an album lookup covers every track on the
+    /// album, also those that already got genres through the artist.
     public func setMBGenres(matchKeys: [String], genres: [String], checkedAt: String) throws {
         guard !matchKeys.isEmpty else { return }
         let value: String? = genres.isEmpty ? nil
@@ -1325,7 +1352,7 @@ public final class FeatureStore {
             let ph = matchKeys.map { _ in "?" }.joined(separator: ",")
             var args: [DatabaseValueConvertible?] = [value, checkedAt, checkedAt]
             args.append(contentsOf: matchKeys as [DatabaseValueConvertible])
-            try db.execute(sql: "UPDATE track_features SET mb_genres = ?, mb_checked_at = ?, updated_at = ? WHERE match_key IN (\(ph))",
+            try db.execute(sql: "UPDATE track_features SET mb_genres = COALESCE(?, mb_genres), mb_checked_at = ?, updated_at = ? WHERE match_key IN (\(ph))",
                            arguments: StatementArguments(args))
         }
     }
@@ -1386,7 +1413,7 @@ public final class FeatureStore {
             let ph = matchKeys.map { _ in "?" }.joined(separator: ",")
             var args: [DatabaseValueConvertible?] = [value, checkedAt, checkedAt]
             args.append(contentsOf: matchKeys as [DatabaseValueConvertible])
-            try db.execute(sql: "UPDATE track_features SET deezer_genres = ?, deezer_genre_checked_at = ?, updated_at = ? WHERE match_key IN (\(ph))",
+            try db.execute(sql: "UPDATE track_features SET deezer_genres = COALESCE(?, deezer_genres), deezer_genre_checked_at = ?, updated_at = ? WHERE match_key IN (\(ph))",
                            arguments: StatementArguments(args))
         }
     }
@@ -1482,7 +1509,7 @@ public final class FeatureStore {
     /// leaves the value NULL.
     public func setPopularity(matchKey: String, popularity: Int?, checkedAt: String) throws {
         try dbWriter.write { db in
-            try db.execute(sql: "UPDATE track_features SET popularity = ?, popularity_checked_at = ?, updated_at = ? WHERE match_key = ?",
+            try db.execute(sql: "UPDATE track_features SET popularity = COALESCE(?, popularity), popularity_checked_at = ?, updated_at = ? WHERE match_key = ?",
                            arguments: [popularity, checkedAt, checkedAt, matchKey])
         }
     }

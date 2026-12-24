@@ -63,6 +63,9 @@ else
   echo "⚠︎ no analyzer icon at $ICON — bundling without a custom icon"
 fi
 
+# The licences of the app itself and of what it contains travel with it.
+cp "$MACOS_DIR/../LICENSE" "$MACOS_DIR/../THIRD_PARTY_NOTICES.md" "$APP_PATH/Contents/Resources/"
+
 echo "── Step 3: codesign"
 SIGN_IDENTITY="${SIGN_IDENTITY:-}"
 NOTARIZE="${NOTARIZE:-0}"
@@ -89,6 +92,14 @@ else
     "$APP_PATH"
 fi
 
+CAN_NOTARIZE=0
+[[ "$NOTARIZE" == "1" && -n "${APPLE_ID:-}" && -n "${APPLE_TEAM_ID:-}" && -n "${APPLE_APP_PASSWORD:-}" ]] && CAN_NOTARIZE=1
+if [[ "$CAN_NOTARIZE" == "1" ]]; then
+  # The app needs a ticket of its own: the one on the DMG stays behind when the app is copied out of it.
+  echo "── Step 3b: notarize & staple app"
+  "$SCRIPT_DIR/notarize.sh" "$APP_PATH"
+fi
+
 echo "── Step 4: create DMG"
 STAGING=$(mktemp -d)
 cp -R "$APP_PATH" "$STAGING/"
@@ -111,14 +122,9 @@ for attempt in 1 2 3; do
 done
 rm -rf "$STAGING"
 
-if [[ "$NOTARIZE" == "1" && -n "${APPLE_ID:-}" && -n "${APPLE_TEAM_ID:-}" && -n "${APPLE_APP_PASSWORD:-}" ]]; then
+if [[ "$CAN_NOTARIZE" == "1" ]]; then
   echo "── Step 5: notarize & staple DMG"
-  xcrun notarytool submit "$DMG_PATH" \
-    --apple-id "$APPLE_ID" \
-    --team-id "$APPLE_TEAM_ID" \
-    --password "$APPLE_APP_PASSWORD" \
-    --wait
-  xcrun stapler staple "$DMG_PATH"
+  "$SCRIPT_DIR/notarize.sh" "$DMG_PATH"
 fi
 
 echo "── Step 6: write SHA-256 checksum"

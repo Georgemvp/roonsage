@@ -84,14 +84,27 @@ jobs:
           chmod +x scripts/build-analyzer-release.sh
           ./scripts/build-analyzer-release.sh "${{ steps.version.outputs.version }}"
 
+      # Without a signature and Apple's approval macOS refuses to run a downloaded command line tool.
       - name: Build CLI binary & checksums
+        env:
+          NOTARIZE: ${{ secrets.APPLE_ID != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APP_PASSWORD != '' && '1' || '0' }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           cd native/RoonSage
           swift build -c release --product roonsage-analyzer
           cp .build/release/roonsage-analyzer ../build/roonsage-analyzer
           cd ../build
-          zip "roonsage-analyzer-cli-${VERSION}.zip" roonsage-analyzer
+          if [[ -n "${SIGN_IDENTITY:-}" ]]; then
+            ../scripts/codesign-retry.sh --force --sign "$SIGN_IDENTITY" --options runtime --timestamp roonsage-analyzer
+          fi
+          cp ../../LICENSE ../../THIRD_PARTY_NOTICES.md .
+          zip "roonsage-analyzer-cli-${VERSION}.zip" roonsage-analyzer LICENSE THIRD_PARTY_NOTICES.md
+          if [[ -n "${SIGN_IDENTITY:-}" && "$NOTARIZE" == "1" ]]; then
+            ../scripts/notarize.sh "roonsage-analyzer-cli-${VERSION}.zip"
+          fi
           shasum -a 256 "RoonSage-Analyzer-${VERSION}.dmg" "roonsage-analyzer-cli-${VERSION}.zip" > SHA256SUMS.txt
 
       - name: Create GitHub Release
@@ -101,7 +114,7 @@ jobs:
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           cat > /tmp/notes.md << 'NOTES'
-          **RoonSage Analyzer** — standalone native macOS audio analyzer and feature/streaming server (macOS 14+).
+          **RoonSage Analyzer** — standalone native macOS audio analyzer and feature/streaming server (macOS 14+, Apple silicon).
 
           ### Highlights
           - Single-pass audio decoding: BPM, learned HPCP Camelot key, BS.1770 loudness, and 512-dim CLAP embeddings
@@ -110,7 +123,7 @@ jobs:
           - Incremental HTTP API (`:5766`) with gzip, `ETag`/`304`, `?since=`, and chunked Range streaming
           - Direct in-process sync into the companion database (no localhost HTTP round-trip)
           - Redesigned native macOS UI (EN + NL) with onboarding wizard, 9-stage pipeline, problem-files view, QR pairing, and 1-click CLAP model download
-          - Verified auto-updater (paginated GitHub releases, SHA-256 + `codesign --verify`)
+          - Verified auto-updater (SHA-256 checksum + the signature of this developer)
           - CLI binary (`roonsage-analyzer`) with `stats`, `unreadable`, `backup`, `vacuum`, `analyze`, and `serve`
 
           ### Install

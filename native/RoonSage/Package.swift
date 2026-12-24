@@ -91,7 +91,7 @@ let package = Package(
         ),
         .testTarget(
             name: "RoonSageCoreTests",
-            dependencies: ["RoonSageCore", "AudioAnalysis", "CLAPEngine", "AnalyzerCore"]
+            dependencies: ["RoonSageCore", "RoonSageUI", "AudioAnalysis", "CLAPEngine", "AnalyzerCore"]
         ),
     ]
 )

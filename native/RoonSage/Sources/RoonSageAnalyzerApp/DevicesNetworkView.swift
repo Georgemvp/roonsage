@@ -8,6 +8,7 @@ struct DevicesNetworkView: View {
     @State private var pending: [LibraryShareServer.PendingDevice] = []
     @State private var approved: [LibraryShareServer.ApprovedDevice] = []
     @State private var enforce = LibraryShareServer.enforceToken
+    @State private var trustHome = TrustedNetwork.enabled
     @State private var selectedIP = ""
     @State private var showQR = true
 
@@ -150,6 +151,16 @@ struct DevicesNetworkView: View {
             icon: "lock.shield",
             tint: .blue
         ) {
+            Toggle(LS("analyzer.devices.trustHome"), isOn: Binding(
+                get: { trustHome },
+                set: {
+                    trustHome = $0
+                    model.trustHomeNetwork = $0
+                }
+            ))
+            Text(trustHome ? LS("analyzer.devices.trustHomeOn") : LS("analyzer.devices.trustHomeOff"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Toggle(LS("analyzer.devices.enforce"), isOn: Binding(
                 get: { enforce },
                 set: {
@@ -184,11 +195,13 @@ struct DevicesNetworkView: View {
             pending = model.demoPendingDevices
             approved = model.demoApprovedDevices
             enforce = true
+            trustHome = model.trustHomeNetwork
             return
         }
         pending = LibraryShareServer.pendingDevices()
         approved = LibraryShareServer.approvedDevices()
         enforce = LibraryShareServer.enforceToken
+        trustHome = model.trustHomeNetwork
     }
 
     private static let relativeFormatter: RelativeDateTimeFormatter = {

@@ -17,6 +17,7 @@ public enum CLAPModelDownloader {
         case noReleaseFound
         case invalidArchive
         case checksumMismatch(expected: String, actual: String)
+        case checksumUnavailable
         case unpackFailed(String)
         case installFailed(String)
 
@@ -26,6 +27,7 @@ public enum CLAPModelDownloader {
             case .invalidArchive: return "Downloaded archive does not contain a valid CLAP model bundle."
             case let .checksumMismatch(expected, actual):
                 return "SHA-256 mismatch (expected \(expected.prefix(12))…, got \(actual.prefix(12))…)."
+            case .checksumUnavailable: return "The published checksum could not be read. Try again later."
             case let .unpackFailed(msg): return "Failed to unpack model archive: \(msg)"
             case let .installFailed(msg): return "Failed to install CLAP model: \(msg)"
             }
@@ -33,7 +35,6 @@ public enum CLAPModelDownloader {
     }
 
     public static let tagPrefix = "clap-coreml-v"
-    static let releasesBaseURL = "https://api.github.com/repos/Georgemvp/roonsage/releases"
 
     public static func defaultInstallDir() -> URL {
         CLAPModel.defaultInstallDir()
@@ -99,26 +100,12 @@ public enum CLAPModelDownloader {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    public static func fetchLatestRelease(maxPages: Int = 5) async -> ReleaseAsset? {
-        var nextURL: URL? = URL(string: "\(releasesBaseURL)?per_page=100")
-        var page = 0
-        var best: ReleaseAsset?
-        while let url = nextURL, page < maxPages {
-            page += 1
-            var req = URLRequest(url: url, timeoutInterval: 15)
-            req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            guard let (data, resp) = try? await URLSession.shared.data(for: req),
-                  let http = resp as? HTTPURLResponse, http.statusCode == 200 else { break }
-            if let found = newestAsset(fromReleasesJSON: data),
-               best == nil || isNewerVersion(found.version, than: best!.version) {
-                best = found
-            }
-            nextURL = nextLinkURL(from: http.value(forHTTPHeaderField: "Link"))
-        }
-        return best
+    /// nil when no model has been published. Throws when GitHub does not answer.
+    public static func fetchLatestRelease() async throws -> ReleaseAsset? {
+        try await ReleaseLookup.newest(tagPrefix: tagPrefix, parse: newestAsset(fromReleasesJSON:))
     }
 
-    /// Downloads, verifies SHA-256 (when published), unpacks atomically, validates
+    /// Downloads, verifies SHA-256 (a published checksum must be readable and match), unpacks atomically, validates
     /// the `.mlpackage` files + `clap_mel.json`, and moves them into `destination`.
     public static func downloadAndInstall(
         _ asset: ReleaseAsset,
@@ -142,10 +129,12 @@ public enum CLAPModelDownloader {
         let archive = staging.appendingPathComponent(asset.archiveName)
         try fm.moveItem(at: tmpFile, to: archive)
 
-        if let shaURL = asset.sha256URL,
-           let (shaData, shaResp) = try? await URLSession.shared.data(from: shaURL),
-           (shaResp as? HTTPURLResponse)?.statusCode == 200,
-           let expected = parseSHA256(String(bytes: shaData, encoding: .utf8) ?? "", forFile: asset.archiveName) {
+        if let shaURL = asset.sha256URL {
+            guard let (shaData, shaResp) = try? await URLSession.shared.data(from: shaURL),
+                  (shaResp as? HTTPURLResponse)?.statusCode == 200,
+                  let expected = parseSHA256(String(bytes: shaData, encoding: .utf8) ?? "", forFile: asset.archiveName) else {
+                throw DownloadError.checksumUnavailable
+            }
             let actual = try sha256Hex(of: archive)
             guard actual == expected else {
                 throw DownloadError.checksumMismatch(expected: expected, actual: actual)

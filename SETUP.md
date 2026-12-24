@@ -44,10 +44,10 @@ RoonSage has two parts:
 ## System Requirements
 
 ### RoonSage Analyzer (server — required)
-- **macOS 14 (Sonoma)** or later
+- **macOS 14 (Sonoma)** or later on a Mac with **Apple silicon** (M1 or newer)
 - **Always-on machine** (Mac Mini recommended, near your Roon Core for stability)
 - **Roon Core** (version 1.8+) on the same network
-- **Music library** on disk (FLAC, MP3, M4A; optional for audio analysis)
+- **Music library** on disk (FLAC, ALAC, M4A, AAC, MP3, WAV, AIFF; optional, for audio analysis). Ogg, Opus, WMA, APE and DSD files are skipped
 - ~5–15 minutes per 1000 tracks for initial audio feature extraction
 
 ### macOS App (client)
@@ -82,12 +82,14 @@ The macOS and iOS apps are **remote clients** that talk to the Analyzer over HTT
 3. **Launch** from Applications or Spotlight
 4. Follow the onboarding wizard:
    - **Music folder path** — where your FLAC/MP3/M4A files live (e.g. `/Volumes/Music`)
+   - **Online lookups** — genres and popularity from MusicBrainz and Deezer, which receive the artist, title and album of your tracks. On by default
    - **CLAP Sonic Engine** — 1-click download inside the app (optional; BPM/key/loudness work without it)
+   - **Trust my home network** — on by default: devices on your own network connect without a token. Turn it off on a shared network
    - **Optional integrations** — Plex, optional Roon Core, LLM provider, Last.fm, ListenBrainz, Discogs (Qobuz and the legacy Ollama tagger are no longer used in the Analyzer)
 
-If you see a security warning:
-- Right-click → Open → Open
-- Or System Settings → Privacy & Security → allow RoonSageAnalyzerApp
+The app is signed and approved by Apple, so it opens without a security warning. See a warning anyway? Then the download is damaged or not from this repository: check it against `SHA256SUMS.txt`.
+
+What is sent where, and who can reach the servers, is described in [`SECURITY.md`](SECURITY.md).
 
 ### First Run: Roon Authorization
 

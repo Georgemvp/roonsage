@@ -1,9 +1,11 @@
 import AnalyzerCore
+import AppKit
 import AudioAnalysis
 import CLAPEngine
 import Darwin
 import Foundation
 import Observation
+import os
 import RoonSageCore
 import RoonSageUI
 import ServiceManagement
@@ -67,6 +69,11 @@ final class AnalyzerModel {
         get { isDemoMode ? true : LibraryShareServer.enforceToken }
         set { guard !isDemoMode else { return }; LibraryShareServer.enforceToken = newValue }
     }
+    /// Devices on the home network and the tailnet come in without a token (`TrustedNetwork`).
+    var trustHomeNetwork: Bool {
+        get { isDemoMode ? true : TrustedNetwork.enabled }
+        set { guard !isDemoMode else { return }; TrustedNetwork.enabled = newValue }
+    }
     var datasetSidecarPath: String {
         get { RoonClient.shared.datasetSidecarPath }
         set { RoonClient.shared.datasetSidecarPath = newValue }
@@ -109,6 +116,11 @@ final class AnalyzerModel {
     private(set) var isFetchingDataset = false
     private(set) var datasetFetchStatus: String?
     private(set) var maintenanceStatus: String?
+    /// Why the database can't be used: it doesn't open, or it failed its integrity check. Without this the app looked
+    /// like a fresh install: empty, and no server.
+    private(set) var databaseProblem: String?
+    /// The backup that can replace a damaged database.
+    private(set) var restorableBackup: String?
     var status = ""
 
     enum CLAPLoadState: Equatable {
@@ -169,13 +181,38 @@ final class AnalyzerModel {
     private var revisionRefreshTask: Task<Void, Never>?
     private var watchdog: MainThreadWatchdog?
     private var lastWalkEnd: Date?
+    /// Something asked for the pipeline while it was busy: a change in the music folder, a drive that came back, a
+    /// model that finished loading. It runs once more when it is done.
+    private var diskRerunRequested = false
+    private var networkRerunRequested = false
+    /// A lookup service stopped answering; the hourly upkeep starts the enrichment again.
+    private var enrichmentIncomplete = false
+    private var walkedWithoutCLAP = false
+    private static let restoreKey = "restore_backup"
+    private static let volumeNotifications = [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification]
 
     // MARK: - Init
 
     init() {
         isDemoMode = false
-        store = try? FeatureStore(path: FeatureStore.defaultPath())
         let d = UserDefaults.standard
+        let database = FeatureStore.defaultPath()
+        // Asked for in the previous session. Only here is it certain that nothing has the database open.
+        if let snapshot = d.string(forKey: Self.restoreKey) {
+            d.removeObject(forKey: Self.restoreKey)
+            do {
+                try AnalyzerBackup.restore(from: snapshot, to: database)
+            } catch {
+                AnalyzerIssues.shared.record("database", "restore of \(snapshot) failed: \(error)")
+            }
+        }
+        do {
+            store = try FeatureStore(path: database)
+        } catch {
+            store = nil
+            databaseProblem = error.localizedDescription
+            AnalyzerIssues.shared.record("database", "cannot open \(database): \(error)")
+        }
         musicPath = d.string(forKey: "music_path") ?? ""
         clapModelDir = d.string(forKey: "clap_model_dir") ?? ""
         port = d.string(forKey: "serve_port") ?? "5766"
@@ -328,15 +365,19 @@ final class AnalyzerModel {
         autoCalibrationLoop()
         autoUpkeepLoop()
         reconfigureWatcher()
+        observeVolumes()
         startWatchdog()
 
         if let store {
-            Task.detached(priority: .utility) {
-                let verdict = store.verifyIntegrity()
-                if verdict != "ok" {
-                    AnalyzerIssues.shared.record("database", "integrity check failed: \(verdict)")
-                }
+            Task { [weak self] in
+                let verdict = await Task.detached(priority: .utility) { store.verifyIntegrity() }.value
+                guard verdict != "ok" else { return }
+                AnalyzerIssues.shared.record("database", "integrity check failed: \(verdict)")
+                self?.databaseProblem = verdict
+                self?.findRestorableBackup()
             }
+        } else {
+            findRestorableBackup()
         }
 
         if autoStart, !musicPath.isEmpty {
@@ -453,6 +494,54 @@ final class AnalyzerModel {
         }
     }
 
+    // MARK: - Damaged database
+
+    private var backupDirectory: String { (databasePath as NSString).deletingLastPathComponent + "/backups" }
+
+    private func findRestorableBackup() {
+        let directory = backupDirectory
+        Task { [weak self] in
+            let found = await Task.detached(priority: .userInitiated) { AnalyzerBackup.newestUsable(in: directory) }.value
+            self?.restorableBackup = found
+        }
+    }
+
+    /// Restarts the app, which swaps the database before it opens it.
+    func restoreBackupAndRelaunch() {
+        guard let restorableBackup else { return }
+        UserDefaults.standard.set(restorableBackup, forKey: Self.restoreKey)
+        SingleInstance.relaunch()
+    }
+
+    // MARK: - Music drive
+
+    /// The drive with the music can come and go: it is often mounted after this app started at login.
+    private func observeVolumes() {
+        for name in Self.volumeNotifications {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.checkMusicVolume() }
+            }
+        }
+    }
+
+    private func checkMusicVolume() {
+        let path = musicPath
+        guard !path.isEmpty else { return }
+        Task { [weak self] in
+            let missing = await Task.detached(priority: .utility) { MusicVolume.isMissing(for: path) }.value
+            guard let self else { return }
+            let cameBack = self.volumeMissing && !missing
+            if missing != self.volumeMissing || (!missing && !self.isWatchingFolder) {
+                self.volumeMissing = missing
+                self.reconfigureWatcher()
+            }
+            if cameBack, self.autoStart {
+                Log.info("Music drive is back — starting the pipeline", category: .audio)
+                self.requestPipeline()
+            }
+        }
+    }
+
     // MARK: - FSEvents Folder Watcher
 
     private func reconfigureWatcher() {
@@ -465,9 +554,9 @@ final class AnalyzerModel {
         if folderWatcher == nil {
             folderWatcher = FolderWatcher(debounceSeconds: 10) { [weak self] in
                 Task { @MainActor in
-                    guard let self, self.autoStart, !self.isPausedAll, !self.isAnalyzing else { return }
-                    Log.info("FSEvents detected music library change — starting incremental walk", category: .audio)
-                    self.startAnalyze()
+                    guard let self, self.autoStart, !self.isPausedAll else { return }
+                    Log.info("FSEvents detected music library change", category: .audio)
+                    self.requestPipeline()
                 }
             }
         }
@@ -481,68 +570,79 @@ final class AnalyzerModel {
     /// and network enrichment independently so the spinning drive is never thrashed.
     func runFullPipeline() {
         isPausedAll = false
-        guard diskPipelineTask == nil else { return }
+        requestPipeline()
+    }
+
+    /// Starts the pipeline, or remembers to run it once more when it is still busy (also when it is winding down after
+    /// a pause: two at the same time would skip each other's stages).
+    private func requestPipeline() {
+        guard !isPausedAll else { return }
         startNetworkEnrichmentPipeline()
         guard let store, !musicPath.isEmpty else { return }
+        guard diskPipelineTask == nil, !isAnalyzing else { diskRerunRequested = true; return }
         let path = musicPath
-
+        diskRerunRequested = false
         diskPipelineTask = Task { [weak self] in
-            defer {
-                Task { @MainActor [weak self] in
-                    self?.diskPipelineTask = nil
-                    self?.refresh()
-                }
-            }
-            guard let self else { return }
-
-            if MusicVolume.isMissing(for: path) {
-                self.volumeMissing = true
-                self.status = LS("analyzer.status.volumeMissing")
-                return
-            }
-            self.volumeMissing = false
-
-            let fresh = await Task.detached(priority: .utility) { store.stats() }.value
-            self.stats = fresh
-
-            if self.autoLoudness, fresh.total > 0 {
-                await self.runLoudnessStage(store: store)
-                if Task.isCancelled || self.isPausedAll { return }
-                await self.runKeyStage(store: store)
-                if Task.isCancelled || self.isPausedAll { return }
-            }
-
-            await self.runWalkStage(store: store, path: path)
-            if Task.isCancelled || self.isPausedAll { return }
-
-            if self.autoIdentity {
-                await self.runIdentityStage(store: store)
-                if Task.isCancelled || self.isPausedAll { return }
-            }
-
-            if self.autoLyrics {
-                await self.runLyricsStage(store: store)
-                if Task.isCancelled || self.isPausedAll { return }
-            }
-
-            if await self.awaitCLAP() != nil {
-                await self.runAttributeBackfillStage(store: store)
-                if Task.isCancelled || self.isPausedAll { return }
-                await self.runTagStage(store: store)
-                if Task.isCancelled || self.isPausedAll { return }
-            }
-
-            self.startCalibration()
-            self.startNetworkEnrichmentPipeline()
+            await self?.runDiskStages(store: store, path: path)
+            self?.diskPipelineTask = nil
+            self?.refresh()
+            self?.runRequestedPipeline()
         }
+    }
+
+    private func runRequestedPipeline() {
+        if diskRerunRequested { requestPipeline() }
+    }
+
+    private func runDiskStages(store: FeatureStore, path: String) async {
+        if MusicVolume.isMissing(for: path) {
+            volumeMissing = true
+            status = LS("analyzer.status.volumeMissing")
+            return
+        }
+        volumeMissing = false
+
+        let fresh = await Task.detached(priority: .utility) { store.stats() }.value
+        stats = fresh
+
+        if autoLoudness, fresh.total > 0 {
+            await runLoudnessStage(store: store)
+            if Task.isCancelled || isPausedAll { return }
+            await runKeyStage(store: store)
+            if Task.isCancelled || isPausedAll { return }
+        }
+
+        await runWalkStage(store: store, path: path)
+        if Task.isCancelled || isPausedAll { return }
+
+        if autoIdentity {
+            await runIdentityStage(store: store)
+            if Task.isCancelled || isPausedAll { return }
+        }
+
+        if autoLyrics {
+            await runLyricsStage(store: store)
+            if Task.isCancelled || isPausedAll { return }
+        }
+
+        if await awaitCLAP() != nil {
+            await runAttributeBackfillStage(store: store)
+            if Task.isCancelled || isPausedAll { return }
+            await runTagStage(store: store)
+            if Task.isCancelled || isPausedAll { return }
+        }
+
+        startCalibration()
+        startNetworkEnrichmentPipeline()
     }
 
     func pauseAll() {
         isPausedAll = true
+        diskRerunRequested = false
+        networkRerunRequested = false
+        // The tasks clear themselves once their current stage has stopped.
         diskPipelineTask?.cancel()
-        diskPipelineTask = nil
         networkPipelineTask?.cancel()
-        networkPipelineTask = nil
         walker?.cancel()
         loudnessBackfill?.cancel()
         keyBackfill?.cancel()
@@ -567,6 +667,7 @@ final class AnalyzerModel {
         let path = musicPath
         Task { [weak self] in
             await self?.runWalkStage(store: store, path: path)
+            self?.runRequestedPipeline()
         }
     }
 
@@ -576,7 +677,7 @@ final class AnalyzerModel {
         guard let store, !musicPath.isEmpty, !isAnalyzing else { return }
         isPausedAll = false
         Task { [weak self] in
-            await Task.detached(priority: .userInitiated) {
+            _ = await Task.detached(priority: .userInitiated) {
                 AnalyzerIssues.shared.write("mark all for reanalysis") {
                     _ = try store.markAllForReanalysis()
                 }
@@ -589,8 +690,11 @@ final class AnalyzerModel {
         guard !isAnalyzing else { return }
         isAnalyzing = true
         analyze = nil
+        // A download that is running is worth the wait: without the model every file would be decoded twice.
+        if case .downloading = clapLoadState { status = LS("analyzer.status.waitingForCLAP") }
+        let loadedClap = await awaitCLAP(includingDownload: true)
         status = LS("analyzer.status.scanning")
-        let loadedClap = await awaitCLAP()
+        walkedWithoutCLAP = loadedClap == nil
         if loadedClap == nil {
             Log.info("Analysis starting without CLAP model (scalar-only).", category: .audio)
         }
@@ -600,17 +704,27 @@ final class AnalyzerModel {
             minBpm: bpmMin, maxBpm: bpmMax, priorBpm: bpmPrior
         )
         walker = w
-        let (ok, failed) = await Task.detached(priority: .utility) {
-            await w.run(musicDir: path) { p in
+        // Paused while the model was loading: `pauseAll` had no walker to cancel yet.
+        guard !isPausedAll else {
+            walker = nil
+            isAnalyzing = false
+            return
+        }
+        let (ok, failed, missing) = await Task.detached(priority: .utility) {
+            let result = await w.run(musicDir: path) { p in
                 Task { @MainActor [weak self] in self?.analyze = p }
             }
+            return (result.analyzed, result.failed, MusicVolume.isMissing(for: path))
         }.value
         walker = nil
         isAnalyzing = false
-        lastWalkEnd = Date()
+        volumeMissing = missing
         refresh()
         refreshUnreadableFiles()
-        status = String(format: LS("analyzer.status.walkDone"), ok, failed, stats.total)
+        // A round cut short by a missing drive doesn't count as today's round.
+        if missing { status = LS("analyzer.status.volumeMissing"); return }
+        lastWalkEnd = Date()
+        if !isPausedAll { status = String(format: LS("analyzer.status.walkDone"), ok, failed, stats.total) }
     }
 
     func startTag() {
@@ -764,21 +878,27 @@ final class AnalyzerModel {
     // MARK: - Network Enrichment Pipeline (MusicBrainz → Deezer Genres → Deezer Popularity)
 
     func startNetworkEnrichmentPipeline() {
-        guard networkPipelineTask == nil, let store else { return }
+        guard let store else { return }
+        guard networkPipelineTask == nil else { networkRerunRequested = true; return }
+        networkRerunRequested = false
         networkPipelineTask = Task { [weak self] in
-            defer {
-                Task { @MainActor [weak self] in self?.networkPipelineTask = nil }
-            }
+            await self?.runNetworkStages(store: store)
             guard let self else { return }
-            let fresh = await Task.detached(priority: .utility) { store.stats() }.value
-            self.stats = fresh
-            guard fresh.total > 0 || !self.musicPath.isEmpty else { return }
-            if self.autoEnrich { await self.runMBEnrichStage(store: store) }
-            if Task.isCancelled || self.isPausedAll { return }
-            if self.autoDeezerGenre { await self.runDeezerGenreStage(store: store) }
-            if Task.isCancelled || self.isPausedAll { return }
-            if self.autoPopularity { await self.runPopularityStage(store: store) }
+            self.networkPipelineTask = nil
+            if self.networkRerunRequested, !self.isPausedAll { self.startNetworkEnrichmentPipeline() }
         }
+    }
+
+    private func runNetworkStages(store: FeatureStore) async {
+        let fresh = await Task.detached(priority: .utility) { store.stats() }.value
+        stats = fresh
+        guard fresh.total > 0 || !musicPath.isEmpty else { return }
+        enrichmentIncomplete = false
+        if autoEnrich { await runMBEnrichStage(store: store) }
+        if Task.isCancelled || isPausedAll { return }
+        if autoDeezerGenre { await runDeezerGenreStage(store: store) }
+        if Task.isCancelled || isPausedAll { return }
+        if autoPopularity { await runPopularityStage(store: store) }
     }
 
     func startEnrich() {
@@ -794,9 +914,10 @@ final class AnalyzerModel {
         enrich = nil
         let e = GenreEnricher(store: store, client: .shared)
         enricher = e
-        await Task.detached(priority: .utility) {
+        let complete = await Task.detached(priority: .utility) {
             await e.run { p in Task { @MainActor [weak self] in self?.enrich = p } }
         }.value
+        if !complete { enrichmentIncomplete = true }
         enricher = nil
         isEnriching = false
         refresh()
@@ -815,9 +936,10 @@ final class AnalyzerModel {
         deezerGenre = nil
         let e = DeezerGenreEnricher(store: store)
         deezerGenreEnricher = e
-        await Task.detached(priority: .utility) {
+        let complete = await Task.detached(priority: .utility) {
             await e.run { p in Task { @MainActor [weak self] in self?.deezerGenre = p } }
         }.value
+        if !complete { enrichmentIncomplete = true }
         deezerGenreEnricher = nil
         isDeezerGenreEnriching = false
         refresh()
@@ -836,9 +958,10 @@ final class AnalyzerModel {
         popularity = nil
         let e = PopularityEnricher(store: store, client: .shared)
         popularityEnricher = e
-        await Task.detached(priority: .utility) {
+        let complete = await Task.detached(priority: .utility) {
             await e.run { p in Task { @MainActor [weak self] in self?.popularity = p } }
         }.value
+        if !complete { enrichmentIncomplete = true }
         popularityEnricher = nil
         isPopularityEnriching = false
         refresh()
@@ -879,12 +1002,14 @@ final class AnalyzerModel {
 
     func autoUpkeepLoop() {
         guard upkeepLoop == nil, let store else { return }
-        let backups = (store.databasePath as NSString).deletingLastPathComponent + "/backups"
+        let backups = backupDirectory
         upkeepLoop = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(3600))
                 guard let self, !Task.isCancelled else { return }
                 self.refresh()
+                self.checkMusicVolume()   // for a drive whose notification was missed
+                if self.enrichmentIncomplete, !self.isPausedAll { self.startNetworkEnrichmentPipeline() }
                 guard !self.isAnalyzing, !self.isLoudnessBackfilling, !self.isKeyBackfilling else { continue }
                 await Task.detached(priority: .background) {
                     do {
@@ -895,10 +1020,11 @@ final class AnalyzerModel {
                         AnalyzerIssues.shared.record("backup", "\(error)")
                     }
                 }.value
-                if let end = self.lastWalkEnd, Date().timeIntervalSince(end) >= 86_400,
-                   !self.isPausedAll, self.autoStart, !self.musicPath.isEmpty,
+                // No finished round yet counts as due: the drive was missing when the app started.
+                let due = self.lastWalkEnd.map { Date().timeIntervalSince($0) >= 86_400 } ?? true
+                if due, self.diskPipelineTask == nil, !self.isPausedAll, self.autoStart, !self.musicPath.isEmpty,
                    !MusicVolume.isMissing(for: self.musicPath) {
-                    self.runFullPipeline()
+                    self.requestPipeline()
                 }
             }
         }
@@ -906,10 +1032,15 @@ final class AnalyzerModel {
 
     // MARK: - CLAP Model Loading & One-Click Download
 
-    private func awaitCLAP() async -> CLAPModel? {
+    private func awaitCLAP(includingDownload: Bool = false) async -> CLAPModel? {
         loadCLAPIfNeeded()
-        while case .loading = clapLoadState {
-            try? await Task.sleep(for: .milliseconds(100))
+        while !Task.isCancelled, !isPausedAll {
+            switch clapLoadState {
+            case .loading: break
+            case .downloading where includingDownload: break
+            default: return clap
+            }
+            try? await Task.sleep(for: .milliseconds(200))
         }
         return clap
     }
@@ -937,6 +1068,10 @@ final class AnalyzerModel {
             if let loaded {
                 Task { await SonicFit.shared.register(ClapSonicFit(clap: loaded)) }
                 self.clapLoadState = .ready(modelVersion: loaded.modelVersion, canEmbedText: loaded.canEmbedText)
+                if self.walkedWithoutCLAP, self.autoStart {
+                    self.walkedWithoutCLAP = false
+                    self.requestPipeline()
+                }
             } else {
                 self.clapLoadState = .failed(LS("analyzer.clap.loadFailed"))
             }
@@ -953,15 +1088,13 @@ final class AnalyzerModel {
         clapLoadState = .downloading(0)
         status = LS("analyzer.clap.searching")
         Task { [weak self] in
-            guard let release = await Task.detached(priority: .userInitiated, operation: {
-                await CLAPModelDownloader.fetchLatestRelease()
-            }).value else {
-                guard let self else { return }
-                self.clapLoadState = .missing
-                self.status = LS("analyzer.clap.noRelease")
-                return
-            }
             do {
+                guard let release = try await CLAPModelDownloader.fetchLatestRelease() else {
+                    guard let self else { return }
+                    self.clapLoadState = .missing
+                    self.status = LS("analyzer.clap.noRelease")
+                    return
+                }
                 try await CLAPModelDownloader.downloadAndInstall(release) { progress in
                     Task { @MainActor [weak self] in
                         self?.clapLoadState = .downloading(progress)
@@ -983,9 +1116,12 @@ final class AnalyzerModel {
 
     private func applyLaunchAtLogin(_ on: Bool) {
         guard #available(macOS 13.0, *) else { return }
+        func isRegistered() -> Bool { [.enabled, .requiresApproval].contains(SMAppService.mainApp.status) }
+        // Putting the switch back below calls this again; then there is nothing left to do.
+        guard on != isRegistered() else { return }
         if on, FileManager.default.fileExists(atPath: SingleInstance.launchAgentPlistURL.path) {
-            launchAtLogin = false
             maintenanceStatus = String(format: LS("analyzer.maintenance.launchAgentActive"), SingleInstance.launchAgentLabel)
+            launchAtLogin = false
             return
         }
         do {
@@ -993,6 +1129,7 @@ final class AnalyzerModel {
         } catch {
             maintenanceStatus = error.localizedDescription
         }
+        if isRegistered() != on { launchAtLogin = !on }
     }
 
     func backupDatabase() {
@@ -1040,9 +1177,7 @@ final class AnalyzerModel {
         datasetFetchStatus = LS("analyzer.dataset.searching")
         Task { [weak self] in
             do {
-                guard let release = await Task.detached(priority: .utility, operation: {
-                    await DatasetFetcher.fetchLatestRelease()
-                }).value else {
+                guard let release = try await DatasetFetcher.fetchLatestRelease() else {
                     guard let self else { return }
                     self.isFetchingDataset = false
                     self.datasetFetchStatus = LS("analyzer.dataset.none")
@@ -1234,6 +1369,7 @@ final class AnalyzerModel {
         guard isServing, let store else { return }
         Task.detached(priority: .utility) {
             let sig = store.contentSignature()
+            guard sig != FeatureStore.unreadableSignature else { return }
             await MainActor.run {
                 if RoonClient.shared.featuresRevision != sig {
                     RoonClient.shared.featuresRevision = sig
@@ -1278,7 +1414,7 @@ final class AnalyzerModel {
 
     private func updateStageTelemetry() {
         let d = AnalyzerDiagnostics.shared
-        d.updateStageProgress(stage: "audio", done: analyze.map { $0.done + $0.failed } ?? 0, active: isAnalyzing)
+        d.updateStageProgress(stage: "audio", done: analyze?.scanned ?? 0, active: isAnalyzing)
         d.updateStageProgress(stage: "loudness", done: loudness?.done ?? 0, active: isLoudnessBackfilling)
         d.updateStageProgress(stage: "keys", done: keyProgress?.done ?? 0, active: isKeyBackfilling)
         d.updateStageProgress(stage: "identity", done: identity?.checked ?? 0, active: isIdentityBackfilling)
@@ -1332,8 +1468,9 @@ final class MainThreadWatchdog: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.roonsage.analyzer.watchdog", qos: .utility)
     private let activeStages: @MainActor @Sendable () -> [String]
     private var timer: (any DispatchSourceTimer)?
-    private var pending = AtomicFlag(false)
-    private var dispatchedAt: ContinuousClock.Instant?
+    /// When the ping that is still waiting for the main thread was sent; nil when none is. Read and written on the
+    /// timer's queue and on the main thread.
+    private let sentPing = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
 
     init(activeStages: @escaping @MainActor @Sendable () -> [String]) {
         self.activeStages = activeStages
@@ -1353,33 +1490,31 @@ final class MainThreadWatchdog: @unchecked Sendable {
     func stop() {
         timer?.cancel()
         timer = nil
-        pending.set(false)
-        dispatchedAt = nil
+        sentPing.withLock { $0 = nil }
     }
 
     private func tick() {
-        if pending.get() {
+        let sentAt = ContinuousClock.now
+        let waitingSince = sentPing.withLock { ping -> ContinuousClock.Instant? in
+            if ping == nil { ping = sentAt; return nil }
+            return ping
+        }
+        if let waitingSince {
             // Previous ping still blocked on the main thread — wait until it drains
             // or log once if it has already stalled >= 1500 ms.
-            if let start = dispatchedAt {
-                let d = start.duration(to: .now)
-                let ms = Double(d.components.seconds) * 1_000.0 + Double(d.components.attoseconds) / 1e15
-                if ms >= 1_500 {
-                    dispatchedAt = .now
-                    AnalyzerDiagnostics.shared.recordUIHitch(durationMs: ms, activeStages: ["main-thread-blocked"])
-                }
+            let d = waitingSince.duration(to: sentAt)
+            let ms = Double(d.components.seconds) * 1_000.0 + Double(d.components.attoseconds) / 1e15
+            if ms >= 1_500 {
+                sentPing.withLock { if $0 != nil { $0 = sentAt } }
+                AnalyzerDiagnostics.shared.recordUIHitch(durationMs: ms, activeStages: ["main-thread-blocked"])
             }
             return
         }
-        pending.set(true)
-        let sentAt = ContinuousClock.now
-        dispatchedAt = sentAt
         let stagesProvider = activeStages
         DispatchQueue.main.async { [weak self] in
             let d = sentAt.duration(to: .now)
             let ms = Double(d.components.seconds) * 1_000.0 + Double(d.components.attoseconds) / 1e15
-            self?.pending.set(false)
-            self?.dispatchedAt = nil
+            self?.sentPing.withLock { $0 = nil }
             if ms >= 150 {
                 let stages = MainActor.assumeIsolated { stagesProvider() }
                 AnalyzerDiagnostics.shared.recordUIHitch(durationMs: ms, activeStages: stages)

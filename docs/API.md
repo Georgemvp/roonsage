@@ -5,10 +5,12 @@ The Analyzer serves analyzed audio features, CLAP embeddings, artwork, lyrics, a
 ## Authentication & Security
 
 - **`GET /health` and `HEAD /health`** are always public and return cached counts without blocking on SQLite writes.
-- All other endpoints require a token when configured:
+- All other endpoints ask devices outside your own network for a token:
   - Header: `X-RoonSage-Token: <master-or-approved-device-token>`
   - Query parameter (for media loaders only): `?token=<token>` on `/audio` and `/artwork`
-- Loopback (`127.0.0.1`, `::1`, `localhost`) and trusted private/tailnet peers (configured via `TrustedNetwork`) are exempt.
+- Loopback and devices on your own network or tailnet are exempt by default. **Devices & Network → Trust my home network and tailnet** turns that off for everything except loopback.
+- The exemption only holds for a request with a local `Host`: an IP address, a name without dots, or a name under `.local`, `.localhost`, `.localdomain`, `.lan`, `.internal`, `.home.arpa` or `.ts.net`. Behind a reverse proxy with a public name, send the token. A request with an `Origin` from outside those names needs a token too.
+- `503 Service Unavailable` on `/features` and `/embeddings` means that the database could not be read. Keep the data you have and try again later.
 - Brute-force throttling returns `429 Too Many Requests` after repeated failed attempts from an untrusted IP.
 - **No wildcard CORS header** (`Access-Control-Allow-Origin: *`) is sent, preventing arbitrary browser tabs from querying loopback endpoints.
 

@@ -16,6 +16,19 @@ The per-tag notes on GitHub are authoritative; the themed highlights below
 summarise the major native milestones. (The `legacy-docker/` entries further
 down document the **deprecated** Docker/Python web app, kept for reference only.)
 
+### Analyzer — ready for other people (unreleased)
+
+Result of the audit in `native/docs/ANALYZER_AUDIT_2026-12-24.md`.
+
+- **Lookups:** an outage or a refused request is no longer stored as "this track has no genre". Such tracks stay open and are looked up again; a pass stops after three unanswered requests in a row. The analyzer and the discovery features now share one request limit per service. The first start after this update asks again for every track without a result.
+- **Library walk:** reading tags no longer keeps embedded artwork in memory until the walk ends. A failed embedding keeps the vector that a track already had. Files that are skipped count as progress, so a walk is no longer reported as stalled.
+- **App:** a damaged database is reported, with an offer to restore the newest good backup. Work continues after the music drive is mounted, after the model is loaded, and after a change during a running round. A failed update explains why.
+- **Updates:** an update must carry the signature of the same developer team, and a published checksum must be readable and match. The app checks once a day.
+- **Access:** token-free access from this Mac and the home network no longer works for a website in a browser (DNS rebinding, and commands sent with a disguised content type). The setup wizard and **Devices & Network** have a switch for trusting the home network. The share server limits header size and request time.
+- **Model download:** finds the newest model release however many app releases came after it, and refuses it when its checksum cannot be read.
+- **Language:** the choice in Settings and the system language now decide the texts. Before, the app was always in English. The setting in the Mac and iOS apps works too.
+- **Release:** the command line tool is signed and approved by Apple, the app carries its own approval ticket, and both contain the licence texts.
+
 ### Analyzer v2.1 — Automatic Diagnostics & Audit Polish (2026-12-24)
 
 - Added `AnalyzerDiagnostics` telemetry engine (`AnalyzerDiagnostics.swift`): tracks per-operation latencies (avg/p50/p95/max), clusters recurring errors with normalized fingerprints and 5-minute burst detection, monitors memory footprint, idle memory growth, SQLite WAL size, HTTP cache hit rate/coalescing, main-thread UI hitches (`MainThreadWatchdog`), and stalled pipeline stages. Writes rotated JSONL logs (`events.jsonl` + `events.jsonl.1`) off-thread.

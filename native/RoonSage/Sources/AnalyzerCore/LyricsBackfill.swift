@@ -62,7 +62,7 @@ public final class LyricsBackfill {
                     AnalyzerIssues.shared.write("\(pending.count) songteksten") {
                         try store.setLyricsBatch(pending, checkedAt: Self.now())
                     }
-                    AnalyzerIssues.shared.record("volume", "muziekschijf niet aangekoppeld, songteksten gestopt")
+                    AnalyzerIssues.shared.record("volume", "music drive not mounted, lyrics pass stopped")
                     return found
                 }
                 let resolved = autoreleasepool {

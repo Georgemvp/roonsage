@@ -4,6 +4,9 @@ import Darwin   // malloc_zone_pressure_relief
 import Foundation
 
 public struct AnalyzeProgress: Sendable {
+    /// Files looked at, including the ones that needed nothing. The only number that moves in a round over a
+    /// library that is already analysed.
+    public var scanned: Int
     public var done: Int
     public var total: Int
     public var failed: Int
@@ -86,12 +89,14 @@ public final class LibraryWalker {
 
     private enum WalkResult: Sendable {
         case full(TrackFeatureRow)
-        case embeddingOnly(matchKey: String, embedding: [Float]?, model: String, moods: String?, attributes: String?)
+        case embeddingOnly(matchKey: String, embedding: [Float], model: String, moods: String?, attributes: String?)
         case failed(String, mtime: Double, reason: String)
     }
 
-    private static func nextURL(from enumerator: FileManager.DirectoryEnumerator) -> URL? {
-        enumerator.nextObject() as? URL
+    /// What the walk does with the next entry of the folder tree.
+    private enum Step {
+        case end, driveGone, notAudio, skip
+        case analyze(URL, mtime: Double, mode: Mode, meta: TrackMetadata, key: String)
     }
 
     public func cancel() { cancelled.set(true) }
@@ -105,7 +110,7 @@ public final class LibraryWalker {
         let iso = ISO8601DateFormatter()
         let t0 = Date()
         var lastReport = Date.distantPast
-        var done = 0, failed = 0, discovered = 0, relinked = 0
+        var scanned = 0, done = 0, failed = 0, discovered = 0, relinked = 0
 
         guard let en = FileManager.default.enumerator(
             at: URL(fileURLWithPath: musicDir),
@@ -134,7 +139,7 @@ public final class LibraryWalker {
                 let processed = done + failed
                 let rate = Double(processed) / max(0.001, now.timeIntervalSince(t0))
                 onProgress(AnalyzeProgress(
-                    done: done, total: max(discovered, processed), failed: failed, rate: rate,
+                    scanned: scanned, done: done, total: max(discovered, processed), failed: failed, rate: rate,
                     etaSeconds: rate > 0 ? Double(max(0, discovered - processed)) / rate : 0
                 ))
             }
@@ -152,7 +157,7 @@ public final class LibraryWalker {
                     done += 1
                 case .failed(let path, let mtime, let reason):
                     failed += 1
-                    AnalyzerIssues.shared.record("analysis", "mislukt (\(reason)): \(path)")
+                    AnalyzerIssues.shared.record("analysis", "failed (\(reason)): \(path)")
                     // Not when the drive or the file is gone: that says nothing about the audio.
                     if !MusicVolume.isMissing(for: path), FileManager.default.fileExists(atPath: path) {
                         AnalyzerIssues.shared.write("onleesbaar bestand \(path)") {
@@ -163,27 +168,26 @@ public final class LibraryWalker {
                 reportProgress()
             }
 
-            while let url = Self.nextURL(from: en) {
-                if cancelled.get() { break }
-                if MusicVolume.isMissing(for: musicDir) {
-                    AnalyzerIssues.shared.record("volume", "muziekschijf niet aangekoppeld, analyse gestopt")
-                    break
-                }
-                guard Self.isAudioFile(url) else { continue }
-                guard let mtime = Self.mtime(url) else { continue }
+            /// Looks at the next file. Everything here is synchronous, so it can and must run in an autorelease pool:
+            /// reading tags pulls the embedded artwork into memory, and this task has no run loop that drains it. A
+            /// round that read the tags of 12.000 files held 4,5 GB.
+            func nextStep() -> Step {
+                guard let url = en.nextObject() as? URL else { return .end }
+                if MusicVolume.isMissing(for: musicDir) { return .driveGone }
+                guard Self.isAudioFile(url), let mtime = Self.mtime(url) else { return .notAudio }
 
                 // Fast path: this exact file, unchanged, already carries the current
                 // model — skip without paying a tag read. A miss here says nothing
                 // (a colliding twin holds the row); the match_key check below decides.
                 if let currentModel {
                     let byPath = store.rowState(path: url.path, mtime: mtime)
-                    if byPath.exists && byPath.model == currentModel { continue }
+                    if byPath.exists && byPath.model == currentModel { return .skip }
                 } else if store.isAnalyzed(path: url.path, mtime: mtime) {
-                    continue
+                    return .skip
                 }
 
-                if store.isKnownTwin(path: url.path, mtime: mtime, currentModel: currentModel) { continue }
-                if store.isUnreadable(path: url.path, mtime: mtime) { continue }
+                if store.isKnownTwin(path: url.path, mtime: mtime, currentModel: currentModel) { return .skip }
+                if store.isUnreadable(path: url.path, mtime: mtime) { return .skip }
 
                 // Decide on the STORAGE key, so the skip-check and the upsert agree
                 // (see FeatureStore.rowState(matchKey:)): reading tags costs a few ms,
@@ -193,7 +197,7 @@ public final class LibraryWalker {
                 let row = store.rowState(matchKey: key)
                 if Self.isMoved(row: row, path: url.path) {
                     do { try store.relink(matchKey: key, path: url.path, mtime: mtime); relinked += 1 }
-                    catch { AnalyzerIssues.shared.record("write", "nieuw pad \(url.path): \(error)") }
+                    catch { AnalyzerIssues.shared.record("write", "new path \(url.path): \(error)") }
                 }
                 guard case .analyze(let mode) = Self.decide(row: row,
                                                             path: url.path, mtime: mtime,
@@ -203,16 +207,38 @@ public final class LibraryWalker {
                             try store.markKnownTwin(path: url.path, mtime: mtime, matchKey: key)
                         }
                     }
-                    continue
+                    return .skip
                 }
-                discovered += 1
-                let clap = self.clap
-                group.addTask { await FilePrefetch.load(url.path)
-                    return Self.process(url, mtime: mtime, mode: mode, meta: meta, matchKey: key,
-                                             clap: clap, excerptSeconds: excerpt, sampleRate: sr,
-                                             minBpm: bpmLo, maxBpm: bpmHi, priorBpm: bpmPrior, isoFormatter: iso) }
-                inFlight += 1
-                while inFlight >= concurrency { await drainOne() }
+                return .analyze(url, mtime: mtime, mode: mode, meta: meta, key: key)
+            }
+
+            walk: while !cancelled.get() {
+                let step = autoreleasepool { nextStep() }
+                switch step {
+                case .end:
+                    break walk
+                case .driveGone:
+                    AnalyzerIssues.shared.record("volume", "music drive not mounted, analysis stopped")
+                    break walk
+                case .notAudio:
+                    continue
+                case .skip:
+                    scanned += 1
+                    if scanned.isMultiple(of: 64) { reportProgress(); await Task.yield() }
+                    continue
+                case .analyze(let url, let mtime, let mode, let meta, let key):
+                    scanned += 1
+                    discovered += 1
+                    let clap = self.clap
+                    group.addTask {
+                        await FilePrefetch.load(url.path)
+                        return Self.process(url, mtime: mtime, mode: mode, meta: meta, matchKey: key,
+                                            clap: clap, excerptSeconds: excerpt, sampleRate: sr,
+                                            minBpm: bpmLo, maxBpm: bpmHi, priorBpm: bpmPrior, isoFormatter: iso)
+                    }
+                    inFlight += 1
+                    while inFlight >= concurrency { await drainOne() }
+                }
             }
             while inFlight > 0 { await drainOne() }
             flush()   // persist the tail (also covers the cancel path)
@@ -254,9 +280,9 @@ public final class LibraryWalker {
         }
         switch mode {
         case .embeddingOnly:
-            // Scalars already stored — only (re)compute the embedding. We mark
-            // the row with the current model version even on failure so a
-            // permanently-unembeddable file isn't retried every run.
+            // Scalars already stored — only (re)compute the embedding. On failure
+            // the row keeps the vector it has; `markUnreadable` makes sure that a
+            // file that can never be embedded isn't retried every run.
             guard let clap else {
                 recordTrackTiming(isError: true)
                 return .failed(url.path, mtime: mtime, reason: "CLAP model not loaded")
@@ -274,8 +300,7 @@ public final class LibraryWalker {
                     severity: .warning, category: "audio", kind: "embed_failed",
                     message: "CLAP embed failed for \(url.lastPathComponent): \(error.localizedDescription)"
                 )
-                return .embeddingOnly(matchKey: matchKey, embedding: nil,
-                                      model: clap.modelVersion, moods: nil, attributes: nil)
+                return .failed(url.path, mtime: mtime, reason: "CLAP embed: \(error.localizedDescription)")
             }
         case .full:
             guard !matchKey.replacingOccurrences(of: "\u{1f}", with: "").isEmpty else {

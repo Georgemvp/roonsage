@@ -252,9 +252,12 @@ public final class HTTPServer: @unchecked Sendable {
         let target = String(parts[1])
         let path = target.split(separator: "?", maxSplits: 1).first.map(String.init) ?? target
         let startedAt = ContinuousClock.now
+        // This Mac and the home network need no token, but only when addressed as such (see HostHeader).
+        let exempt = (loopback || isTrustedPeer(peerIP))
+            && HostHeader.isLocal(host: Self.headerValue("Host", in: head), origin: Self.headerValue("Origin", in: head))
 
         if method == "POST", path == "/audio-embed" {
-            receiveAudioEmbed(conn, head: head, firstBody: firstBody, loopback: loopback, peerIP: peerIP, startedAt: startedAt)
+            receiveAudioEmbed(conn, head: head, firstBody: firstBody, exempt: exempt, peerIP: peerIP, startedAt: startedAt)
             return
         }
 
@@ -280,7 +283,7 @@ public final class HTTPServer: @unchecked Sendable {
 
         if path == "/diagnostics" {
             Task.detached {
-                let (status, headers, body) = self.diagnosticsResponse(target: target, request: head, loopback: loopback, peerIP: peerIP)
+                let (status, headers, body) = self.diagnosticsResponse(target: target, request: head, exempt: exempt, peerIP: peerIP)
                 self.sendRaw(conn, status: status, headers: headers, body: body, headOnly: method == "HEAD")
                 Self.recordHTTP(path: "/diagnostics", status: status, startedAt: startedAt)
             }
@@ -290,7 +293,7 @@ public final class HTTPServer: @unchecked Sendable {
         if path == "/audio" {
             Task {
                 await self.serveAudio(conn, target: target, request: head,
-                                      loopback: loopback, peerIP: peerIP, headOnly: method == "HEAD", startedAt: startedAt)
+                                      exempt: exempt, peerIP: peerIP, headOnly: method == "HEAD", startedAt: startedAt)
             }
             return
         }
@@ -298,7 +301,7 @@ public final class HTTPServer: @unchecked Sendable {
         if path == "/artwork" {
             Task.detached {
                 let (status, headers, body) = self.artworkResponse(target: target, request: head,
-                                                                   loopback: loopback, peerIP: peerIP)
+                                                                   exempt: exempt, peerIP: peerIP)
                 self.sendRaw(conn, status: status, headers: headers, body: body, headOnly: method == "HEAD")
                 Self.recordHTTP(path: "/artwork", status: status, startedAt: startedAt)
             }
@@ -308,26 +311,26 @@ public final class HTTPServer: @unchecked Sendable {
         if path == "/features" || path == "/embeddings" {
             Task {
                 await self.serveCorpus(conn, path: path, target: target, request: head,
-                                       loopback: loopback, peerIP: peerIP, headOnly: method == "HEAD", startedAt: startedAt)
+                                       exempt: exempt, peerIP: peerIP, headOnly: method == "HEAD", startedAt: startedAt)
             }
             return
         }
 
         Task.detached {
             let (status, body, ctype) = self.routeSimple(path: path, target: target, request: head,
-                                                         loopback: loopback, peerIP: peerIP)
+                                                         exempt: exempt, peerIP: peerIP)
             self.sendRaw(conn, status: status, headers: ["Content-Type": ctype], body: body, headOnly: method == "HEAD")
             Self.recordHTTP(path: path, status: status, startedAt: startedAt)
         }
     }
 
-    private func diagnosticsResponse(target: String, request: String, loopback: Bool, peerIP: String)
+    private func diagnosticsResponse(target: String, request: String, exempt: Bool, peerIP: String)
     -> (String, [String: String], Data) {
-        if token != nil, !loopback, !isTrustedPeer(peerIP), authThrottler.isThrottled(peerIP) {
+        if token != nil, !exempt, authThrottler.isThrottled(peerIP) {
             return ("429 Too Many Requests", ["Content-Type": "application/json", "Cache-Control": "no-store"],
                     Data("{\"error\":\"too many attempts\"}".utf8))
         }
-        guard isAuthorized(path: "/diagnostics", request: request, loopback: loopback, peerIP: peerIP) else {
+        guard isAuthorized(path: "/diagnostics", request: request, exempt: exempt, peerIP: peerIP) else {
             return ("401 Unauthorized", ["Content-Type": "application/json", "Cache-Control": "no-store"],
                     Data("{\"error\":\"unauthorized\"}".utf8))
         }
@@ -350,15 +353,15 @@ public final class HTTPServer: @unchecked Sendable {
     // MARK: - Corpus endpoints (/features, /embeddings) with ETag/304, gzip & ?since=
 
     private func serveCorpus(_ conn: NWConnection, path: String, target: String, request: String,
-                             loopback: Bool, peerIP: String, headOnly: Bool,
+                             exempt: Bool, peerIP: String, headOnly: Bool,
                              startedAt: ContinuousClock.Instant) async {
-        if token != nil, !loopback, !isTrustedPeer(peerIP), authThrottler.isThrottled(peerIP) {
+        if token != nil, !exempt, authThrottler.isThrottled(peerIP) {
             sendRaw(conn, status: "429 Too Many Requests", headers: ["Content-Type": "application/json"],
                     body: Data("{\"error\":\"too many attempts\"}".utf8))
             Self.recordHTTP(path: path, status: "429 Too Many Requests", startedAt: startedAt)
             return
         }
-        guard isAuthorized(path: path, request: request, loopback: loopback, peerIP: peerIP) else {
+        guard isAuthorized(path: path, request: request, exempt: exempt, peerIP: peerIP) else {
             sendRaw(conn, status: "401 Unauthorized", headers: ["Content-Type": "application/json"],
                     body: Data("{\"error\":\"unauthorized\"}".utf8))
             Self.recordHTTP(path: path, status: "401 Unauthorized", startedAt: startedAt)
@@ -366,6 +369,13 @@ public final class HTTPServer: @unchecked Sendable {
         }
 
         let sig = store.contentSignature()
+        guard sig != FeatureStore.unreadableSignature else {
+            // An empty list with a 200 would tell the client that the library is gone.
+            sendRaw(conn, status: "503 Service Unavailable", headers: ["Content-Type": "application/json"],
+                    body: Data("{\"error\":\"database not readable\"}".utf8), headOnly: headOnly)
+            Self.recordHTTP(path: path, status: "503 Service Unavailable", startedAt: startedAt)
+            return
+        }
         let etag = "\"\(sig)\""
         let since = Self.queryValue("since", in: target).flatMap { $0.isEmpty ? nil : $0 }
 
@@ -518,15 +528,15 @@ public final class HTTPServer: @unchecked Sendable {
     static let maxAudioEmbedBytes = 10 * 1024 * 1024
 
     private func receiveAudioEmbed(_ conn: NWConnection, head: String, firstBody: Data,
-                                   loopback: Bool, peerIP: String, startedAt: ContinuousClock.Instant) {
+                                   exempt: Bool, peerIP: String, startedAt: ContinuousClock.Instant) {
         @Sendable func reply(_ status: String, _ json: String) {
             sendRaw(conn, status: status, headers: ["Content-Type": "application/json"], body: Data(json.utf8))
             Self.recordHTTP(path: "/audio-embed", status: status, startedAt: startedAt)
         }
-        if token != nil, !loopback, !isTrustedPeer(peerIP), authThrottler.isThrottled(peerIP) {
+        if token != nil, !exempt, authThrottler.isThrottled(peerIP) {
             return reply("429 Too Many Requests", "{\"error\":\"too many attempts\"}")
         }
-        guard isAuthorized(path: "/audio-embed", request: head, loopback: loopback, peerIP: peerIP) else {
+        guard isAuthorized(path: "/audio-embed", request: head, exempt: exempt, peerIP: peerIP) else {
             return reply("401 Unauthorized", "{\"error\":\"unauthorized\"}")
         }
         guard let length = Self.headerValue("Content-Length", in: head).flatMap(Int.init), length > 0 else {
@@ -584,8 +594,8 @@ public final class HTTPServer: @unchecked Sendable {
 
     // MARK: - Auth
 
-    private func isAuthorized(path: String, request: String, loopback: Bool, peerIP: String) -> Bool {
-        guard let token, path != "/health", !loopback, !isTrustedPeer(peerIP) else { return true }
+    private func isAuthorized(path: String, request: String, exempt: Bool, peerIP: String) -> Bool {
+        guard let token, path != "/health", !exempt else { return true }
         guard let provided = Self.headerValue(Self.tokenHeader, in: request) else {
             authThrottler.recordFailure(peerIP)
             return false
@@ -597,12 +607,12 @@ public final class HTTPServer: @unchecked Sendable {
 
     // MARK: - Artwork
 
-    private func artworkResponse(target: String, request: String, loopback: Bool, peerIP: String)
+    private func artworkResponse(target: String, request: String, exempt: Bool, peerIP: String)
     -> (String, [String: String], Data) {
         func err(_ status: String, _ msg: String) -> (String, [String: String], Data) {
             (status, ["Content-Type": "text/plain"], Data(msg.utf8))
         }
-        if let token, !loopback, !isTrustedPeer(peerIP) {
+        if let token, !exempt {
             if authThrottler.isThrottled(peerIP) {
                 return err("429 Too Many Requests", "too many attempts; retry later")
             }
@@ -630,13 +640,13 @@ public final class HTTPServer: @unchecked Sendable {
     // MARK: - Audio streaming (chunked, Range-aware, optional transcode)
 
     private func serveAudio(_ conn: NWConnection, target: String, request: String,
-                            loopback: Bool, peerIP: String, headOnly: Bool,
+                            exempt: Bool, peerIP: String, headOnly: Bool,
                             startedAt: ContinuousClock.Instant) async {
         func fail(_ status: String, _ msg: String) {
             sendRaw(conn, status: status, headers: ["Content-Type": "text/plain"], body: Data(msg.utf8), headOnly: headOnly)
             Self.recordHTTP(path: "/audio", status: status, startedAt: startedAt)
         }
-        if let token, !loopback, !isTrustedPeer(peerIP) {
+        if let token, !exempt {
             if authThrottler.isThrottled(peerIP) {
                 return fail("429 Too Many Requests", "too many attempts; retry later")
             }
@@ -727,11 +737,11 @@ public final class HTTPServer: @unchecked Sendable {
     // MARK: - Simple JSON routes
 
     private func routeSimple(path: String, target: String, request: String,
-                             loopback: Bool, peerIP: String) -> (String, Data, String) {
-        if token != nil, !loopback, !isTrustedPeer(peerIP), authThrottler.isThrottled(peerIP) {
+                             exempt: Bool, peerIP: String) -> (String, Data, String) {
+        if token != nil, !exempt, authThrottler.isThrottled(peerIP) {
             return ("429 Too Many Requests", Data("{\"error\":\"too many attempts\"}".utf8), "application/json")
         }
-        if !isAuthorized(path: path, request: request, loopback: loopback, peerIP: peerIP) {
+        if !isAuthorized(path: path, request: request, exempt: exempt, peerIP: peerIP) {
             return ("401 Unauthorized", Data("{\"error\":\"unauthorized\"}".utf8), "application/json")
         }
         switch path {

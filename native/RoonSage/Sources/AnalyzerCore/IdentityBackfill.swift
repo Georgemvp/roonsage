@@ -65,7 +65,7 @@ public final class IdentityBackfill {
                     AnalyzerIssues.shared.write("\(pending.count) identiteiten") {
                         try store.setIdentityBatch(pending, checkedAt: Self.now())
                     }
-                    AnalyzerIssues.shared.record("volume", "muziekschijf niet aangekoppeld, identiteit gestopt")
+                    AnalyzerIssues.shared.record("volume", "music drive not mounted, identity pass stopped")
                     return repaired
                 }
                 let url = URL(fileURLWithPath: row.filePath)
@@ -89,7 +89,7 @@ public final class IdentityBackfill {
                         if outcome == .droppedDuplicate { continue }
                         if outcome == .rekeyed { key = newKey }
                     } catch {
-                        AnalyzerIssues.shared.record("write", "identiteit-herstel \(row.matchKey): \(error)")
+                        AnalyzerIssues.shared.record("write", "identity repair \(row.matchKey): \(error)")
                     }
                 }
 

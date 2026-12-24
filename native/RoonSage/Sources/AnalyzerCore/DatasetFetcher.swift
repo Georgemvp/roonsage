@@ -23,7 +23,6 @@ public enum DatasetFetcher {
         }
     }
 
-    static let releasesBaseURL = "https://api.github.com/repos/Georgemvp/roonsage/releases"
     static let tagPrefix = "dataset-v"
     static let assetSuffix = ".db.gz"
 
@@ -44,26 +43,9 @@ public enum DatasetFetcher {
         return best
     }
 
-    /// Query GitHub across pages for the newest `dataset-vN` release. nil on any
-    /// network/parse failure — callers treat that like "nothing to offer".
-    public static func fetchLatestRelease(maxPages: Int = 5) async -> Release? {
-        var nextURL: URL? = URL(string: "\(releasesBaseURL)?per_page=100")
-        var page = 0
-        var best: Release?
-        while let url = nextURL, page < maxPages {
-            page += 1
-            var req = URLRequest(url: url)
-            req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            req.timeoutInterval = 10
-            guard let (data, resp) = try? await URLSession.shared.data(for: req),
-                  let http = resp as? HTTPURLResponse, http.statusCode == 200 else { break }
-            if let found = newestRelease(fromReleasesJSON: data),
-               best == nil || isNewer(found.version, than: best!.version) {
-                best = found
-            }
-            nextURL = CLAPModelDownloader.nextLinkURL(from: http.value(forHTTPHeaderField: "Link"))
-        }
-        return best
+    /// nil when no dataset has been published. Throws when GitHub does not answer.
+    public static func fetchLatestRelease() async throws -> Release? {
+        try await ReleaseLookup.newest(tagPrefix: tagPrefix, parse: newestRelease(fromReleasesJSON:))
     }
 
     /// Downloads the `.db.gz` asset and gunzips it to `destPath` (overwritten if

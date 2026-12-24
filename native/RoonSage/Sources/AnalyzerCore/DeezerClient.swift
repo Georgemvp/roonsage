@@ -13,21 +13,21 @@ import Foundation
 ///
 /// Deezer's public API needs NO authentication (unlike Last.fm's per-app key or
 /// Spotify's OAuth) — only a courteous request rate. The documented ceiling is
-/// ~50 requests / 5 s; the actor serialises every request through a reservation
-/// gate at `minInterval` spacing, mirroring `MusicBrainzClient`.
+/// ~50 requests / 5 s; every request goes through the shared `ProviderGate`.
+///
+/// Like `MusicBrainzClient`, lookups throw `LookupUnavailable` when Deezer gave no
+/// answer; nil means Deezer answered and has nothing that matches.
 public actor DeezerClient {
     public static let shared = DeezerClient()
 
     private let base = "https://api.deezer.com"
-    /// Minimum spacing between requests. 0.15s ≈ 6.6 req/s, well under Deezer's
-    /// ~10 req/s ceiling with headroom for jitter.
-    private let minInterval: TimeInterval
-    /// The next instant a request is allowed to fire. Reserved BEFORE the await
-    /// so overlapping callers serialise instead of all reading the same slot.
-    private var nextSlot: Date = .distantPast
+    static let service = "deezer"
+    private let session: URLSession
+    nonisolated let gate: ProviderGate
 
-    public init(minInterval: TimeInterval = 0.15) {
-        self.minInterval = max(0, minInterval)
+    public init(session: URLSession = .shared, gate: ProviderGate = .shared) {
+        self.session = session
+        self.gate = gate
     }
 
     // MARK: - Popularity
@@ -36,9 +36,7 @@ public actor DeezerClient {
     /// when nothing confidently matches. Searches artist+title, then only trusts
     /// a candidate whose primary artist agrees with the wanted one — so a common
     /// title ("Home", "Alive") doesn't inherit an unrelated blockbuster's rank.
-    /// Best-effort: any network/parse failure returns nil (caller stamps it as
-    /// "checked, not found" so it isn't retried forever).
-    public func popularity(artist: String, title: String) async -> Int? {
+    public func popularity(artist: String, title: String) async throws -> Int? {
         let a = artist.trimmingCharacters(in: .whitespaces)
         let t = title.trimmingCharacters(in: .whitespaces)
         guard !a.isEmpty, !t.isEmpty else { return nil }
@@ -46,7 +44,7 @@ public actor DeezerClient {
         // Advanced query syntax: artist:"…" track:"…" — quoted for exact-ish match.
         let q = "artist:\"\(escape(a))\" track:\"\(escape(t))\""
         guard let url = url("/search", query: ["q": q, "limit": "5"]),
-              let json = await getJSON(url),
+              let json = try await getJSON(url),
               let data = json["data"] as? [[String: Any]], !data.isEmpty else { return nil }
 
         let wantArtist = TrackIdentity.normalise(TrackIdentity.primaryArtist(a))
@@ -76,14 +74,14 @@ public actor DeezerClient {
     /// (`DeezerGenreEnricher`) can follow up with an album-detail lookup. A
     /// second signal alongside MusicBrainz genres, whose per-release coverage is
     /// sparse — Deezer's `AlbumGenreName` fills gaps MB never resolves.
-    public func trackAlbumID(artist: String, title: String) async -> Int? {
+    public func trackAlbumID(artist: String, title: String) async throws -> Int? {
         let a = artist.trimmingCharacters(in: .whitespaces)
         let t = title.trimmingCharacters(in: .whitespaces)
         guard !a.isEmpty, !t.isEmpty else { return nil }
 
         let q = "artist:\"\(escape(a))\" track:\"\(escape(t))\""
         guard let url = url("/search", query: ["q": q, "limit": "5"]),
-              let json = await getJSON(url),
+              let json = try await getJSON(url),
               let data = json["data"] as? [[String: Any]], !data.isEmpty else { return nil }
 
         let wantArtist = TrackIdentity.normalise(TrackIdentity.primaryArtist(a))
@@ -98,11 +96,11 @@ public actor DeezerClient {
         return nil
     }
 
-    /// Genres for a Deezer album (`/album/{id}`), or nil on any lookup/parse
-    /// failure or an album Deezer has no genre data for.
-    public func albumGenres(albumID: Int) async -> [String]? {
+    /// Genres for a Deezer album (`/album/{id}`), or nil for an album Deezer has
+    /// no genre data for.
+    public func albumGenres(albumID: Int) async throws -> [String]? {
         guard let url = url("/album/\(albumID)", query: [:]),
-              let json = await getJSON(url) else { return nil }
+              let json = try await getJSON(url) else { return nil }
         return Self.parseGenres(fromAlbumJSON: json)
     }
 
@@ -129,15 +127,15 @@ public actor DeezerClient {
     /// popularity lookup, because a wrong match here poisons an embedding, not
     /// just a rank: the artist must match exactly (normalised primary artist,
     /// no substring leniency) AND the cleaned title must match exactly. Nil on
-    /// no confident match or any network trouble.
-    public func preview(artist: String, title: String) async -> PreviewHit? {
+    /// no confident match.
+    public func preview(artist: String, title: String) async throws -> PreviewHit? {
         let a = artist.trimmingCharacters(in: .whitespaces)
         let t = title.trimmingCharacters(in: .whitespaces)
         guard !a.isEmpty, !t.isEmpty else { return nil }
 
         let q = "artist:\"\(escape(a))\" track:\"\(escape(t))\""
         guard let url = url("/search", query: ["q": q, "limit": "5"]),
-              let json = await getJSON(url),
+              let json = try await getJSON(url),
               let data = json["data"] as? [[String: Any]], !data.isEmpty else { return nil }
 
         let wantArtist = TrackIdentity.normalise(TrackIdentity.primaryArtist(a))
@@ -162,30 +160,35 @@ public actor DeezerClient {
     // MARK: - HTTP
 
     /// Reserve the next rate-limit slot, sleep until it, then fetch + decode JSON.
-    /// nil on any non-200 / decode failure / Deezer `error` payload — popularity
-    /// is best-effort and never throws.
-    private func getJSON(_ url: URL) async -> [String: Any]? {
-        let allowed = await ProviderGate.shared.awaitSlot(for: "deezer")
-        guard allowed else { return nil }
+    /// nil when Deezer answered with an error about THIS request (800: no such
+    /// data); throws when it gave no answer at all.
+    private func getJSON(_ url: URL) async throws -> [String: Any]? {
+        guard await gate.awaitSlot(for: Self.service) else { throw unavailable("paused after errors") }
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        guard let (data, resp) = try? await URLSession.shared.data(for: req) else {
-            await ProviderGate.shared.recordFailure(for: "deezer", error: "network")
-            return nil
+        guard let (data, resp) = try? await session.data(for: req) else {
+            await gate.recordFailure(for: Self.service, error: "network")
+            throw unavailable("network")
         }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else {
-            await ProviderGate.shared.recordFailure(for: "deezer", error: "HTTP \(code)")
-            return nil
+            await gate.recordFailure(for: Self.service, error: "HTTP \(code)")
+            throw unavailable("HTTP \(code)")
         }
-        if json["error"] != nil {
-            await ProviderGate.shared.recordFailure(for: "deezer", error: "API error")
-            return nil
+        // Deezer reports errors with HTTP 200. 4 = quota exceeded, 700 = service busy.
+        let errorCode = (json["error"] as? [String: Any]).map { $0["code"] as? Int ?? 0 }
+        if let errorCode, [4, 700].contains(errorCode) {
+            await gate.recordFailure(for: Self.service, error: "API error \(errorCode)")
+            throw unavailable("API error \(errorCode)")
         }
-        await ProviderGate.shared.recordSuccess(for: "deezer")
-        return json
+        await gate.recordSuccess(for: Self.service)
+        return errorCode == nil ? json : nil
+    }
+
+    private func unavailable(_ reason: String) -> LookupUnavailable {
+        LookupUnavailable(service: Self.service, reason: reason)
     }
 
     private func url(_ path: String, query: [String: String]) -> URL? {

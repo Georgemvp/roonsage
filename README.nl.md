@@ -146,6 +146,8 @@ De analyzer (`RoonSageAnalyzerApp` + CLI `roonsage-analyzer`) scant je muziekbes
 - **Automatische diagnostiek:** meet per bewerking `avg`/`p50`/`p95`/`max`-latentie, clustert terugkerende fouten met genormaliseerde fingerprints en 5-min burst-meldingen, bewaakt geheugen/idle-groei/WAL/cache-hitrate, detecteert main-thread UI-haperingen (`MainThreadWatchdog` ≥ 150 ms) en vastgelopen stages, schrijft geroteerde JSONL-logs en biedt `"alerts"` in `/health` plus auth-beveiligd `GET /diagnostics`.
 - **UI & UX (NL + EN):** 5-tab macOS 14+ app (Overzicht, Analyse-pijplijn + Probleembestanden met foutreden, Apparaten & Netwerk met QR-code, automatische **Diagnostiek** met JSON-export, Instellingen), onboarding-wizard, 1-klik CLAP-modeldownloader en opgeschoonde menubar.
 - **CLI-commando's:** `analyze`, `tag`, `enrich`, `import-dataset`, `serve`, `stats`, `diagnostics [--url u] [--db path] [--export f] [--tail N]`, `unreadable [--clear]`, `backup <dest>`, `vacuum`, `matchcheck`, `validate`, `key`.
+- **Vereist:** macOS 14 of nieuwer op een Mac met Apple-chip.
+- **Privacy:** je audiobestanden blijven op je Mac. MusicBrainz en Deezer krijgen artiest, titel en album om genres en populariteit op te zoeken; dat kun je uitzetten. Zie [`SECURITY.md`](SECURITY.md).
 - **Documentatie:** [`docs/API.md`](docs/API.md) · [`SECURITY.md`](SECURITY.md) · Download `RoonSage-Analyzer-<versie>.dmg` via [Releases](https://github.com/Georgemvp/roonsage/releases).
 
 ### Screenshots (RoonSage Analyzer v2.1)

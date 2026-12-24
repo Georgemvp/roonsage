@@ -139,9 +139,7 @@ struct AnalyzerMenuBarContent: View {
 
             if model.isAnalyzing, let p = model.analyze, p.total > 0 {
                 ProgressView(value: Double(p.done + p.failed), total: Double(p.total))
-                Text(String(format: LS("analyzer.progress.walk"),
-                            p.done + p.failed, p.total, AnalyzerFormatters.tracksPerHour(p.rate),
-                            AnalyzerFormatters.eta(p.etaSeconds), p.failed))
+                Text(AnalyzerFormatters.walk(p))
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
             } else {

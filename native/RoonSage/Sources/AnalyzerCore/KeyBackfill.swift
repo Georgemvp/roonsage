@@ -68,7 +68,7 @@ public final class KeyBackfill {
                     return out
                 }
                 if results.contains(where: { $0.1 == nil }), MusicVolume.isMissing(for: chunk[0].filePath) {
-                    AnalyzerIssues.shared.record("volume", "muziekschijf niet aangekoppeld, toonmeting gestopt")
+                    AnalyzerIssues.shared.record("volume", "music drive not mounted, key pass stopped")
                     cancelled.set(true)
                     break
                 }
@@ -76,7 +76,7 @@ public final class KeyBackfill {
                 writes.reserveCapacity(results.count)
                 for (matchKey, e) in results {
                     if e == nil, let t = chunk.first(where: { $0.matchKey == matchKey }) {
-                        AnalyzerIssues.shared.record("key", "niet te lezen: \(t.filePath)")
+                        AnalyzerIssues.shared.record("key", "cannot read: \(t.filePath)")
                     } else if e != nil {
                         doneCount += 1
                     }

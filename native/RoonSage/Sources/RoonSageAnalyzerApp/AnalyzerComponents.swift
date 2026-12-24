@@ -1,3 +1,4 @@
+import AnalyzerCore
 import AppKit
 import CoreImage.CIFilterBuiltins
 import RoonSageUI
@@ -214,6 +215,13 @@ enum AnalyzerFormatters {
     static func tracksPerHour(_ filesPerSecond: Double) -> String {
         let perHour = Int((filesPerSecond * 3600).rounded())
         return "\(perHour)"
+    }
+
+    /// Progress of a round. In a library that is already analysed only the number of files looked at moves.
+    static func walk(_ p: AnalyzeProgress) -> String {
+        guard p.total > 0 else { return String(format: LS("analyzer.progress.scanned"), p.scanned) }
+        return String(format: LS("analyzer.progress.walk"), p.done + p.failed, p.total,
+                      tracksPerHour(p.rate), eta(p.etaSeconds), p.failed)
     }
 
     static func eta(_ seconds: Double) -> String {

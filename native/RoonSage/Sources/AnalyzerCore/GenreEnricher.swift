@@ -14,12 +14,15 @@ public struct EnrichProgress: Sendable {
 ///
 /// Resumable: only un-enriched rows (`mb_checked_at IS NULL`) are queried, so an
 /// interrupted run continues where it left off. Rate limiting lives in
-/// `MusicBrainzClient` (~1 req/s), so this worker can fire requests back-to-back.
+/// `ProviderGate` (~1 req/s), so this worker can fire requests back-to-back.
+/// A row is stamped only after a real answer (`LookupRun`).
 public final class GenreEnricher {
     private let store: FeatureStore
     private let client: MusicBrainzClient
     private let albumBatch: Int
     private let cancelled = AtomicFlag(false)
+    /// Replaces the waiting between attempts in tests.
+    var pause: (@Sendable (TimeInterval) async -> Void)?
 
     public init(store: FeatureStore, client: MusicBrainzClient = .shared, albumBatch: Int = 50) {
         self.store = store
@@ -29,10 +32,17 @@ public final class GenreEnricher {
 
     public func cancel() { cancelled.set(true) }
 
-    public func run(onProgress: @escaping @Sendable (EnrichProgress) -> Void) async {
+    /// False when MusicBrainz stopped answering: the untouched rows still need a later run.
+    @discardableResult
+    public func run(onProgress: @escaping @Sendable (EnrichProgress) -> Void) async -> Bool {
         cancelled.set(false)
         let total = store.count()
-        guard total > 0 else { return }
+        guard total > 0 else { return true }
+        let lookups = LookupRun(service: MusicBrainzClient.service, gate: client.gate, cancelled: cancelled, pause: pause)
+        let client = client
+        // Groups that got no answer, or whose write failed, stay selectable. Without this list they would come back
+        // in the next batch for ever.
+        var skipped = Set<String>()
         var albumsDone = 0
         var enrichedCount = store.mbEnrichedCount()
         var checkedCount = store.mbCheckedCount()
@@ -47,15 +57,18 @@ public final class GenreEnricher {
         }
 
         // Phase A — album-level enrichment (the bulk; one MB lookup per album).
-        while !cancelled.get() {
-            let albums = store.albumsNeedingMBGenres(limit: albumBatch)
+        while !cancelled.get(), !lookups.isDown {
+            let albums = store.albumsNeedingMBGenres(limit: albumBatch + skipped.count)
+                .filter { !skipped.contains("\($0.artist)\u{1f}\($0.album)") }.prefix(albumBatch)
             if albums.isEmpty { break }
             for group in albums {
-                if cancelled.get() { break }
-                let genres = await client.genresForAlbum(artist: group.artist, album: group.album)
-                AnalyzerIssues.shared.write("MB-genres \(group.artist) - \(group.album)") {
-                    try store.setMBGenres(matchKeys: group.matchKeys, genres: genres, checkedAt: Self.now())
+                if cancelled.get() || lookups.isDown { break }
+                let answer = await lookups.ask {
+                    try await client.genresForAlbum(artist: group.artist, album: group.album)
                 }
+                guard let genres = answer, AnalyzerIssues.shared.write("MB genres \(group.artist) - \(group.album)", {
+                    try store.setMBGenres(matchKeys: group.matchKeys, genres: genres, checkedAt: Self.now())
+                }) else { skipped.insert("\(group.artist)\u{1f}\(group.album)"); continue }
                 if !genres.isEmpty { enrichedCount += group.matchKeys.count }
                 checkedCount += group.matchKeys.count
                 albumsDone += 1
@@ -65,15 +78,18 @@ public final class GenreEnricher {
 
         // Phase B — recording-level fallback for tracks with no album (singles,
         // compilations the album lookup couldn't resolve).
-        while !cancelled.get() {
-            let tracks = store.tracksNeedingMBGenres(limit: albumBatch)
+        skipped.removeAll()
+        while !cancelled.get(), !lookups.isDown {
+            let tracks = store.tracksNeedingMBGenres(limit: albumBatch + skipped.count)
+                .filter { !skipped.contains($0.matchKey) }.prefix(albumBatch)
             if tracks.isEmpty { break }
             for t in tracks {
-                if cancelled.get() { break }
-                let genres = await client.genresForTrack(artist: t.artist ?? "", title: t.title ?? "")
-                AnalyzerIssues.shared.write("MB-track-genre \(t.matchKey)") {
+                if cancelled.get() || lookups.isDown { break }
+                let artist = t.artist ?? "", title = t.title ?? ""
+                let answer = await lookups.ask { try await client.genresForTrack(artist: artist, title: title) }
+                guard let genres = answer, AnalyzerIssues.shared.write("MB track genre \(t.matchKey)", {
                     try store.setMBGenres(matchKeys: [t.matchKey], genres: genres, checkedAt: Self.now())
-                }
+                }) else { skipped.insert(t.matchKey); continue }
                 if !genres.isEmpty { enrichedCount += 1 }
                 checkedCount += 1
                 report()
@@ -82,15 +98,17 @@ public final class GenreEnricher {
 
         // Phase B2 — artist-level fallback for tracks the album + recording passes
         // left genre-less.
-        while !cancelled.get() {
-            let artists = store.artistsNeedingMBGenres(limit: albumBatch)
+        skipped.removeAll()
+        while !cancelled.get(), !lookups.isDown {
+            let artists = store.artistsNeedingMBGenres(limit: albumBatch + skipped.count)
+                .filter { !skipped.contains($0.artist) }.prefix(albumBatch)
             if artists.isEmpty { break }
             for group in artists {
-                if cancelled.get() { break }
-                let genres = await client.genresForArtist(artist: group.artist)
-                AnalyzerIssues.shared.write("MB-artiest-genre \(group.artist)") {
+                if cancelled.get() || lookups.isDown { break }
+                let answer = await lookups.ask { try await client.genresForArtist(artist: group.artist) }
+                guard let genres = answer, AnalyzerIssues.shared.write("MB artist genre \(group.artist)", {
                     try store.setArtistMBGenres(matchKeys: group.matchKeys, genres: genres, checkedAt: Self.now())
-                }
+                }) else { skipped.insert(group.artist); continue }
                 if !genres.isEmpty { enrichedCount += group.matchKeys.count }
                 albumsDone += 1
                 report()
@@ -98,9 +116,10 @@ public final class GenreEnricher {
         }
 
         // Phase C — genre hierarchy for the vocabulary in use.
-        await buildTaxonomy()
+        if !lookups.isDown { await buildTaxonomy() }
         onProgress(EnrichProgress(enriched: store.mbEnrichedCount(), checked: store.mbCheckedCount(),
                                   albums: albumsDone, total: total))
+        return !lookups.isDown
     }
 
     /// Resolve parent ("subgenre of") relations for the genres this library uses.
