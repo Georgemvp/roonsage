@@ -48,9 +48,10 @@ public actor AudioTranscoder {
         let ext = (sourcePath as NSString).pathExtension.lowercased()
         guard lossyExtensions.contains(ext) else { return true }   // lossless → yes
         guard let size = try? FileManager.default.attributesOfItem(atPath: sourcePath)[.size] as? Int64,
-              size > 0 else { return false }
-        let asset = AVURLAsset(url: URL(fileURLWithPath: sourcePath))
-        let seconds = CMTimeGetSeconds(asset.duration)
+              size > 0,
+              let file = try? AVAudioFile(forReading: URL(fileURLWithPath: sourcePath)),
+              file.processingFormat.sampleRate > 0 else { return false }
+        let seconds = Double(file.length) / file.processingFormat.sampleRate
         guard seconds.isFinite, seconds > 1 else { return false }  // unknown → serve original
         let estKbps = Double(size) * 8 / seconds / 1000
         return estKbps > Double(requestedKbps) * 1.15
@@ -285,13 +286,15 @@ public actor AudioTranscoder {
         writer.startSession(atSourceTime: .zero)
 
         let queue = DispatchQueue(label: "roonsage.transcode")
+        nonisolated(unsafe) let input = writerInput
+        nonisolated(unsafe) let output = readerOutput
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            writerInput.requestMediaDataWhenReady(on: queue) {
-                while writerInput.isReadyForMoreMediaData {
-                    if let buffer = readerOutput.copyNextSampleBuffer() {
-                        writerInput.append(buffer)
+            input.requestMediaDataWhenReady(on: queue) {
+                while input.isReadyForMoreMediaData {
+                    if let buffer = output.copyNextSampleBuffer() {
+                        input.append(buffer)
                     } else {
-                        writerInput.markAsFinished()
+                        input.markAsFinished()
                         cont.resume()
                         return
                     }

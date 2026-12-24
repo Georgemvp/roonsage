@@ -330,6 +330,12 @@ struct LibraryAnalysisView: View {
                             Text(String(format: LS("analyzer.problems.meta"), item.attempts, item.lastAt))
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.tertiary)
+                            if let reason = item.lastError, !reason.isEmpty {
+                                Text(reason)
+                                    .font(.caption2)
+                                    .foregroundStyle(.orange)
+                                    .lineLimit(2)
+                            }
                         }
                         Spacer()
                         Button {

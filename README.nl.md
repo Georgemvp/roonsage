@@ -142,7 +142,8 @@ De analyzer is de **server of record** voor sync, instellingen en audio-analyses
 De analyzer (`RoonSageAnalyzerApp` + CLI `roonsage-analyzer`) scant je muziekbestanden in één leesronde, berekent **BPM**, **geleerde HPCP-toonsoort → Camelot**, **BS.1770 LUFS-loudness**, **zero-shot CLAP-tags** en **512-dim CLAP-vectoren**, en deelt die via HTTP (`:5766`: `/features`, `/embeddings`, `/text-embed`, `/audio-embed`, `/audio`, `/artwork`, `/lyrics`, `/genres`, `/health`). Volledig native Swift + Core ML — geen Python tijdens gebruik, geen Ollama-tagger en geen Qobuz-afhankelijkheid in de analyzer.
 
 - **Snel & stabiel:** WAL-backed `DatabasePool`, één-query stats, off-main CLAP-laden, live FSEvents-bewaking, `known_twins`-padcache, directe in-process sync zonder localhost HTTP-omweg, gzip-cache met `ETag`/`304` + `?since=` en 512 KB chunked `/audio`-streaming.
-- **UI & UX (NL + EN):** 4-tab macOS 14+ app (Overzicht, Analyse-pijplijn + Probleembestanden, Apparaten & Netwerk met QR-code, Instellingen), onboarding-wizard, 1-klik CLAP-modeldownloader en opgeschoonde menubar.
+- **UI & UX (NL + EN):** 5-tab macOS 14+ app (Overzicht, Analyse-pijplijn + Probleembestanden met foutreden, Apparaten & Netwerk met QR-code, automatische **Diagnostiek** met vertragingen/foutclusters/UI-haperingen/JSON-export, Instellingen), onboarding-wizard, 1-klik CLAP-modeldownloader en opgeschoonde menubar.
+- **CLI & API:** `roonsage-analyzer diagnostics [--url u] [--export f]` en auth-beveiligd `GET /diagnostics` naast `stats`, `unreadable`, `backup` en `vacuum`.
 - **Documentatie:** [`docs/API.md`](docs/API.md) · [`SECURITY.md`](SECURITY.md) · Download `RoonSage-Analyzer-<versie>.dmg` via [Releases](https://github.com/Georgemvp/roonsage/releases).
 
 ---
