@@ -13,51 +13,59 @@ import ServiceManagement
 final class AnalyzerModel {
     // MARK: - Persisted Settings
 
+    let isDemoMode: Bool
+    var demoPendingDevices: [LibraryShareServer.PendingDevice] = []
+    var demoApprovedDevices: [LibraryShareServer.ApprovedDevice] = []
+    let demoAccessToken = "demo-token-hidden-00000000"
+
     var musicPath: String {
         didSet {
+            guard !isDemoMode else { return }
             UserDefaults.standard.set(musicPath, forKey: "music_path")
             reconfigureWatcher()
             refreshVolumeState()
         }
     }
     var clapModelDir: String {
-        didSet { UserDefaults.standard.set(clapModelDir, forKey: "clap_model_dir") }
+        didSet { guard !isDemoMode else { return }; UserDefaults.standard.set(clapModelDir, forKey: "clap_model_dir") }
     }
-    var port: String { didSet { UserDefaults.standard.set(port, forKey: "serve_port") } }
-    var autoStart: Bool { didSet { UserDefaults.standard.set(autoStart, forKey: "auto_start") } }
+    var port: String { didSet { guard !isDemoMode else { return }; UserDefaults.standard.set(port, forKey: "serve_port") } }
+    var autoStart: Bool { didSet { guard !isDemoMode else { return }; UserDefaults.standard.set(autoStart, forKey: "auto_start") } }
     var watchMusicFolder: Bool {
         didSet {
+            guard !isDemoMode else { return }
             UserDefaults.standard.set(watchMusicFolder, forKey: "watch_music_folder")
             reconfigureWatcher()
         }
     }
-    var autoEnrich: Bool { didSet { UserDefaults.standard.set(autoEnrich, forKey: "auto_enrich") } }
-    var autoPopularity: Bool { didSet { UserDefaults.standard.set(autoPopularity, forKey: "auto_popularity") } }
-    var autoLoudness: Bool { didSet { UserDefaults.standard.set(autoLoudness, forKey: "auto_loudness") } }
-    var autoIdentity: Bool { didSet { UserDefaults.standard.set(autoIdentity, forKey: "auto_identity") } }
-    var autoLyrics: Bool { didSet { UserDefaults.standard.set(autoLyrics, forKey: "auto_lyrics") } }
-    var autoDeezerGenre: Bool { didSet { UserDefaults.standard.set(autoDeezerGenre, forKey: "auto_deezer_genre") } }
-    var onboardingDismissed: Bool { didSet { UserDefaults.standard.set(onboardingDismissed, forKey: "analyzer_onboarding_done") } }
+    var autoEnrich: Bool { didSet { guard !isDemoMode else { return }; UserDefaults.standard.set(autoEnrich, forKey: "auto_enrich") } }
+    var autoPopularity: Bool { didSet { guard !isDemoMode else { return }; UserDefaults.standard.set(autoPopularity, forKey: "auto_popularity") } }
+    var autoLoudness: Bool { didSet { guard !isDemoMode else { return }; UserDefaults.standard.set(autoLoudness, forKey: "auto_loudness") } }
+    var autoIdentity: Bool { didSet { guard !isDemoMode else { return }; UserDefaults.standard.set(autoIdentity, forKey: "auto_identity") } }
+    var autoLyrics: Bool { didSet { guard !isDemoMode else { return }; UserDefaults.standard.set(autoLyrics, forKey: "auto_lyrics") } }
+    var autoDeezerGenre: Bool { didSet { guard !isDemoMode else { return }; UserDefaults.standard.set(autoDeezerGenre, forKey: "auto_deezer_genre") } }
+    var onboardingDismissed: Bool { didSet { guard !isDemoMode else { return }; UserDefaults.standard.set(onboardingDismissed, forKey: "analyzer_onboarding_done") } }
 
     // Analysis tuning (applies on next (re-)analysis).
-    var walkerConcurrency: Int { didSet { UserDefaults.standard.set(walkerConcurrency, forKey: "walker_concurrency") } }
-    var excerptSeconds: Double { didSet { UserDefaults.standard.set(excerptSeconds, forKey: "excerpt_seconds") } }
-    var analysisSampleRate: Double { didSet { UserDefaults.standard.set(analysisSampleRate, forKey: "analysis_sample_rate") } }
-    var bpmMin: Double { didSet { UserDefaults.standard.set(bpmMin, forKey: "bpm_min") } }
-    var bpmMax: Double { didSet { UserDefaults.standard.set(bpmMax, forKey: "bpm_max") } }
-    var bpmPrior: Double { didSet { UserDefaults.standard.set(bpmPrior, forKey: "bpm_prior") } }
+    var walkerConcurrency: Int { didSet { guard !isDemoMode else { return }; UserDefaults.standard.set(walkerConcurrency, forKey: "walker_concurrency") } }
+    var excerptSeconds: Double { didSet { guard !isDemoMode else { return }; UserDefaults.standard.set(excerptSeconds, forKey: "excerpt_seconds") } }
+    var analysisSampleRate: Double { didSet { guard !isDemoMode else { return }; UserDefaults.standard.set(analysisSampleRate, forKey: "analysis_sample_rate") } }
+    var bpmMin: Double { didSet { guard !isDemoMode else { return }; UserDefaults.standard.set(bpmMin, forKey: "bpm_min") } }
+    var bpmMax: Double { didSet { guard !isDemoMode else { return }; UserDefaults.standard.set(bpmMax, forKey: "bpm_max") } }
+    var bpmPrior: Double { didSet { guard !isDemoMode else { return }; UserDefaults.standard.set(bpmPrior, forKey: "bpm_prior") } }
 
     // Maintenance & security.
-    var launchAtLogin: Bool { didSet { applyLaunchAtLogin(launchAtLogin) } }
+    var launchAtLogin: Bool { didSet { guard !isDemoMode else { return }; applyLaunchAtLogin(launchAtLogin) } }
     var logLevelRaw: Int {
         didSet {
+            guard !isDemoMode else { return }
             UserDefaults.standard.set(logLevelRaw, forKey: "log_level")
             Log.minimumLevel = LogLevel(rawValue: logLevelRaw) ?? .info
         }
     }
     var enforceToken: Bool {
-        get { LibraryShareServer.enforceToken }
-        set { LibraryShareServer.enforceToken = newValue }
+        get { isDemoMode ? true : LibraryShareServer.enforceToken }
+        set { guard !isDemoMode else { return }; LibraryShareServer.enforceToken = newValue }
     }
     var datasetSidecarPath: String {
         get { RoonClient.shared.datasetSidecarPath }
@@ -165,6 +173,7 @@ final class AnalyzerModel {
     // MARK: - Init
 
     init() {
+        isDemoMode = false
         store = try? FeatureStore(path: FeatureStore.defaultPath())
         let d = UserDefaults.standard
         musicPath = d.string(forKey: "music_path") ?? ""
@@ -201,6 +210,113 @@ final class AnalyzerModel {
         refreshVolumeState()
     }
 
+    /// Privacy-safe in-memory state used exclusively by `--screenshot-demo`.
+    /// Never opens `analyzer.db`, touches `UserDefaults`, reads Keychain, or starts servers.
+    init(demoShowcase: Bool) {
+        isDemoMode = demoShowcase
+        store = nil
+        musicPath = "/Volumes/Music"
+        clapModelDir = ""
+        port = "5766"
+        autoStart = true
+        watchMusicFolder = true
+        autoEnrich = true
+        autoPopularity = true
+        autoLoudness = true
+        autoIdentity = true
+        autoLyrics = true
+        autoDeezerGenre = true
+        onboardingDismissed = false
+        walkerConcurrency = 3
+        excerptSeconds = 0
+        analysisSampleRate = 22050
+        bpmMin = 60
+        bpmMax = 200
+        bpmPrior = 120
+        launchAtLogin = false
+        logLevelRaw = LogLevel.info.rawValue
+        localAddresses = ["192.168.1.42"]
+        isServing = true
+        isWatchingFolder = true
+        memoryUsageMB = 88
+        clapLoadState = .ready(modelVersion: "clap-laion-v3", canEmbedText: true)
+        status = "Library up to date — FSEvents watching /Volumes/Music"
+
+        var s = FeatureStore.AnalyzerStats()
+        s.total = 42_810
+        s.embedded = 42_190
+        s.clapV3 = 42_190
+        s.tagged = 41_950
+        s.clapTagged = 41_950
+        s.missingAttributes = 0
+        s.loudness = 42_810
+        s.currentKey = 42_680
+        s.hardIdentity = 38_420
+        s.isrc = 35_910
+        s.lyricsChecked = 42_810
+        s.lyricsFound = 29_440
+        s.mbGenres = 39_120
+        s.deezerGenres = 34_890
+        s.popularity = 37_610
+        s.unreadableCount = 3
+        s.databaseSizeBytes = 248_000_000
+        stats = s
+
+        unreadableFiles = [
+            FeatureStore.UnreadableFile(path: "/Volumes/Music/Examples/Album A/04 - Damaged Intro.flac", mtime: 1_735_000_000, attempts: 2, firstAt: "2026-12-23T14:20:00Z", lastAt: "2026-12-24T10:05:12Z", lastError: "Corrupt FLAC frame header"),
+            FeatureStore.UnreadableFile(path: "/Volumes/Music/Examples/Album B/09 - Truncated.m4a", mtime: 1_734_900_000, attempts: 2, firstAt: "2026-12-22T09:11:44Z", lastAt: "2026-12-24T10:05:18Z", lastError: "Unexpected EOF while decoding"),
+            FeatureStore.UnreadableFile(path: "/Volumes/Music/Examples/Album C/01 - Empty.wav", mtime: 1_734_800_000, attempts: 2, firstAt: "2026-12-21T18:45:03Z", lastAt: "2026-12-24T10:05:22Z", lastError: "Zero audio frames"),
+        ]
+
+        let now = Date()
+        demoApprovedDevices = [
+            LibraryShareServer.ApprovedDevice(tokenHash: "demo-1", name: "Living Room iPhone", approvedAt: now.addingTimeInterval(-86_400 * 5)),
+            LibraryShareServer.ApprovedDevice(tokenHash: "demo-2", name: "Studio MacBook Pro", approvedAt: now.addingTimeInterval(-86_400 * 2)),
+        ]
+        demoPendingDevices = [
+            LibraryShareServer.PendingDevice(token: "demo-pending-1", name: "Travel iPad", ip: "192.168.1.87", firstSeen: now.addingTimeInterval(-180), lastSeen: now.addingTimeInterval(-15)),
+        ]
+
+        diagnostics = DiagnosticsSnapshot(
+            generatedAt: "2026-12-24T22:00:00Z",
+            uptimeSeconds: 18_420,
+            overallStatus: "healthy",
+            activeAlerts: [],
+            metrics: DiagnosticsMetrics(
+                memoryMB: 88,
+                peakMemoryMB: 142,
+                walSizeBytes: 1_572_864,
+                databaseSizeBytes: 248_000_000,
+                httpCacheEntries: 3,
+                httpCacheBytes: 18_400_000,
+                httpCacheHitRate: 94.2,
+                httpCacheCoalesced: 6,
+                uiHitchCount: 0,
+                maxUiHitchMs: 12,
+                totalHttpRequests: 1_482,
+                httpErrorCount: 0,
+                slowOperationCount: 0,
+                totalErrorEvents: 0
+            ),
+            slowestOperations: [
+                OperationStats(key: "db:export_json", category: "db", operation: "export_json", count: 8, errorCount: 0, slowCount: 0, avgMs: 612, p50Ms: 590, p95Ms: 740, maxMs: 785),
+                OperationStats(key: "audio:analyze_track", category: "audio", operation: "analyze_track", count: 142, errorCount: 0, slowCount: 0, avgMs: 418, p50Ms: 385, p95Ms: 820, maxMs: 1_190),
+                OperationStats(key: "http:/features", category: "http", operation: "/features", count: 64, errorCount: 0, slowCount: 0, avgMs: 42, p50Ms: 14, p95Ms: 180, maxMs: 620),
+                OperationStats(key: "db:stats", category: "db", operation: "stats", count: 310, errorCount: 0, slowCount: 0, avgMs: 68, p50Ms: 64, p95Ms: 92, maxMs: 145),
+                OperationStats(key: "http:/health", category: "http", operation: "/health", count: 1_120, errorCount: 0, slowCount: 0, avgMs: 0.4, p50Ms: 0.3, p95Ms: 0.9, maxMs: 2.1),
+            ],
+            errorClusters: [],
+            recentEvents: [
+                DiagnosticEvent(timestamp: "2026-12-24T21:58:12Z", severity: .info, category: "http", kind: "cache_hit", message: "Served /features gzipped from ResponseCache (ETag 304 eligible)", durationMs: 14),
+                DiagnosticEvent(timestamp: "2026-12-24T21:52:40Z", severity: .info, category: "audio", kind: "walk_done", message: "Incremental FSEvents scan completed: 4 new tracks analyzed", durationMs: 1_640),
+                DiagnosticEvent(timestamp: "2026-12-24T21:45:03Z", severity: .info, category: "db", kind: "wal_checkpoint", message: "WAL size nominal (1.5 MB), quick_check ok", durationMs: 18),
+                DiagnosticEvent(timestamp: "2026-12-24T21:30:11Z", severity: .info, category: "sync", kind: "local_feature_sync", message: "In-process sync updated 42,810 track features cleanly", durationMs: 3_120),
+                DiagnosticEvent(timestamp: "2026-12-24T21:00:00Z", severity: .info, category: "clap", kind: "model_ready", message: "Loaded clap-laion-v3 (audio + text tower) off main actor", durationMs: 1_890),
+            ],
+            samples: []
+        )
+    }
+
     // MARK: - Coordinated Startup
 
     /// Starts all headless server work cleanly without launching 12 competing jobs at once.
@@ -233,6 +349,7 @@ final class AnalyzerModel {
     // MARK: - Async Off-Main Refresh
 
     func refresh() {
+        guard !isDemoMode else { return }
         issues = AnalyzerIssues.shared.snapshot()
         memoryUsageMB = Self.currentMemoryFootprintMB()
         localAddresses = Self.detectLocalIPv4Addresses()
@@ -247,6 +364,7 @@ final class AnalyzerModel {
     }
 
     func refreshDiagnostics() {
+        guard !isDemoMode else { return }
         diagnostics = AnalyzerDiagnostics.shared.snapshot()
     }
 
@@ -286,6 +404,7 @@ final class AnalyzerModel {
     }
 
     func refreshVolumeState() {
+        guard !isDemoMode else { return }
         let path = musicPath
         guard !path.isEmpty else { volumeMissing = false; return }
         Task { [weak self] in
@@ -295,6 +414,7 @@ final class AnalyzerModel {
     }
 
     func refreshUnreadableFiles() {
+        guard !isDemoMode else { return }
         guard let store else { unreadableFiles = []; return }
         Task { [weak self] in
             let list = await Task.detached(priority: .utility) { store.unreadableFiles(limit: 500) }.value

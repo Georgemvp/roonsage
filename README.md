@@ -22,15 +22,27 @@ _Connects directly to your Roon Core. No server, no Docker, no Python backend re
 
 ---
 
-**RoonSage Analyzer** — a native macOS app & CLI that analyzes your local music library (BPM, learned HPCP Camelot key, BS.1770 loudness, 512-dim CLAP embeddings, zero-shot audio tags) and serves features, artwork, lyrics, and Range-aware audio streams over HTTP (`:5766`), alongside the optional companion share server (`:5767`).
+**RoonSage Analyzer v2.1** — a native macOS app & CLI that analyzes your local music library (BPM, learned HPCP Camelot key, BS.1770 loudness, 512-dim CLAP embeddings, zero-shot audio tags) and serves features, artwork, lyrics, diagnostics, and Range-aware audio streams over HTTP (`:5766`), alongside the optional companion share server (`:5767`).
 
-- **Fast & smooth:** Single-pass 48 kHz audio decode + in-memory downsampling, WAL-backed SQLite `DatabasePool`, batched backfills, FSEvents live folder watching, known-twin path caching, off-main CLAP loading, and zero SQLite queries on `@MainActor`.
+- **Fast & smooth:** Single-pass 48 kHz audio decode + in-memory downsampling, WAL-backed SQLite `DatabasePool` (with automatic passive checkpointing), batched backfills, FSEvents live folder watching, known-twin path caching, off-main CLAP loading, and zero SQLite queries on `@MainActor`.
 - **Clean, self-contained:** No Qobuz dependency and no Ollama tagger — audio tagging uses library-relative z-score CLAP zero-shot scoring.
 - **GitHub-ready:** EN + NL localization, 3-step onboarding wizard, 9-stage pipeline view, Problem Files manager (with exact failure reasons), automatic **Diagnostics** tab (`GET /diagnostics`, `roonsage-analyzer diagnostics`, rotated JSONL logs, latency/error/UI-hitch/memory/WAL alerts), QR pairing, 1-click CLAP model downloader, SHA-256 + `codesign`-verified auto-updater, and full [HTTP API docs](docs/API.md).
 
 See [`SECURITY.md`](SECURITY.md) for the network/auth threat model and [`docs/API.md`](docs/API.md) for endpoint documentation.
 
 > Note: Download `RoonSage-Analyzer-<version>.dmg` (plus optional `SHA256SUMS.txt` and `roonsage-analyzer-cli-<version>.zip`) from [Releases](https://github.com/Georgemvp/roonsage/releases).
+
+### Screenshots (RoonSage Analyzer v2.1)
+
+| Overview | Analysis Pipeline |
+| :---: | :---: |
+| ![Overview](docs/images/analyzer/overview.png) | ![Pipeline](docs/images/analyzer/pipeline.png) |
+| **Automatic Diagnostics** | **Devices & Network (QR Pairing)** |
+| ![Diagnostics](docs/images/analyzer/diagnostics.png) | ![Devices & Network](docs/images/analyzer/network.png) |
+| **Settings** | **Onboarding Wizard** |
+| ![Settings](docs/images/analyzer/settings.png) | ![Onboarding](docs/images/analyzer/onboarding.png) |
+
+*Rendered directly from the SwiftUI views using sanitized demo data.*
 
 ---
 
@@ -44,7 +56,7 @@ Design principles:
 - **One codebase, two platforms** — macOS and iOS share `RoonSageCore` + `RoonSageUI`; the iOS app is a UI/packaging layer, not a fork.
 - **Local-first** — the library, listening history, and audio features live in a local database; queries never re-hit Roon.
 - **AI assists, you decide** — the LLM proposes; playback always goes through your real Roon zones.
-- **UI in Dutch, code in English** — user-facing labels are Dutch; protocol/business logic and APIs are English (repo convention).
+- **English & Dutch localization** — RoonSage Analyzer ships with full EN + NL localization (selectable in Settings → Maintenance); the Mac/iOS client apps default to Dutch with English support. Code, protocol/business logic, and APIs remain English (repo convention).
 
 ---
 
@@ -114,10 +126,11 @@ native/
 │       ├── RoonSageCore/         #   RoonClient, GRDB database, sync, browse, playback,
 │       │                         #   LLM/Qobuz/ListenBrainz/Last.fm clients, share/proxy server
 │       ├── RoonSageUI/           #   all SwiftUI views (shared by Mac + iOS), Theme, Appearance
-│       ├── AudioAnalysis/        #   BPM, key→Camelot, FFT, metadata, fuzzy matching, CLAP (Core ML)
-│       ├── AnalyzerCore/         #   analyzer library walk, feature/embedding store, HTTP server
-│       ├── RoonSageAnalyzer/     #   roonsage-analyzer CLI (analyze / validate)
-│       ├── RoonSageAnalyzerApp/  #   the standalone Analyzer macOS app
+│       ├── AudioAnalysis/        #   BPM, key→Camelot, FFT, metadata, fuzzy matching (no Core ML models)
+│       ├── CLAPEngine/           #   CLAP Core ML models + single-pass decoder (Analyzer-only target)
+│       ├── AnalyzerCore/         #   library walk, WAL FeatureStore, HTTP v2 server, AnalyzerDiagnostics
+│       ├── RoonSageAnalyzer/     #   roonsage-analyzer CLI (analyze / serve / stats / diagnostics / ...)
+│       ├── RoonSageAnalyzerApp/  #   standalone 5-tab Analyzer macOS app + onboarding + diagnostics UI
 │       ├── RoonSageMCP/          #   roonsage-mcp — MCP server for Claude Desktop (stdio)
 │       └── RoonSage/             #   the macOS app shell (App/MenuBar/Settings/Update)
 └── iosapp/                       # iOS app target (xcodegen) → reuses RoonSageUI + RoonSageCore
@@ -165,10 +178,14 @@ cd native/iosapp && xcodegen generate && open RoonSageiOS.xcodeproj
 
 # Run the Swift test suites
 cd native/RoonProtocol && swift test
-cd native/RoonSage     && swift test
+cd native/RoonSage     && ROONSAGE_CLAP_CPU_ONLY=1 swift test
+
+# Verify localization keys & full local CI suite (clean checkout, all 4 release builds + iOS sim)
+./native/scripts/check-localization.sh --strict
+./native/scripts/check-local.sh HEAD --no-report
 
 # Always build release before tagging (release strict-concurrency catches more than debug)
-cd native/RoonSage && swift build -c release
+cd native/RoonSage && swift build -c release -Xswiftc -strict-concurrency=complete
 ```
 
 Build/signing details and the GitHub release secrets: [`native/SIGNING.md`](native/SIGNING.md).
@@ -187,13 +204,14 @@ Build it with `swift build` (target `roonsage-mcp`) and point your `claude_deskt
 
 ---
 
-## Audio Analyzer (v2.0)
+## Audio Analyzer (v2.1)
 
-The analyzer (CLI `roonsage-analyzer` + the `RoonSageAnalyzerApp` macOS app) walks your music files in a single decode pass, extracts **BPM**, **learned HPCP musical key → Camelot**, **BS.1770 LUFS loudness**, **zero-shot CLAP tags**, and a **512-dim CLAP sonic embedding** per track, then serves them over HTTP (port `5766`: `/features`, `/embeddings`, `/text-embed`, `/audio-embed`, `/audio`, `/artwork`, `/lyrics`, `/genres`, `/health`). All native Swift + Core ML — no Python at runtime, no Ollama tagger, and no Qobuz dependency in the analyzer.
+The analyzer (CLI `roonsage-analyzer` + the `RoonSageAnalyzerApp` macOS app) walks your music files in a single decode pass, extracts **BPM**, **learned HPCP musical key → Camelot**, **BS.1770 LUFS loudness**, **zero-shot CLAP tags**, and a **512-dim CLAP sonic embedding** per track, then serves them over HTTP (port `5766`: `/features`, `/embeddings`, `/text-embed`, `/audio-embed`, `/audio`, `/artwork`, `/lyrics`, `/genres`, `/diagnostics`, `/health`). All native Swift + Core ML — no Python at runtime, no Ollama tagger, and no Qobuz dependency in the analyzer.
 
-- **Performance & stability:** WAL-backed `DatabasePool`, single-query stats, off-main CLAP loading, FSEvents live watching, known-twin path caching, direct in-process sync into the companion database (zero localhost HTTP round-trip), signature-keyed gzip cache with `ETag`/`304` and `?since=` incremental sync, and 512 KB chunked `/audio` streaming.
-- **UI & UX (EN + NL):** 4-tab macOS 14+ interface (Overview, Analysis Pipeline + Problem Files, Devices & Network with QR code, Settings), 3-step onboarding wizard, 1-click CLAP model downloader, and a clean menubar popover.
-- **CLI subcommands:** `analyze`, `tag`, `enrich`, `import-dataset`, `serve`, `stats`, `unreadable [--clear]`, `backup <dest>`, `vacuum`, `matchcheck`, `validate`, `key`.
+- **Performance & stability:** WAL-backed `DatabasePool` (auto passive checkpoint at ≥ 64 MB), single-query stats, off-main CLAP loading, FSEvents live watching, known-twin path caching, `unreadable_files.last_error` tracking, direct in-process sync into the companion database (zero localhost HTTP round-trip), signature-keyed gzip cache with `ETag`/`304` and `?since=` incremental sync, and 512 KB chunked `/audio` streaming.
+- **Automatic Diagnostics:** Tracks per-operation `avg`/`p50`/`p95`/`max` latency, clusters recurring errors with normalized fingerprints and 5-minute burst alerts, monitors memory/idle-growth/WAL/HTTP-cache hit rate, detects main-thread UI hitches (`MainThreadWatchdog` ≥ 150 ms) and stalled pipeline stages, writes rotated JSONL logs, and exposes `"alerts"` in `/health` plus auth-gated `GET /diagnostics`.
+- **UI & UX (EN + NL):** 5-tab macOS 14+ interface (Overview, Analysis Pipeline + Problem Files with failure reasons, Devices & Network with QR code, Diagnostics with JSON export, Settings), 3-step onboarding wizard, 1-click CLAP model downloader, and a clean menubar popover.
+- **CLI subcommands:** `analyze`, `tag`, `enrich`, `import-dataset`, `serve`, `stats`, `diagnostics [--url u] [--db path] [--export f] [--tail N]`, `unreadable [--clear]`, `backup <dest>`, `vacuum`, `matchcheck`, `validate`, `key`.
 - **Full API reference:** [`docs/API.md`](docs/API.md).
 
 ---

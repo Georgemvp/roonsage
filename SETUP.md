@@ -293,10 +293,29 @@ roonsage-analyzer serve --port 5766   # then serve the results
 ### Data storage
 
 - **Library database**: `~/Library/Application Support/RoonSage/library.db` (GRDB)
-- **Analyzer database**: `~/Library/Application Support/RoonSage/analyzer_features.db` (audio features)
-- **CLAP model cache**: `~/Library/Application Support/RoonSage/.hf_cache` (Core ML embeddings model, ~600 MB)
+- **Analyzer database**: `~/Library/Application Support/RoonSageAnalyzer/analyzer.db` (+ `-wal` / `-shm`, WAL mode)
+- **CLAP Core ML model**: `~/Library/Application Support/RoonSageAnalyzer/CLAP/` (1-click download inside the app)
+- **Verified weekly DB backups**: `~/Library/Application Support/RoonSageAnalyzer/backups/`
+- **Automatic diagnostics logs**: `~/Library/Application Support/RoonSageAnalyzer/diagnostics/events.jsonl` (+ `.1` rotated)
+- **Shared app log**: `~/Library/Application Support/RoonSage/logs/roonsage.log`
 
 All stays on your machine.
+
+### Automatic Diagnostics & CLI
+
+RoonSage Analyzer v2.1 includes built-in telemetry that automatically flags slow operations (`p50`/`p95`/`max`), recurring error bursts, main-thread UI hitches (`≥ 150 ms`), high memory or idle memory growth, large SQLite WAL files (`≥ 64 MB`, auto-checkpointed passively), and stalled pipeline stages.
+
+- **In the app:** open the **Diagnostics** tab to inspect alerts, slowest operations, error clusters, filterable recent events, or export a JSON report.
+- **Over HTTP:** `GET /diagnostics[?pretty=0|1]` (same auth rules as `/features`; no wildcard CORS) and `"alerts"` in `GET /health`.
+- **From the CLI:**
+  ```bash
+  roonsage-analyzer stats
+  roonsage-analyzer diagnostics --url http://127.0.0.1:5766 --export report.json
+  roonsage-analyzer unreadable [--clear]
+  roonsage-analyzer backup ~/Backups/analyzer.db
+  roonsage-analyzer vacuum
+  ```
+  When the live server is unreachable, `roonsage-analyzer diagnostics` automatically falls back to reading persisted `events.jsonl` logs plus database integrity and WAL size.
 
 ---
 
@@ -308,7 +327,7 @@ All stays on your machine.
 
 1. **Build the MCP server**:
    ```bash
-   cd native && swift build -c release --product roonsage-mcp
+   cd native/RoonSage && swift build -c release --product roonsage-mcp
    ```
 
 2. **Install to your system**:
@@ -353,9 +372,8 @@ All stays on your machine.
 
 These unlock extra features but RoonSage works fine without them.
 
-### Qobuz
-- **Enables**: search Qobuz when your library is missing a track; save playlists to Qobuz
-- **Setup**: Qobuz email + password in Analyzer Settings
+### Qobuz (client apps only)
+- **Note:** RoonSage Analyzer v2+ has **no Qobuz sync, producers, or dependency**, and no legacy Ollama tagger (tagging uses zero-shot CLAP). Optional Qobuz settings exist only in the client apps if you use them.
 
 ### ListenBrainz
 - **Enables**: scrobble plays to the open-source ListenBrainz database
@@ -458,19 +476,14 @@ These unlock extra features but RoonSage works fine without them.
 
 ## Configuration
 
-### Analyzer Settings
+### Analyzer Settings (4 tabs)
 
-| Setting | What it does |
-|---------|-------------|
-| **Music folder** | Path to your music library (FLAC/MP3/M4A) for analysis |
-| **Roon Core IP** | Auto-discovered; manual entry for different networks |
-| **Auto-start analysis** | Start analyzing on launch |
-| **LLM Provider** | Anthropic (default), OpenAI, Ollama, or custom URL |
-| **Qobuz email/password** | For Qobuz search and playlist export |
-| **Last.fm username** | For scrobbling + tags |
-| **ListenBrainz token** | For scrobbling |
-| **Analysis workers** | CPU threads for BPM/key extraction |
-| **CLAP embeddings** | Enable/disable 512-dim sonic fingerprints (slower, richer features) |
+| Tab | Key settings |
+|-----|--------------|
+| **Analysis** | Parallel analyses (workers), excerpt length (full track default), sample rate, FSEvents live folder watch, auto-start at launch, BPM min/max/prior, 1-click CLAP model download/folder/reload |
+| **Server** | Feature API port (`:5766`) start/stop, Share Server (`:5767`) toggle, access token reveal/copy, enforce device approval, launch at login |
+| **Integrations** | Plex PIN sign-in & import, optional Roon Core sync/reauthorize, LLM provider (Ollama, Anthropic, OpenAI, Gemini, Custom), ListenBrainz token/loves/playlists, Last.fm auth/history/playlists, Discogs PAT, curated dataset import, Discovery source toggles & Discover Weekly tuning *(no Qobuz, no Ollama tagger)* |
+| **Maintenance** | UI language (**System / English / Nederlands**), log level, Log Console viewer, DB size & memory usage, manual backup, vacuum, reveal data folder, SHA-256-verified app updater |
 
 ### macOS/iOS Client Settings
 
@@ -518,15 +531,15 @@ These unlock extra features but RoonSage works fine without them.
 4. Did you click "Analyze"? → Click it, wait for progress
 5. Restart both Analyzer and the client app
 
-### Analysis is very slow
+### Analysis is very slow or files fail
 
-**Problem**: Analyzing 1000 tracks takes an hour+.
+**Problem**: Analyzing 1000 tracks takes an hour+, or some files are skipped.
 
 **Solutions**:
-1. Check Activity Monitor → Disk I/O; analysis is CPU + disk intensive
-2. FLAC files are slower than MP3; library format affects speed
-3. Reduce workers: Analyzer Settings → Analysis workers → fewer threads
-4. Let it run overnight; it's resumable and will complete eventually
+1. Open the **Diagnostics** tab to inspect `Slowest Operations`, `UI Hitches`, `SQLite WAL`, and memory footprint (or run `roonsage-analyzer diagnostics --export report.json`).
+2. Open **Analysis → Problem Files** (or run `roonsage-analyzer unreadable`) to see the exact decode/analysis failure reason for each skipped file and retry individual or all files.
+3. Keep **Parallel analyses** at `3` for external spinning HDDs (higher only on fast SSDs).
+4. Let it run overnight; analysis is resumable and FSEvents automatically picks up new files.
 
 ### Playback timeout on large playlists
 

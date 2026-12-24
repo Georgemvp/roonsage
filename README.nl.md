@@ -16,7 +16,7 @@
 
 _Verbindt rechtstreeks met je Roon Core. Geen server, geen Docker, geen Python-backend nodig._
 
-[Engelse README](README.md) · [Overzicht](#wat-is-roonsage) · [Platforms](#platforms) · [Functies](#functies) · [Architectuur](#architectuur) · [Bouwen & draaien](#bouwen--draaien) · [Claude Desktop](#claude-desktop-mcp) · [Analyzer](#audio-analyzer) · [Legacy](#legacy-docker-webapp-gedeprecieerd)
+[Engelse README](README.md) · [Installatiegids](SETUP.md) · [Overzicht](#wat-is-roonsage) · [Platforms](#platforms) · [Functies](#functies) · [Architectuur](#architectuur) · [Bouwen & draaien](#bouwen--draaien) · [Claude Desktop](#claude-desktop-mcp) · [Analyzer](#audio-analyzer-v21) · [Legacy](#legacy-docker-webapp-gedeprecieerd)
 
 </div>
 
@@ -32,7 +32,7 @@ Ontwerpprincipes:
 - **Eén codebase, twee platforms** — macOS en iOS delen `RoonSageCore` + `RoonSageUI`; de iOS-app is een UI-/packaginglaag, geen fork.
 - **Lokaal-eerst** — de bibliotheek, luistergeschiedenis en audio-features staan in een lokale database; query's raken Roon niet opnieuw.
 - **AI helpt, jij beslist** — de LLM stelt voor; afspelen gaat altijd via je echte Roon-zones.
-- **UI in het Nederlands, code in het Engels** — gebruikerslabels zijn Nederlands; protocol-/businesslogica en API's zijn Engels (repo-conventie).
+- **Nederlands & Engels** — RoonSage Analyzer biedt volledige NL + EN-lokalisatie (kiezen in Instellingen → Onderhoud); de Mac-/iOS-apps gebruiken standaard Nederlands met Engelse ondersteuning. Code, protocollen en API's blijven Engels (repo-conventie).
 
 ---
 
@@ -102,10 +102,11 @@ native/
 │       ├── RoonSageCore/         #   RoonClient, GRDB-database, sync, browse, afspelen,
 │       │                         #   LLM/Qobuz/ListenBrainz/Last.fm-clients, share-/proxyserver
 │       ├── RoonSageUI/           #   alle SwiftUI-views (gedeeld door Mac + iOS), Theme, Appearance
-│       ├── AudioAnalysis/        #   BPM, toonsoort→Camelot, FFT, metadata, fuzzy matching, CLAP (Core ML)
-│       ├── AnalyzerCore/         #   analyzer library-walk, feature-/embedding-store, HTTP-server
-│       ├── RoonSageAnalyzer/     #   CLI roonsage-analyzer (analyze / validate)
-│       ├── RoonSageAnalyzerApp/  #   de losse Analyzer macOS-app
+│       ├── AudioAnalysis/        #   BPM, toonsoort→Camelot, FFT, metadata, fuzzy matching (zonder Core ML)
+│       ├── CLAPEngine/           #   CLAP Core ML-modellen + single-pass decoder (alleen Analyzer)
+│       ├── AnalyzerCore/         #   library-walk, WAL FeatureStore, HTTP v2-server, AnalyzerDiagnostics
+│       ├── RoonSageAnalyzer/     #   CLI roonsage-analyzer (analyze / serve / stats / diagnostics / ...)
+│       ├── RoonSageAnalyzerApp/  #   losse 5-tab Analyzer macOS-app + onboarding + diagnostiek-UI
 │       ├── RoonSageMCP/          #   roonsage-mcp — MCP-server voor Claude Desktop (stdio)
 │       └── RoonSage/             #   de macOS-app-shell (App/MenuBar/Settings/Update)
 └── iosapp/                       # iOS-apptarget (xcodegen) → hergebruikt RoonSageUI + RoonSageCore
@@ -137,14 +138,27 @@ De analyzer is de **server of record** voor sync, instellingen en audio-analyses
 
 ---
 
-## Audio Analyzer (v2.0)
+## Audio Analyzer (v2.1)
 
-De analyzer (`RoonSageAnalyzerApp` + CLI `roonsage-analyzer`) scant je muziekbestanden in één leesronde, berekent **BPM**, **geleerde HPCP-toonsoort → Camelot**, **BS.1770 LUFS-loudness**, **zero-shot CLAP-tags** en **512-dim CLAP-vectoren**, en deelt die via HTTP (`:5766`: `/features`, `/embeddings`, `/text-embed`, `/audio-embed`, `/audio`, `/artwork`, `/lyrics`, `/genres`, `/health`). Volledig native Swift + Core ML — geen Python tijdens gebruik, geen Ollama-tagger en geen Qobuz-afhankelijkheid in de analyzer.
+De analyzer (`RoonSageAnalyzerApp` + CLI `roonsage-analyzer`) scant je muziekbestanden in één leesronde, berekent **BPM**, **geleerde HPCP-toonsoort → Camelot**, **BS.1770 LUFS-loudness**, **zero-shot CLAP-tags** en **512-dim CLAP-vectoren**, en deelt die via HTTP (`:5766`: `/features`, `/embeddings`, `/text-embed`, `/audio-embed`, `/audio`, `/artwork`, `/lyrics`, `/genres`, `/diagnostics`, `/health`). Volledig native Swift + Core ML — geen Python tijdens gebruik, geen Ollama-tagger en geen Qobuz-afhankelijkheid in de analyzer.
 
-- **Snel & stabiel:** WAL-backed `DatabasePool`, één-query stats, off-main CLAP-laden, live FSEvents-bewaking, `known_twins`-padcache, directe in-process sync zonder localhost HTTP-omweg, gzip-cache met `ETag`/`304` + `?since=` en 512 KB chunked `/audio`-streaming.
-- **UI & UX (NL + EN):** 5-tab macOS 14+ app (Overzicht, Analyse-pijplijn + Probleembestanden met foutreden, Apparaten & Netwerk met QR-code, automatische **Diagnostiek** met vertragingen/foutclusters/UI-haperingen/JSON-export, Instellingen), onboarding-wizard, 1-klik CLAP-modeldownloader en opgeschoonde menubar.
-- **CLI & API:** `roonsage-analyzer diagnostics [--url u] [--export f]` en auth-beveiligd `GET /diagnostics` naast `stats`, `unreadable`, `backup` en `vacuum`.
+- **Snel & stabiel:** WAL-backed `DatabasePool` (automatische passieve checkpoint bij ≥ 64 MB), één-query stats, off-main CLAP-laden, live FSEvents-bewaking, `known_twins`-padcache, `unreadable_files.last_error`-foutredenen, directe in-process sync zonder localhost HTTP-omweg, gzip-cache met `ETag`/`304` + `?since=` en 512 KB chunked `/audio`-streaming.
+- **Automatische diagnostiek:** meet per bewerking `avg`/`p50`/`p95`/`max`-latentie, clustert terugkerende fouten met genormaliseerde fingerprints en 5-min burst-meldingen, bewaakt geheugen/idle-groei/WAL/cache-hitrate, detecteert main-thread UI-haperingen (`MainThreadWatchdog` ≥ 150 ms) en vastgelopen stages, schrijft geroteerde JSONL-logs en biedt `"alerts"` in `/health` plus auth-beveiligd `GET /diagnostics`.
+- **UI & UX (NL + EN):** 5-tab macOS 14+ app (Overzicht, Analyse-pijplijn + Probleembestanden met foutreden, Apparaten & Netwerk met QR-code, automatische **Diagnostiek** met JSON-export, Instellingen), onboarding-wizard, 1-klik CLAP-modeldownloader en opgeschoonde menubar.
+- **CLI-commando's:** `analyze`, `tag`, `enrich`, `import-dataset`, `serve`, `stats`, `diagnostics [--url u] [--db path] [--export f] [--tail N]`, `unreadable [--clear]`, `backup <dest>`, `vacuum`, `matchcheck`, `validate`, `key`.
 - **Documentatie:** [`docs/API.md`](docs/API.md) · [`SECURITY.md`](SECURITY.md) · Download `RoonSage-Analyzer-<versie>.dmg` via [Releases](https://github.com/Georgemvp/roonsage/releases).
+
+### Screenshots (RoonSage Analyzer v2.1)
+
+| Overzicht | Analyse-pijplijn |
+| :---: | :---: |
+| ![Overzicht](docs/images/analyzer/overview.png) | ![Pijplijn](docs/images/analyzer/pipeline.png) |
+| **Automatische diagnostiek** | **Apparaten & Netwerk (QR-koppeling)** |
+| ![Diagnostiek](docs/images/analyzer/diagnostics.png) | ![Apparaten & Netwerk](docs/images/analyzer/network.png) |
+| **Instellingen** | **Onboarding-wizard** |
+| ![Instellingen](docs/images/analyzer/settings.png) | ![Onboarding](docs/images/analyzer/onboarding.png) |
+
+*Rechtstreeks gerenderd uit de SwiftUI-views met geanonimiseerde demodata.*
 
 ---
 
@@ -164,10 +178,14 @@ cd native/iosapp && xcodegen generate && open RoonSageiOS.xcodeproj
 
 # Draai de Swift-testsuites
 cd native/RoonProtocol && swift test
-cd native/RoonSage     && swift test
+cd native/RoonSage     && ROONSAGE_CLAP_CPU_ONLY=1 swift test
+
+# Controleer vertaalsleutels & volledige lokale CI-check (schone checkout, alle 4 release-builds + iOS sim)
+./native/scripts/check-localization.sh --strict
+./native/scripts/check-local.sh HEAD --no-report
 
 # Bouw altijd release vóór het taggen (release strict-concurrency vangt meer dan debug)
-cd native/RoonSage && swift build -c release
+cd native/RoonSage && swift build -c release -Xswiftc -strict-concurrency=complete
 ```
 
 Build-/signing-details en de GitHub-release-secrets: [`native/SIGNING.md`](native/SIGNING.md).
@@ -183,16 +201,6 @@ Het `roonsage-mcp`-executable is een kleine **MCP-server** (stdio JSON-RPC) waar
 `roon_zones` · `roon_play_pause` · `roon_next` / `roon_previous` · `roon_set_volume` · `roon_adjust_volume` · `roon_mute` · `roon_set_shuffle` · `roon_set_repeat` · `roon_transfer_zone` · `roon_search_library` · `search_qobuz` · `get_library_stats` · `get_albums` · `filter_tracks` → `curate_and_play` · `validate_playlist` · `play_album` · `save_playlist` / `list_playlists` / `play_playlist` / `delete_playlist` · `get_listening_history` · `get_top_artists` · `get_taste_profile` · `sync_library`
 
 Bouw het met `swift build` (target `roonsage-mcp`) en wijs je `claude_desktop_config.json` naar het resulterende binary.
-
----
-
-## Audio Analyzer
-
-De analyzer (CLI `roonsage-analyzer` + de macOS-app `RoonSageAnalyzerApp`) doorloopt je muziekbestanden, extraheert **BPM**, **muzikale toonsoort → Camelot** en een **512-dim CLAP-embedding** per track, en serveert ze over HTTP (poort `5766`: `/features`, `/embeddings`, `/text-embed`) zodat de Mac- en iOS-apps ze koppelen aan de gesynchroniseerde bibliotheek voor de DJ- en Sonic-functies. Volledig native Swift — DSP in `AudioAnalysis`, CLAP-inferentie via **Core ML** — geen librosa, geen Python tijdens runtime.
-
-- **CLAP-embeddings** voeden Sonic Search, Music Map, Similar, Song Paths, Song Alchemy en Sonic Radio. De Core ML-conversie gebruikt een exacte bicubische mel-resize die overeenkomt met de PyTorch-referentie (cosine-pariteit 1.0000) en middelt meerdere vensters over het tracklichaam zodat de vector de hele song weergeeft. De versie van het embeddingmodel wordt bijgehouden zodat een bump opnieuw embeddet zonder de scalairen te herberekenen.
-- **Track-matching** gebruikt een duurzame `TrackIdentity.matchKey` (`artist|title` met normalisatie van positieprefix / featured-artiest / remaster-editie) plus een primary-artist-reductie en een fuzzy fallback binnen dezelfde artiest, zodat Roons metadata koppelt aan bestandstags ondanks afgekapte klassieke titels en "feat."-verschillen.
-- **Nauwkeurigheid** gebruikt parabolische autocorrelatie-piekinterpolatie voor sub-frame-BPM en per-frame chroma-normalisatie met silent-frame-gating voor toonsoortdetectie. Een `validate <muziekmap> --reference <csv>`-harnas rapporteert BPM-/toonsoortnauwkeurigheid tegen een gelabelde steekproef.
 
 ---
 

@@ -141,6 +141,12 @@ public final class LibraryShareServer: @unchecked Sendable {
         public let tokenHash: String
         public var name: String
         public var approvedAt: Date
+
+        public init(tokenHash: String, name: String, approvedAt: Date) {
+            self.tokenHash = tokenHash
+            self.name = name
+            self.approvedAt = approvedAt
+        }
     }
 
     /// A client that has knocked with an unknown token and is awaiting approval.
@@ -151,6 +157,14 @@ public final class LibraryShareServer: @unchecked Sendable {
         public var ip: String
         public var firstSeen: Date
         public var lastSeen: Date
+
+        public init(token: String, name: String, ip: String, firstSeen: Date, lastSeen: Date) {
+            self.token = token
+            self.name = name
+            self.ip = ip
+            self.firstSeen = firstSeen
+            self.lastSeen = lastSeen
+        }
     }
 
     private static let deviceLock = NSLock()

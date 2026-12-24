@@ -199,7 +199,7 @@ struct AnalyzerSettingsView: View {
         }
 
         Section(LS("analyzer.devices.securityTitle")) {
-            let token = LibraryShareServer.currentToken()
+            let token = model.isDemoMode ? model.demoAccessToken : LibraryShareServer.currentToken()
             LabeledContent(LS("analyzer.server.accessToken")) {
                 HStack(spacing: 6) {
                     Text(revealToken ? token : String(repeating: "•", count: 16))
@@ -546,6 +546,12 @@ struct AnalyzerSettingsView: View {
     }
 
     private func loadState() {
+        guard !model.isDemoMode else {
+            llmProvider = .ollama
+            llmBaseURL = "http://localhost:11434"
+            llmModel = "llama3.1"
+            return
+        }
         lbToken = KeychainStore.load(key: "listenbrainz_token") ?? ""
         discogsToken = KeychainStore.load(key: "discogs_token") ?? ""
         lfApiKey = KeychainStore.load(key: "lastfm_api_key") ?? ""

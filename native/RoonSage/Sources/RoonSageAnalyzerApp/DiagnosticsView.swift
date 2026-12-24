@@ -164,7 +164,7 @@ struct DiagnosticsView: View {
 
     private var metricsGrid: some View {
         let m = snap.metrics
-        let cols = [GridItem(.adaptive(minimum: 170), spacing: 12)]
+        let cols = [GridItem(.adaptive(minimum: 140), spacing: 12)]
         return LazyVGrid(columns: cols, alignment: .leading, spacing: 12) {
             kpiTile(
                 title: LS("analyzer.diagnostics.kpiMemory"),
