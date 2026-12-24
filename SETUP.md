@@ -34,11 +34,10 @@ RoonSage has two parts:
 
 **Setup in 3 minutes:**
 
-1. Download **RoonSageAnalyzerApp-x.y.z.dmg** from [Releases](https://github.com/Georgemvp/roonsage/releases)
-2. Drag to Applications, launch, point it at your music library folder
-3. It syncs your Roon library and starts serving (port 5767 for library, 5766 for features)
-4. Install the **RoonSage macOS app** or **iOS app** on any device
-5. They auto-discover the Analyzer and you're done
+1. Download **RoonSage-Analyzer-x.y.z.dmg** from [Releases](https://github.com/Georgemvp/roonsage/releases)
+2. Drag **RoonSage Analyzer** to Applications, launch, and complete the 3-step onboarding wizard (music folder, optional 1-click CLAP model download, endpoints)
+3. Both servers come up automatically (`:5766` Feature API and `:5767` Share/Proxy server)
+4. Install the **RoonSage macOS app** or **iOS app** and scan the QR code or connect via Plex/server URL
 
 ---
 
@@ -78,13 +77,13 @@ The macOS and iOS apps are **remote clients** that talk to the Analyzer over HTT
 
 ### Installation
 
-1. **Download** `RoonSageAnalyzerApp-x.y.z.dmg` from [Releases](https://github.com/Georgemvp/roonsage/releases)
-2. **Mount the DMG** and drag `RoonSageAnalyzerApp.app` to `/Applications`
+1. **Download** `RoonSage-Analyzer-x.y.z.dmg` (and optionally `SHA256SUMS.txt`) from [Releases](https://github.com/Georgemvp/roonsage/releases)
+2. **Mount the DMG** and drag `RoonSage Analyzer.app` to `/Applications`
 3. **Launch** from Applications or Spotlight
-4. Grant **Notifications permission** if prompted
-5. The app shows a **Settings** tab — configure:
-   - **Music folder path** — where your FLAC/MP3/M4A files are (e.g. `/Volumes/Music`)
-   - **Other integrations** — Qobuz, Last.fm, LLM provider (optional)
+4. Follow the onboarding wizard:
+   - **Music folder path** — where your FLAC/MP3/M4A files live (e.g. `/Volumes/Music`)
+   - **CLAP Sonic Engine** — 1-click download inside the app (optional; BPM/key/loudness work without it)
+   - **Optional integrations** — Plex, optional Roon Core, LLM provider, Last.fm, ListenBrainz, Discogs (Qobuz and the legacy Ollama tagger are no longer used in the Analyzer)
 
 If you see a security warning:
 - Right-click → Open → Open

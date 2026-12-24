@@ -1,0 +1,75 @@
+# RoonSage Analyzer HTTP API (`:5766`)
+
+The Analyzer serves analyzed audio features, CLAP embeddings, artwork, lyrics, and Range-aware audio streams over HTTP/1.1 using Apple's `Network` framework.
+
+## Authentication & Security
+
+- **`GET /health` and `HEAD /health`** are always public and return cached counts without blocking on SQLite writes.
+- All other endpoints require a token when configured:
+  - Header: `X-RoonSage-Token: <master-or-approved-device-token>`
+  - Query parameter (for media loaders only): `?token=<token>` on `/audio` and `/artwork`
+- Loopback (`127.0.0.1`, `::1`, `localhost`) and trusted private/tailnet peers (configured via `TrustedNetwork`) are exempt.
+- Brute-force throttling returns `429 Too Many Requests` after repeated failed attempts from an untrusted IP.
+- **No wildcard CORS header** (`Access-Control-Allow-Origin: *`) is sent, preventing arbitrary browser tabs from querying loopback endpoints.
+
+## Endpoints
+
+### `GET /health` · `HEAD /health`
+Returns server status, cached track count, CLAP readiness, and issue counts since launch (never exposes file paths).
+
+```json
+{
+  "status": "ok",
+  "tracks": 92007,
+  "clapReady": true,
+  "issues": {
+    "analysis": 0,
+    "volume": 0
+  }
+}
+```
+
+### `GET /features` · `HEAD /features`
+Returns a deduplicated JSON array (one row per canonical `match_key`).
+
+- Query parameters:
+  - `embed=1`: include base64-encoded 512-dim float32 embedding per row (large; prefer `/embeddings`)
+  - `since=<ISO8601>`: incremental delta export (`COALESCE(updated_at, analyzed_at) > since`)
+- Headers:
+  - Supports `Accept-Encoding: gzip` (cached by corpus signature)
+  - Supports `ETag` and `If-None-Match` → returns `304 Not Modified` when unchanged
+  - Includes `X-RoonSage-Signature`
+
+### `GET /embeddings` · `HEAD /embeddings`
+Returns the binary **RSEB v1** vector bundle.
+
+- Query parameter: `since=<ISO8601>` for incremental updates
+- Supports `ETag` / `If-None-Match` → `304 Not Modified`
+- Format (little-endian):
+  - Magic: `"RSEB"` (4 bytes)
+  - Version: `UInt8` (`1`)
+  - Dimension: `UInt32` (`512`)
+  - Count: `UInt32`
+  - Repeated `count` times: `keyLen: UInt16` | `key: UTF-8` | `dim * Float32`
+
+### `GET /genres`
+Returns the MusicBrainz genre hierarchy as `[{ "genre": "...", "parent": "...", "mbid": "..." }]`.
+
+### `GET /text-embed?q=<query>`
+Encodes free text into CLAP's 512-dim shared audio/text space: `{ "embedding": [0.01, ...] }`. Returns `404` if CLAP text model is unavailable.
+
+### `POST /audio-embed`
+Accepts a short raw audio clip body (`audio/mp4`, `audio/wav`, `audio/x-caf`, `audio/aiff`, `audio/mpeg`, max 10 MB) and returns `{ "embedding": [0.01, ...] }`.
+
+### `GET /audio?match_key=<key>` · `HEAD /audio?match_key=<key>`
+Streams the track's audio file from disk in bounded 512 KB chunks (never buffers full FLACs in memory).
+
+- Supports HTTP `Range` requests (`200`, `206 Partial Content`, `416 Range Not Satisfiable`)
+- Optional transcoding: `format=aac|opus&bitrate=<kbps>` (smart no-op for lossy sources below target bitrate; Opus uses `ffmpeg` when installed and falls back to AAC otherwise)
+- Path resolution is strictly server-side from `analyzer.db` (no client-supplied filesystem paths).
+
+### `GET /artwork?match_key=<key>&size=<px>`
+Returns embedded or sidecar cover art downscaled to `size` px (clamped `32...1200`), cached in memory with `Cache-Control: private, max-age=86400`.
+
+### `GET /lyrics?matchKey=<key>`
+Returns `.lrc` sidecar or embedded `SYLT`/`USLT`/Vorbis lyrics as JSON, or `null` if none exist. Accepts both `matchKey` and `match_key`.

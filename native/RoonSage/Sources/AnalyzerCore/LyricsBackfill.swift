@@ -29,7 +29,7 @@ public final class LyricsBackfill {
     private let store: FeatureStore
     private let batch: Int
     private let throttleNanos: UInt64
-    private var cancelled = false
+    private let cancelled = AtomicFlag(false)
 
     public init(store: FeatureStore, batch: Int = 200, throttleMs: UInt64 = 5) {
         self.store = store
@@ -37,39 +37,57 @@ public final class LyricsBackfill {
         self.throttleNanos = throttleMs * 1_000_000
     }
 
-    public func cancel() { cancelled = true }
+    public func cancel() { cancelled.set(true) }
 
     /// Returns how many tracks yielded lyrics this run.
     @discardableResult
     public func run(onProgress: @escaping @Sendable (LyricsProgress) -> Void) async -> Int {
+        cancelled.set(false)
         let total = store.count()
         guard total > 0 else { return 0 }
         var found = 0
+        var lastReport = Date.distantPast
 
-        while !cancelled {
+        while !cancelled.get() {
             let rows = store.tracksNeedingLyrics(limit: batch)
             if rows.isEmpty { break }
+            var pending: [(matchKey: String, lyrics: LyricsProvider.Resolved?)] = []
+            pending.reserveCapacity(rows.count)
             for row in rows {
-                if cancelled { break }
+                if cancelled.get() { break }
                 // A file that is gone gets stamped, so it is not retried every
                 // launch. A volume that is not mounted is something else: stop, and
                 // leave the rows for the next run.
                 if MusicVolume.isMissing(for: row.filePath) {
+                    AnalyzerIssues.shared.write("\(pending.count) songteksten") {
+                        try store.setLyricsBatch(pending, checkedAt: Self.now())
+                    }
                     AnalyzerIssues.shared.record("volume", "muziekschijf niet aangekoppeld, songteksten gestopt")
                     return found
                 }
-                let resolved = FileManager.default.fileExists(atPath: row.filePath)
-                    ? LyricsProvider.lyrics(forFileAt: URL(fileURLWithPath: row.filePath))
-                    : nil
+                let resolved = autoreleasepool {
+                    FileManager.default.fileExists(atPath: row.filePath)
+                        ? LyricsProvider.lyrics(forFileAt: URL(fileURLWithPath: row.filePath))
+                        : nil
+                }
                 if resolved?.hasContent == true { found += 1 }
-                AnalyzerIssues.shared.write("songtekst \(row.matchKey)") {
-                    try store.setLyrics(matchKey: row.matchKey, lyrics: resolved, checkedAt: Self.now())
+                pending.append((matchKey: row.matchKey, lyrics: resolved))
+            }
+            if !pending.isEmpty {
+                AnalyzerIssues.shared.write("\(pending.count) songteksten") {
+                    try store.setLyricsBatch(pending, checkedAt: Self.now())
                 }
             }
-            let counts = store.lyricsCounts()
-            onProgress(LyricsProgress(checked: counts.checked, withLyrics: counts.withLyrics, total: total))
+            let now = Date()
+            if now.timeIntervalSince(lastReport) >= 0.25 {
+                lastReport = now
+                let counts = store.lyricsCounts()
+                onProgress(LyricsProgress(checked: counts.checked, withLyrics: counts.withLyrics, total: total))
+            }
             if throttleNanos > 0 { try? await Task.sleep(nanoseconds: throttleNanos) }
         }
+        let counts = store.lyricsCounts()
+        onProgress(LyricsProgress(checked: counts.checked, withLyrics: counts.withLyrics, total: total))
         return found
     }
 

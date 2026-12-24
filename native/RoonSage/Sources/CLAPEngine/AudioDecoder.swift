@@ -99,6 +99,117 @@ public struct AudioDecoder {
         }
     }
 
+    /// Single-pass decode: reads and decodes the file ONCE at `clapSampleRate`
+    /// (48 kHz), simultaneously streaming overlapping CLAP windows AND
+    /// downsampling in-memory to `analysisSampleRate` (22.05 kHz) for tempo,
+    /// key, energy and loudness. Cuts disk I/O and decode CPU roughly in half.
+    public static func decodeSinglePass(
+        url: URL,
+        analysisSampleRate: Double = 22050,
+        analysisMaxSeconds: Double = 0,
+        clapSampleRate: Double = 48000,
+        clapWindowSamples: Int = 480_000,
+        clapHopSamples: Int = 240_000,
+        clapMaxSeconds: Double = 1800,
+        onClapWindow: (_ window: [Float]) throws -> Void
+    ) throws -> DecodedAudio {
+        precondition(clapWindowSamples > 0 && clapHopSamples > 0, "window/hop must be positive")
+        guard let srcFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: clapSampleRate,
+                                            channels: 1, interleaved: false),
+              let dstFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: analysisSampleRate,
+                                            channels: 1, interleaved: false),
+              let downsampler = AVAudioConverter(from: srcFormat, to: dstFormat) else {
+            throw AudioDecodeError.converterFailed
+        }
+
+        let w = clapWindowSamples, hop = clapHopSamples
+        var clapBuf = [Float]()
+        var bufStart = 0
+        var totalClap = 0
+        var nextStart = 0
+        var lastEmitted = -1
+
+        var analysisSamples = [Float]()
+        let maxAnalysisSamples = analysisMaxSeconds > 0 ? Int(analysisMaxSeconds * analysisSampleRate) : Int.max
+        let ratio = analysisSampleRate / clapSampleRate
+        let needResample = abs(analysisSampleRate - clapSampleRate) > 1.0
+
+        func emitDownsampled(_ chunk: UnsafeBufferPointer<Float>) {
+            guard analysisSamples.count < maxAnalysisSamples, !chunk.isEmpty else { return }
+            if !needResample {
+                let take = min(chunk.count, maxAnalysisSamples - analysisSamples.count)
+                analysisSamples.append(contentsOf: chunk[0..<take])
+                return
+            }
+            let inCount = AVAudioFrameCount(chunk.count)
+            guard let inBuf = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: inCount),
+                  let inCh = inBuf.floatChannelData?[0] else { return }
+            inBuf.frameLength = inCount
+            inCh.update(from: chunk.baseAddress!, count: chunk.count)
+
+            let outCap = AVAudioFrameCount(Double(chunk.count) * ratio) + 64
+            guard let outBuf = AVAudioPCMBuffer(pcmFormat: dstFormat, frameCapacity: outCap) else { return }
+            var fed = false
+            var convErr: NSError?
+            downsampler.convert(to: outBuf, error: &convErr) { _, outStatus in
+                if !fed {
+                    fed = true
+                    outStatus.pointee = .haveData
+                    return inBuf
+                }
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            let produced = Int(outBuf.frameLength)
+            if convErr == nil, produced > 0, let outCh = outBuf.floatChannelData?[0] {
+                let take = min(produced, maxAnalysisSamples - analysisSamples.count)
+                analysisSamples.append(contentsOf: UnsafeBufferPointer(start: outCh, count: take))
+            }
+        }
+
+        let fullDuration = try streamConvert(
+            url: url,
+            targetSampleRate: clapSampleRate,
+            maxSeconds: clapMaxSeconds,
+            startFraction: 0,
+            onEstimate: { est in
+                let estAnalysis = min(maxAnalysisSamples == Int.max ? Int.max : maxAnalysisSamples,
+                                      Int(Double(est) * ratio) + 4096)
+                if estAnalysis > 0 && estAnalysis < 100_000_000 {
+                    analysisSamples.reserveCapacity(estAnalysis)
+                }
+            },
+            onChunk: { chunk in
+                emitDownsampled(chunk)
+                clapBuf.append(contentsOf: chunk)
+                totalClap += chunk.count
+                while nextStart + w <= totalClap {
+                    let lo = nextStart - bufStart
+                    try onClapWindow(Array(clapBuf[lo..<lo + w]))
+                    lastEmitted = nextStart
+                    nextStart += hop
+                    let keepFrom = min(nextStart, max(0, totalClap - w))
+                    if keepFrom > bufStart {
+                        clapBuf.removeFirst(keepFrom - bufStart)
+                        bufStart = keepFrom
+                    }
+                }
+            }
+        )
+
+        if lastEmitted < 0 {
+            if !clapBuf.isEmpty { try onClapWindow(Array(clapBuf[0..<clapBuf.count])) }
+        } else {
+            let tail = totalClap - w
+            if tail > lastEmitted && tail >= bufStart {
+                let lo = tail - bufStart
+                try onClapWindow(Array(clapBuf[lo..<lo + w]))
+            }
+        }
+
+        return DecodedAudio(samples: analysisSamples, sampleRate: analysisSampleRate, fullDurationSec: fullDuration)
+    }
+
     /// A failed read with under a second to go is the end of the track; with more to go the file is damaged or cut off.
     static func isEndOfTrack(missing: AVAudioFrameCount, of total: AVAudioFrameCount, sampleRate: Double) -> Bool {
         missing < total && Double(missing) < sampleRate
@@ -157,42 +268,52 @@ public struct AudioDecoder {
         let outCapacity = AVAudioFrameCount(Double(chunkFrames) * ratio) + 8192
         var readError: Error?
 
+        // Reuse the output buffer across chunks and drain ObjC temporaries per
+        // iteration so long hi-res tracks stay bounded to one chunk in memory.
+        guard let outBuf = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: outCapacity) else {
+            throw AudioDecodeError.formatFailed
+        }
+
         // chunkFrames=4: framesToRead=0 -> 0 reads; 3 -> read 3, EOS; 9 -> 4+4+1, EOS.
         conversion: while true {
-            guard let outBuf = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: outCapacity) else {
-                throw AudioDecodeError.formatFailed
-            }
-            var convErr: NSError?
-            let status = converter.convert(to: outBuf, error: &convErr) { _, outStatus in
-                guard remaining > 0, readError == nil else { outStatus.pointee = .endOfStream; return nil }
-                let toRead = min(chunkFrames, remaining)
-                guard let inBuf = AVAudioPCMBuffer(pcmFormat: inFormat, frameCapacity: toRead) else {
-                    readError = AudioDecodeError.formatFailed
-                    outStatus.pointee = .endOfStream
-                    return nil
+            var shouldBreak = false
+            var loopError: Error?
+            try autoreleasepool {
+                outBuf.frameLength = 0
+                var convErr: NSError?
+                let status = converter.convert(to: outBuf, error: &convErr) { _, outStatus in
+                    guard remaining > 0, readError == nil else { outStatus.pointee = .endOfStream; return nil }
+                    let toRead = min(chunkFrames, remaining)
+                    guard let inBuf = AVAudioPCMBuffer(pcmFormat: inFormat, frameCapacity: toRead) else {
+                        readError = AudioDecodeError.formatFailed
+                        outStatus.pointee = .endOfStream
+                        return nil
+                    }
+                    do { try file.read(into: inBuf, frameCount: toRead) } catch {
+                        // FLAC in a fragmented MP4 (downloads from streaming services): `length` counts up to one block too
+                        // many, so the last read fails — without an NSError — with everything else already decoded.
+                        if isEndOfTrack(missing: remaining, of: framesToRead, sampleRate: inFormat.sampleRate) { remaining = 0 } else { readError = error }
+                        outStatus.pointee = .endOfStream
+                        return nil
+                    }
+                    guard inBuf.frameLength > 0 else { remaining = 0; outStatus.pointee = .endOfStream; return nil }
+                    remaining -= min(remaining, inBuf.frameLength)   // min() guards UInt32 underflow
+                    outStatus.pointee = .haveData
+                    return inBuf
                 }
-                do { try file.read(into: inBuf, frameCount: toRead) } catch {
-                    // FLAC in a fragmented MP4 (downloads from streaming services): `length` counts up to one block too
-                    // many, so the last read fails — without an NSError — with everything else already decoded.
-                    if isEndOfTrack(missing: remaining, of: framesToRead, sampleRate: inFormat.sampleRate) { remaining = 0 } else { readError = error }
-                    outStatus.pointee = .endOfStream
-                    return nil
+                if let convErr { loopError = convErr; return }
+                if let readError { loopError = readError; return }
+                let produced = Int(outBuf.frameLength)
+                if produced > 0, let ch = outBuf.floatChannelData?[0] {
+                    try onChunk(UnsafeBufferPointer(start: ch, count: produced))
                 }
-                guard inBuf.frameLength > 0 else { remaining = 0; outStatus.pointee = .endOfStream; return nil }
-                remaining -= min(remaining, inBuf.frameLength)   // min() guards UInt32 underflow
-                outStatus.pointee = .haveData
-                return inBuf
+                switch status {
+                case .endOfStream, .error: shouldBreak = true
+                default: if produced == 0 { shouldBreak = true }   // defensive: no progress
+                }
             }
-            if let convErr { throw convErr }
-            if let readError { throw readError }
-            let produced = Int(outBuf.frameLength)
-            if produced > 0, let ch = outBuf.floatChannelData?[0] {
-                try onChunk(UnsafeBufferPointer(start: ch, count: produced))
-            }
-            switch status {
-            case .endOfStream, .error: break conversion
-            default: if produced == 0 { break conversion }   // defensive: no progress
-            }
+            if let loopError { throw loopError }
+            if shouldBreak { break conversion }
         }
 
         return Double(totalFrames) / inFormat.sampleRate

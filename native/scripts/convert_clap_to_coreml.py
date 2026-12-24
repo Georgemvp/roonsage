@@ -28,7 +28,7 @@ Usage:
 
     # 2) de-risk: PyTorch <-> Core ML parity + cosine matrix on real tracks
     python convert_clap_to_coreml.py validate --out ../RoonSage/Resources/CLAP \
-        /Volumes/4tbdrive/SoulSync-Downloads/*.flac
+        /path/to/music/*.flac
 
 The CLAP feature-extractor parameters (sample rate, n_fft, hop, n_mels, the mel
 filter-bank matrix itself, fixed frame count) are written to ``clap_mel.json``

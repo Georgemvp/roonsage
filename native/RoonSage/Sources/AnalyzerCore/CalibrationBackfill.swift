@@ -17,7 +17,7 @@ public final class CalibrationBackfill: @unchecked Sendable {
     private let store: FeatureStore
     private let path: String
     private let batch: Int
-    private var cancelled = false
+    private let cancelled = AtomicFlag(false)
 
     public init(store: FeatureStore, path: String = SoundCalibration.defaultPath(), batch: Int = 500) {
         self.store = store
@@ -25,7 +25,7 @@ public final class CalibrationBackfill: @unchecked Sendable {
         self.batch = max(1, batch)
     }
 
-    public func cancel() { cancelled = true }
+    public func cancel() { cancelled.set(true) }
 
     public struct Outcome: Sendable {
         public var version: String?
@@ -37,10 +37,13 @@ public final class CalibrationBackfill: @unchecked Sendable {
     @discardableResult
     public func run(onProgress: @escaping @Sendable (CalibrationProgress) -> Void = { _ in }) async -> Outcome {
         guard let cal = SoundCalibration.load(path: path) else { return Outcome() }
+        cancelled.set(false)
         var outcome = Outcome(version: cal.version)
         let total = store.count()
+        var doneCount = store.calibratedCount(version: cal.version)
+        var lastReport = Date.distantPast
         var after = ""
-        while !cancelled {
+        while !cancelled.get() {
             let rows = store.rowsNeedingCalibration(version: cal.version, after: after, limit: batch)
             guard let last = rows.last else { break }
             after = last.matchKey
@@ -52,10 +55,16 @@ public final class CalibrationBackfill: @unchecked Sendable {
                 break
             }
             outcome.updated += updates.count
-            onProgress(CalibrationProgress(version: cal.version, done: store.calibratedCount(version: cal.version),
-                                           total: total))
+            doneCount += updates.count
+            let now = Date()
+            if now.timeIntervalSince(lastReport) >= 0.25 {
+                lastReport = now
+                onProgress(CalibrationProgress(version: cal.version, done: min(doneCount, total), total: total))
+            }
             await Task.yield()
         }
+        onProgress(CalibrationProgress(version: cal.version, done: store.calibratedCount(version: cal.version),
+                                       total: total))
         return outcome
     }
 

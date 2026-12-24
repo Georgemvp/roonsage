@@ -30,8 +30,13 @@
     <!-- Bring it back after a crash or a reboot. NOTE for deploys: bootout the
          agent BEFORE replacing the .app, or launchd relaunches the old binary
          the moment you kill it. See docs in .claude/skills/deploy-mini. -->
+    <!-- Only after an abnormal exit: choosing Quit (exit 0) must stay off
+         until the next login or a manual start. -->
     <key>KeepAlive</key>
-    <true/>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
     <key>StandardOutPath</key>
     <string>/tmp/roonsage-analyzer-launchd.log</string>
     <key>StandardErrorPath</key>

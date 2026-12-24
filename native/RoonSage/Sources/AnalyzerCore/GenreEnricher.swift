@@ -19,7 +19,7 @@ public final class GenreEnricher {
     private let store: FeatureStore
     private let client: MusicBrainzClient
     private let albumBatch: Int
-    private var cancelled = false
+    private let cancelled = AtomicFlag(false)
 
     public init(store: FeatureStore, client: MusicBrainzClient = .shared, albumBatch: Int = 50) {
         self.store = store
@@ -27,62 +27,80 @@ public final class GenreEnricher {
         self.albumBatch = max(1, albumBatch)
     }
 
-    public func cancel() { cancelled = true }
+    public func cancel() { cancelled.set(true) }
 
     public func run(onProgress: @escaping @Sendable (EnrichProgress) -> Void) async {
+        cancelled.set(false)
         let total = store.count()
         guard total > 0 else { return }
         var albumsDone = 0
+        var enrichedCount = store.mbEnrichedCount()
+        var checkedCount = store.mbCheckedCount()
+        var lastReport = Date.distantPast
+
+        func report(force: Bool = false) {
+            let now = Date()
+            guard force || now.timeIntervalSince(lastReport) >= 0.25 else { return }
+            lastReport = now
+            onProgress(EnrichProgress(enriched: min(enrichedCount, total), checked: min(checkedCount, total),
+                                      albums: albumsDone, total: total))
+        }
 
         // Phase A — album-level enrichment (the bulk; one MB lookup per album).
-        while !cancelled {
+        while !cancelled.get() {
             let albums = store.albumsNeedingMBGenres(limit: albumBatch)
             if albums.isEmpty { break }
             for group in albums {
-                if cancelled { break }
+                if cancelled.get() { break }
                 let genres = await client.genresForAlbum(artist: group.artist, album: group.album)
-                try? store.setMBGenres(matchKeys: group.matchKeys, genres: genres, checkedAt: Self.now())
+                AnalyzerIssues.shared.write("MB-genres \(group.artist) - \(group.album)") {
+                    try store.setMBGenres(matchKeys: group.matchKeys, genres: genres, checkedAt: Self.now())
+                }
+                if !genres.isEmpty { enrichedCount += group.matchKeys.count }
+                checkedCount += group.matchKeys.count
                 albumsDone += 1
-                onProgress(EnrichProgress(enriched: store.mbEnrichedCount(), checked: store.mbCheckedCount(),
-                                          albums: albumsDone, total: total))
+                report()
             }
         }
 
         // Phase B — recording-level fallback for tracks with no album (singles,
         // compilations the album lookup couldn't resolve).
-        while !cancelled {
+        while !cancelled.get() {
             let tracks = store.tracksNeedingMBGenres(limit: albumBatch)
             if tracks.isEmpty { break }
             for t in tracks {
-                if cancelled { break }
+                if cancelled.get() { break }
                 let genres = await client.genresForTrack(artist: t.artist ?? "", title: t.title ?? "")
-                try? store.setMBGenres(matchKeys: [t.matchKey], genres: genres, checkedAt: Self.now())
-                onProgress(EnrichProgress(enriched: store.mbEnrichedCount(), checked: store.mbCheckedCount(),
-                                          albums: albumsDone, total: total))
+                AnalyzerIssues.shared.write("MB-track-genre \(t.matchKey)") {
+                    try store.setMBGenres(matchKeys: [t.matchKey], genres: genres, checkedAt: Self.now())
+                }
+                if !genres.isEmpty { enrichedCount += 1 }
+                checkedCount += 1
+                report()
             }
         }
 
         // Phase B2 — artist-level fallback for tracks the album + recording passes
-        // left genre-less (MB's per-release genre coverage is sparse — the majority
-        // of tracks). The artist almost always carries tags, so this recovers genres
-        // for a large share of the otherwise-blank backlog. One MB lookup per artist
-        // covers all their genre-less tracks; resumable via `mb_artist_checked_at`, so
-        // it also sweeps the existing checked-but-empty rows from before this phase.
-        while !cancelled {
+        // left genre-less.
+        while !cancelled.get() {
             let artists = store.artistsNeedingMBGenres(limit: albumBatch)
             if artists.isEmpty { break }
             for group in artists {
-                if cancelled { break }
+                if cancelled.get() { break }
                 let genres = await client.genresForArtist(artist: group.artist)
-                try? store.setArtistMBGenres(matchKeys: group.matchKeys, genres: genres, checkedAt: Self.now())
+                AnalyzerIssues.shared.write("MB-artiest-genre \(group.artist)") {
+                    try store.setArtistMBGenres(matchKeys: group.matchKeys, genres: genres, checkedAt: Self.now())
+                }
+                if !genres.isEmpty { enrichedCount += group.matchKeys.count }
                 albumsDone += 1
-                onProgress(EnrichProgress(enriched: store.mbEnrichedCount(), checked: store.mbCheckedCount(),
-                                          albums: albumsDone, total: total))
+                report()
             }
         }
 
         // Phase C — genre hierarchy for the vocabulary in use.
         await buildTaxonomy()
+        onProgress(EnrichProgress(enriched: store.mbEnrichedCount(), checked: store.mbCheckedCount(),
+                                  albums: albumsDone, total: total))
     }
 
     /// Resolve parent ("subgenre of") relations for the genres this library uses.
@@ -101,26 +119,23 @@ public final class GenreEnricher {
         // roots forever, silently corrupting parent filters and the genre tree.
         if !store.taxonomyComplete() {
             let vocab = await client.allGenres()
-            if !vocab.nodes.isEmpty { try? store.upsertGenres(vocab.nodes) }
+            if !vocab.nodes.isEmpty {
+                AnalyzerIssues.shared.write("MB-taxonomie") { try store.upsertGenres(vocab.nodes) }
+            }
             guard vocab.complete else { return }   // incomplete — retry on the next run
-            // First complete fetch: drop any provisional roots so genres an earlier
-            // incomplete run mis-stamped get re-resolved against the whole vocabulary.
-            try? store.resetProvisionalRoots()
-            try? store.markTaxonomyComplete()
+            AnalyzerIssues.shared.write("MB-roots reset") { try store.resetProvisionalRoots() }
+            AnalyzerIssues.shared.write("MB-taxonomie compleet") { try store.markTaxonomyComplete() }
         }
 
         for g in store.unresolvedParentGenres(inUse) {
-            if cancelled { break }
+            if cancelled.get() { break }
             guard let mbid = store.genreMBID(g) else {
-                // Not in the (now COMPLETE) controlled vocabulary — a genuine
-                // free-text tag. Safe to keep it flat as a root.
-                try? store.setGenreParent(genre: g, parent: "")
+                AnalyzerIssues.shared.write("MB-parent \(g)") { try store.setGenreParent(genre: g, parent: "") }
                 continue
             }
             if let parents = await client.parentGenres(mbid: mbid) {
-                try? store.setGenreParent(genre: g, parent: parents.first ?? "")
+                AnalyzerIssues.shared.write("MB-parent \(g)") { try store.setGenreParent(genre: g, parent: parents.first ?? "") }
             }
-            // nil ⇒ relations unavailable; leave NULL so a later run can retry.
         }
     }
 

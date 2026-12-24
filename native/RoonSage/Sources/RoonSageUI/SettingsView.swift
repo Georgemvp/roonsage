@@ -302,7 +302,7 @@ public struct SettingsView: View {
 
                     // Manual fallback for a server the app can't auto-discover.
                     HStack {
-                        TextField("http://10.94.184.22:5767", text: $serverURL)
+                        TextField("http://192.168.1.10:5767", text: $serverURL)
                             .textFieldStyle(.roundedBorder)
                         Button(LS("settings.sync")) {
                             Task { await syncFromServer(explicit: serverURL) }
@@ -675,7 +675,7 @@ public struct SettingsView: View {
             // server-only; a client receives the results through settings sync.
             Section(LS("settings.audioAnalyzer")) {
                 LabeledContent(LS("settings.analyzerURL")) {
-                    TextField("http://10.94.184.22:5766", text: $analyzerURL)
+                    TextField("http://192.168.1.10:5766", text: $analyzerURL)
                         .textFieldStyle(.roundedBorder)
                 }
                 if let host = client.coreHost {

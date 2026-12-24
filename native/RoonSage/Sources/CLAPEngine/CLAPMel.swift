@@ -83,22 +83,30 @@ struct CLAPMel {
         var frame = [Float](repeating: 0, count: Self.nFFT)
         var power = [Float](repeating: 0, count: Self.nFreqBins)
         var mel = [Float](repeating: 0, count: Self.nMels)
-        let melFloor: Float = 1e-10
+        var melClamped = [Float](repeating: 0, count: Self.nMels)
+        var melLog = [Float](repeating: 0, count: Self.nMels)
+        var melFloor: Float = 1e-10
+        var melCeil: Float = Float.greatestFiniteMagnitude
+        var ten: Float = 10.0
+        var nMels32 = Int32(Self.nMels)
 
-        for f in 0..<Self.frames {
-            let t = f * Self.hop
-            // windowed frame
-            for i in 0..<Self.nFFT { frame[i] = padded[t + i] * window[i] }
-            fft.powerSpectrum(frame, into: &power)
+        padded.withUnsafeBufferPointer { pPtr in
+            guard let pBase = pPtr.baseAddress else { return }
+            out.withUnsafeMutableBufferPointer { oPtr in
+                guard let oBase = oPtr.baseAddress else { return }
+                for f in 0..<Self.frames {
+                    let t = f * Self.hop
+                    vDSP_vmul(pBase + t, 1, window, 1, &frame, 1, vDSP_Length(Self.nFFT))
+                    fft.powerSpectrum(frame, into: &power)
 
-            // mel = power(1×513) · melFilters(513×64) -> (1×64), i.e. the
-            // melFilters.T · power the extractor computes. mel_floor applied next.
-            vDSP_mmul(power, 1, melFilters, 1, &mel, 1,
-                      1, vDSP_Length(Self.nMels), vDSP_Length(Self.nFreqBins))
-            // power_to_db: 10·log10(max(mel, 1e-10)); reference=1, no db_range.
-            let base = f * Self.nMels
-            for m in 0..<Self.nMels {
-                out[base + m] = 10.0 * log10(max(mel[m], melFloor))
+                    // mel = power(1×513) · melFilters(513×64) -> (1×64)
+                    vDSP_mmul(power, 1, melFilters, 1, &mel, 1,
+                              1, vDSP_Length(Self.nMels), vDSP_Length(Self.nFreqBins))
+                    // power_to_db: 10·log10(max(mel, 1e-10)) via vDSP/vForce
+                    vDSP_vclip(mel, 1, &melFloor, &melCeil, &melClamped, 1, vDSP_Length(Self.nMels))
+                    vvlog10f(&melLog, melClamped, &nMels32)
+                    vDSP_vsmul(melLog, 1, &ten, oBase + f * Self.nMels, 1, vDSP_Length(Self.nMels))
+                }
             }
         }
         return out

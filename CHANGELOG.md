@@ -16,6 +16,29 @@ The per-tag notes on GitHub are authoritative; the themed highlights below
 summarise the major native milestones. (The `legacy-docker/` entries further
 down document the **deprecated** Docker/Python web app, kept for reference only.)
 
+### Analyzer v2.0 (2026-12-24)
+
+**Performance, memory & storage.**
+- Switched `FeatureStore` from serialized `DatabaseQueue` (`delete` journal mode) to WAL-backed `DatabasePool` (keeping `DatabaseQueue` for `:memory:` tests).
+- Added single-pass audio decoding (`AudioDecoder.decodeSinglePass`): decodes each file once at 48 kHz, streaming CLAP windows while downsampling in-memory to 22.05 kHz for BPM/key/energy/loudness.
+- Added chunk-level `autoreleasepool` + output-buffer reuse in `AudioDecoder`, and SIMD/vDSP optimizations in `TempoAnalyzer`, `KeyAnalyzer`, and `CLAPMel`.
+- Batched database commits in `KeyBackfill`, `LoudnessBackfill`, `IdentityBackfill`, `LyricsBackfill`, and `LibraryWalker.backfillAttributes`.
+- Added `known_twins` table to skip duplicate/twin paths without re-reading tags, plus macOS `FSEventStream` live folder watching (`FolderWatcher`).
+- Replaced the self-HTTP loopback sync (`127.0.0.1:5766`) inside `RoonSageAnalyzerApp` with direct in-process `FeatureStore` → `DatabaseManager` batch sync (`exportForLocalSync()` + `forEachEmbeddingBatch()`).
+- Rebuilt `HTTPServer`: signature-keyed gzip cache (fixing the 85 MB byte-compare under lock), single-flight deduplication, memory-pressure + 5-min idle TTL eviction, 512 KB chunked `/audio` streaming, `ETag`/`If-None-Match` (`304`), `?since=` incremental exports, non-blocking `/health`, exact route/method matching, `HEAD` support, multi-packet header buffering with 30 s idle timeout, and removed wildcard CORS headers.
+
+**Cleanup.**
+- Removed superseded Ollama tagger (`Tagger.swift` + all dead UI/model fields) and Qobuz preview backfill (`PreviewEmbeddingBackfill.swift`, `SonicRadioSettingsView.swift`).
+- Added `RoonClient.disableQobuzServerSync` so the Analyzer runs zero Qobuz background syncs/producers/mirrors.
+- Removed hardcoded personal ZeroTier IP and disk paths from settings placeholders and helper scripts.
+- Added missing `MusicVolume.isMissing` guard to `IdentityBackfill`, replaced remaining `try?` DB writes in workers with `AnalyzerIssues.shared.write`, and replaced unsynchronized `cancelled` booleans with thread-safe `AtomicFlag`.
+
+**UI/UX, localization & release engineering.**
+- Replaced fragmented views with a cohesive 4-tab macOS 14+ UI (Overview, Analysis Pipeline + Problem Files, Devices & Network with QR code, Settings), a 3-step onboarding wizard, a 1-click CLAP model downloader (`CLAPModelDownloader`), and a streamlined menubar popover.
+- Added full EN + NL localization (`analyzer.*` keys) verified by `check-localization.sh --strict`.
+- Hardened `AnalyzerUpdater` and `DatasetFetcher` with paginated GitHub release lookup, SHA-256 checksum verification, `codesign --verify --deep --strict`, and clean `launchd` handover.
+- Added CLI subcommands (`stats` coverage report, `unreadable [--clear]`, `backup`, `vacuum`), `docs/API.md`, `SECURITY.md`, GitHub issue/PR templates, and optional notarization + `SHA256SUMS.txt` in `release-analyzer.yml`.
+
 ### Native highlights
 
 **Full-track analysis (AudioMuse parity).** CLAP now covers the *whole* track —

@@ -24,7 +24,7 @@ public final class LibraryWalker {
     private let minBpm: Double
     private let maxBpm: Double
     private let priorBpm: Double
-    private var cancelled = false
+    private let cancelled = AtomicFlag(false)
 
     /// Default concurrency is low (3): the library typically lives on a slow
     /// external HDD where many parallel reads thrash the disk (seek contention)
@@ -90,16 +90,17 @@ public final class LibraryWalker {
         case failed(String, mtime: Double)
     }
 
-    public func cancel() { cancelled = true }
+    public func cancel() { cancelled.set(true) }
 
     /// Streams the directory walk: discovers and analyzes files as it goes, so
     /// analysis starts immediately and overlaps the (slow) enumeration. Returns
     /// (analyzed, failed). `total` in progress is the running discovered count.
     @discardableResult
     public func run(musicDir: String, onProgress: @escaping @Sendable (AnalyzeProgress) -> Void) async -> (analyzed: Int, failed: Int) {
-        cancelled = false
+        cancelled.set(false)
         let iso = ISO8601DateFormatter()
         let t0 = Date()
+        var lastReport = Date.distantPast
         var done = 0, failed = 0, discovered = 0, relinked = 0
 
         guard let en = FileManager.default.enumerator(
@@ -121,6 +122,17 @@ public final class LibraryWalker {
                 guard !pendingFull.isEmpty else { return }
                 AnalyzerIssues.shared.write("\(pendingFull.count) analyses") { try store.upsertBatch(pendingFull) }
                 pendingFull.removeAll(keepingCapacity: true)
+            }
+            func reportProgress(force: Bool = false) {
+                let now = Date()
+                guard force || now.timeIntervalSince(lastReport) >= 0.25 else { return }
+                lastReport = now
+                let processed = done + failed
+                let rate = Double(processed) / max(0.001, now.timeIntervalSince(t0))
+                onProgress(AnalyzeProgress(
+                    done: done, total: max(discovered, processed), failed: failed, rate: rate,
+                    etaSeconds: rate > 0 ? Double(max(0, discovered - processed)) / rate : 0
+                ))
             }
             func drainOne() async {
                 guard let result = await group.next() else { return }
@@ -144,16 +156,15 @@ public final class LibraryWalker {
                         }
                     }
                 }
-                let processed = done + failed
-                let rate = Double(processed) / max(0.001, Date().timeIntervalSince(t0))
-                onProgress(AnalyzeProgress(
-                    done: done, total: max(discovered, processed), failed: failed, rate: rate,
-                    etaSeconds: rate > 0 ? Double(max(0, discovered - processed)) / rate : 0
-                ))
+                reportProgress()
             }
 
             for case let url as URL in en {
-                if cancelled { break }
+                if cancelled.get() { break }
+                if MusicVolume.isMissing(for: musicDir) {
+                    AnalyzerIssues.shared.record("volume", "muziekschijf niet aangekoppeld, analyse gestopt")
+                    break
+                }
                 guard Self.isAudioFile(url) else { continue }
                 guard let mtime = Self.mtime(url) else { continue }
 
@@ -167,6 +178,7 @@ public final class LibraryWalker {
                     continue
                 }
 
+                if store.isKnownTwin(path: url.path, mtime: mtime, currentModel: currentModel) { continue }
                 if store.isUnreadable(path: url.path, mtime: mtime) { continue }
 
                 // Decide on the STORAGE key, so the skip-check and the upsert agree
@@ -181,7 +193,14 @@ public final class LibraryWalker {
                 }
                 guard case .analyze(let mode) = Self.decide(row: row,
                                                             path: url.path, mtime: mtime,
-                                                            currentModel: currentModel) else { continue }
+                                                            currentModel: currentModel) else {
+                    if let owner = row?.filePath, owner != url.path {
+                        AnalyzerIssues.shared.write("twin \(url.path)") {
+                            try store.markKnownTwin(path: url.path, mtime: mtime, matchKey: key)
+                        }
+                    }
+                    continue
+                }
                 discovered += 1
                 let clap = self.clap
                 group.addTask { await FilePrefetch.load(url.path)
@@ -193,8 +212,10 @@ public final class LibraryWalker {
             }
             while inFlight > 0 { await drainOne() }
             flush()   // persist the tail (also covers the cancel path)
+            reportProgress(force: true)
             if !MusicVolume.isMissing(for: musicDir) {
                 AnalyzerIssues.shared.write("lijst met onleesbare bestanden") { try store.pruneUnreadable() }
+                AnalyzerIssues.shared.write("lijst met dubbele paden") { try store.pruneKnownTwins() }
             }
             group.cancelAll()
         }
@@ -279,20 +300,29 @@ public final class LibraryWalker {
     public func backfillAttributes(batch: Int = 200,
                                    onProgress: (@Sendable (Int) -> Void)? = nil) async -> Int {
         guard let clap else { return 0 }
-        cancelled = false
+        cancelled.set(false)
         var total = 0
-        while !cancelled {
+        var lastReport = Date.distantPast
+        while !cancelled.get() {
             let rows = store.attributeBackfillRows(limit: batch)
             if rows.isEmpty { break }
+            var writes: [(path: String, mtime: Double, attributes: String)] = []
+            writes.reserveCapacity(rows.count)
             for r in rows {
                 // Storing "{}" when probes are unavailable marks the row done so it
                 // isn't re-selected (avoids an infinite loop).
                 let json = Self.encodeFloatMap(clap.attributes(forEmbedding: r.embedding)) ?? "{}"
-                try? store.setAttributes(path: r.path, mtime: r.mtime, attributes: json)
+                writes.append((r.path, r.mtime, json))
                 total += 1
             }
-            onProgress?(total)
+            AnalyzerIssues.shared.write("\(writes.count) attributen") { try store.setAttributesBatch(writes) }
+            let now = Date()
+            if now.timeIntervalSince(lastReport) >= 0.25 {
+                lastReport = now
+                onProgress?(total)
+            }
         }
+        onProgress?(total)
         return total
     }
 
@@ -305,11 +335,12 @@ public final class LibraryWalker {
     public func refreshAttributes(missingKey key: String, batch: Int = 500,
                                   onProgress: (@Sendable (Int) -> Void)? = nil) async -> Int {
         guard let clap else { return 0 }
-        cancelled = false
+        cancelled.set(false)
         var total = 0
+        var lastReport = Date.distantPast
         var cursor: Int64 = 0
         let maxRowid = store.maxRowid()
-        while !cancelled {
+        while !cancelled.get() {
             let rows = store.attributeRefreshRows(missingKey: key, afterRowid: cursor, limit: batch)
             if rows.isEmpty { break }
             cursor = rows.last!.rowid   // advance PAST this batch — O(n) overall
@@ -324,12 +355,17 @@ public final class LibraryWalker {
                 writes.append((r.path, r.mtime, json))
             }
             if !writes.isEmpty {
-                try? store.setAttributesBatch(writes)
+                AnalyzerIssues.shared.write("\(writes.count) attributen (\(key))") { try store.setAttributesBatch(writes) }
                 total += writes.count
-                onProgress?(total)
+                let now = Date()
+                if now.timeIntervalSince(lastReport) >= 0.25 {
+                    lastReport = now
+                    onProgress?(total)
+                }
             }
             if cursor >= maxRowid { break }
         }
+        onProgress?(total)
         return total
     }
 

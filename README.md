@@ -22,9 +22,15 @@ _Connects directly to your Roon Core. No server, no Docker, no Python backend re
 
 ---
 
-### 🚀 Getting Started
+**RoonSage Analyzer** — a native macOS app & CLI that analyzes your local music library (BPM, learned HPCP Camelot key, BS.1770 loudness, 512-dim CLAP embeddings, zero-shot audio tags) and serves features, artwork, lyrics, and Range-aware audio streams over HTTP (`:5766`), alongside the optional companion share server (`:5767`).
 
-**New to RoonSage?** Start with the [**Setup Guide**](SETUP.md) — it covers installation, first run, the audio analyzer, Claude Desktop integration, and everything you need to know.
+- **Fast & smooth:** Single-pass 48 kHz audio decode + in-memory downsampling, WAL-backed SQLite `DatabasePool`, batched backfills, FSEvents live folder watching, known-twin path caching, off-main CLAP loading, and zero SQLite queries on `@MainActor`.
+- **Clean, self-contained:** No Qobuz dependency and no Ollama tagger — audio tagging uses library-relative z-score CLAP zero-shot scoring.
+- **GitHub-ready:** EN + NL localization, 3-step onboarding wizard, 9-stage pipeline view, Problem Files manager, QR pairing, 1-click CLAP model downloader, SHA-256 + `codesign`-verified auto-updater, and full [HTTP API docs](docs/API.md).
+
+See [`SECURITY.md`](SECURITY.md) for the network/auth threat model and [`docs/API.md`](docs/API.md) for endpoint documentation.
+
+> Note: Download `RoonSage-Analyzer-<version>.dmg` (plus optional `SHA256SUMS.txt` and `roonsage-analyzer-cli-<version>.zip`) from [Releases](https://github.com/Georgemvp/roonsage/releases).
 
 ---
 
@@ -181,13 +187,14 @@ Build it with `swift build` (target `roonsage-mcp`) and point your `claude_deskt
 
 ---
 
-## Audio Analyzer
+## Audio Analyzer (v2.0)
 
-The analyzer (CLI `roonsage-analyzer` + the `RoonSageAnalyzerApp` macOS app) walks your music files, extracts **BPM**, **musical key → Camelot**, and a **512-dim CLAP sonic embedding** per track, then serves them over HTTP (port `5766`: `/features`, `/embeddings`, `/text-embed`) so the Mac and iOS apps join them onto the synced library for the DJ and Sonic features. It's all native Swift — DSP in `AudioAnalysis`, CLAP inference via **Core ML** — no librosa, no Python at runtime.
+The analyzer (CLI `roonsage-analyzer` + the `RoonSageAnalyzerApp` macOS app) walks your music files in a single decode pass, extracts **BPM**, **learned HPCP musical key → Camelot**, **BS.1770 LUFS loudness**, **zero-shot CLAP tags**, and a **512-dim CLAP sonic embedding** per track, then serves them over HTTP (port `5766`: `/features`, `/embeddings`, `/text-embed`, `/audio-embed`, `/audio`, `/artwork`, `/lyrics`, `/genres`, `/health`). All native Swift + Core ML — no Python at runtime, no Ollama tagger, and no Qobuz dependency in the analyzer.
 
-- **CLAP embeddings** power Sonic Search, Music Map, Similar, Song Paths, Song Alchemy, and Sonic Radio. The Core ML conversion uses an exact bicubic mel-resize matched to the PyTorch reference (cosine parity 1.0000) and averages multiple windows across the track body so the vector represents the whole song. The embedding model version is tracked so a bump re-embeds without recomputing scalars.
-- **Track matching** uses a durable `TrackIdentity.matchKey` (`artist|title` with position-prefix / featured-artist / remaster-edition normalisation) plus a primary-artist reducer and a same-artist fuzzy fallback, so Roon's metadata joins onto file tags despite classical-title truncation and "feat." differences.
-- **Accuracy** uses parabolic autocorrelation-peak interpolation for sub-frame BPM and per-frame chroma normalisation with silent-frame gating for key detection. A `validate <musicdir> --reference <csv>` harness reports BPM/key accuracy against a labelled sample.
+- **Performance & stability:** WAL-backed `DatabasePool`, single-query stats, off-main CLAP loading, FSEvents live watching, known-twin path caching, direct in-process sync into the companion database (zero localhost HTTP round-trip), signature-keyed gzip cache with `ETag`/`304` and `?since=` incremental sync, and 512 KB chunked `/audio` streaming.
+- **UI & UX (EN + NL):** 4-tab macOS 14+ interface (Overview, Analysis Pipeline + Problem Files, Devices & Network with QR code, Settings), 3-step onboarding wizard, 1-click CLAP model downloader, and a clean menubar popover.
+- **CLI subcommands:** `analyze`, `tag`, `enrich`, `import-dataset`, `serve`, `stats`, `unreadable [--clear]`, `backup <dest>`, `vacuum`, `matchcheck`, `validate`, `key`.
+- **Full API reference:** [`docs/API.md`](docs/API.md).
 
 ---
 

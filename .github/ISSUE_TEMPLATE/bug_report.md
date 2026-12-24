@@ -1,34 +1,21 @@
 ---
 name: Bug report
-about: Something isn't working as expected
+about: Report a crash, slowness, UI defect, or wrong analysis result
 labels: bug
 ---
 
-**Describe the bug**
-A clear description of what went wrong.
+## What happened?
+A clear description of the issue.
 
-**To reproduce**
-Steps to reproduce the behaviour:
+## Environment
+- macOS / iOS version:
+- RoonSage Analyzer version:
+- Hardware (Apple Silicon / Intel, storage type HDD/SSD):
+- Library size:
+
+## Steps to reproduce
 1. ...
 2. ...
 
-**Expected behaviour**
-What you expected to happen.
-
-**Environment**
-- RoonSage version (check `/api/health` or the UI footer):
-- Roon Core version:
-- LLM provider + model:
-- Deployment: Docker / bare Python / other
-- OS:
-
-**Logs**
-Paste relevant lines from the server log (JSON lines from `uvicorn` output or `docker-compose logs`).
-Remove any API keys or personal data before posting.
-
-```
-paste logs here
-```
-
-**Additional context**
-Library size (tracks), optional services enabled (Last.fm, ListenBrainz, Qobuz), anything else relevant.
+## Logs / Diagnostics
+Paste relevant lines from **Maintenance → Log Console** or `roonsage-analyzer stats`.

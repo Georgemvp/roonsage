@@ -140,6 +140,18 @@ extension RoonClient {
     /// reconcile them against the library (exact match_key + fuzzy fallback).
     /// Returns the match diagnostic, or nil on failure.
     public func syncAudioFeatures(from baseURL: String) async -> DatabaseManager.AudioFeatureDiagnostic? {
+        // Fast path: inside the analyzer server process, read FeatureStore directly
+        // instead of fetching 85 MB JSON + 191 MB RSEB over localhost HTTP.
+        if controlMode == .direct, let localHandler = localFeatureSyncHandler, let db = database {
+            let trimmed = baseURL.trimmingCharacters(in: .whitespaces)
+            let host = URL(string: trimmed)?.host?.lowercased() ?? ""
+            if host.isEmpty || host == "127.0.0.1" || host == "localhost" || host == "::1" {
+                let diag = await localHandler(db)
+                await sonicCache.invalidate()
+                radioListCache.invalidate()
+                return diag
+            }
+        }
         guard let payload = await fetchFeaturePayload(from: baseURL) else { return nil }
         let db = database
         // Only the server of record owns the library. A thin client's library
