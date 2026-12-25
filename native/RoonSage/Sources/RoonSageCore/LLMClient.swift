@@ -225,6 +225,111 @@ public actor LLMClient {
         }
     }
 
+    public struct CompletionWithUsage: Sendable {
+        public let text: String
+        public let promptTokens: Int
+        public let completionTokens: Int
+        public let finishReason: String?
+        public let retriedAfterTruncation: Bool
+
+        public var totalTokens: Int { promptTokens + completionTokens }
+    }
+
+    /// Completes a prompt while returning exact token usage and retrying once if a reasoning model
+    /// hits its output token cap (`finishReason == "length"` / `"max_tokens"`). Wasted tokens from
+    /// the truncated attempt are summed into the returned usage so cost tracking stays honest.
+    public func completeWithUsage(
+        system: String, user: String, config: LLMConfig,
+        jsonMode: Bool = false, temperature: Double? = nil, maxTokens: Int = 4096
+    ) async throws -> CompletionWithUsage {
+        var totalPrompt = 0
+        var totalCompletion = 0
+        var retried = false
+        for attempt in 0..<2 {
+            let cap = attempt == 0 ? maxTokens : max(maxTokens * 2, 8192)
+            let res = try await completeOnceWithUsage(
+                system: system, user: user, config: config,
+                jsonMode: jsonMode, temperature: temperature, maxTokens: cap
+            )
+            totalPrompt += res.promptTokens
+            totalCompletion += res.completionTokens
+            let truncated = (res.finishReason == "length" || res.finishReason == "max_tokens")
+            if truncated && attempt == 0 {
+                retried = true
+                continue
+            }
+            return CompletionWithUsage(
+                text: res.text,
+                promptTokens: totalPrompt,
+                completionTokens: totalCompletion,
+                finishReason: res.finishReason,
+                retriedAfterTruncation: retried
+            )
+        }
+        throw LLMError.invalidResponse
+    }
+
+    private func completeOnceWithUsage(
+        system: String, user: String, config: LLMConfig,
+        jsonMode: Bool, temperature: Double?, maxTokens: Int
+    ) async throws -> (text: String, promptTokens: Int, completionTokens: Int, finishReason: String?) {
+        switch config.provider {
+        case .ollama:
+            let text = try await ollamaChat(system: system, user: user, config: config,
+                                            jsonMode: jsonMode, temperature: temperature, maxTokens: maxTokens)
+            return (text, 0, 0, "stop")
+        case .anthropic:
+            guard let url = URL(string: "https://api.anthropic.com/v1/messages") else { throw LLMError.badURL }
+            var body: [String: Any] = [
+                "model": config.effectiveModel,
+                "max_tokens": max(maxTokens, 1),
+                "system": system,
+                "messages": [["role": "user", "content": user]],
+            ]
+            if let temperature { body["temperature"] = temperature }
+            let data = try await send(jsonBody: body, to: url, headers: [
+                "Content-Type": "application/json",
+                "x-api-key": config.apiKey,
+                "anthropic-version": "2023-06-01",
+            ], provider: .anthropic)
+            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let content = json["content"] as? [[String: Any]],
+                  let text = (content.first { ($0["type"] as? String) == "text" }?["text"] as? String)
+                    ?? (content.first?["text"] as? String) else { throw LLMError.invalidResponse }
+            let usage = json["usage"] as? [String: Any]
+            return (stripReasoning(text),
+                    usage?["input_tokens"] as? Int ?? 0,
+                    usage?["output_tokens"] as? Int ?? 0,
+                    json["stop_reason"] as? String)
+        case .openai, .custom, .gemini, .mistral:
+            guard let url = URL(string: Self.openAIEndpoint(for: config)) else { throw LLMError.badURL }
+            var body: [String: Any] = [
+                "model": config.effectiveModel,
+                "messages": [
+                    ["role": "system", "content": system],
+                    ["role": "user", "content": user],
+                ],
+            ]
+            if let temperature { body["temperature"] = temperature }
+            if maxTokens > 0 { body["max_tokens"] = maxTokens }
+            if jsonMode { body["response_format"] = ["type": "json_object"] }
+            let data = try await send(jsonBody: body, to: url, headers: [
+                "Content-Type": "application/json",
+                "Authorization": "Bearer \(config.apiKey)",
+            ], provider: config.provider)
+            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let choices = json["choices"] as? [[String: Any]],
+                  let first = choices.first,
+                  let msg = first["message"] as? [String: Any],
+                  let text = Self.messageText(msg["content"]) else { throw LLMError.invalidResponse }
+            let usage = json["usage"] as? [String: Any]
+            return (stripReasoning(text),
+                    usage?["prompt_tokens"] as? Int ?? 0,
+                    usage?["completion_tokens"] as? Int ?? 0,
+                    first["finish_reason"] as? String)
+        }
+    }
+
     /// Preload a local model so the first real `complete` doesn't pay the
     /// cold-start load cost. Only meaningful for Ollama; best-effort (errors
     /// swallowed — the real call surfaces any failure). `keep_alive` keeps the
