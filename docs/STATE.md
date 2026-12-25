@@ -29,7 +29,7 @@ DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 - **Webpagina** opnieuw geschreven (5 tabs, telefoon en desktop, manifest en iconen). Bekijken zonder iets te wijzigen: een doorgeefserver die alles behalve GET tegenhoudt.
 - **iPhone:** de losse RoonSage-app wordt vervangen door de MacStatus-app (repo MacStatus, `apps/ios`, zelfde bundle-id `com.roonsage.ios`), zonder speler. `native/iosapp` staat er nog.
 
-**2026-12-25, branch `feat/unified-native-backend` (worktree `/Users/casper/Projecten/roonsage-unified`): Unified native RoonSage backend + Webapp + Plex-first iOS app gebouwd (gemerged; uitgerold als 3.0.0 en daarna 3.0.1).**
+**2026-12-25, branch `feat/unified-native-backend` (worktree `~/Projecten/roonsage-unified`): Unified native RoonSage backend + Webapp + Plex-first iOS app gebouwd (gemerged; uitgerold als 3.0.0 en daarna 3.0.1).**
 - **Backend in Swift (`RoonSage Analyzer.app`):** Alle MediaSage-logica geport naar `RoonSageCore`/`AnalyzerCore`/`AudioAnalysis` (migraties `v52`–`v55`, `TasteModelV2`, `AffinityModel`, `ListenerBalance`, `ListenBrainzRecs`, `RoonPlayTracker`, `CalibrationTrainer`, `SmartMixGenerator`, `MixScheduler`, `DiscoveryCornerEngine`, `JourneyEngine`, `DutchSeasons`, `Dayparts`, `WeatherService`, `PlaylistCoverRenderer`, `RoonM3U8Exporter`, `RunInsightsEngine`, `UnifiedAPIRouter` op `:5767` + optioneel alias `:5765`).
 - **Webapp:** Zero-build ES6 SPA gebundeld als `RoonSageWebApp` (alleen gelinkt door `RoonSageAnalyzerApp`).
 - **iOS app (`RoonSageiOS`):** Plex artwork-fix (`plexArtworkRatingKey`), onboarding/import-race gefixt, `refreshTrackCount()` na Plex-sync, `UnifiedServerClient` + 4 tabs (`Bibliotheek`, `Mixen`, `Zoek` incl. `Op klank`, `Meer` incl. `Smaak & inzichten`).
