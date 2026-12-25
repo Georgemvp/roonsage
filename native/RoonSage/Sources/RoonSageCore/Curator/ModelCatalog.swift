@@ -15,6 +15,8 @@ public enum ModelCatalog {
         public let longInputCostPerMillion: Double?
         public let longOutputCostPerMillion: Double?
         public let legacy: Bool
+        /// `reasoning_effort` to send; nil for models that take a temperature.
+        public var effort: String?
 
         public func estimatedCost(promptTokens: Int, completionTokens: Int) -> Double {
             let isLong = (longContextThreshold.map { promptTokens > $0 }) ?? false
@@ -50,7 +52,7 @@ public enum ModelCatalog {
               inputCostPerMillion: 0.30, outputCostPerMillion: 2.50, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false),
         // Mistral
         Entry(provider: "mistral", model: "mistral-5-flash", label: "Mistral 5 Flash", context: 1_000_000,
-              inputCostPerMillion: 0.21, outputCostPerMillion: 0.60, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false),
+              inputCostPerMillion: 0.21, outputCostPerMillion: 0.60, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false, effort: "low"),
         Entry(provider: "mistral", model: "mistral-medium-latest", label: "Mistral Medium", context: 128_000,
               inputCostPerMillion: 0.40, outputCostPerMillion: 2.00, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false),
         Entry(provider: "mistral", model: "mistral-large-latest", label: "Mistral Large", context: 256_000,
@@ -60,11 +62,31 @@ public enum ModelCatalog {
     ]
 
     public static func estimateCost(provider: String, model: String, promptTokens: Int, completionTokens: Int) -> Double {
-        if provider == "ollama" || provider == "custom" { return 0 }
-        if let entry = entries.first(where: { $0.provider == provider && $0.model == model }) {
+        let vendor = provider.lowercased()
+        if vendor == "ollama" || vendor == "custom" { return 0 }
+        if let entry = entries.first(where: { $0.provider == vendor && $0.model == model }) {
             return entry.estimatedCost(promptTokens: promptTokens, completionTokens: completionTokens)
         }
         return 0
+    }
+
+    /// Cost for the configured connection. A "Custom" base URL that points at a known vendor
+    /// (`https://api.mistral.ai`) is billed by that vendor, so it is priced like it.
+    public static func estimateCost(config: LLMConfig, promptTokens: Int, completionTokens: Int) -> Double {
+        estimateCost(provider: vendor(of: config), model: config.effectiveModel,
+                     promptTokens: promptTokens, completionTokens: completionTokens)
+    }
+
+    static func vendor(of config: LLMConfig) -> String {
+        guard config.provider == .custom, let host = URL(string: config.baseURL)?.host()?.lowercased() else {
+            return config.provider.rawValue.lowercased()
+        }
+        let known = ["mistral.ai": "mistral", "openai.com": "openai", "googleapis.com": "gemini"]
+        return known.first { host == $0.key || host.hasSuffix("." + $0.key) }?.value ?? "custom"
+    }
+
+    static func reasoningEffort(model: String) -> String? {
+        entries.first { $0.model == model }?.effort
     }
 
     public static func groupedByProvider() -> [String: [Entry]] {

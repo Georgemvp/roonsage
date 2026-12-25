@@ -190,7 +190,7 @@ public actor TasteModelV2 {
                 guard let tid = e.trackID else { return nil }
                 return (Double(e.startedAt), tid)
             }
-        let bans = await database.bannedTrackIDs()
+        let bans = await database.bannedTrackIDs(for: nil)
 
         func buildExamples(until: Double) -> (played: [Int: Double], skipped: Set<Int>) {
             var pCounts: [Int: Double] = [:]

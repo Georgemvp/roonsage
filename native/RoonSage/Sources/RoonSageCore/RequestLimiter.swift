@@ -35,6 +35,9 @@ public actor RequestLimiter {
     /// Deliberately tight — a human pressing "ververs" twice is fine, a loop isn't.
     public static let heavyBudget = Budget(rate: 1.0 / 30.0, capacity: 3)
 
+    /// Covers: a page with a few mixes on it shows a hundred of them at once.
+    public static let coverBudget = Budget(rate: 40, capacity: 400)
+
     /// Which budget a path falls under. `/health` and `/events` are exempt:
     /// discovery must work before pairing, and the event stream is one long-lived
     /// connection rather than a stream of requests.
@@ -44,6 +47,7 @@ public actor RequestLimiter {
             || path.hasPrefix("/library") || path.hasPrefix("/discover-weekly/refresh") {
             return heavyBudget
         }
+        if path.hasPrefix("/api/art/") { return coverBudget }
         return defaultBudget
     }
 
@@ -51,7 +55,12 @@ public actor RequestLimiter {
     /// instead of each getting its own (three loops on three routes would
     /// otherwise still be three times the load).
     public static func bucketClass(forPath path: String) -> String {
-        budget(forPath: path).map { $0.rate == heavyBudget.rate ? "heavy" : "default" } ?? "exempt"
+        guard let budget = budget(forPath: path) else { return "exempt" }
+        switch budget.rate {
+        case heavyBudget.rate: return "heavy"
+        case coverBudget.rate: return "covers"
+        default: return "default"
+        }
     }
 
     private struct Bucket {

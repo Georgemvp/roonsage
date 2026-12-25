@@ -39,6 +39,8 @@ public enum SmartMixGenerator {
         public var scheduleID: String?
         public var scheduleName: String?
         public var saveToHistory: Bool?
+        /// A trial run: nothing is saved and later mixes don't steer around its tracks.
+        public var test: Bool?
 
         public init(
             prompt: String? = nil, seedTrackID: String? = nil,
@@ -91,6 +93,34 @@ public enum SmartMixGenerator {
             case scheduleID = "schedule_id"
             case scheduleName = "schedule_name"
             case saveToHistory = "save_to_history"
+            case test
+        }
+
+        /// Reads what it can. Requests also come from MediaSage's database and MacStatus, where decades are
+        /// "1980s"; one unexpected field must not throw the whole request away.
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            func get<T: Decodable>(_ type: T.Type, _ key: CodingKeys) -> T? {
+                (try? c.decodeIfPresent(type, forKey: key)) ?? nil
+            }
+            self.init(
+                prompt: get(String.self, .prompt), seedTrackID: get(String.self, .seedTrackID),
+                genres: get([String].self, .genres),
+                decades: get([Int].self, .decades)
+                    ?? get([String].self, .decades)?.compactMap { Int($0.prefix(4)) },
+                artists: get([String].self, .artists), excludeArtists: get([String].self, .excludeArtists),
+                includeUntagged: get(Bool.self, .includeUntagged), trackCount: get(Int.self, .trackCount),
+                excludeLive: get(Bool.self, .excludeLive), minRating: get(Int.self, .minRating),
+                maxTracksToAI: get(Int.self, .maxTracksToAI), seasonal: get(String.self, .seasonal),
+                momentWeekday: get(Int.self, .momentWeekday), momentDaypart: get(String.self, .momentDaypart),
+                momentAuto: get(Bool.self, .momentAuto), momentTitle: get(Bool.self, .momentTitle),
+                useWeather: get(Bool.self, .useWeather), energyArc: get(String.self, .energyArc),
+                discovery: get(Bool.self, .discovery), genreHint: get(Bool.self, .genreHint),
+                keepKeys: get([String].self, .keepKeys), leaveOutKeys: get([String].self, .leaveOutKeys),
+                scheduleID: get(String.self, .scheduleID), scheduleName: get(String.self, .scheduleName),
+                saveToHistory: get(Bool.self, .saveToHistory)
+            )
+            test = get(Bool.self, .test)
         }
     }
 
@@ -138,7 +168,12 @@ public enum SmartMixGenerator {
         set { UserDefaults.standard.set(newValue, forKey: "playlist_language") }
     }
 
+    /// One AI request: system prompt, user prompt, output cap → answer. Injected by tests.
+    public typealias AskAI = @Sendable (_ system: String, _ user: String, _ maxTokens: Int) async throws -> LLMClient.CompletionWithUsage
+
     /// Generates a playlist emitting SSE-formatted chunks (`event: ...\ndata: ...\n\n`).
+    ///
+    /// Throws a `MixError` when no honest mix can be made; the failure is written to the run log too.
     public static func generate(
         request: GenerateRequest,
         database: DatabaseManager,
@@ -146,43 +181,119 @@ public enum SmartMixGenerator {
         discoveryEngine: DiscoveryCornerEngine,
         runLog: RunLogStore = .shared,
         llmConfig: LLMConfig = LLMConfigStore.load(),
+        textEmbed: (@Sendable (String) -> [Float]?)? = nil,
+        askAI: AskAI? = nil,
         emit: @escaping @Sendable (String, [String: Any]) -> Void = { _, _ in }
     ) async throws -> MixOutput {
-        let started = Date()
         let runID = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)).lowercased()
-        let wantCount = max(5, min(100, request.trackCount ?? 25))
-        let maxAI = max(100, min(maxCandidates, request.maxTracksToAI ?? maxCandidates))
-        let isDutch = playlistLanguage.lowercased() == "dutch"
-        let saveHistory = request.saveToHistory ?? true
+        let started = Date()
+        let trace = MixTrace(started: started)
+        do {
+            guard askAI != nil || llmConfig.provider == .ollama || !llmConfig.apiKey.isEmpty else {
+                throw MixError.aiNotConfigured
+            }
+            return try await build(
+                request: request, database: database, tasteModel: tasteModel, discoveryEngine: discoveryEngine,
+                runLog: runLog, llmConfig: llmConfig, textEmbed: textEmbed,
+                askAI: askAI ?? { system, user, maxTokens in
+                    try await LLMClient.shared.completeWithUsage(
+                        system: system, user: user, config: llmConfig, jsonMode: true,
+                        temperature: 0.4, maxTokens: maxTokens, timeout: 300
+                    )
+                },
+                runID: runID, started: started, trace: trace, emit: emit
+            )
+        } catch {
+            runLog.write(kind: "runs", record: [
+                "run_id": runID, "schedule": request.scheduleName ?? "ui",
+                "schedule_id": request.scheduleID as Any? ?? NSNull(),
+                "outcome": "error", "error": error.localizedDescription, "test": request.test ?? false,
+                "duration_s": rounded(Date().timeIntervalSince(started)),
+                "cost": trace.cost, "tokens": trace.tokens, "stages": trace.stages, "tracks": [Any](),
+            ])
+            throw error
+        }
+    }
 
-        var stages: [[String: Any]] = []
-        var totalTokens = 0
-        var totalCost = 0.0
-        var stageStart = Date()
+    private static func rounded(_ value: Double) -> Double { (value * 100).rounded() / 100 }
 
-        func recordStage(_ name: String, _ extra: [String: Any] = [:]) {
+    /// What happened during one run: timings, tokens and cost, also when it fails halfway.
+    private final class MixTrace: @unchecked Sendable {
+        private let started: Date
+        private var stageStart: Date
+        private(set) var stages: [[String: Any]] = []
+        private(set) var tokens = 0
+        private(set) var cost = 0.0
+
+        init(started: Date) { self.started = started; self.stageStart = started }
+
+        func stage(_ name: String, _ extra: [String: Any] = [:]) {
             let now = Date()
             var d = extra
             d["stage"] = name
-            d["at_s"] = ((now.timeIntervalSince(started)) * 100).rounded() / 100
-            d["took_s"] = ((now.timeIntervalSince(stageStart)) * 100).rounded() / 100
+            d["at_s"] = SmartMixGenerator.rounded(now.timeIntervalSince(started))
+            d["took_s"] = SmartMixGenerator.rounded(now.timeIntervalSince(stageStart))
             stages.append(d)
             stageStart = now
         }
 
+        func spent(_ reply: LLMClient.CompletionWithUsage, config: LLMConfig) {
+            tokens += reply.totalTokens
+            cost += ModelCatalog.estimateCost(
+                config: config, promptTokens: reply.promptTokens, completionTokens: reply.completionTokens)
+        }
+    }
+
+    private static func build(
+        request: GenerateRequest, database: DatabaseManager, tasteModel: TasteModelV2,
+        discoveryEngine: DiscoveryCornerEngine, runLog: RunLogStore, llmConfig: LLMConfig,
+        textEmbed: (@Sendable (String) -> [Float]?)?, askAI: AskAI,
+        runID: String, started: Date, trace: MixTrace,
+        emit: @escaping @Sendable (String, [String: Any]) -> Void
+    ) async throws -> MixOutput {
+        let wantCount = max(5, min(100, request.trackCount ?? 25))
+        let maxAI = min(MixSelection.candidateLimit(config: llmConfig),
+                        max(100, min(maxCandidates, request.maxTracksToAI ?? maxCandidates)))
+        let isDutch = playlistLanguage.lowercased() == "dutch"
+        let isTest = request.test ?? false
+        let isScheduled = request.scheduleID != nil
+        let saveHistory = (request.saveToHistory ?? true) && !isTest
+        let prompt = (request.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
         // 1. Load library, genres, moods, bans & context
         emit("progress", ["step": "fetching", "message": isDutch ? "Bibliotheek laden..." : "Loading library..."])
-        var allTracks = await database.unifiedTrackRows()
-        if request.excludeLive ?? true {
-            let keep = Set(request.keepKeys ?? [])
-            allTracks = allTracks.filter { !$0.isLive || keep.contains($0.id) || $0.id == request.seedTrackID }
+        let allRows = await database.unifiedTrackRows()
+        let playable = MixSelection.playable(allRows)
+        // A listen, vote or recommendation may sit on another row of the same recording.
+        var playableByMatch: [String: String] = [:]
+        for t in playable { if let mk = t.matchKey, playableByMatch[mk] == nil { playableByMatch[mk] = t.id } }
+        let playableIDs = Set(playable.map(\.id))
+        var aliases: [String: String] = [:]
+        for t in allRows where !playableIDs.contains(t.id) {
+            if let mk = t.matchKey, let id = playableByMatch[mk] { aliases[t.id] = id }
         }
-        let leaveOut = Set(request.leaveOutKeys ?? [])
-        let banned = await database.bannedTrackIDs()
-        let avoid = leaveOut.union(banned)
+        func canonical(_ key: String) -> String {
+            let id = TrackKey.internalID(key)
+            return aliases[id] ?? id
+        }
+
+        let keepSet = Set((request.keepKeys ?? []).map(canonical))
+        let seedID = request.seedTrackID.map(canonical)
+        var library = playable
+        if request.excludeLive ?? true {
+            library = library.filter { !$0.isLive || keepSet.contains($0.id) || $0.id == seedID }
+        }
+        if !MixSelection.asksForOuttakes(request.prompt ?? "") {
+            library = library.filter { keepSet.contains($0.id) || $0.id == seedID || !TrackIdentity.looksLikeOuttake(title: $0.title) }
+        }
+        let banned = Set(await database.bannedTrackIDs(for: request.scheduleID).map(canonical))
+        let avoid = Set((request.leaveOutKeys ?? []).map(canonical)).union(banned).subtracting(keepSet)
         let genresByID = await database.trackGenresMap()
         let moodsByID = await database.plexMoodsByTrackID()
-        let lbBonuses = await database.listenBrainzRecBonuses()
+        var lbBonuses: [String: Double] = [:]
+        for (id, bonus) in await database.listenBrainzRecBonuses() {
+            lbBonuses[canonical(id)] = max(bonus, lbBonuses[canonical(id)] ?? 0)
+        }
 
         // Moment, season & weather context
         let tz = TimeZone(identifier: "Europe/Amsterdam") ?? .current
@@ -201,7 +312,7 @@ public enum SmartMixGenerator {
         }()
         let targetDate = resolvedMoment.weekday.map { Dayparts.nextDate(matchingWeekday: $0, from: started, timeZone: tz) } ?? started
         let targetDay = DutchSeasons.DayDate(from: targetDate, timeZone: tz)
-        let seasonalMode = request.seasonal ?? "subtle"
+        let seasonalMode = request.seasonal == "auto" ? "subtle" : (request.seasonal ?? "subtle")
         let seasonText = DutchSeasons.context(for: targetDay, mode: seasonalMode)
         let daypartText = Dayparts.context(weekday: resolvedMoment.weekday, daypart: resolvedMoment.daypart)
         var weatherText = ""
@@ -216,245 +327,295 @@ public enum SmartMixGenerator {
             }
         }
         let arc = Self.resolveArc(request.energyArc, daypart: resolvedMoment.daypart)
-        recordStage("context", ["daypart": resolvedMoment.daypart ?? "none", "arc": arc, "season": seasonalMode])
+        trace.stage("context", ["daypart": resolvedMoment.daypart ?? "none", "arc": arc, "season": seasonalMode])
 
-        // 2. Discovery corner mode or filter-first candidate pool
-        var pool = allTracks.filter { !avoid.contains($0.id) }
+        // 2. What does the request ask for? One short question; without an answer the plain text still steers.
+        let context = [prompt, daypartText, weatherText, seasonText].filter { !$0.isEmpty }.joined(separator: "\n")
+        var brief = MixBrief()
+        if request.discovery != true, !context.isEmpty {
+            emit("progress", ["step": "fetching", "message": isDutch ? "Je wens begrijpen..." : "Understanding your request..."])
+            let moodNames = await database.allMoodNames().map(\.mood)
+            let genreNames = await database.topGenres(limit: 80).map(\.genre)
+            do {
+                let reply = try await askAI(MixBrief.systemPrompt(moods: moodNames, genres: genreNames), "Request: \(context)", 1500)
+                trace.spent(reply, config: llmConfig)
+                brief = MixBrief.parse(reply.text, moods: moodNames, genres: genreNames)
+            } catch {
+                trace.stage("brief", ["error": error.localizedDescription])
+            }
+        }
+        let matrix = await database.embeddingsMatrix()
+        trace.stage("brief", ["sound": brief.sound, "moods": brief.moods,
+                              "artists_named": brief.artists.count, "genres": brief.genres])
+
+        // 3. Discovery corner, or everything that fits the chosen filters
+        var pool = library.filter { !avoid.contains($0.id) }
+        let namedArtists = Set((request.artists ?? []).map { TrackIdentity.normalisedPrimaryArtist($0) })
+        let artistsAreFilter = !namedArtists.isEmpty
+        let wantedGenres = Set((request.genres ?? []).map { $0.lowercased() })
+        func hasGenre(_ t: UnifiedTrackMeta, _ wanted: Set<String>) -> Bool {
+            genresByID[t.id]?.contains { wanted.contains($0.lowercased()) } ?? false
+        }
+        var genresAreFilter = false
         var discoveryCornerLabel: String?
         var discoveryRememberedIDs: [String]?
-        if request.discovery == true,
-           let corner = await discoveryEngine.pickCorner(database: database, pool: pool) {
+        if request.discovery == true {
+            guard let corner = await discoveryEngine.pickCorner(database: database, pool: pool) else {
+                throw MixError.noDiscoveryCorner
+            }
             pool = corner.unplayedTracks
             discoveryCornerLabel = corner.label
             discoveryRememberedIDs = corner.rememberedIDs
         } else {
             if let decs = request.decades, !decs.isEmpty {
                 let allowed = Set(decs)
-                let filtered = pool.filter { t in
+                pool = pool.filter { t in
                     guard let y = t.year else { return request.includeUntagged ?? false }
                     return allowed.contains((y / 10) * 10)
                 }
-                if filtered.count >= wantCount * 2 { pool = filtered }
             }
-            if let reqGenres = request.genres, !reqGenres.isEmpty {
-                let wanted = Set(reqGenres.map { $0.lowercased() })
-                let tagged = pool.filter { t in
-                    guard let gs = genresByID[t.id] else { return false }
-                    return gs.contains { wanted.contains($0.lowercased()) }
-                }
-                // Genres are a preference if too few tagged tracks exist (widen.py)
-                if tagged.count >= 500 {
+            if artistsAreFilter {
+                pool = pool.filter { namedArtists.contains(TrackIdentity.normalisedPrimaryArtist($0.artist)) }
+            }
+            if !wantedGenres.isEmpty {
+                // Tags are patchy: genres guessed from a sentence only narrow the pool when many tracks carry them.
+                let tagged = pool.filter { hasGenre($0, wantedGenres) }
+                if tagged.count >= (request.genreHint == true ? 500 : wantCount) {
                     pool = tagged
+                    genresAreFilter = true
                 }
             }
             if let excl = request.excludeArtists, !excl.isEmpty {
                 let exSet = Set(excl.map { TrackIdentity.normalisedPrimaryArtist($0) })
                 pool = pool.filter { !exSet.contains(TrackIdentity.normalisedPrimaryArtist($0.artist)) }
             }
-            if VarietyEngine.wantsNoVocals(request.prompt ?? "") {
+            if VarietyEngine.wantsNoVocals(prompt) {
                 let inst = pool.filter { VarietyEngine.isInstrumental($0) }
                 if inst.count >= wantCount { pool = inst }
             }
-            // Add seasonal keyword tracks
-            if seasonalMode == "subtle" || seasonalMode == "strong" {
-                let extra = DutchSeasons.keywordTracks(pool: allTracks, day: targetDay, mode: seasonalMode)
-                let have = Set(pool.map(\.id))
-                for t in extra where !have.contains(t.id) && !avoid.contains(t.id) { pool.append(t) }
-            }
         }
 
-        // 3. Score candidates: Taste v2 + ListenerBalance + ListenBrainzRecs + Variety penalties
+        // 4. Score: fit with the request first, then taste, recommendations and variety
+        let listens = await database.combinedListenHistory()
+        let hist = ListenerBalance.historySummary(listens: listens, now: started.timeIntervalSince1970)
         let (tasteRanks, _) = await tasteModel.ranks(database: database)
-        let recentRefs = runLog.recentTracks(hours: request.scheduleID != nil ? VarietyEngine.memoryDays * 24 : VarietyEngine.freshHours)
-        let keepSet = Set(request.keepKeys ?? [])
+        let recentRefs = runLog.recentTracks(hours: isScheduled ? VarietyEngine.memoryDays * 24 : VarietyEngine.freshHours)
         let skipSongs = VarietyEngine.songsToSkip(
             pool: pool, recent: recentRefs, scheduleID: request.scheduleID,
-            avoid: avoid.union(keepSet), needed: wantCount * 3
+            avoid: avoid.union(keepSet), needed: wantCount * 8
         )
-        pool = pool.filter { !skipSongs.contains($0.id) }
+        if !artistsAreFilter { pool = pool.filter { !skipSongs.contains($0.id) } }
+        // Played in the last two weeks: leave it out while enough others remain.
+        let recentlyHeard = Set(listens.lazy.filter { $0.timestamp >= started.timeIntervalSince1970 - 14 * 86_400 }
+            .compactMap(\.trackID).map(canonical))
+        let fresh = pool.filter { !recentlyHeard.contains($0.id) || keepSet.contains($0.id) }
+        if fresh.count >= wantCount * 8 { pool = fresh }
         let artistPens = VarietyEngine.artistPenalties(pool: pool, recent: recentRefs)
 
+        var sound: [String: Double] = [:]
+        if let matrix, request.discovery != true {
+            let ids = Set(pool.map(\.id))
+            if let seedID {
+                sound = SoundAffinity.bonuses(near: [seedID], matrix: matrix, allowed: ids)
+            } else if let textEmbed {
+                let texts = brief.sound.isEmpty ? (prompt.isEmpty ? [] : [prompt]) : brief.sound
+                sound = SoundAffinity.bonuses(queries: texts.compactMap { textEmbed($0) }, matrix: matrix, allowed: ids)
+            }
+        }
+        let fittingArtists = Set(brief.artists.map { TrackIdentity.normalisedPrimaryArtist($0) }).union(namedArtists)
+        let briefGenres = Set(brief.genres.map { $0.lowercased() })
+        let wantedMoods = Set(brief.moods)
+
         var scores: [String: Double] = [:]
-        let namedArtists = Set((request.artists ?? []).map { TrackIdentity.normalisedPrimaryArtist($0) })
-        let promptLower = (request.prompt ?? "").lowercased()
         for t in pool {
-            var s = 0.0
+            var s = sound[t.id] ?? 0
+            if fittingArtists.contains(TrackIdentity.normalisedPrimaryArtist(t.artist)) { s += 2.0 }
+            if !wantedGenres.isEmpty, !genresAreFilter, hasGenre(t, wantedGenres) { s += 2.0 }
+            if !briefGenres.isEmpty, hasGenre(t, briefGenres) { s += 1.0 }
+            if let ms = moodsByID[t.id], !wantedMoods.isEmpty {
+                s += min(3, Double(ms.intersection(wantedMoods).count)) * 0.6
+            }
             if let rank = tasteRanks[t.id] {
                 // Plateau top 20% so taste keeps out misfits without narrowing every mix to the same hits
-                let adjusted = rank >= 0.8 ? 0.8 : rank
-                s += (adjusted - 0.5) * 2.0 * tasteWeight
+                s += (min(rank, 0.8) - 0.5) * 2.0 * tasteWeight
             }
             if let lb = lbBonuses[t.id] { s += lb }
             if let pen = artistPens[t.id] { s += pen }
-            if namedArtists.contains(TrackIdentity.normalisedPrimaryArtist(t.artist)) { s += 3.0 }
-            if !promptLower.isEmpty, let ms = moodsByID[t.id] {
-                for m in ms where promptLower.contains(m.lowercased()) { s += 1.0 }
-            }
             scores[t.id] = s
         }
 
         // Deduplicate versions (original album wins)
         var (deduped, droppedVersions) = VarietyEngine.bestVersions(pool: pool, scores: &scores)
-        // Rank + reserve 25% discovery diversity
-        deduped.sort { (scores[$0.id] ?? 0) > (scores[$1.id] ?? 0) }
+        var rng = SplitMix64RNG(seed: UInt64(started.timeIntervalSince1970))
+        let jitter = Dictionary(deduped.map { ($0.id, rng.nextDouble() * 0.45) }, uniquingKeysWith: { a, _ in a })
+        func order(_ id: String) -> Double { (scores[id] ?? 0) + (jitter[id] ?? 0) }
+        deduped.sort { order($0.id) > order($1.id) }
+        // Artists the request itself names ("in de stijl van Dire Straits") may appear more than once.
+        let promptWords = " \(TrackIdentity.normalise(prompt)) "
+        let namedInPrompt = Set(deduped.map { TrackIdentity.normalisedPrimaryArtist($0.artist) })
+            .filter { $0.count >= 3 && promptWords.contains(" \($0) ") }.union(namedArtists)
+        if !artistsAreFilter {
+            deduped = MixSelection.spread(deduped, perArtist: request.discovery == true ? 3 : 5, needed: wantCount * 4, except: namedInPrompt)
+        }
+        func group(_ t: UnifiedTrackMeta) -> String {
+            ListenerBalance.classify(artist: t.artist, title: t.title, heardSongs: hist.songs, artistCounts: hist.artists)
+        }
+
+        // Mostly the best scoring tracks, plus a quarter from the band just below for surprise.
         let keepHead = Int(Double(maxAI) * 0.75)
         var candidates = Array(deduped.prefix(keepHead))
         if deduped.count > keepHead {
-            var rng = SplitMix64RNG(seed: UInt64(started.timeIntervalSince1970))
-            var tail = Array(deduped[keepHead...])
+            var tail = Array(deduped[keepHead..<min(deduped.count, maxAI * 3)])
             for i in stride(from: tail.count - 1, through: 1, by: -1) {
                 tail.swapAt(i, rng.nextInt(upperBound: i + 1))
             }
             candidates.append(contentsOf: tail.prefix(maxAI - candidates.count))
         }
-        // Guarantee pinned keepKeys remain present
-        let candIDs = Set(candidates.map(\.id))
-        let pinnedTracks = allTracks.filter { keepSet.contains($0.id) && !candIDs.contains($0.id) }
-        candidates.insert(contentsOf: pinnedTracks, at: 0)
-        candidates = Array(candidates.prefix(maxAI))
+        // Tracks that carry the moment in their title ("Driving Home for Christmas")
+        if request.discovery != true, seasonalMode == "subtle" || seasonalMode == "strong" {
+            let have = Set(candidates.map(\.id))
+            let extra = DutchSeasons.keywordTracks(pool: deduped, day: targetDay, mode: seasonalMode)
+                .filter { !have.contains($0.id) && !avoid.contains($0.id) }
+            candidates = Array(candidates.prefix(max(wantCount * 2, maxAI - extra.count))) + extra
+        }
+        if isScheduled, !artistsAreFilter {
+            candidates = MixSelection.withNew(candidates, ranked: deduped, share: 0.3) { group($0) == ListenerBalance.new }
+        }
+        let pinnedTracks = library.filter { keepSet.contains($0.id) }
+        candidates.removeAll { keepSet.contains($0.id) || $0.id == seedID }
+        guard !candidates.isEmpty else { throw MixError.emptyPool }
+        // Shuffled, so the AI doesn't read the order as a ranking.
+        for i in stride(from: candidates.count - 1, through: 1, by: -1) {
+            candidates.swapAt(i, rng.nextInt(upperBound: i + 1))
+        }
 
-        // Familiar / artist / new group labels
-        let listens = await database.combinedListenHistory()
-        let hist = ListenerBalance.historySummary(listens: listens, now: started.timeIntervalSince1970)
-        let groupByID: [String: String] = Dictionary(uniqueKeysWithValues: candidates.map { t in
-            (t.id, ListenerBalance.classify(artist: t.artist, title: t.title, heardSongs: hist.songs, artistCounts: hist.artists))
-        })
-
+        let groupByID = Dictionary((candidates + pinnedTracks).map { ($0.id, group($0)) }, uniquingKeysWith: { a, _ in a })
         let profile = await ListenerBalance.buildProfile(database: database, now: started.timeIntervalSince1970)
-        recordStage("pool", ["candidates": candidates.count, "dropped_versions": droppedVersions,
+        trace.stage("pool", ["pool": pool.count, "candidates": candidates.count, "dropped_versions": droppedVersions,
+                             "groups": Dictionary(grouping: groupByID.values, by: { $0 }).mapValues(\.count),
+                             "sound_matched": candidates.filter { sound[$0.id] != nil }.count,
                              "discovery_corner": discoveryCornerLabel ?? ""])
 
-        // 4. LLM curation (with automatic truncation retry + cost accounting)
-        emit("progress", ["step": "curating", "message": isDutch ? "Nummers kiezen met AI..." : "Selecting tracks with AI..."])
-        let oversample = Int((Double(wantCount) * oversampleFactor).rounded(.up))
-        var chosenTracks: [UnifiedTrackMeta] = pinnedTracks
-        var reasons: [String: String] = [:]
-        var unmatched = 0
-        var totalPicks = 0
+        // 5. The AI chooses
+        emit("progress", ["step": "ai_working", "message": isDutch ? "Nummers kiezen met AI..." : "Selecting tracks with AI..."])
+        var quota: [String: Int]?
+        if isScheduled, request.discovery != true, !artistsAreFilter {
+            quota = ListenerBalance.quotas(
+                count: wantCount, shares: ListenerBalance.sampleShares(
+                    ownMix: hist.ownMix, outcomes: RunInsightsEngine.groupOutcomes(store: runLog)))
+        }
+        let toPick = wantCount - min(pinnedTracks.count, wantCount - 1)
+        let oversample = max(toPick + 3, Int((Double(toPick) * oversampleFactor).rounded(.up)))
+        var parts: [String] = []
+        if !prompt.isEmpty { parts.append("Request: \(prompt)") }
+        if let seed = seedID.flatMap({ id in library.first { $0.id == id } }) {
+            parts.append("Seed track (do not include it): \(seed.artist) - \(seed.title). Pick tracks that go with it.")
+        }
+        if let dc = discoveryCornerLabel {
+            parts.append("This is a discovery mix: every candidate comes from one corner of the library (\(dc)) the listener "
+                + "rarely plays. Pick the most rewarding tracks, with a few accessible ones as a way in.")
+        }
+        if artistsAreFilter { parts.append("Only tracks by: \((request.artists ?? []).joined(separator: ", ")).") }
+        for text in [daypartText, seasonText, weatherText, ListenerBalance.profilePromptText(profile)] where !text.isEmpty {
+            parts.append(text)
+        }
+        if arc != "none" {
+            parts.append("Energy shape of the playlist: \(arc.replacingOccurrences(of: "_", with: " ")). Pick tracks whose energy covers it.")
+        }
+        if VarietyEngine.wantsNoVocals(prompt) { parts.append("Only instrumental tracks: no vocals or singing.") }
+        if let quota {
+            parts.append("Aim for about \(quota[ListenerBalance.heard] ?? 0) heard, \(quota[ListenerBalance.artist] ?? 0) artist "
+                + "and \(quota[ListenerBalance.new] ?? 0) new tracks: count the notes in [brackets]. Every part has to be there, "
+                + "the new ones too.")
+        }
+        if !pinnedTracks.isEmpty {
+            parts.append("The listener keeps these tracks. Do not pick them again; choose what sits well next to them:\n"
+                + pinnedTracks.map { "- \($0.artist) - \($0.title)" }.joined(separator: "\n"))
+        }
+        parts.append("Candidates:\n" + candidateLines(candidates, moods: moodsByID, groups: groupByID))
+        let system = curatorPrompt(picks: oversample, onePerArtist: !artistsAreFilter, dutch: isDutch)
+        let user = parts.joined(separator: "\n\n")
 
-        if !candidates.isEmpty && (llmConfig.provider == .ollama || !llmConfig.apiKey.isEmpty) {
-            let lineRows = candidates.enumerated().map { idx, t in
-                var cues: [String] = []
-                if let b = t.bpm, b > 0 { cues.append("\(Int(b.rounded()))bpm") }
-                if let c = t.camelot, !c.isEmpty { cues.append(c) }
-                if let e = t.energy { cues.append("e\(Int((e * 10).rounded()))") }
-                if let ms = moodsByID[t.id], !ms.isEmpty { cues.append(ms.prefix(2).joined(separator: "/")) }
-                if let g = groupByID[t.id] { cues.append(g) }
-                let cueStr = cues.isEmpty ? "" : " [\(cues.joined(separator: ", "))]"
-                return "\(idx + 1). \(t.artist) - \(t.title)\(t.year.map { " (\($0))" } ?? "")\(cueStr)"
-            }.joined(separator: "\n")
+        var best = MixSelection.Outcome()
+        var received = 0
+        for attempt in 1...2 {
+            let reply: LLMClient.CompletionWithUsage
+            do {
+                reply = try await askAI(system, user, 8192)
+            } catch {
+                throw MixError.aiFailed(error.localizedDescription)
+            }
+            trace.spent(reply, config: llmConfig)
+            let picks = MixSelection.parsePicks(reply.text)
+            received = max(received, picks.count)
+            let outcome = MixSelection.choose(
+                picks: picks, candidates: candidates, count: wantCount, keep: pinnedTracks,
+                tasteRanks: tasteRanks, groups: groupByID, quota: quota,
+                namedArtists: namedInPrompt, onePerArtist: !artistsAreFilter
+            )
+            if outcome.tracks.count > best.tracks.count || attempt == 1 { best = outcome }
+            // Enough to call it the AI's mix; a handful of gaps is filled below and counted.
+            if best.tracks.count * 5 >= wantCount * 3 { break }
+            trace.stage("retry", ["picks": picks.count, "matched": outcome.matched])
+        }
+        guard best.tracks.count * 2 >= min(wantCount, candidates.count) else {
+            throw MixError.noUsablePicks(received: received, matched: best.matched)
+        }
 
-            let langNote = isDutch
-                ? "Write playlist_title, narrative and every reason in natural Dutch."
-                : "Write playlist_title, narrative and every reason in English."
-            let sysPrompt = """
-            You are an expert music curator. Select ONLY from the numbered candidate list below.
-            Return strict JSON: {"title": "...", "narrative": "...", "picks": [{"n": 1, "reason": "..."}]}.
-            Aim for \(oversample) picks with max 1 track per artist (unless requested). \(langNote)
-            """
-            var ctxParts: [String] = []
-            if let p = request.prompt, !p.isEmpty { ctxParts.append("Request: \(p)") }
-            if let dc = discoveryCornerLabel { ctxParts.append("Discovery corner: \(dc) (rarely visited songs from the library)") }
-            if !daypartText.isEmpty { ctxParts.append(daypartText) }
-            if !seasonText.isEmpty { ctxParts.append(seasonText) }
-            if !weatherText.isEmpty { ctxParts.append(weatherText) }
-            let profText = ListenerBalance.profilePromptText(profile)
-            if !profText.isEmpty { ctxParts.append(profText) }
-            ctxParts.append("Candidates:\n\(lineRows)")
+        // 6. Fill gaps with what sounds most like the chosen tracks
+        emit("progress", ["step": "matching", "message": isDutch ? "Nummers op volgorde zetten..." : "Ordering tracks..."])
+        var backfilled = 0
+        if best.tracks.count < wantCount {
+            var near = scores
+            if let matrix {
+                let extra = SoundAffinity.bonuses(near: best.tracks.map(\.id), matrix: matrix, allowed: Set(candidates.map(\.id)))
+                for (id, bonus) in extra { near[id, default: 0] += bonus }
+            }
+            backfilled = MixSelection.fill(
+                &best, from: candidates, count: wantCount, scores: near,
+                reason: isDutch ? "Aanvulling die qua klank bij de rest past." : "Added because it sounds like the rest."
+            )
+        }
+        let reasons = best.reasons
+        trace.stage("match", ["picks": received, "matched": best.matched, "unmatched": best.unmatched, "backfilled": backfilled])
 
-            if let reply = try? await LLMClient.shared.completeWithUsage(
-                system: sysPrompt, user: ctxParts.joined(separator: "\n\n"),
-                config: llmConfig, jsonMode: true, temperature: 0.4, maxTokens: 4096
-            ) {
-                totalTokens += reply.totalTokens
-                totalCost += ModelCatalog.estimateCost(
-                    provider: llmConfig.provider.rawValue, model: llmConfig.effectiveModel,
-                    promptTokens: reply.promptTokens, completionTokens: reply.completionTokens
-                )
-                let parsed = Self.parsePicksJSON(reply.text)
-                totalPicks = parsed.picks.count
-                var usedIDs = Set(chosenTracks.map(\.id))
-                var usedArtists = Set(chosenTracks.map { TrackIdentity.normalisedPrimaryArtist($0.artist) })
-                var usedSongs = Set(chosenTracks.map { VarietyEngine.songKey(artist: $0.artist, title: $0.title) })
+        // 7. Flow ordering + 50% wave / smooth A/B on scheduled runs
+        let useWave = isScheduled && Bool.random()
+        let ordered = Self.orderByFlow(tracks: best.tracks, arc: arc, waveAmplitude: useWave ? waveAmplitude : 0)
+        trace.stage("flow", ["arc": arc, "shape": useWave ? "wave" : "smooth"])
 
-                for pick in parsed.picks {
-                    let meta: UnifiedTrackMeta?
-                    if let num = pick.number, num >= 1, num <= candidates.count {
-                        meta = candidates[num - 1]
-                    } else if let a = pick.artist, let ti = pick.title {
-                        meta = Self.fuzzyMatch(artist: a, title: ti, in: candidates)
-                    } else {
-                        meta = nil
-                    }
-                    guard let m = meta else { unmatched += 1; continue }
-                    let ak = TrackIdentity.normalisedPrimaryArtist(m.artist)
-                    let sk = VarietyEngine.songKey(artist: m.artist, title: m.title)
-                    if usedIDs.contains(m.id) || usedSongs.contains(sk) || usedArtists.contains(ak) { continue }
-                    usedIDs.insert(m.id); usedArtists.insert(ak); usedSongs.insert(sk)
-                    chosenTracks.append(m)
-                    if let r = pick.reason, !r.isEmpty { reasons[m.id] = r }
-                    if chosenTracks.count >= wantCount { break }
-                }
-
-                // Stash parsed title/narrative if present
-                if !parsed.title.isEmpty {
-                    reasons["__title__"] = parsed.title
-                }
-                if !parsed.narrative.isEmpty {
-                    reasons["__narrative__"] = parsed.narrative
-                }
+        // 8. Title and story, written about the tracks that are really in it
+        emit("progress", ["step": "narrative", "message": isDutch ? "Het verhaal schrijven..." : "Writing the story..."])
+        var baseTitle = ""
+        var narrative = ""
+        do {
+            let list = ordered.map { "\($0.artist) - '\($0.title)'" }.joined(separator: "\n")
+            let about = discoveryCornerLabel.map { "A discovery mix from a rarely visited corner: \($0)" } ?? context
+            let reply = try await askAI(narrativePrompt(dutch: isDutch), "Request: \(about)\n\nTracks, in order:\n\(list)", 1500)
+            trace.spent(reply, config: llmConfig)
+            let obj = MixSelection.jsonObject(in: reply.text)
+            baseTitle = (obj?["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            narrative = (obj?["narrative"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch {
+            // The mix itself is fine; only its text is missing.
+            trace.stage("narrative", ["error": error.localizedDescription])
+        }
+        if baseTitle.isEmpty {
+            if let dc = discoveryCornerLabel {
+                baseTitle = "Ontdekkingsmix · \(dc)"
+            } else if let ml = momentLabel {
+                baseTitle = "\(Dayparts.defaultTitle) · \(ml)"
+            } else {
+                baseTitle = prompt.isEmpty ? "RoonSage Mix" : String(prompt.prefix(48))
             }
         }
-
-        // Backfill from top ranked candidates if LLM under-delivered or unavailable
-        if chosenTracks.count < wantCount {
-            var usedIDs = Set(chosenTracks.map(\.id))
-            var usedArtists = Set(chosenTracks.map { TrackIdentity.normalisedPrimaryArtist($0.artist) })
-            var usedSongs = Set(chosenTracks.map { VarietyEngine.songKey(artist: $0.artist, title: $0.title) })
-            for c in candidates {
-                if chosenTracks.count >= wantCount { break }
-                let ak = TrackIdentity.normalisedPrimaryArtist(c.artist)
-                let sk = VarietyEngine.songKey(artist: c.artist, title: c.title)
-                if usedIDs.contains(c.id) || usedSongs.contains(sk) || usedArtists.contains(ak) { continue }
-                usedIDs.insert(c.id); usedArtists.insert(ak); usedSongs.insert(sk)
-                chosenTracks.append(c)
-                if reasons[c.id] == nil {
-                    reasons[c.id] = isDutch
-                        ? "Aanvulling uit dezelfde klankwereld om de lijst compleet te maken."
-                        : "Added from the same sound pool to complete the playlist."
-                }
-            }
-        }
-        let aiTitle = reasons.removeValue(forKey: "__title__")
-        let aiNarrative = reasons.removeValue(forKey: "__narrative__")
-        recordStage("match", ["picks": totalPicks, "matched": chosenTracks.count, "unmatched": unmatched])
-
-        // 5. Flow ordering + 50% wave / smooth A/B on scheduled runs
-        let useWave = !saveHistory && Bool.random()
-        let ordered = Self.orderByFlow(tracks: chosenTracks, arc: arc, waveAmplitude: useWave ? waveAmplitude : 0)
-        recordStage("flow", ["arc": arc, "shape": useWave ? "wave" : "smooth"])
-
-        let baseTitle: String
-        if let aiTitle, !aiTitle.isEmpty {
-            baseTitle = aiTitle
-        } else if let dc = discoveryCornerLabel {
-            baseTitle = "Ontdekkingsmix · \(dc)"
-        } else if let ml = momentLabel {
-            baseTitle = "\(Dayparts.defaultTitle) · \(ml)"
-        } else if let p = request.prompt, !p.isEmpty {
-            baseTitle = String(p.prefix(48))
-        } else {
-            baseTitle = "RoonSage Mix"
-        }
-        let narrative = aiNarrative ?? (isDutch
-            ? "Samengesteld uit je bibliotheek met smaak- en klankbalans."
-            : "Curated from your library with taste and sound balance.")
+        trace.stage("narrative", ["title": baseTitle])
 
         emit("narrative", [
             "playlist_title": baseTitle,
             "narrative": narrative,
             "track_reasons": reasons,
-            "user_request": request.prompt ?? "",
+            "user_request": prompt,
         ])
 
         let dtos = ordered.map { t in
@@ -468,10 +629,10 @@ public enum SmartMixGenerator {
                 imageKey: t.imageKey,
                 bpm: t.bpm.map { ($0 * 10).rounded() / 10 },
                 camelot: t.camelot,
-                energy: t.energy.map { ($0 * 100).rounded() / 100 },
+                energy: t.energy.map(rounded),
                 reason: reasons[t.id],
                 group: groupByID[t.id],
-                taste: tasteRanks[t.id].map { ($0 * 100).rounded() / 100 }
+                taste: tasteRanks[t.id].map(rounded)
             )
         }
 
@@ -496,7 +657,7 @@ public enum SmartMixGenerator {
                 id: rid,
                 resultType: request.seedTrackID != nil ? "seed_playlist" : "prompt_playlist",
                 title: baseTitle,
-                subtitle: "\(dtos.count) tracks",
+                subtitle: isDutch ? "\(dtos.count) nummers" : "\(dtos.count) tracks",
                 prompt: request.prompt,
                 snapshotJSON: String(data: snapData, encoding: .utf8) ?? "[]",
                 requestJSON: reqData.flatMap { String(data: $0, encoding: .utf8) },
@@ -507,49 +668,105 @@ public enum SmartMixGenerator {
             try? await database.saveMixResult(record)
         }
 
-        if let ids = discoveryRememberedIDs, let label = discoveryCornerLabel {
+        // Only a real refresh moves the rotation on; trying a discovery mix out must not use up a corner.
+        if isScheduled, !isTest, let ids = discoveryRememberedIDs, let label = discoveryCornerLabel {
             try? await database.appendDiscoveryHistoryV2(at: Date().timeIntervalSince1970, trackIDs: ids, label: label)
         }
 
         let trackLogs: [[String: Any]] = dtos.map { d in
             [
                 "rating_key": d.ratingKey, "artist": d.artist, "title": d.title,
-                "bpm": d.bpm as Any, "camelot": d.camelot as Any, "energy": d.energy as Any,
-                "group": d.group as Any, "taste": d.taste as Any, "lb": lbBonuses[d.ratingKey] != nil,
+                "bpm": d.bpm as Any? ?? NSNull(), "camelot": d.camelot as Any? ?? NSNull(),
+                "energy": d.energy as Any? ?? NSNull(), "group": d.group as Any? ?? NSNull(),
+                "taste": d.taste as Any? ?? NSNull(), "lb": lbBonuses[d.ratingKey] != nil,
             ]
         }
         runLog.write(kind: "runs", record: [
             "run_id": runID,
             "schedule": request.scheduleName ?? "ui",
-            "schedule_id": request.scheduleID as Any,
+            "schedule_id": request.scheduleID as Any? ?? NSNull(),
             "outcome": "ok",
+            "test": isTest,
             "title": baseTitle,
-            "duration_s": ((Date().timeIntervalSince(started)) * 100).rounded() / 100,
-            "cost": totalCost,
-            "tokens": totalTokens,
-            "stages": stages,
+            "duration_s": rounded(Date().timeIntervalSince(started)),
+            "cost": trace.cost,
+            "tokens": trace.tokens,
+            "stages": trace.stages,
             "tracks": trackLogs,
         ])
 
         emit("complete", [
             "run_id": runID,
-            "result_id": resultID as Any,
+            "result_id": resultID as Any? ?? NSNull(),
             "track_count": dtos.count,
-            "token_count": totalTokens,
-            "estimated_cost": totalCost,
+            "backfilled": backfilled,
+            "token_count": trace.tokens,
+            "estimated_cost": trace.cost,
             "playlist_title": baseTitle,
             "narrative": narrative,
-            "moment_label": momentLabel as Any,
+            "moment_label": momentLabel as Any? ?? NSNull(),
             "track_reasons": reasons,
         ])
 
         return MixOutput(
             runID: runID, resultID: resultID, playlistTitle: baseTitle, narrative: narrative,
             momentLabel: momentLabel, tracks: dtos, trackReasons: reasons,
-            tokenCount: totalTokens, estimatedCost: totalCost,
+            tokenCount: trace.tokens, estimatedCost: trace.cost,
             shape: useWave ? "wave" : "smooth", energyArc: arc,
             discoveryCorner: discoveryCornerLabel, discoveryIDs: discoveryRememberedIDs
         )
+    }
+
+    // MARK: - Prompts
+
+    /// One numbered line per candidate. The explicit `String` matters: without it Swift picks GRDB's `SQL`
+    /// for the interpolation in this module and the AI receives a debug dump instead of the songs.
+    static func candidateLines(
+        _ candidates: [UnifiedTrackMeta], moods: [String: Set<String>] = [:], groups: [String: String] = [:]
+    ) -> String {
+        let lines: [String] = candidates.enumerated().map { idx, t -> String in
+            var cues: [String] = []
+            if let b = t.bpm, b > 0 { cues.append("\(Int(b.rounded()))bpm") }
+            if let e = t.energy { cues.append("e\(Int((e * 10).rounded()))") }
+            if let ms = moods[t.id], !ms.isEmpty { cues.append(ms.sorted().prefix(3).joined(separator: "/")) }
+            if let g = groups[t.id] { cues.append(g) }
+            let cueText = cues.isEmpty ? "" : " [\(cues.joined(separator: ", "))]"
+            let year = t.year.map { " (\($0))" } ?? ""
+            return "\(idx + 1). \(t.artist) - \(t.title)\(year)\(cueText)"
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func languageRule(dutch: Bool) -> String {
+        dutch
+            ? "natural, correctly spelled Dutch: no invented words and no words from other languages mixed in. "
+                + "Song titles and artist names stay as they are"
+            : "English"
+    }
+
+    static func curatorPrompt(picks: Int, onePerArtist: Bool, dutch: Bool) -> String {
+        """
+        You are a music curator making a playlist from a listener's own library.
+        Select ONLY from the numbered candidate list: a track that is not on it is not in the library.
+        Notes in [brackets] are measured from the audio: tempo, energy (e0 calm - e10 intense), moods, and whether \
+        the listener has heard the song before (heard), knows the artist but not the song (artist), or neither (new). \
+        Trust them over what you assume from a title.
+        The request comes first. Every pick has to fit it; leave out what doesn't, however well known.
+        Return strict JSON: {"picks": [{"n": 1, "artist": "...", "title": "...", "reason": "..."}]}, best first, \
+        where n is the number in the list.
+        Give \(picks) picks\(onePerArtist ? ", at most one per artist unless the request names that artist" : "").
+        The order is decided later: a reason (one sentence) describes the track itself, its sound or story, never its place.
+        Write every reason in \(languageRule(dutch: dutch)).
+        """
+    }
+
+    static func narrativePrompt(dutch: Bool) -> String {
+        """
+        You write the liner note for a playlist. Return strict JSON: {"title": "...", "narrative": "..."}.
+        title: 2 to 5 evocative words, no date. narrative: 3 sentences, under 400 characters, about the mood, \
+        naming 3 or 4 of the listed songs in single quotes. Only mention songs from the list.
+        Write both in \(languageRule(dutch: dutch)).
+        """
     }
 
     // MARK: - Helpers
@@ -606,45 +823,5 @@ public enum SmartMixGenerator {
             ordered.append(remaining.remove(at: bestIdx))
         }
         return ordered
-    }
-
-    private struct ParsedPick {
-        var number: Int?
-        var artist: String?
-        var title: String?
-        var reason: String?
-    }
-
-    private static func parsePicksJSON(_ raw: String) -> (title: String, narrative: String, picks: [ParsedPick]) {
-        guard let start = raw.firstIndex(of: "{"),
-              let end = raw.lastIndex(of: "}"),
-              let data = String(raw[start...end]).data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return ("", "", [])
-        }
-        let title = obj["title"] as? String ?? ""
-        let narrative = obj["narrative"] as? String ?? ""
-        let arr = (obj["picks"] as? [[String: Any]]) ?? []
-        let picks = arr.map { d in
-            ParsedPick(
-                number: d["n"] as? Int ?? (d["index"] as? Int),
-                artist: d["artist"] as? String,
-                title: d["title"] as? String,
-                reason: d["reason"] as? String
-            )
-        }
-        return (title, narrative, picks)
-    }
-
-    private static func fuzzyMatch(artist: String, title: String, in pool: [UnifiedTrackMeta]) -> UnifiedTrackMeta? {
-        let aNorm = TrackIdentity.normalisedPrimaryArtist(artist)
-        var best: (UnifiedTrackMeta, Double)?
-        for t in pool where TrackIdentity.normalisedPrimaryArtist(t.artist) == aNorm {
-            let s = FuzzyMatch.score(title, t.title)
-            if s >= 0.6 && s > (best?.1 ?? 0) {
-                best = (t, s)
-            }
-        }
-        return best?.0
     }
 }

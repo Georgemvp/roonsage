@@ -804,9 +804,14 @@ public final class LibraryShareServer: @unchecked Sendable {
         // is what makes the ETag above useful. `private` keeps both out of shared
         // caches. `nosniff` stops a JSON body being re-interpreted as something
         // executable if a browser ever points at this server.
-        header += Self.mustNotStore(requestHeader)
-            ? "Cache-Control: no-store\r\n"
-            : "Cache-Control: private, no-cache\r\n"
+        if Self.mustNotStore(requestHeader) {
+            header += "Cache-Control: no-store\r\n"
+        } else if ctype.hasPrefix("image/"), status.hasPrefix("200") || status.hasPrefix("304") {
+            // An album's cover hardly ever changes; asking again for each of them makes a page slow.
+            header += "Cache-Control: private, max-age=604800\r\n"
+        } else {
+            header += "Cache-Control: private, no-cache\r\n"
+        }
         header += "X-Content-Type-Options: nosniff\r\n"
         header += extraHeaders
 
@@ -947,7 +952,10 @@ public final class LibraryShareServer: @unchecked Sendable {
         // to its IP) so one misbehaving device can't starve the others.
         let client = Self.headerValue(Self.tokenHeader, in: header).map(SecretsEnvelope.tokenHash)
             ?? peerIP
-        if let wait = await Self.requestLimiter.consume(client: client, path: path) {
+        // Everything behind Tailscale Serve and MacStatus arrives as 127.0.0.1: one shared "client" for every screen in
+        // the house. Those are already trusted, so only the heavy routes keep a limit for them.
+        let localLight = loopback && RequestLimiter.bucketClass(forPath: path) != "heavy"
+        if !localLight, let wait = await Self.requestLimiter.consume(client: client, path: path) {
             Log.warning("share-server: budget used up for \(method) \(path) (\(peerIP)), wait \(Int(wait)) s", category: .network)
             return ("429 Too Many Requests",
                     Data("{\"error\":\"rate limited\",\"retryAfter\":\(Int(wait))}".utf8),

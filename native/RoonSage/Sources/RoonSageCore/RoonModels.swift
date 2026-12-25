@@ -78,8 +78,11 @@ public struct VolumeInfo: Equatable, Sendable, Codable {
     public var max: Int
     public var step: Int
     public var isMuted: Bool
+    /// "number", "db" or "incremental" (only up and down, no position). Optional: older servers don't send it.
+    public var type: String?
 
     public init(from dict: [String: Any]) {
+        type = dict["type"] as? String
         value = dict["value"] as? Int ?? 0
         min = dict["min"] as? Int ?? 0
         max = dict["max"] as? Int ?? 100

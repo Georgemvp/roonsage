@@ -29,12 +29,24 @@ public struct PlexClient: Sendable {
     public static let macPreferencesPath =
         "Library/Application Support/Plex/Plex Media Server/Preferences.xml"
 
-    public enum PlexError: Error, Sendable, Equatable {
+    public enum PlexError: Error, Sendable, Equatable, LocalizedError {
         case noToken
         case badURL(String)
         case http(Int)
         case malformedResponse(String)
         case transport(String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .noToken: "Nog niet met Plex gekoppeld."
+            case .badURL(let path): "Ongeldig Plex-adres (\(path))."
+            case .http(401), .http(403): "Plex weigert de toegang. Koppel Plex opnieuw."
+            case .http(404): "Plex kent dit onderdeel niet (meer)."
+            case .http(let code): "Plex gaf een fout (\(code))."
+            case .malformedResponse(let what): "Onverwacht antwoord van Plex: \(what)"
+            case .transport(let what): "Plex is niet bereikbaar: \(what)"
+            }
+        }
     }
 
     public let baseURL: URL
@@ -49,12 +61,22 @@ public struct PlexClient: Sendable {
 
     // MARK: - Token discovery
 
-    /// `PlexOnlineToken` from the local server's Preferences.xml, or nil.
+    /// Where current macOS builds of Plex Media Server keep the same settings: an ordinary
+    /// preferences file instead of `Preferences.xml`.
+    public static let macPreferencesPlist = "Library/Preferences/com.plexapp.plexmediaserver.plist"
+
+    /// `PlexOnlineToken` from the local server's settings, or nil.
     ///
     /// Only works on the machine running Plex — which is the mini, i.e. the
     /// analyser host, i.e. exactly where the library sync runs. Clients never
     /// need this: they talk to the analyser, not to Plex directly.
     public static func localToken(home: URL = URL(fileURLWithPath: NSHomeDirectory())) -> String? {
+        let plist = home.appendingPathComponent(macPreferencesPlist)
+        if let data = try? Data(contentsOf: plist),
+           let values = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+           let token = values["PlexOnlineToken"] as? String, !token.isEmpty {
+            return token
+        }
         let url = home.appendingPathComponent(macPreferencesPath)
         guard let xml = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         return attribute("PlexOnlineToken", in: xml)
@@ -106,8 +128,30 @@ public struct PlexClient: Sendable {
     }
 
     /// The first music section, or nil when the server has none.
+    ///
+    /// Audiobooks and podcasts are "artist" sections too, and Plex lists them in no useful order: from 2026-12-17 on the
+    /// import read 1.391 audiobook chapters instead of 76.000 songs. The music library is the one with the most tracks.
     public func musicSection() async throws -> Section? {
-        try await sections().first { $0.type == "artist" }
+        let found = try await sections().filter { $0.type == "artist" }
+        guard found.count > 1 else { return found.first }
+        var best: (section: Section, count: Int)?
+        for section in found {
+            let count = try await trackCount(inSection: section.key)
+            if count > (best?.count ?? -1) { best = (section, count) }
+        }
+        return best?.section
+    }
+
+    func trackCount(inSection key: String) async throws -> Int {
+        let json = try await getJSON(path: "/library/sections/\(key)/all", query: [
+            URLQueryItem(name: "type", value: "10"),
+            URLQueryItem(name: "X-Plex-Container-Start", value: "0"),
+            URLQueryItem(name: "X-Plex-Container-Size", value: "0"),
+        ])
+        guard let container = json["MediaContainer"] as? [String: Any] else {
+            throw PlexError.malformedResponse("section \(key): no MediaContainer")
+        }
+        return (container["totalSize"] as? Int) ?? (container["size"] as? Int) ?? 0
     }
 
     // MARK: - Tracks

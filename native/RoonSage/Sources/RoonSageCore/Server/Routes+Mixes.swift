@@ -1,3 +1,4 @@
+import AudioAnalysis
 import Foundation
 
 extension UnifiedAPIRouter {
@@ -7,39 +8,19 @@ extension UnifiedAPIRouter {
         if method == "POST", path == "/api/analyze/prompt" {
             let d = Self.parseJSONBody(body)
             let prompt = (d["prompt"] as? String) ?? ""
-            let top = await database.topGenres(limit: 30).map(\.genre)
-            let llm = LLMConfigStore.load()
-            let lower = prompt.lowercased()
-            var matchedGenres = top.filter { lower.contains($0.lowercased()) }
-            var arc = "auto"
-            if lower.contains("rustig") || lower.contains("calm") || lower.contains("slaap") { arc = "wind_down" }
-            else if lower.contains("opbouw") || lower.contains("build") { arc = "build" }
-            else if lower.contains("feest") || lower.contains("party") || lower.contains("energie") { arc = "peak" }
-            var artists: [String] = []
-            if llm.provider == .ollama || !llm.apiKey.isEmpty {
-                let sys = "Return JSON: {\"genres\": [...], \"artists\": [...], \"decades\": [], \"arc\": \"auto\"} choosing genres from: \(top.joined(separator: ", "))."
-                if let reply = try? await LLMClient.shared.completeWithUsage(
-                    system: sys, user: "Request: \(prompt)", config: llm, jsonMode: true, maxTokens: 600
-                ),
-                   let s = reply.text.firstIndex(of: "{"),
-                   let e = reply.text.lastIndex(of: "}"),
-                   let obj = try? JSONSerialization.jsonObject(with: Data(reply.text[s...e].utf8)) as? [String: Any] {
-                    if let g = obj["genres"] as? [String], !g.isEmpty { matchedGenres = g }
-                    if let a = obj["artists"] as? [String] { artists = a }
-                    if let ar = obj["arc"] as? String { arc = ar }
-                }
-            }
+            let analysis = await analyse(prompt: prompt)
             return Self.jsonResponse([
-                "genres": matchedGenres, "artists": artists, "energy_arc": arc,
+                "genres": analysis.genres, "artists": analysis.artists, "energy_arc": analysis.arc,
+                "suggested_genres": analysis.genres, "suggested_decades": analysis.decades,
+                "suggested_artists": analysis.artists,
                 "instrumental": VarietyEngine.wantsNoVocals(prompt),
             ])
         }
 
         if method == "POST", path == "/api/analyze/track" {
             let d = Self.parseJSONBody(body)
-            let key = (d["rating_key"] as? String) ?? ""
-            let rows = await database.unifiedTrackRows()
-            guard let t = rows.first(where: { $0.id == key }) else {
+            let key = TrackKey.internalID((d["rating_key"] as? String) ?? "")
+            guard let t = await database.unifiedTracks(ids: [key])[key] else {
                 return Self.errorResponse("404 Not Found", "Track not found")
             }
             return Self.jsonResponse([
@@ -52,7 +33,7 @@ extension UnifiedAPIRouter {
         if method == "POST", path == "/api/filter/preview" {
             let req = (try? JSONDecoder().decode(SmartMixGenerator.GenerateRequest.self, from: body))
                 ?? SmartMixGenerator.GenerateRequest()
-            let all = await database.unifiedTrackRows()
+            let all = MixSelection.playable(await database.unifiedTrackRows())
             let genresByID = await database.trackGenresMap()
             var filtered = all
             if req.excludeLive ?? true { filtered = filtered.filter { !$0.isLive } }
@@ -70,60 +51,30 @@ extension UnifiedAPIRouter {
         // Save / update Plex playlist + Roon M3U8 export
         if method == "POST", path == "/api/playlist" {
             let d = Self.parseJSONBody(body)
-            let title = (d["title"] as? String) ?? "RoonSage Mix"
-            let summary = d["narrative"] as? String
-            let rawKeys = (d["track_keys"] as? [String]) ?? (d["rating_keys"] as? [String]) ?? []
-            guard !rawKeys.isEmpty else { return Self.errorResponse("400 Bad Request", "track_keys required") }
-
-            var plexResult: [String: Any] = ["saved": false]
-            if let plex = await Self.currentPlexClient() {
-                let pKeys = rawKeys.map { $0.hasPrefix("plex::") ? String($0.dropFirst(6)) : $0 }
-                do {
-                    let created = try await plex.createPlaylist(title: title, ratingKeys: pKeys, summary: summary)
-                    plexResult = ["saved": true, "playlist_id": created.id, "title": created.title, "track_count": created.trackCount]
-                } catch {
-                    plexResult = ["saved": false, "error": error.localizedDescription]
-                }
-            }
-            var roonResult: [String: Any] = ["written": false]
-            if RoonM3U8Exporter.isEnabled {
-                let meta = await database.unifiedTrackRows()
-                let byID = Dictionary(meta.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-                let items = rawKeys.compactMap { k -> RoonM3U8Exporter.TrackItem? in
-                    guard let m = byID[k], let fp = m.filePath else { return nil }
-                    return .init(filePath: fp, artist: m.artist, title: m.title, durationSeconds: Int(m.duration ?? 0))
-                }
-                let res = RoonM3U8Exporter.writePlaylist(name: title, tracks: items)
-                roonResult = ["written": res.written, "path": res.path as Any, "tracks": res.tracks, "error": res.error as Any]
-            }
-            return Self.jsonResponse(["success": true, "plex": plexResult, "roon": roonResult])
+            let title = (d["title"] as? String) ?? (d["name"] as? String) ?? "RoonSage Mix"
+            return await savePlaylist(id: nil, title: title, d)
         }
 
         if method == "POST", path == "/api/playlist/update" {
             let d = Self.parseJSONBody(body)
             guard let pid = d["playlist_id"] as? String else { return Self.errorResponse("400 Bad Request", "playlist_id required") }
-            let rawKeys = (d["track_keys"] as? [String]) ?? (d["rating_keys"] as? [String]) ?? []
-            let summary = d["narrative"] as? String
-            guard let plex = await Self.currentPlexClient() else {
-                return Self.errorResponse("503 Service Unavailable", "Plex not configured")
-            }
-            do {
-                let pKeys = rawKeys.map { $0.hasPrefix("plex::") ? String($0.dropFirst(6)) : $0 }
-                try await plex.updatePlaylist(playlistID: pid, ratingKeys: pKeys, summary: summary)
-                return Self.jsonResponse(["success": true, "playlist_id": pid])
-            } catch {
-                return Self.errorResponse("500 Internal Server Error", error.localizedDescription)
-            }
+            return await savePlaylist(id: pid, title: (d["title"] as? String) ?? (d["name"] as? String), d)
         }
 
         if method == "GET", path == "/api/plex/playlists" {
-            guard let plex = await Self.currentPlexClient() else { return Self.jsonResponse(["playlists": []]) }
-            let list = (try? await plex.playlists()) ?? []
-            return Self.encodableResponse(["playlists": list])
+            guard let plex = await plexClient() else {
+                return Self.errorResponse("503 Service Unavailable", PlexClient.PlexError.noToken.localizedDescription)
+            }
+            do {
+                let list = try await plex.playlists()
+                return Self.jsonResponse(["playlists": list.map {
+                    ["id": $0.id, "rating_key": $0.id, "title": $0.title, "track_count": $0.leafCount, "leafCount": $0.leafCount]
+                }])
+            } catch { return Self.errorResponse("502 Bad Gateway", error.localizedDescription) }
         }
 
         if method == "GET", path == "/api/plex/clients" {
-            guard let plex = await Self.currentPlexClient() else { return Self.jsonResponse(["clients": []]) }
+            guard let plex = await plexClient() else { return Self.jsonResponse(["clients": []]) }
             let list = (try? await plex.playableClients()) ?? []
             return Self.encodableResponse(["clients": list])
         }
@@ -132,10 +83,10 @@ extension UnifiedAPIRouter {
             let d = Self.parseJSONBody(body)
             guard let clientID = d["client_id"] as? String,
                   let keys = d["rating_keys"] as? [String],
-                  let plex = await Self.currentPlexClient() else {
+                  let plex = await plexClient() else {
                 return Self.errorResponse("400 Bad Request", "client_id, rating_keys and Plex required")
             }
-            let pKeys = keys.map { $0.hasPrefix("plex::") ? String($0.dropFirst(6)) : $0 }
+            let pKeys = keys.compactMap(TrackKey.plexRatingKey)
             let qid = try? await plex.playQueue(clientID: clientID, ratingKeys: pKeys, shuffle: d["shuffle"] as? Bool ?? false)
             return Self.jsonResponse(["ok": qid != nil, "queue_id": qid as Any])
         }
@@ -166,15 +117,30 @@ extension UnifiedAPIRouter {
             let genres = (d["genres"] as? [String]) ?? []
             let decades = (d["decades"] as? [Int]) ?? []
             let count = (d["count"] as? Int) ?? 6
-            let list = await AlbumRecommender.recommend(prompt: prompt, database: database, genres: genres, decades: decades, count: count)
-            return Self.encodableResponse(["albums": list])
+            do {
+                let list = try await AlbumRecommender.recommend(
+                    prompt: prompt, database: database, genres: genres, decades: decades, count: count,
+                    tasteRanks: await tasteRanks(), textEmbed: bridge.textEmbed)
+                return Self.encodableResponse(["albums": list])
+            } catch { return Self.errorResponse("502 Bad Gateway", error.localizedDescription) }
         }
 
         // Results
         if method == "GET", path == "/api/results" {
             let limit = Int(query["limit"] ?? "40") ?? 40
             let rows = await database.listMixResults(limit: limit)
-            return Self.encodableResponse(["results": rows])
+            return Self.jsonResponse([
+                "results": rows.map { r in
+                    [
+                        "id": r.id, "result_type": r.resultType, "type": r.resultType, "title": r.title,
+                        "subtitle": Self.orNull(r.subtitle), "prompt": Self.orNull(r.prompt), "track_count": r.trackCount,
+                        "art_key": Self.orNull(r.artKey), "art_rating_key": Self.orNull(r.artKey), "created_at": r.createdAt,
+                        // The tracks come with the result itself; older apps can't do without the field.
+                        "snapshot_json": "[]",
+                    ] as [String: Any]
+                },
+                "total": rows.count,
+            ])
         }
         if path.hasPrefix("/api/results/") {
             let id = String(path.dropFirst("/api/results/".count))
@@ -182,7 +148,11 @@ extension UnifiedAPIRouter {
                 guard let row = await database.getMixResult(id: id) else {
                     return Self.errorResponse("404 Not Found", "Result not found")
                 }
-                return Self.encodableResponse(row)
+                let tracks = await resultTracks(row)
+                return Self.encodableResponse(MixResultRecord(
+                    id: row.id, resultType: row.resultType, title: row.title, subtitle: row.subtitle, prompt: row.prompt,
+                    snapshotJSON: (try? JSONEncoder().encode(tracks)).map { String(decoding: $0, as: UTF8.self) } ?? "[]",
+                    requestJSON: row.requestJSON, trackCount: row.trackCount, artKey: row.artKey, createdAt: row.createdAt))
             }
             if method == "DELETE" {
                 try? await database.deleteMixResult(id: id)
@@ -219,7 +189,13 @@ extension UnifiedAPIRouter {
         if path == "/api/genres/groups" {
             if method == "GET" {
                 let groups = await database.loadGenreGroups()
-                return Self.jsonResponse(["groups": groups])
+                let counts = Dictionary(await database.topGenres(limit: 5000).map { ($0.genre, $0.count) }, uniquingKeysWith: +)
+                return Self.jsonResponse([
+                    "enabled": !groups.isEmpty, "active": !groups.isEmpty,
+                    "groups": groups.map { name, genres in
+                        ["name": name, "genres": genres, "count": genres.reduce(0) { $0 + (counts[$1] ?? 0) }] as [String: Any]
+                    }.sorted { ($0["count"] as? Int ?? 0) > ($1["count"] as? Int ?? 0) },
+                ])
             }
             if method == "POST" {
                 let d = Self.parseJSONBody(body)
@@ -234,22 +210,124 @@ extension UnifiedAPIRouter {
         // Feedback (up / down / allow — MacStatus compatible)
         if method == "POST", path == "/api/feedback" {
             let d = Self.parseJSONBody(body)
-            let key = (d["rating_key"] as? String) ?? (d["track_id"] as? String) ?? ""
+            let key = TrackKey.internalID((d["rating_key"] as? String) ?? (d["track_id"] as? String) ?? "")
             let vote = (d["vote"] as? String) ?? ""
-            guard !key.isEmpty, ["up", "down", "allow"].contains(vote) else {
-                return Self.errorResponse("400 Bad Request", "rating_key and vote (up/down/allow) required")
+            guard !key.isEmpty, ["up", "down", "allow", "clear"].contains(vote) else {
+                return Self.errorResponse("400 Bad Request", "rating_key and vote (up/down/allow/clear) required")
             }
-            let schedID = d["schedule_id"] as? String
-            try? await database.recordMixVote(trackID: key, scheduleID: schedID, vote: vote)
-            runLog.write(kind: "votes", record: ["rating_key": key, "vote": vote, "schedule_id": schedID as Any])
-            if let plex = await Self.currentPlexClient() {
-                let pKey = key.hasPrefix("plex::") ? String(key.dropFirst(6)) : key
-                if vote == "up" { try? await plex.rateTrack(ratingKey: pKey, rating: 10) }
-                else if vote == "allow" { try? await plex.rateTrack(ratingKey: pKey, rating: nil) }
+            let schedID = (d["schedule_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            do {
+                try await database.recordMixVote(trackID: key, scheduleID: schedID, vote: vote)
+            } catch { return Self.errorResponse("500 Internal Server Error", error.localizedDescription) }
+            var answer: [String: Any] = ["ok": true, "rating_key": d["rating_key"] as? String ?? key, "vote": vote]
+            // The vote itself is kept; what Plex made of it is told separately.
+            if let pKey = TrackKey.plexRatingKey(key), vote != "allow" {
+                do {
+                    guard let plex = await plexClient() else { throw PlexClient.PlexError.noToken }
+                    if vote == "down" {
+                        if let schedID, d["remove_now"] as? Bool ?? true,
+                           let pid = await database.getScheduledMix(id: schedID)?.playlistID {
+                            answer["removed"] = try await plex.removeFromPlaylist(playlistID: pid, ratingKey: pKey)
+                        }
+                    } else {
+                        try await plex.rateTrack(ratingKey: pKey, rating: vote == "up" ? 10 : nil)
+                    }
+                } catch {
+                    answer["plex_error"] = error.localizedDescription
+                }
             }
-            return Self.jsonResponse(["ok": true, "rating_key": key, "vote": vote])
+            runLog.write(kind: "votes", record: ["rating_key": key, "vote": vote, "schedule_id": Self.orNull(schedID)])
+            return Self.jsonResponse(answer)
         }
 
         return nil
+    }
+
+    struct PromptAnalysis { var genres: [String] = [], decades: [String] = [], artists: [String] = [], arc = "auto" }
+
+    /// What a request says about genres, decades and artists. Without an answer from the AI: the words themselves.
+    private func analyse(prompt: String) async -> PromptAnalysis {
+        let known = await database.topGenres(limit: 120).map(\.genre)
+        let lower = prompt.lowercased()
+        var out = PromptAnalysis()
+        out.genres = known.filter { $0.count > 2 && lower.contains($0.lowercased()) }
+        if ["rustig", "calm", "slaap"].contains(where: lower.contains) { out.arc = "wind_down" }
+        else if ["opbouw", "build"].contains(where: lower.contains) { out.arc = "build" }
+        else if ["feest", "party", "energie"].contains(where: lower.contains) { out.arc = "peak" }
+        let llm = LLMConfigStore.load()
+        guard !prompt.isEmpty, llm.provider == .ollama || !llm.apiKey.isEmpty else { return out }
+        let system = """
+        You read a playlist request. Return JSON: {"genres": [], "decades": [], "artists": []}.
+        - genres: up to 8 that fit, exactly as written in: \(known.joined(separator: ", "))
+        - decades: only when the request names a period, like "1980s".
+        - artists: only when the request asks for tracks BY those artists. An artist named as an example of a mood or \
+        style ("like Air", "in de sfeer van Air") does not count: leave it out.
+        """
+        guard let reply = try? await LLMClient.shared.completeWithUsage(
+            system: system, user: "Request: \(prompt)", config: llm, jsonMode: true, maxTokens: 1500),
+              let obj = MixSelection.jsonObject(in: reply.text) else { return out }
+        let names = Dictionary(known.map { ($0.lowercased(), $0) }, uniquingKeysWith: { a, _ in a })
+        let genres = (obj["genres"] as? [String] ?? []).compactMap { names[$0.lowercased()] }
+        if !genres.isEmpty { out.genres = genres }
+        out.decades = (obj["decades"] as? [String] ?? []).filter { $0.range(of: #"^(19|20)\d0s$"#, options: .regularExpression) != nil }
+        out.artists = obj["artists"] as? [String] ?? []
+        return out
+    }
+
+    /// Creates or refills a Plex playlist and writes the file for Roon. `success` is about Plex.
+    private func savePlaylist(id: String?, title givenTitle: String?, _ d: [String: Any]) async -> (String, Data, String) {
+        let keys = ((d["track_keys"] as? [String]) ?? (d["rating_keys"] as? [String]) ?? []).map(TrackKey.internalID)
+        guard !keys.isEmpty else { return Self.errorResponse("400 Bad Request", "track_keys required") }
+        let summary = (d["narrative"] as? String) ?? (d["description"] as? String)
+        var answer: [String: Any] = ["success": false, "error": NSNull()]
+        var plexResult: [String: Any] = ["saved": false]
+        var title = givenTitle
+        do {
+            let plexKeys = keys.compactMap(TrackKey.plexRatingKey)
+            guard !plexKeys.isEmpty else { throw MixError.nothingPlayableInPlex }
+            guard let plex = await plexClient() else { throw PlexClient.PlexError.noToken }
+            let playlistID: String
+            if let id {
+                try await plex.updatePlaylist(playlistID: id, ratingKeys: plexKeys, summary: summary)
+                if title == nil { title = try await plex.playlists().first { $0.id == id }?.title }
+                playlistID = id
+            } else {
+                playlistID = try await plex.createPlaylist(title: title ?? "RoonSage Mix", ratingKeys: plexKeys, summary: summary).id
+            }
+            plexResult = ["saved": true, "playlist_id": playlistID, "title": title ?? "", "track_count": plexKeys.count]
+            answer["success"] = true
+            answer["playlist_id"] = playlistID
+            answer["tracks_added"] = plexKeys.count
+        } catch {
+            plexResult["error"] = error.localizedDescription
+            answer["error"] = error.localizedDescription
+        }
+        answer["plex"] = plexResult
+        if RoonM3U8Exporter.isEnabled, let title {
+            let res = await RoonM3U8Exporter.write(name: title, trackIDs: keys, database: database)
+            answer["roon"] = ["written": res.written, "path": Self.orNull(res.path), "tracks": res.tracks, "error": Self.orNull(res.error)]
+        } else {
+            answer["roon"] = NSNull()
+        }
+        return Self.jsonResponse(answer)
+    }
+
+    /// The tracks of a kept mix. Those taken over from MediaSage are stored differently.
+    private func resultTracks(_ row: MixResultRecord) async -> [SmartMixGenerator.GeneratedTrackDTO] {
+        let data = Data(row.snapshotJSON.utf8)
+        if let tracks = try? JSONDecoder().decode([SmartMixGenerator.GeneratedTrackDTO].self, from: data) { return tracks }
+        guard let old = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let rows = old["tracks"] as? [[String: Any]] else { return [] }
+        let reasons = old["track_reasons"] as? [String: String] ?? [:]
+        let byID = await database.unifiedTracks(ids: rows.compactMap { ($0["rating_key"] as? String).map(TrackKey.internalID) })
+        return rows.compactMap { r in
+            guard let key = r["rating_key"] as? String else { return nil }
+            let t = byID[TrackKey.internalID(key)]
+            return .init(
+                ratingKey: TrackKey.internalID(key), title: r["title"] as? String ?? t?.title ?? "",
+                artist: r["artist"] as? String ?? t?.artist ?? "", album: r["album"] as? String ?? t?.album ?? "",
+                year: r["year"] as? Int, durationMs: r["duration_ms"] as? Int, imageKey: t?.imageKey ?? t?.albumKey,
+                bpm: t?.bpm, camelot: t?.camelot, energy: t?.energy, reason: reasons[key], group: nil, taste: nil)
+        }
     }
 }

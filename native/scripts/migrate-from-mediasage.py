@@ -8,7 +8,7 @@ Stdlib-only Python 3.
 Usage:
   python3 native/scripts/migrate-from-mediasage.py --dry-run
   python3 native/scripts/migrate-from-mediasage.py --apply \
-      --mediasage-db /Users/casper/mediasage-docker/data/library_cache.db \
+      --mediasage-db ~/mediasage-docker/data/library_cache.db \
       --target-db "$HOME/Library/Application Support/RoonSage/library.db"
 """
 
@@ -25,7 +25,7 @@ import sys
 import uuid
 from pathlib import Path
 
-DEFAULT_SRC = "/Users/casper/mediasage-docker/data/library_cache.db"
+DEFAULT_SRC = os.path.expanduser("~/mediasage-docker/data/library_cache.db")
 DEFAULT_DST = os.path.expanduser("~/Library/Application Support/RoonSage/library.db")
 
 

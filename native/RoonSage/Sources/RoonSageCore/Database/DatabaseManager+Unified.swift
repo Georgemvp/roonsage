@@ -80,7 +80,7 @@ extension DatabaseManager {
     public func resolveTrackID(matchKey: String, artist: String?, title: String?) async -> String? {
         (try? await pool.read { db in
             if !matchKey.isEmpty,
-               let id = try String.fetchOne(db, sql: "SELECT id FROM tracks WHERE match_key = ? LIMIT 1",
+               let id = try String.fetchOne(db, sql: "SELECT id FROM tracks WHERE match_key = ? ORDER BY id LIKE 'plex::%' DESC LIMIT 1",
                                             arguments: [matchKey]) {
                 return id
             }
@@ -93,42 +93,144 @@ extension DatabaseManager {
         }) ?? nil
     }
 
+    private static let trackMetaSelect = """
+        SELECT t.id, t.title, t.artist, t.album, t.album_key, t.year, t.is_live, t.match_key,
+               t.image_key, t.file_path,
+               af.bpm, af.bpm_confidence, af.camelot, af.energy, af.attributes, af.popularity,
+               af.loudness, af.recording_mbid, af.duration, af.tags, af.moods
+        FROM tracks t
+        LEFT JOIN track_audio_features af ON af.match_key = t.match_key
+        """
+
+    private static func trackMeta(_ r: Row) -> UnifiedTrackMeta {
+        UnifiedTrackMeta(
+            id: r["id"],
+            title: r["title"],
+            artist: r["artist"] ?? "",
+            album: r["album"] ?? "",
+            albumKey: r["album_key"],
+            year: r["year"],
+            isLive: r["is_live"] ?? false,
+            matchKey: r["match_key"],
+            imageKey: r["image_key"],
+            filePath: r["file_path"],
+            bpm: r["bpm"],
+            bpmConfidence: r["bpm_confidence"],
+            camelot: r["camelot"],
+            energy: r["energy"],
+            attributesJSON: r["attributes"],
+            popularity: r["popularity"],
+            loudness: r["loudness"],
+            mbid: r["recording_mbid"],
+            duration: r["duration"],
+            tagsJSON: r["tags"],
+            moodsJSON: r["moods"]
+        )
+    }
+
+    /// The whole library. Takes seconds on a big one: only for making a mix, not for answering a page.
     public func unifiedTrackRows() async -> [UnifiedTrackMeta] {
         (try? await pool.read { db in
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT t.id, t.title, t.artist, t.album, t.album_key, t.year, t.is_live, t.match_key,
-                       t.image_key, t.file_path,
-                       af.bpm, af.bpm_confidence, af.camelot, af.energy, af.attributes, af.popularity,
-                       af.loudness, af.recording_mbid, af.duration, af.tags, af.moods
-                FROM tracks t
-                LEFT JOIN track_audio_features af ON af.match_key = t.match_key
-            """)
-            return rows.map { r in
-                UnifiedTrackMeta(
-                    id: r["id"],
-                    title: r["title"],
-                    artist: r["artist"] ?? "",
-                    album: r["album"] ?? "",
-                    albumKey: r["album_key"],
-                    year: r["year"],
-                    isLive: r["is_live"] ?? false,
-                    matchKey: r["match_key"],
-                    imageKey: r["image_key"],
-                    filePath: r["file_path"],
-                    bpm: r["bpm"],
-                    bpmConfidence: r["bpm_confidence"],
-                    camelot: r["camelot"],
-                    energy: r["energy"],
-                    attributesJSON: r["attributes"],
-                    popularity: r["popularity"],
-                    loudness: r["loudness"],
-                    mbid: r["recording_mbid"],
-                    duration: r["duration"],
-                    tagsJSON: r["tags"],
-                    moodsJSON: r["moods"]
-                )
-            }
+            try Row.fetchAll(db, sql: Self.trackMetaSelect).map(Self.trackMeta)
         }) ?? []
+    }
+
+    /// Just these tracks, by library id.
+    public func unifiedTracks(ids: [String]) async -> [String: UnifiedTrackMeta] {
+        (try? await pool.read { db in
+            var out: [String: UnifiedTrackMeta] = [:]
+            for start in stride(from: 0, to: ids.count, by: 500) {
+                let part = Array(ids[start..<min(start + 500, ids.count)])
+                for r in try Row.fetchAll(
+                    db, sql: Self.trackMetaSelect + " WHERE t.id IN (\(databaseQuestionMarks(count: part.count)))",
+                    arguments: StatementArguments(part)) {
+                    let t = Self.trackMeta(r)
+                    out[t.id] = t
+                }
+            }
+            return out
+        }) ?? [:]
+    }
+
+    /// Finds tracks by words from title, artist and album. One row per song: the Plex copy, when there is one.
+    public func searchUnifiedTracks(_ query: String, limit: Int) async -> [UnifiedTrackMeta] {
+        let words = query.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        guard !words.isEmpty else { return [] }
+        let match = words.map { "\"\($0)\"*" }.joined(separator: " AND ")
+        let rows: [UnifiedTrackMeta] = (try? await pool.read { db in
+            try Row.fetchAll(db, sql: Self.trackMetaSelect + """
+                 WHERE t.rowid IN (SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH ?)
+                ORDER BY t.id LIKE 'plex::%' DESC LIMIT 1500
+                """, arguments: [match]).map(Self.trackMeta)
+        }) ?? []
+        let wanted = words.joined(separator: " ")
+        func rank(_ t: UnifiedTrackMeta) -> Int {
+            let title = TrackIdentity.normalise(t.title), artist = TrackIdentity.normalise(t.artist)
+            if title == wanted { return 0 }
+            if title.hasPrefix(wanted) { return 1 }
+            if artist == wanted { return 2 }
+            return title.contains(wanted) ? 3 : 4
+        }
+        var seen: Set<String> = []
+        let unique = rows.filter { t in
+            guard let key = t.matchKey, !key.isEmpty else { return true }
+            return seen.insert(key).inserted
+        }
+        // At the same rank the Plex row goes first: that one can be played, saved and compared by sound.
+        return Array(unique.map { (rank($0) * 2 + (TrackKey.isPlex($0.id) ? 0 : 1), $0) }.sorted { $0.0 < $1.0 }.prefix(limit).map(\.1))
+    }
+
+    /// The library's copy of a song some other service names, the Plex one first.
+    public func libraryTrack(artist: String?, title: String) async -> UnifiedTrackMeta? {
+        let key = TrackIdentity.matchKey(artist: artist, album: nil, title: title)
+        guard !key.isEmpty else { return nil }
+        return (try? await pool.read { db in
+            try Row.fetchOne(db, sql: Self.trackMetaSelect + " WHERE t.match_key = ? ORDER BY t.id LIKE 'plex::%' DESC LIMIT 1",
+                             arguments: [key]).map(Self.trackMeta)
+        }) ?? nil
+    }
+
+    public func albumTracks(artist: String, album: String) async -> [UnifiedTrackMeta] {
+        (try? await pool.read { db in
+            try Row.fetchAll(db, sql: Self.trackMetaSelect + """
+                 WHERE LOWER(t.album) = LOWER(?) AND (LOWER(t.artist) = LOWER(?) OR ? = '')
+                ORDER BY t.id LIKE 'plex::%' DESC, t.rowid
+                """, arguments: [album, artist, artist]).map(Self.trackMeta)
+        }) ?? []
+    }
+
+    public struct LibraryNumbers: Sendable {
+        public var plexTracks = 0
+        public var withSound = 0
+        public var withVector = 0
+        public var moods = 0
+        public var moodTagged = 0
+        public var decades: [(name: String, count: Int)] = []
+        public var moodsSyncedAt: String?
+    }
+
+    /// Counts over the tracks a mix can use.
+    public func libraryNumbers() async -> LibraryNumbers {
+        (try? await pool.read { db in
+            var n = LibraryNumbers()
+            let plex = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tracks WHERE id LIKE 'plex::%'") ?? 0
+            let filter = plex > 0 ? "WHERE t.id LIKE 'plex::%'" : ""
+            if let r = try Row.fetchOne(db, sql: """
+                SELECT COUNT(*) AS n, COUNT(af.match_key) AS sound, COUNT(af.embedding) AS vec
+                FROM tracks t LEFT JOIN track_audio_features af ON af.match_key = t.match_key \(filter)
+                """) {
+                n.plexTracks = r["n"]
+                n.withSound = r["sound"]
+                n.withVector = r["vec"]
+            }
+            n.moods = try Int.fetchOne(db, sql: "SELECT COUNT(DISTINCT mood) FROM plex_moods") ?? 0
+            n.moodTagged = try Int.fetchOne(db, sql: "SELECT COUNT(DISTINCT track_id) FROM plex_moods") ?? 0
+            n.decades = try Row.fetchAll(db, sql: """
+                SELECT (t.year / 10) * 10 AS decade, COUNT(*) AS n FROM tracks t
+                \(filter.isEmpty ? "WHERE" : filter + " AND") t.year >= 1900 GROUP BY decade ORDER BY decade
+                """).map { ("\($0["decade"] as Int? ?? 0)s", $0["n"] ?? 0) }
+            return n
+        }) ?? LibraryNumbers()
     }
 
     public func trackGenresMap() async -> [String: Set<String>] {
@@ -254,7 +356,11 @@ extension DatabaseManager {
             .filter { $0.outcome == .completed || $0.outcome == .heard }
         let local: [(ts: Double, artist: String, title: String)] = (try? await pool.read { db in
             let localISO = ISO8601DateFormatter()
-            return try Row.fetchAll(db, sql: "SELECT title, artist, played_at FROM listening_history ORDER BY played_at ASC")
+            // The stored text sorts like the time itself, so SQLite can leave out what is too old.
+            let from = since > 0 && since < 4_000_000_000 ? localISO.string(from: Date(timeIntervalSince1970: since - 1)) : ""
+            return try Row.fetchAll(db, sql: """
+                SELECT title, artist, played_at FROM listening_history WHERE played_at >= ? ORDER BY played_at ASC
+                """, arguments: [from])
                 .compactMap { r in
                     guard let title = r["title"] as String?,
                           let playedAt = r["played_at"] as String?,
@@ -265,10 +371,28 @@ extension DatabaseManager {
                 }
         }) ?? []
 
-        // Resolve track IDs in one pass
+        // Resolve track IDs in one pass; for a short period only the songs in it
+        let keys = Set(roon.map { TrackIdentity.matchKey(artist: $0.artist, album: $0.album, title: $0.title ?? "") }
+            + local.prefix(3001).map { TrackIdentity.matchKey(artist: $0.artist, album: nil, title: $0.title) })
         let idMap: [String: String] = (try? await pool.read { db in
             var m: [String: String] = [:]
-            for r in try Row.fetchAll(db, sql: "SELECT id, match_key FROM tracks WHERE match_key IS NOT NULL") {
+            if local.count <= 3000 {
+                let all = Array(keys)
+                for start in stride(from: 0, to: all.count, by: 500) {
+                    let part = Array(all[start..<min(start + 500, all.count)])
+                    for r in try Row.fetchAll(db, sql: """
+                        SELECT id, match_key FROM tracks WHERE match_key IN (\(databaseQuestionMarks(count: part.count)))
+                        ORDER BY id LIKE 'plex::%' DESC
+                    """, arguments: StatementArguments(part)) {
+                        if let mk = r["match_key"] as String?, m[mk] == nil { m[mk] = r["id"] }
+                    }
+                }
+                return m
+            }
+            for r in try Row.fetchAll(db, sql: """
+                SELECT id, match_key FROM tracks WHERE match_key IS NOT NULL
+                ORDER BY id LIKE 'plex::%' DESC
+            """) {
                 if let id = r["id"] as String?, let mk = r["match_key"] as String? {
                     if m[mk] == nil { m[mk] = id }
                 }
@@ -528,20 +652,47 @@ extension DatabaseManager {
             let rows: [Row]
             if let vote {
                 rows = try Row.fetchAll(db, sql: """
-                    SELECT track_id, schedule_id, vote, created_at FROM mix_votes WHERE vote = ? ORDER BY created_at DESC
+                    SELECT track_id, schedule_id, vote, created_at FROM mix_votes WHERE vote = ? ORDER BY created_at DESC, rowid DESC
                 """, arguments: [vote])
             } else {
                 rows = try Row.fetchAll(db, sql: """
-                    SELECT track_id, schedule_id, vote, created_at FROM mix_votes ORDER BY created_at DESC
+                    SELECT track_id, schedule_id, vote, created_at FROM mix_votes ORDER BY created_at DESC, rowid DESC
                 """)
             }
             return rows.map { ($0["track_id"] ?? "", $0["schedule_id"], $0["vote"] ?? "", $0["created_at"] ?? "") }
         }) ?? []
     }
 
+    /// Every track with a standing thumbs down, wherever it was given.
     public func bannedTrackIDs() async -> Set<String> {
-        let votes = await mixVotes(vote: "down")
-        return Set(votes.map(\.trackID))
+        await banned { _ in true }
+    }
+
+    /// The tracks to keep out of one mix: a thumbs down given on a schedule's page only counts for that schedule.
+    /// Pass nil for a mix without a schedule.
+    public func bannedTrackIDs(for scheduleID: String?) async -> Set<String> {
+        await banned { $0 == nil || $0 == scheduleID }
+    }
+
+    /// The newest vote counts, so "allow" or "clear" lifts an earlier thumbs down.
+    private func banned(where applies: (String?) -> Bool) async -> Set<String> {
+        var decided: Set<String> = []
+        var out: Set<String> = []
+        for v in await mixVotes() where applies(v.scheduleID) {
+            let id = TrackKey.internalID(v.trackID)
+            if decided.insert(id).inserted, v.vote == "down" { out.insert(id) }
+        }
+        return out
+    }
+
+    /// Newest vote per track ("up", "down"); taken back votes are left out.
+    public func currentVotes() async -> [String: String] {
+        var out: [String: String] = [:]
+        for v in await mixVotes() {
+            let id = TrackKey.internalID(v.trackID)
+            if out[id] == nil { out[id] = v.vote }
+        }
+        return out.filter { $0.value == "up" || $0.value == "down" }
     }
 
     // MARK: - Presets & Results
@@ -682,6 +833,36 @@ extension DatabaseManager {
                 )
             }
         }) ?? []
+    }
+
+    /// What all runs of each schedule cost together, and how many tracks the newest one had.
+    public func scheduleRunTotals() async -> [String: (cost: Double, lastTracks: Int)] {
+        (try? await pool.read { db in
+            var out: [String: (cost: Double, lastTracks: Int)] = [:]
+            for r in try Row.fetchAll(db, sql: """
+                SELECT schedule_id, SUM(cost) AS cost, track_ids_json, MAX(ran_at) FROM schedule_runs GROUP BY schedule_id
+            """) {
+                let ids: String = r["track_ids_json"] ?? "[]"
+                let n = (try? JSONDecoder().decode([String].self, from: Data(ids.utf8)))?.count ?? 0
+                out[r["schedule_id"]] = (r["cost"] ?? 0, n)
+            }
+            return out
+        }) ?? [:]
+    }
+
+    /// Match key per track id, for the ids that have one.
+    public func matchKeysByTrackID(_ ids: [String]) async -> [String: String] {
+        (try? await pool.read { db in
+            var out: [String: String] = [:]
+            for chunk in stride(from: 0, to: ids.count, by: 500).map({ Array(ids[$0..<min($0 + 500, ids.count)]) }) {
+                let marks = databaseQuestionMarks(count: chunk.count)
+                for r in try Row.fetchAll(db, sql: "SELECT id, match_key FROM tracks WHERE match_key IS NOT NULL AND id IN (\(marks))",
+                                          arguments: StatementArguments(chunk)) {
+                    out[r["id"]] = r["match_key"]
+                }
+            }
+            return out
+        }) ?? [:]
     }
 
     // MARK: - Genre Groups & Calibration State

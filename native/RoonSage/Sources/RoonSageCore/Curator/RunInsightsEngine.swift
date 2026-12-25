@@ -153,8 +153,9 @@ public enum RunInsightsEngine {
                   let run = byRun[rid],
                   (fb["in_order"] as? Bool ?? true) else { continue }
             joined += 1
-            let heard = Set((fb["heard_keys"] as? [String]) ?? [])
-            let skipped = Set((fb["skipped_keys"] as? [String]) ?? [])
+            // Lines taken over from MediaSage have bare Plex numbers, new ones library ids.
+            let heard = Set(((fb["heard_keys"] as? [String]) ?? []).map(TrackKey.internalID))
+            let skipped = Set(((fb["skipped_keys"] as? [String]) ?? []).map(TrackKey.internalID))
             let tracks = (run["tracks"] as? [[String: Any]]) ?? []
             let stages = (run["stages"] as? [[String: Any]]) ?? []
             let flow = stages.first { ($0["stage"] as? String) == "flow" } ?? [:]
@@ -165,7 +166,7 @@ public enum RunInsightsEngine {
             let sched = (run["schedule"] as? String) ?? "?"
 
             for (i, t) in tracks.enumerated() {
-                let key = (t["rating_key"] as? String) ?? (t["track_id"] as? String) ?? ""
+                let key = TrackKey.internalID((t["rating_key"] as? String) ?? (t["track_id"] as? String) ?? "")
                 guard heard.contains(key) || skipped.contains(key) else { continue }
                 let isSkip = skipped.contains(key)
                 let third = ["start", "middle", "end"][min(2, (3 * i) / max(1, tracks.count))]
@@ -226,6 +227,28 @@ public enum RunInsightsEngine {
                 return ["at": r["at"] ?? "", "schedule": r["schedule"] ?? "", "s": dur]
             },
         ]
+    }
+
+    /// Heard and skipped per kind of track (heard / artist / new), over the scheduled mixes. Feeds the shares.
+    public static func groupOutcomes(store: RunLogStore, days: Int = 120) -> [String: ListenerBalance.OutcomeCount] {
+        let cutoff = Date().addingTimeInterval(-Double(days) * 86_400)
+        var groups: [String: [String: String]] = [:]
+        for run in store.read(kind: "runs", limit: 1000) {
+            guard let id = run["run_id"] as? String, (run["test"] as? Bool) != true else { continue }
+            for t in (run["tracks"] as? [[String: Any]]) ?? [] {
+                if let key = t["rating_key"] as? String, let g = t["group"] as? String {
+                    groups[id, default: [:]][TrackKey.internalID(key)] = g
+                }
+            }
+        }
+        var out: [String: ListenerBalance.OutcomeCount] = [:]
+        for fb in store.read(kind: "feedback", limit: 1000) {
+            guard let id = fb["run_id"] as? String, let of = groups[id],
+                  (MixScheduler.parseDate(fb["at"] as? String ?? "") ?? .distantPast) >= cutoff else { continue }
+            for k in (fb["heard_keys"] as? [String]) ?? [] { if let g = of[TrackKey.internalID(k)] { out[g, default: .init()].heard += 1 } }
+            for k in (fb["skipped_keys"] as? [String]) ?? [] { if let g = of[TrackKey.internalID(k)] { out[g, default: .init()].skipped += 1 } }
+        }
+        return out
     }
 
     private static func bucket(_ value: Double?, edges: [Double], labels: [String]) -> String {

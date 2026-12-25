@@ -1,3 +1,4 @@
+import AudioAnalysis
 import Foundation
 
 /// Album recommendation & preview engine aggregated from the local unified library.
@@ -30,7 +31,7 @@ public enum AlbumRecommender {
         decades: [Int] = [],
         limit: Int = 60
     ) async -> [AlbumSummary] {
-        let tracks = await database.unifiedTrackRows()
+        let tracks = MixSelection.playable(await database.unifiedTrackRows())
         let genresByID = await database.trackGenresMap()
         let wantedG = Set(genres.map { $0.lowercased() })
         let wantedD = Set(decades)
@@ -72,53 +73,75 @@ public enum AlbumRecommender {
         return Array(summaries.sorted { $0.trackCount > $1.trackCount }.prefix(limit))
     }
 
+    /// Albums for a request. The AI chooses from the ones whose sound and genres fit it best and that lie close to the
+    /// listener's taste; when it can't, that is an error and not a list of the biggest box sets.
     public static func recommend(
         prompt: String,
         database: DatabaseManager,
         genres: [String] = [],
         decades: [Int] = [],
         count: Int = 6,
-        llmConfig: LLMConfig = LLMConfigStore.load()
-    ) async -> [AlbumSummary] {
-        let pool = await preview(database: database, genres: genres, decades: decades, limit: 150)
-        guard !pool.isEmpty else { return [] }
-        guard llmConfig.provider == .ollama || !llmConfig.apiKey.isEmpty else {
-            return Array(pool.prefix(count))
+        tasteRanks: [String: Double] = [:],
+        textEmbed: (@Sendable (String) -> [Float]?)? = nil,
+        llmConfig: LLMConfig = LLMConfigStore.load(),
+        askAI: SmartMixGenerator.AskAI? = nil
+    ) async throws -> [AlbumSummary] {
+        guard askAI != nil || llmConfig.provider == .ollama || !llmConfig.apiKey.isEmpty else { throw MixError.aiNotConfigured }
+        let ask = askAI ?? { system, user, maxTokens in
+            try await LLMClient.shared.completeWithUsage(system: system, user: user, config: llmConfig, jsonMode: true,
+                                                         temperature: 0.4, maxTokens: maxTokens, timeout: 180)
         }
-        let numbered = pool.enumerated().map { idx, a in
+        let all = await preview(database: database, genres: genres, decades: decades, limit: .max)
+            .filter { $0.trackCount >= 4 && TrackIdentity.normalisedPrimaryArtist($0.artist) != "various artists" }
+        guard !all.isEmpty else { throw MixError.emptyPool }
+
+        let tracks = MixSelection.playable(await database.unifiedTrackRows())
+        var sound: [String: Double] = [:]
+        if let textEmbed, !prompt.isEmpty, let matrix = await database.embeddingsMatrix() {
+            let moods = await database.allMoodNames().map(\.mood), tags = await database.topGenres(limit: 80).map(\.genre)
+            let brief = (try? await ask(MixBrief.systemPrompt(moods: moods, genres: tags), "Request: \(prompt)", 1500))
+                .map { MixBrief.parse($0.text, moods: moods, genres: tags) } ?? MixBrief()
+            let texts = brief.sound.isEmpty ? [prompt] : brief.sound
+            sound = SoundAffinity.bonuses(queries: texts.compactMap { textEmbed($0) }, matrix: matrix, allowed: Set(tracks.map(\.id)))
+        }
+        var sums: [String: (total: Double, n: Int)] = [:]
+        for t in tracks {
+            let key = t.albumKey ?? "\(t.artist)|\(t.album)"
+            let e = sums[key] ?? (0, 0)
+            sums[key] = (e.total + (sound[t.id] ?? 0) + (tasteRanks[t.id] ?? 0.5) * 1.2, e.n + 1)
+        }
+        func score(_ a: AlbumSummary) -> Double { sums[a.albumKey].map { $0.total / Double(max(1, $0.n)) } ?? 0 }
+        // One album per artist gives the AI more to choose from than ten by the same band.
+        var artists: [String: Int] = [:]
+        let pool = all.map { ($0, score($0)) }.sorted { $0.1 > $1.1 }.map(\.0).filter { a in
+            let key = TrackIdentity.normalisedPrimaryArtist(a.artist)
+            artists[key, default: 0] += 1
+            return artists[key]! <= 2
+        }.prefix(150).shuffled()
+
+        let numbered = pool.enumerated().map { idx, a -> String in
             "\(idx + 1). \(a.artist) - \(a.album)\(a.year.map { " (\($0))" } ?? "") [\(a.genres.joined(separator: ", "))]"
         }.joined(separator: "\n")
+        let dutch = SmartMixGenerator.playlistLanguage.lowercased() == "dutch"
         let system = """
-        You recommend albums strictly from the numbered list. Return JSON:
-        {"picks": [{"n": 1, "reason": "korte Nederlandse uitleg"}]}.
-        Pick \(count) fitting albums.
+        You recommend albums from the listener's own library, strictly from the numbered list. Return JSON:
+        {"picks": [{"n": 1, "artist": "...", "reason": "..."}]}. Pick the \(count) albums that fit the request best, \
+        at most one per artist. reason: one sentence about the album itself, in \(SmartMixGenerator.languageRule(dutch: dutch)).
         """
-        guard let reply = try? await LLMClient.shared.completeWithUsage(
-            system: system, user: "Request: \(prompt)\n\nAlbums:\n\(numbered)",
-            config: llmConfig, jsonMode: true, temperature: 0.4, maxTokens: 1500
-        ),
-              let s = reply.text.firstIndex(of: "{"),
-              let e = reply.text.lastIndex(of: "}"),
-              let data = String(reply.text[s...e]).data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let picks = obj["picks"] as? [[String: Any]] else {
-            return Array(pool.prefix(count))
+        let reply: LLMClient.CompletionWithUsage
+        do { reply = try await ask(system, "Request: \(prompt)\n\nAlbums:\n\(numbered)", 3000) } catch {
+            throw MixError.aiFailed(error.localizedDescription)
         }
-
-        var chosen: [AlbumSummary] = []
+        let picks = MixSelection.jsonObject(in: reply.text)?["picks"] as? [[String: Any]] ?? []
         var seen: Set<String> = []
-        for p in picks {
-            guard let n = p["n"] as? Int, n >= 1, n <= pool.count else { continue }
-            let base = pool[n - 1]
-            guard seen.insert(base.albumKey).inserted else { continue }
-            chosen.append(AlbumSummary(
-                albumKey: base.albumKey, album: base.album, artist: base.artist,
-                year: base.year, trackCount: base.trackCount, imageKey: base.imageKey,
-                genres: base.genres, avgEnergy: base.avgEnergy,
-                reason: p["reason"] as? String
-            ))
-            if chosen.count >= count { break }
+        let chosen = picks.compactMap { p -> AlbumSummary? in
+            guard let n = (p["n"] as? NSNumber)?.intValue ?? (p["n"] as? String).flatMap(Int.init),
+                  n >= 1, n <= pool.count, seen.insert(pool[n - 1].albumKey).inserted else { return nil }
+            let a = pool[n - 1]
+            return AlbumSummary(albumKey: a.albumKey, album: a.album, artist: a.artist, year: a.year, trackCount: a.trackCount,
+                                imageKey: a.imageKey, genres: a.genres, avgEnergy: a.avgEnergy, reason: p["reason"] as? String)
         }
-        return chosen.isEmpty ? Array(pool.prefix(count)) : chosen
+        guard !chosen.isEmpty else { throw MixError.noUsablePicks(received: picks.count, matched: 0) }
+        return Array(chosen.prefix(count))
     }
 }
