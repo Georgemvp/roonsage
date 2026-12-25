@@ -4,7 +4,7 @@ import XCTest
 
 /// `DeezerClient.parseGenres` — pure parse of the `/album/{id}` response, no
 /// network. Separated so the genre-extraction logic is unit-testable, like
-/// `DatasetFetcher.newestRelease`.
+/// `CLAPModelDownloader.newestAsset`.
 final class DeezerGenreParsingTests: XCTestCase {
 
     private func albumJSON(genreNames: [String]) -> [String: Any] {

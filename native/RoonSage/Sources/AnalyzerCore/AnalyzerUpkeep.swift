@@ -25,9 +25,10 @@ public final class AnalyzerIssues: @unchecked Sendable {
         handler?("\(kind): \(detail)")
     }
 
-    /// Runs a store write; a failure is recorded instead of lost.
-    public func write(_ what: String, _ body: () throws -> Void) {
-        do { try body() } catch { record("write", "\(what): \(error)") }
+    /// Runs a store write; a failure is recorded instead of lost. Returns whether it worked.
+    @discardableResult
+    public func write(_ what: String, _ body: () throws -> Void) -> Bool {
+        do { try body(); return true } catch { record("write", "\(what): \(error)"); return false }
     }
 
     public func snapshot() -> [String: Int] { lock.withLock { counts } }
@@ -73,6 +74,38 @@ public enum AnalyzerBackup {
         }
         for old in try snapshots(in: directory).dropLast(max(1, keep)) { try fm.removeItem(atPath: old.path) }
         return final
+    }
+
+    /// The newest snapshot in `directory` that passes its integrity check, whoever made it.
+    public static func newestUsable(in directory: String) -> String? {
+        let fm = FileManager.default
+        let files = ((try? fm.contentsOfDirectory(atPath: directory)) ?? [])
+            .filter { $0.hasSuffix(".db") }.map { "\(directory)/\($0)" }
+        func modified(_ path: String) -> Date {
+            (try? fm.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? .distantPast
+        }
+        return files.sorted { modified($0) > modified($1) }.first { (try? FeatureStore.verify(path: $0)) != nil }
+    }
+
+    /// Puts `snapshot` in the place of `database`. The current files stay next to it under a new name. Nothing may have
+    /// the database open.
+    public static func restore(from snapshot: String, to database: String, now: Date = Date()) throws {
+        let fm = FileManager.default
+        try FeatureStore.verify(path: snapshot)
+        let aside = ".damaged-\(Int(now.timeIntervalSince1970))"
+        let existing = ["", "-wal", "-shm"].filter { fm.fileExists(atPath: database + $0) }
+        var moved: [String] = []
+        do {
+            for suffix in existing {
+                try fm.moveItem(atPath: database + suffix, toPath: database + aside + suffix)
+                moved.append(suffix)
+            }
+            try fm.copyItem(atPath: snapshot, toPath: database)
+        } catch {
+            try? fm.removeItem(atPath: database)
+            for suffix in moved { try? fm.moveItem(atPath: database + aside + suffix, toPath: database + suffix) }
+            throw error
+        }
     }
 
     private static func snapshots(in directory: String) throws -> [(path: String, date: Date)] {

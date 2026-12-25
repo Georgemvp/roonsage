@@ -23,6 +23,17 @@ het streamen en de sonische analyse; de analyzer voegt BPM/Camelot/vectoren toe 
 DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 
 ## Now
+**2026-12-25, branch `fix/analyzer-publicatieklaar`: analyzer 2.2.0 klaar voor publicatie — UITGEROLD op de mini, concept-PR open, nog niet als release geplaatst.**
+Rapport: `native/docs/ANALYZER_AUDIT_2026-12-24.md` (18 punten opgelost, keuzes onder *Besloten*).
+- **Live:** 2.2.0 sinds 2026-12-25 03:41 (commit `ccac8df`, `deploy-analyzer-local.sh 2.2.0`; de versie van vóór deze branch is `.bak-2.1.0-20261224234047`;
+  databaseback-up van vóór de reparatie: `backups/analyzer-pre-names.db`). Zonder token vanaf het thuisnetwerk: 200; vreemde `Host` of `Origin`: 401.
+- **Namen hersteld:** alle tags opnieuw gelezen, 92.007 → 84.865 rijen (7.150 dubbele weg); getal als artiest 7.520 → 4 (die bestanden bestaan niet meer); Plex-nummers met analyse 49.654 → 49.871.
+- **Loopt vanzelf door:** ~43.400 nummers zonder genre bij MusicBrainz, in de eerste minuten 83% treffers. Volgen: `SELECT COUNT(mb_genres), SUM(mb_checked_at IS NULL) FROM track_features` op `analyzer.db`.
+- **Bewijs:** `check-local.sh HEAD --no-report` op `ccac8df`: `all checks passed in 173s`.
+- **Op GitHub:** model als release `clap-coreml-v1.0.0`; release `dataset-v1` verwijderd (kopie in `~/Backups/analyzer/dataset-v1/`).
+- **Wacht op Casper:** PR samenvoegen en `analyzer-v2.2.0` taggen (dat plaatst een openbare release).
+- UNVERIFIED tot die tag: goedkeuring door Apple van de CLI en het goedkeuringsbewijs aan de app zelf.
+
 **2026-12-24, branch `docs/analyzer-v2.1-docs-screenshots`: documentatie & v2.1-screenshots bijgewerkt (nog niet gepusht).**
 - 6 geanonimiseerde `@2x` SwiftUI-screenshots gerenderd via `--screenshot-demo` (gebruikt `AnalyzerModel(demoShowcase: true)` + `RoonClient(demoMode: true)`, raakt live DB/Keychain/`UserDefaults`/poorten niet) in `docs/images/analyzer/` (`overview`, `pipeline`, `diagnostics`, `network`, `settings`, `onboarding`), plus kleine UI-polish (`DiagnosticsView` 5 KPI-tegels op 1 rij, `AnalyzerUpdater.currentVersion` fallback `2.1.0`).
 - `README.md`, `README.nl.md` (dubbele `## Audio Analyzer`-sectie opgeruimd), `SETUP.md` (echte paden, 4 settings-tabs, diagnostiek & CLI, geen Qobuz/Ollama-tagger in Analyzer), `native/README.md`, `docs/API.md` en `SECURITY.md` bijgewerkt.
@@ -184,6 +195,10 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 - CLAPEngine mag NOOIT een dependency van RoonSageCore/RoonSageUI worden: dat blaast elke client weer op met ~746 MB
 
 ## Decisions
+- DECISION: namen komen alleen uit de tags die een naam bevatten (ARTIST, ALBUMARTIST, ALBUM, TITLE), nooit uit een veld dat ARTIST of ALBUM alleen in zijn naam heeft — een Deezer-nummer werd zo de artiest (2026-12-25).
+- DECISION: "Thuisnetwerk vertrouwen" uit bij nieuwe installaties, aan bij bestaande (`TrustedNetwork.settleDefault`) — een nieuwe gebruiker keurt zijn apparaten zelf goed (user: "doe alles", 2026-12-24).
+- DECISION: geen openbare dataset meer, wel het CLAP-model als eigen release — verspreidingsrecht van de metadata is niet nagegaan, het model is Apache-2.0 (user: "doe alles", 2026-12-24).
+- DECISION: LICENSE op naam van Casper Jansen; Eric Wilson houdt zijn MIT-tekst alleen in `legacy-docker/` (user: "Roonsage is van mijn niet van Eric Wilson", 2026-12-24).
 - DECISION: kalibratie leeft in MediaSage, de analyzer past alleen toe (dot product per rij) — trainen vraagt
   Plex-moods en Essentia, die de analyzer niet heeft; toepassen kost geen model en geen geheugen.
 - **BESLIST 2026-08-23 (user: "Ja"):** Alchemy, Song Paths en Sonic DNA blijven → CLAPEngine blijft, de analyzer krimpt tot batchjob i.p.v. server, en vergelijkbaar/radio delegeert naar Plex. Plan: `native/docs/PLEX_MIGRATION.md`. Getoetst: Plex' `/nearest` geeft HTTP 200 vanuit een gewone client (99,94% van de tracks geanalyseerd), maar levert géén BPM/toonsoort/loudness en géén ruwe vectoren.
@@ -193,9 +208,10 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 - test/build: `cd native/RoonSage && swift build && swift test`; release: `swift build -c release --product RoonSage`; lint: `swiftlint lint --config .swiftlint.yml`
 - `xcode-select` wijst naar de CLT: zet `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` voor `swift test` (anders "unable to resolve module dependency: 'XCTest'") en voor swiftlint (anders mist `sourcekitdInProc`). `swift test` schrijft in het echte `~/Library/Application Support/RoonSage/logs/roonsage.log`.
 - iOS: `cd native/iosapp && xcodegen generate`, dan `xcodebuild -project RoonSageiOS.xcodeproj -scheme RoonSageiOS -sdk iphonesimulator -derivedDataPath build/dd build`
-- Tag-namespaces: app `vX.Y.Z` · iOS `ios-vX.Y.Z` · analyzer `analyzer-vX.Y.Z`. Laatst getagd: v1.10.301 / ios-v1.7.266 / analyzer-v1.1.233.
-- Lokaal signeren KAN NIET (`security find-identity -v -p codesigning` → 0 valid identities), dus deploy loopt altijd via de CI-DMG.
-- Deploy = handmatig: CI-DMG downloaden → `bootout` → installeren → `bootstrap`. Lokaal signeren kan niet meer. Een tag levert een DMG, geen uitrol.
+- Tag-namespaces: app `vX.Y.Z` · iOS `ios-vX.Y.Z` · analyzer `analyzer-vX.Y.Z`. Laatst getagd: v1.10.301 / ios-v1.7.266 / analyzer-v2.1.0.
+- Analyzer uitrollen op de mini: `native/scripts/deploy-analyzer-local.sh <versie>` (bouwt, tekent met Developer ID, zet de oude terug als de nieuwe niet antwoordt). Een tag levert een DMG, geen uitrol.
+- Alle controles in één keer: `native/scripts/check-local.sh HEAD --no-report` (schone kopie van een commit, ~3 min).
+- MusicBrainz antwoordt vaak 503 met `Retry-After: 1` als het druk is; dat is geen storing (`BusyRetry` in `AudioAnalysis/ProviderGate.swift`).
 - GUI-verificatie: `~/bin/rs-sim` (iOS-simulator) en `~/bin/macui` (analyzer-app). Volledige route in het archief onder ## Facts.
 - Metingen 2026-08-23: 85.948 regels eigen Swift / 454 bestanden · 82 views · 50 migraties · 17 externe API's · 1 dependency (GRDB) · 1074 tests.
 

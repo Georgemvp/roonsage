@@ -279,9 +279,7 @@ struct LibraryAnalysisView: View {
 
     private var walkSubtitle: String {
         if model.isAnalyzing, let p = model.analyze {
-            return String(format: LS("analyzer.progress.walk"),
-                          p.done + p.failed, p.total, AnalyzerFormatters.tracksPerHour(p.rate),
-                          AnalyzerFormatters.eta(p.etaSeconds), p.failed)
+            return AnalyzerFormatters.walk(p)
         }
         return LS("analyzer.stage.audioDesc")
     }

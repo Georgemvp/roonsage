@@ -10,10 +10,6 @@ public actor RelatedArtistsClient {
     public static let shared = RelatedArtistsClient()
 
     private let base = "https://api.deezer.com"
-    /// Modest spacing — a handful of lookups per radio build, nowhere near
-    /// Deezer's ceiling, but stay courteous anyway.
-    private let minInterval: TimeInterval = 0.25
-    private var nextSlot: Date = .distantPast
 
     public init() {}
 
@@ -72,26 +68,22 @@ public actor RelatedArtistsClient {
         return best?.url
     }
 
-    // MARK: HTTP (mirrors DeezerClient's reservation gate)
+    // MARK: HTTP (shares Deezer's rate limit with DeezerClient through ProviderGate)
 
     private func getJSON(_ url: URL) async -> [String: Any]? {
-        await awaitSlot()
+        guard await ProviderGate.shared.awaitSlot(for: "deezer") else { return nil }
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return nil }
+        else {
+            await ProviderGate.shared.recordFailure(for: "deezer", error: "no answer")
+            return nil
+        }
+        await ProviderGate.shared.recordSuccess(for: "deezer")
         if json["error"] != nil { return nil }
         return json
-    }
-
-    private func awaitSlot() async {
-        let now = Date()
-        let slot = max(now, nextSlot)
-        nextSlot = slot.addingTimeInterval(minInterval)
-        let wait = slot.timeIntervalSince(now)
-        if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
     }
 
     private func url(_ path: String, query: [String: String]) -> URL? {

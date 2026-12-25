@@ -1442,6 +1442,11 @@
 "analyzer.banner.issuesTitle" = "%d unreadable files · %d issues";
 "analyzer.banner.issuesBody" = "Review damaged files in the Problem Files tab and retry them anytime.";
 "analyzer.banner.viewProblems" = "Review";
+"analyzer.banner.databaseTitle" = "The database can't be used";
+"analyzer.banner.databaseBody" = "%@. Nothing is analysed or served until this is solved. A backup is available.";
+"analyzer.banner.databaseBodyNoBackup" = "%@. Nothing is analysed or served until this is solved. No usable backup was found.";
+"analyzer.banner.restoreBackup" = "Restore backup";
+"analyzer.banner.restoreConfirm" = "%@ replaces the current database. The current files are kept next to it. The app restarts.";
 "analyzer.card.library" = "Library";
 "analyzer.card.liveWatch" = "Live watch";
 "analyzer.card.tracksAnalyzed" = "%d tracks analyzed";
@@ -1481,6 +1486,7 @@
 "analyzer.clap.noRelease" = "No published CLAP model bundle was found.";
 "analyzer.clap.installed" = "CLAP model v%@ installed.";
 "analyzer.progress.walk" = "%d / %d · %@ tracks/h · %@ left · %d failed";
+"analyzer.progress.scanned" = "%d files checked, nothing to analyse yet";
 "analyzer.stage.audio" = "Audio Analysis";
 "analyzer.stage.audioDesc" = "BPM, Camelot key, loudness and CLAP embedding in a single decode pass.";
 "analyzer.stage.embeddings" = "CLAP Embeddings (v3)";
@@ -1538,7 +1544,10 @@
 "analyzer.devices.revoke" = "Revoke";
 "analyzer.devices.securityTitle" = "Security";
 "analyzer.devices.enforce" = "Enforce device approval";
-"analyzer.devices.enforceHelp" = "On: only the access token and approved devices (or trusted LAN/Tailscale peers) may connect.";
+"analyzer.devices.enforceHelp" = "On: a device that is not covered above needs the access token or your approval. Off: such a device may read, until you approve the first device.";
+"analyzer.devices.trustHome" = "Trust my home network and tailnet";
+"analyzer.devices.trustHomeOn" = "On: every device on your local network or Tailscale can read your library and history and control Roon, without a token. Turn this off on a network you share with others.";
+"analyzer.devices.trustHomeOff" = "Off: every device needs the access token or your approval above, also at home.";
 "analyzer.onboarding.title" = "Welcome to RoonSage Analyzer";
 "analyzer.onboarding.step" = "Step %d of %d";
 "analyzer.onboarding.folderTitle" = "Choose your music folder";
@@ -1552,6 +1561,9 @@
 "analyzer.onboarding.skip" = "Skip";
 "analyzer.onboarding.next" = "Next";
 "analyzer.onboarding.start" = "Start analyzing";
+"analyzer.onboarding.lookups" = "Look up genres and popularity online";
+"analyzer.onboarding.lookupsHelp" = "Sends the artist, title and album of your tracks to MusicBrainz and Deezer. Your audio files never leave this Mac.";
+"analyzer.onboarding.trustHomeHelp" = "Off: you approve each new device once, under Devices. On: every device on your network connects without a token. Only turn this on if you do not share the network with others.";
 "analyzer.settings.tabAnalysis" = "Analysis";
 "analyzer.settings.tabServer" = "Server";
 "analyzer.settings.tabIntegrations" = "Integrations";
@@ -1581,8 +1593,7 @@
 "analyzer.settings.lastfmFailed" = "Last.fm link failed.";
 "analyzer.settings.lastfmApprove" = "Approve in your browser, then click Finish linking.";
 "analyzer.settings.dataset" = "Offline Dataset (MusicMoveArr)";
-"analyzer.settings.datasetHelp" = "%d / %d tracks have an ISRC.";
-"analyzer.settings.datasetFetch" = "Fetch dataset";
+"analyzer.settings.datasetHelp" = "%d / %d tracks have an ISRC. Optional: the path of a metadata.db that you built yourself with native/scripts/distill-datasets.sh.";
 "analyzer.settings.discovery" = "Discover Weekly & Discovery";
 "analyzer.settings.dwEnabled" = "Enable Discover Weekly";
 "analyzer.settings.dwInterval" = "Refresh every %d days";
@@ -1614,6 +1625,7 @@
 "analyzer.status.identity" = "Reading ISRC/MBID from tags…";
 "analyzer.status.lyrics" = "Harvesting lyrics…";
 "analyzer.status.attributes" = "Computing sonic attributes…";
+"analyzer.status.waitingForCLAP" = "Waiting for the CLAP model to download…";
 "analyzer.maintenance.launchAgentActive" = "Not needed: %@ already starts the analyzer automatically.";
 "analyzer.maintenance.backingUp" = "Creating backup…";
 "analyzer.maintenance.backupDone" = "Backup created: %@";
@@ -1624,10 +1636,6 @@
 "analyzer.maintenance.backup" = "Create backup";
 "analyzer.maintenance.vacuum" = "Optimize database";
 "analyzer.maintenance.revealData" = "Reveal data folder";
-"analyzer.dataset.searching" = "Checking for dataset release…";
-"analyzer.dataset.none" = "No dataset release found.";
-"analyzer.dataset.downloading" = "Downloading dataset v%@…";
-"analyzer.dataset.done" = "Dataset v%@ active.";
 "analyzer.update.checkFailed" = "Could not check for updates.";
 "analyzer.update.available" = "Update available: v%@";
 "analyzer.update.upToDate" = "You are running the latest version.";
@@ -1637,6 +1645,8 @@
 "analyzer.update.install" = "Update & restart";
 "analyzer.update.checkNow" = "Check for updates";
 "analyzer.update.checkShort" = "Updates";
+"analyzer.update.installFailed" = "Update not installed: %@.";
+"analyzer.update.installFailedHelp" = "The previous version is still running. You can download the update from GitHub yourself.";
 "analyzer.menubar.open" = "Open Window";
 "analyzer.menubar.quit" = "Quit";
 "analyzer.settings.producers" = "Sources";

@@ -69,6 +69,7 @@ let uiBundle: Bundle = {
         Bundle(for: BundleToken.self).bundleURL,
         Bundle.main.executableURL?.deletingLastPathComponent(),    // .app/Contents/MacOS
         Bundle(for: BundleToken.self).resourceURL?.deletingLastPathComponent(),
+        Bundle(for: BundleToken.self).bundleURL.deletingLastPathComponent(),   // next to the .xctest
     ]
     for base in candidates.compactMap({ $0 }) {
         if let bundle = Bundle(url: base.appendingPathComponent("\(bundleName).bundle")) {
@@ -78,13 +79,20 @@ let uiBundle: Bundle = {
     return .main
 }()
 
+private let languageBundles: [String: Bundle] = ["nl", "en"].reduce(into: [:]) { bundles, language in
+    bundles[language] = uiBundle.path(forResource: language, ofType: "lproj").flatMap(Bundle.init(path:))
+}
+
+/// The strings of the language chosen in Settings; without a choice, those of the system language. The `locale` of
+/// `String(localized:bundle:locale:)` does not choose a translation, it only formats numbers and dates.
+private var catalogue: Bundle {
+    LocalePreference.current.locale.flatMap { languageBundles[$0.identifier] } ?? uiBundle
+}
+
 /// Localized `String`, resolved against the RoonSageUI bundle and honouring the
 /// in-app language override.
 public func LS(_ key: String.LocalizationValue) -> String {
-    if let loc = LocalePreference.current.locale {
-        return String(localized: key, bundle: uiBundle, locale: loc)
-    }
-    return String(localized: key, bundle: uiBundle)
+    String(localized: key, bundle: catalogue, locale: LocalePreference.current.locale ?? .current)
 }
 
 /// Hands Core a way to localise the error toasts it produces.
@@ -116,13 +124,7 @@ public func installCoreStringsTranslator() {
 /// grep of the source, so their prefixes are listed in that script.
 public func LSDynamic(_ key: String) -> String? {
     let missing = "\u{0}"
-    var bundle = uiBundle
-    if let loc = LocalePreference.current.locale,
-       let path = uiBundle.path(forResource: loc.identifier, ofType: "lproj"),
-       let localised = Bundle(path: path) {
-        bundle = localised
-    }
-    let value = bundle.localizedString(forKey: key, value: missing, table: nil)
+    let value = catalogue.localizedString(forKey: key, value: missing, table: nil)
     return value == missing ? nil : value
 }
 
@@ -147,16 +149,15 @@ public func LT(_ key: LocalizedStringKey) -> Text {
     Text(key, bundle: uiBundle)
 }
 
-/// Pins the app's `\.locale` from the stored language override. Reactive: changing
-/// the preference re-resolves every `Text`/`LT` beneath it. Apply once at the root.
+/// Pins the app's `\.locale` from the stored language override. Reactive: changing the preference builds everything
+/// beneath it again, because a view that calls `LS` does not depend on `\.locale`. Apply once at the root, and keep
+/// state that must survive the change (such as the selected tab) above it.
 private struct AppLanguageModifier: ViewModifier {
     @AppStorage("appLanguage") private var lang: LocalePreference = .system
     func body(content: Content) -> some View {
-        if let loc = lang.locale {
-            content.environment(\.locale, loc)
-        } else {
-            content
-        }
+        content
+            .environment(\.locale, lang.locale ?? .autoupdatingCurrent)
+            .id(lang)
     }
 }
 

@@ -80,7 +80,8 @@ public final class LibraryShareServer: @unchecked Sendable {
     /// throttle above only covers guessing. See `RequestLimiter`.
     static let requestLimiter = RequestLimiter()
     private static let tokenKey = "share_token"
-    private static var cachedToken: String?
+    /// Not private, so that a test can set a token instead of asking for the real one in the Keychain.
+    static var cachedToken: String?
 
     /// The server's shared secret — generated once and persisted in the Keychain.
     /// Warmed in `start()` so request handling is a cache hit.
@@ -339,9 +340,13 @@ public final class LibraryShareServer: @unchecked Sendable {
     // changes on a sync. Cache it, keyed on `last_sync`, so those re-pulls don't
     private let libCache = LibraryCacheStore()
 
-    public init(port: UInt16 = LibraryShareServer.defaultPort, database: DatabaseManager) {
+    private let advertise: Bool
+
+    /// `advertise: false` keeps the server out of the list that the apps discover (for tests).
+    public init(port: UInt16 = LibraryShareServer.defaultPort, database: DatabaseManager, advertise: Bool = true) {
         self.port = port
         self.database = database
+        self.advertise = advertise
     }
 
     public func start() throws {
@@ -352,7 +357,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         // Advertise on the LAN so clients auto-discover us at our current IP even
         // after a DHCP address change (see BonjourDiscovery). Named after the
         // device so a user with several servers can tell them apart.
-        listener.service = NWListener.Service(name: Self.thisDeviceName, type: Self.bonjourType)
+        if advertise { listener.service = NWListener.Service(name: Self.thisDeviceName, type: Self.bonjourType) }
         listener.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
         listener.start(queue: .global())
         self.listener = listener
@@ -385,17 +390,36 @@ public final class LibraryShareServer: @unchecked Sendable {
         error == nil && !isComplete && !(data?.isEmpty ?? true)
     }
 
+    static let maxHeaderBytes = 32 * 1024
+    /// How long a connection may take to deliver one whole request, the idle time before it included.
+    static let requestTimeoutSeconds: TimeInterval = 120
+
     /// Accumulate until the full request (headers + any POST body) has arrived,
     /// then route. POST bodies don't always land in the first read.
     private func receive(_ conn: NWConnection, accumulated: Data, loopback: Bool, peerIP: String) {
+        let timeout = Task {
+            try? await Task.sleep(for: .seconds(Self.requestTimeoutSeconds))
+            if !Task.isCancelled { conn.cancel() }
+        }
+        receive(conn, accumulated: accumulated, loopback: loopback, peerIP: peerIP, authorized: false, timeout: timeout)
+    }
+
+    private func receive(_ conn: NWConnection, accumulated: Data, loopback: Bool, peerIP: String,
+                         authorized: Bool, timeout: Task<Void, Never>) {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
-            guard let self, error == nil else { conn.cancel(); return }
+            guard let self, error == nil else { timeout.cancel(); conn.cancel(); return }
             var buf = accumulated
             if let data { buf.append(data) }
             let canContinue = Self.shouldContinueReceive(data: data, isComplete: isComplete, error: error)
+            func readMore(authorized: Bool) {
+                if canContinue {
+                    self.receive(conn, accumulated: buf, loopback: loopback, peerIP: peerIP,
+                                 authorized: authorized, timeout: timeout)
+                } else { timeout.cancel(); conn.cancel() }
+            }
             guard let headerEnd = Self.rangeOfHeaderEnd(buf) else {
-                if canContinue { self.receive(conn, accumulated: buf, loopback: loopback, peerIP: peerIP) }
-                else { conn.cancel() }
+                // A stranger must not be able to make this process hold memory without end.
+                if buf.count > Self.maxHeaderBytes { timeout.cancel(); conn.cancel() } else { readMore(authorized: false) }
                 return
             }
             let headerData = buf.subdata(in: buf.startIndex..<headerEnd.lowerBound)
@@ -404,10 +428,20 @@ public final class LibraryShareServer: @unchecked Sendable {
             let contentLength = Self.contentLength(header)
             let bodyReceived = buf.count - (bodyStart - buf.startIndex)
             if bodyReceived < contentLength {
-                if canContinue { self.receive(conn, accumulated: buf, loopback: loopback, peerIP: peerIP) }
-                else { conn.cancel() }
+                // Who may not come in is told before the body (up to 32 MB) is kept in memory.
+                if !authorized {
+                    let (method, path, _) = Self.requestTarget(header)
+                    if let denial = Self.authorize(method: method, path: path, header: header,
+                                                   loopback: loopback, peerIP: peerIP) {
+                        timeout.cancel()
+                        self.send(conn, status: denial.0, body: denial.1, ctype: denial.2)
+                        return
+                    }
+                }
+                readMore(authorized: true)
                 return
             }
+            timeout.cancel()
             // `contentLength` is clamped to [0, 32 MB] (see `contentLength`), so
             // this range can never invert — a negative/overflowing header value
             // used to trap here and crash the always-on extension process.
@@ -490,7 +524,7 @@ public final class LibraryShareServer: @unchecked Sendable {
                 default: break
                 }
             }
-            Log.info("share-server: eventstream geopend voor \(peerIP)\(zone.map { " (zone \($0))" } ?? "")", category: .network)
+            Log.info("share-server: event stream opened for \(peerIP)\(zone.map { " (zone \($0))" } ?? "")", category: .network)
         }
     }
 
@@ -606,13 +640,16 @@ public final class LibraryShareServer: @unchecked Sendable {
         // Exactly `/health`, not a prefix: `/health/detail` names task failures,
         // disk pressure and host addresses, so it must NOT inherit the open
         // discovery probe's exemption.
-        guard path != "/health", !loopback || sensitive else { return nil }
+        guard path != "/health" else { return nil }
+        // Every exemption below holds only for a caller that used a local address (see HostHeader).
+        let local = HostHeader.isLocal(host: headerValue("Host", in: header), origin: headerValue("Origin", in: header))
+        if local, loopback, !sensitive { return nil }
 
         // Own devices (home LAN, tailnet) need no token and no approval: that pairing
         // step was the hardest part of using RoonSage at home and protected nothing a
         // stranger could reach. See TrustedNetwork. Secrets in /settings still only go
         // to a caller with a valid token (the route checks that separately).
-        if !loopback, TrustedNetwork.isTrusted(peerIP) { return nil }
+        if local, !loopback, TrustedNetwork.isTrusted(peerIP) { return nil }
 
         // Brute-force throttle: after 5 consecutive bad tokens an IP gets
         // 429s for a few seconds — no token comparison, no oracle.
@@ -625,7 +662,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         // enforcement is automatic (hasApprovedDevices), so an un-paired peer can't
         // read PII. `enforceToken` defaults to true, so the window is opt-in rather
         // than the starting state.
-        let enforcing = enforceToken || hasApprovedDevices()
+        let enforcing = enforceToken || hasApprovedDevices() || !local
         let provided = headerValue(tokenHeader, in: header)
         let deviceName = headerValue(deviceHeader, in: header) ?? ""
         if let provided {
@@ -662,7 +699,8 @@ public final class LibraryShareServer: @unchecked Sendable {
         // already send application/json on every POST.
         if method == "POST" {
             let ctype = Self.headerValue("Content-Type", in: header)?.lowercased() ?? ""
-            if !ctype.contains("application/json") {
+            // The type itself, not somewhere in the value: "text/plain;a=application/json" goes out without a preflight.
+            if ctype.split(separator: ";").first?.trimmingCharacters(in: .whitespaces) != "application/json" {
                 Log.warning("share-server: rejected POST \(path) — non-JSON Content-Type ‘\(ctype)’ (CSRF guard)", category: .network)
                 return ("415 Unsupported Media Type", Data("json content-type required".utf8), "text/plain")
             }
@@ -679,7 +717,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         let client = Self.headerValue(Self.tokenHeader, in: header).map(SecretsEnvelope.tokenHash)
             ?? peerIP
         if let wait = await Self.requestLimiter.consume(client: client, path: path) {
-            Log.warning("share-server: budget op voor \(method) \(path) (\(peerIP)) — \(Int(wait))s wachten", category: .network)
+            Log.warning("share-server: budget used up for \(method) \(path) (\(peerIP)), wait \(Int(wait)) s", category: .network)
             return ("429 Too Many Requests",
                     Data("{\"error\":\"rate limited\",\"retryAfter\":\(Int(wait))}".utf8),
                     "application/json")

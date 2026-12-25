@@ -6,8 +6,9 @@ import Foundation
 // A focused, RoonSageCore-local MusicBrainz client for the Resolve stage and the
 // release-radar / gap-fill / artist-relationship producers. It is SEPARATE from
 // `AnalyzerCore/MusicBrainzClient` (which is genre-taxonomy only and lives in a
-// module RoonSageCore can't import) — but reuses its exact rate-limit reservation
-// pattern (≥1.1s spacing, descriptive User-Agent, retry-once on 503). Runs only
+// module RoonSageCore can't import) — but shares its rate limit through
+// `ProviderGate`: in the analyzer app both run in one process, and MusicBrainz
+// counts requests per IP address. Runs only
 // on the always-on server build. Results are cached in-actor so a daily batch's
 // repeated artist lookups don't re-hit the service.
 public actor MusicBrainzDiscoveryClient {
@@ -15,8 +16,6 @@ public actor MusicBrainzDiscoveryClient {
 
     private let base = "https://musicbrainz.org/ws/2"
     private let userAgent: String
-    private let minInterval: TimeInterval
-    private var nextSlot: Date = .distantPast
 
     // Per-run caches (artist MBID by normalized name; studio RGs by artist MBID;
     // Cover Art Archive front image by release-group MBID).
@@ -24,10 +23,8 @@ public actor MusicBrainzDiscoveryClient {
     private var studioCache: [String: [MBReleaseGroup]] = [:]
     private var coverCache: [String: URL?] = [:]
 
-    public init(userAgent: String = "RoonSage/2.0 ( https://github.com/georgemvp/roonsage )",
-                minInterval: TimeInterval = 1.1) {
+    public init(userAgent: String = "RoonSage/2.0 ( https://github.com/georgemvp/roonsage )") {
         self.userAgent = userAgent
-        self.minInterval = max(0, minInterval)
     }
 
     /// Drop the per-run caches (called at the start of each pipeline run so a fresh
@@ -256,17 +253,28 @@ public actor MusicBrainzDiscoveryClient {
         static let studio: TimeInterval = 6 * 3600
     }
 
-    /// Rate-limited raw fetch (200 → body, one retry on 503).
+    /// Rate-limited raw fetch (200 → body). Sits out a 503 (`BusyRetry`).
     private func getData(_ url: URL) async -> Data? {
-        for attempt in 0..<2 {
-            await awaitSlot()
+        for attempt in 0..<BusyRetry.attempts {
+            guard await ProviderGate.shared.awaitSlot(for: "musicbrainz") else { return nil }
             var req = URLRequest(url: url, timeoutInterval: 30)
             req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
             req.setValue("application/json", forHTTPHeaderField: "Accept")
-            guard let (data, resp) = try? await URLSession.shared.data(for: req) else { return nil }
+            guard let (data, resp) = try? await URLSession.shared.data(for: req) else {
+                await ProviderGate.shared.recordFailure(for: "musicbrainz", error: "network")
+                return nil
+            }
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if code == 200 { return data }
-            if code == 503, attempt == 0 { try? await Task.sleep(nanoseconds: 2_000_000_000); continue }
+            // 400/404: MusicBrainz answered, this request just has no result.
+            if [200, 400, 404].contains(code) {
+                await ProviderGate.shared.recordSuccess(for: "musicbrainz")
+                return code == 200 ? data : nil
+            }
+            if code == 503, attempt < BusyRetry.attempts - 1, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(BusyRetry.delay(attempt: attempt, response: resp as? HTTPURLResponse)))
+                continue
+            }
+            await ProviderGate.shared.recordFailure(for: "musicbrainz", error: "HTTP \(code)")
             return nil
         }
         return nil
@@ -287,14 +295,6 @@ public actor MusicBrainzDiscoveryClient {
         guard let data = await getData(url) else { return nil }
         await DiscoveryHTTPCache.shared.store(data, forKey: key)
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-    }
-
-    private func awaitSlot() async {
-        let now = Date()
-        let slot = max(now, nextSlot)
-        nextSlot = slot.addingTimeInterval(minInterval)
-        let wait = slot.timeIntervalSince(now)
-        if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
     }
 
     private func url(_ path: String, query: [String: String]) -> URL? {

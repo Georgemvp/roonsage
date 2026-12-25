@@ -22,6 +22,7 @@ struct RoonSageAnalyzerApp: App {
     @State private var model: AnalyzerModel
     @State private var updater: AnalyzerUpdater
     @State private var client: RoonClient
+    @State private var section: AnalyzerRootView.Section? = .overview
 
     init() {
         SingleInstance.enforce()
@@ -47,13 +48,13 @@ struct RoonSageAnalyzerApp: App {
 
         // Start all headless server work from init() (Window scenes may never
         // activate when the host Mac's display is asleep).
-        Task { await updater.checkOnLaunch() }
+        Task { await updater.checkDaily() }
         model.startAutomaticWork()
     }
 
     var body: some Scene {
         Window("RoonSage Analyzer", id: "main") {
-            AnalyzerRootView()
+            AnalyzerRootView(section: $section)
                 .environment(model)
                 .environment(updater)
                 .environment(client)

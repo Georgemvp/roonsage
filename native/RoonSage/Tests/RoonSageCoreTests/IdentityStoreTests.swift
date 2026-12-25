@@ -42,10 +42,10 @@ final class IdentityStoreTests: XCTestCase {
     }
 
     private func row(_ mk: String, artist: String, album: String, title: String = "T",
-                     path: String = "/m/1.flac", isrc: String? = nil) -> TrackFeatureRow {
+                     path: String = "/m/1.flac", mtime: Double = 1, isrc: String? = nil) -> TrackFeatureRow {
         TrackFeatureRow(
             matchKey: mk, artist: artist, title: title, album: album, year: 2001,
-            filePath: path, fileMtime: 1, bpm: 120, bpmConfidence: 0.9,
+            filePath: path, fileMtime: mtime, bpm: 120, bpmConfidence: 0.9,
             keyRoot: "C", keyMode: "major", camelot: "8B", energy: 0.5, duration: 200,
             tags: nil, analyzedAt: "2026-06-27T00:00:00Z", isrc: isrc)
     }
@@ -143,6 +143,95 @@ final class IdentityStoreTests: XCTestCase {
                                                     album: "Time Takes Time", newMatchKey: key)
         XCTAssertEqual(outcome, .renamed)
         XCTAssertEqual(try column("album", key: key, at: path), "Time Takes Time")
+    }
+
+    /// The whole route, with a real FLAC file: read the tags, repair the names, move the row to its real key, and
+    /// open the lookup that could not find anything under the old name.
+    func testRowsNamedAfterAnIDAreRepairedFromTheFile() async throws {
+        let (store, path) = try makeStore()
+        let dir = NSTemporaryDirectory() + "identity-files-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(atPath: path)
+            try? FileManager.default.removeItem(atPath: dir)
+        }
+        func file(_ name: String, title: String) throws -> String {
+            let file = dir + "/\(name).flac"
+            try TaggedFLAC.write(to: URL(fileURLWithPath: file), tags: [
+                ("DEEZER_ARTIST_ID", "1032"), ("ALBUMARTIST", "Nancy Sinatra"), ("ALBUM", "Start Walkin’"),
+                ("ARTIST", "Nancy Sinatra"), ("TITLE", title),
+            ])
+            return file
+        }
+        let key = { (artist: String, title: String) in TrackIdentity.matchKey(artist: artist, album: nil, title: title) }
+        let moved = try file("moved", title: "Sand")
+        try store.upsertBatch([
+            // The artist is an id.
+            row(key("1032", "Jackson"), artist: "1032", album: "Start Walkin’", title: "Jackson",
+                path: try file("jackson", title: "Jackson")),
+            // Only the album is wrong: the row keeps its key, also when that key is an old spelling.
+            row("old spelling", artist: "Nancy Sinatra", album: "Nancy Sinatra", title: "Bang Bang",
+                path: try file("bang", title: "Bang Bang")),
+            // A row with the right artist exists, but its file has moved to where the wrong row points. It was read when
+            // its file was gone already, so its album could not be corrected then.
+            row(key("1032", "Sand"), artist: "1032", album: "Start Walkin’", title: "Sand", path: moved),
+            row(key("Nancy Sinatra", "Sand"), artist: "Nancy Sinatra", album: "Nancy Sinatra", title: "Sand",
+                path: dir + "/gone.flac"),
+            // The file is gone: nothing to read, nothing to change.
+            row(key("77", "Lost"), artist: "77", album: "X", title: "Lost", path: dir + "/lost.flac"),
+        ])
+        try store.setMBGenres(matchKeys: [key("1032", "Jackson"), "old spelling"], genres: [], checkedAt: "2026-12-24T00:00:00Z")
+        try makeLegacy([key("1032", "Jackson"), "old spelling", key("1032", "Sand"), key("77", "Lost")], at: path)
+
+        let repaired = await IdentityBackfill(store: store, throttleMs: 0).run { _ in }
+
+        XCTAssertEqual(repaired, 4)
+        XCTAssertEqual(store.count(), 4)
+        XCTAssertEqual(try column("album", key: key("Nancy Sinatra", "Sand"), at: path), "Start Walkin’")
+        let jackson = key("Nancy Sinatra", "Jackson")
+        XCTAssertEqual(try column("artist", key: jackson, at: path), "Nancy Sinatra")
+        XCTAssertNil(try column("mb_checked_at", key: jackson, at: path), "asked again under the right name")
+        XCTAssertNotNil(try column("identity_checked_at", key: jackson, at: path))
+        XCTAssertEqual(try column("album", key: "old spelling", at: path), "Start Walkin’")
+        XCTAssertNil(try column("mb_checked_at", key: "old spelling", at: path))
+        XCTAssertEqual(try column("file_path", key: key("Nancy Sinatra", "Sand"), at: path), moved)
+        XCTAssertEqual(try column("artist", key: key("77", "Lost"), at: path), "77")
+        XCTAssertTrue(store.tracksNeedingIdentity(limit: 10).isEmpty)
+    }
+
+    /// Two rows for one file: the right one from before an edit of the tags, the wrong one from after it. The right one
+    /// takes over the time, or the next walk would analyse a file again that was analysed already.
+    func testTheRightRowTakesOverTheTimeOfTheFile() async throws {
+        let (store, path) = try makeStore()
+        let file = NSTemporaryDirectory() + "identity-\(UUID().uuidString).flac"
+        defer { for p in [path, file] { try? FileManager.default.removeItem(atPath: p) } }
+        try TaggedFLAC.write(to: URL(fileURLWithPath: file), tags: [("ARTIST", "Beck"), ("ALBUM", "Sea Change"), ("TITLE", "Lost Cause")])
+        let key = { (artist: String) in TrackIdentity.matchKey(artist: artist, album: nil, title: "Lost Cause") }
+        for marked in [false, true] {
+            try store.upsertBatch([
+                row(key("Beck"), artist: "Beck", album: "Sea Change", title: "Lost Cause", path: file, mtime: marked ? -1 : 100),
+                row(key("302"), artist: "302", album: "Sea Change", title: "Lost Cause", path: file, mtime: 200),
+            ])
+            try makeLegacy([key("302")], at: path)
+            _ = await IdentityBackfill(store: store, throttleMs: 0).run { _ in }
+            XCTAssertEqual(store.count(), 1)
+            XCTAssertEqual(store.rowState(matchKey: key("Beck"))?.fileMtime, marked ? -1 : 200, "a request to analyse again stays")
+        }
+    }
+
+    func testRowsFromBeforeTheReaderFixAreReadOnceMore() throws {
+        let (store, path) = try makeStore()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        try store.upsertBatch([row("a\u{1f}one", artist: "A", album: "Blue")])
+        XCTAssertTrue(store.tracksNeedingIdentity(limit: 10).isEmpty)
+        try DatabaseQueue(path: path).write { db in
+            try db.execute(sql: "DELETE FROM analyzer_meta WHERE key = 'names_reread'")
+        }
+        let upgraded = try FeatureStore(path: path)
+        XCTAssertEqual(upgraded.tracksNeedingIdentity(limit: 10).map(\.title), ["T"])
+        try upgraded.setIdentity(matchKey: "a\u{1f}one", isrc: nil, recordingMBID: nil, releaseTrackMBID: nil,
+                                 albumMBID: nil, artistMBID: nil, checkedAt: "2026-12-25T00:00:00Z")
+        XCTAssertTrue(try FeatureStore(path: path).tracksNeedingIdentity(limit: 10).isEmpty, "only once")
     }
 
     func testTheBackfillRecognisesAStoredUUIDAsAnIdentifierNotAName() {

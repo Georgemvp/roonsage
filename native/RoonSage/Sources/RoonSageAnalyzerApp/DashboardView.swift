@@ -8,6 +8,7 @@ struct DashboardView: View {
     @Environment(AnalyzerModel.self) private var model
     @Environment(AnalyzerUpdater.self) private var updater
     var navigateTo: (AnalyzerRootView.Section) -> Void = { _ in }
+    @State private var confirmRestore = false
 
     private let columns = [
         GridItem(.adaptive(minimum: 320), spacing: 16)
@@ -22,7 +23,22 @@ struct DashboardView: View {
                     updateBanner(u)
                 }
 
-                if model.volumeMissing {
+                if let failure = updater.installFailure {
+                    warningBanner(icon: "arrow.down.circle.dotted", color: .orange,
+                                  title: failure, message: LS("analyzer.update.installFailedHelp"))
+                }
+
+                if let problem = model.databaseProblem {
+                    warningBanner(
+                        icon: "externaldrive.badge.xmark",
+                        color: .red,
+                        title: LS("analyzer.banner.databaseTitle"),
+                        message: String(format: model.restorableBackup == nil ? LS("analyzer.banner.databaseBodyNoBackup")
+                                            : LS("analyzer.banner.databaseBody"), problem),
+                        actionTitle: model.restorableBackup == nil ? nil : LS("analyzer.banner.restoreBackup"),
+                        action: { confirmRestore = true }
+                    )
+                } else if model.volumeMissing {
                     warningBanner(
                         icon: "externaldrive.badge.exclamationmark",
                         color: .red,
@@ -70,6 +86,12 @@ struct DashboardView: View {
             .padding(24)
         }
         .navigationTitle(LS("analyzer.nav.overview"))
+        .confirmationDialog(LS("analyzer.banner.restoreBackup"), isPresented: $confirmRestore) {
+            Button(LS("analyzer.banner.restoreBackup"), role: .destructive) { model.restoreBackupAndRelaunch() }
+        } message: {
+            Text(String(format: LS("analyzer.banner.restoreConfirm"),
+                        ((model.restorableBackup ?? "") as NSString).lastPathComponent))
+        }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 if model.isAnyWorkerActive && !model.isPausedAll {
@@ -298,10 +320,12 @@ struct DashboardView: View {
         ) {
             if model.isAnalyzing, let p = model.analyze {
                 VStack(alignment: .leading, spacing: 4) {
-                    ProgressView(value: p.total > 0 ? Double(p.done + p.failed) / Double(p.total) : 0)
-                    Text(String(format: LS("analyzer.progress.walk"),
-                                p.done + p.failed, p.total, AnalyzerFormatters.tracksPerHour(p.rate),
-                                AnalyzerFormatters.eta(p.etaSeconds), p.failed))
+                    if p.total > 0 {
+                        ProgressView(value: Double(p.done + p.failed) / Double(p.total))
+                    } else {
+                        ProgressView().progressViewStyle(.linear)
+                    }
+                    Text(AnalyzerFormatters.walk(p))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }

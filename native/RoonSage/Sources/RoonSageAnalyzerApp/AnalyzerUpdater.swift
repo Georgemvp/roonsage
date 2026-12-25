@@ -3,11 +3,14 @@ import AppKit
 import Foundation
 import Observation
 import RoonSageUI
+import Security
 
 /// Self-updater for RoonSage Analyzer. Checks GitHub Releases across pages for
-/// the newest `analyzer-v*` release, verifies SHA-256 (when published) and
-/// `codesign --verify --deep --strict` before replacing the app bundle, and
-/// hands off cleanly to launchd when supervised by the LaunchAgent.
+/// the newest `analyzer-v*` release at launch and once a day, verifies the
+/// published SHA-256, and replaces the app only with one that is signed by the
+/// same developer as the app that is running. Hands off cleanly to launchd when
+/// supervised by the LaunchAgent. An update that did not go through is reported
+/// at the next launch.
 @MainActor
 @Observable
 final class AnalyzerUpdater {
@@ -29,51 +32,63 @@ final class AnalyzerUpdater {
     var lastChecked: Date?
     var statusMessage: String?
 
-    private let releasesBaseURL = "https://api.github.com/repos/Georgemvp/roonsage/releases"
     private let tagPrefix = "analyzer-v"
 
-    func checkOnLaunch() async {
-        available = await check()
+    /// Checks now and then every day: this app runs for months on an always-on Mac.
+    func checkDaily() async {
+        reportFailedInstall()
+        while !Task.isCancelled {
+            let failure = installFailure
+            available = await check()
+            if let failure { statusMessage = failure }
+            try? await Task.sleep(for: .seconds(86_400))
+        }
     }
 
-    func check(maxPages: Int = 5) async -> UpdateInfo? {
+    /// Why the last update did not go through, written by the install script.
+    private(set) var installFailure: String?
+    private static let resultURL = URL(fileURLWithPath: FeatureStore.defaultPath())
+        .deletingLastPathComponent().appendingPathComponent("update-failed.txt")
+
+    private func reportFailedInstall() {
+        guard let reason = try? String(contentsOf: Self.resultURL, encoding: .utf8) else { return }
+        try? FileManager.default.removeItem(at: Self.resultURL)
+        let text = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        installFailure = String(format: LS("analyzer.update.installFailed"), text)
+        AnalyzerIssues.shared.record("update", "update not installed: \(text)")
+    }
+
+    /// Team ID in the signature of the running app.
+    private static func runningTeamID() -> String? {
+        var code: SecCode?
+        var staticCode: SecStaticCode?
+        var info: CFDictionary?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
+              SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess
+        else { return nil }
+        return (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
+    }
+
+    func check() async -> UpdateInfo? {
         isChecking = true
         statusMessage = nil
         defer {
             isChecking = false
             lastChecked = Date()
         }
-
-        var nextURL: URL? = URL(string: "\(releasesBaseURL)?per_page=100")
-        var page = 0
-        var best: UpdateInfo?
-        var sawSuccess = false
-
-        while let url = nextURL, page < maxPages {
-            page += 1
-            var req = URLRequest(url: url, timeoutInterval: 10)
-            req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            guard let (data, resp) = try? await URLSession.shared.data(for: req),
-                  let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-                break
+        let prefix = tagPrefix, current = Self.currentVersion
+        do {
+            let best = try await ReleaseLookup.newest(tagPrefix: prefix) {
+                Self.newestUpdate(fromReleasesJSON: $0, tagPrefix: prefix, currentVersion: current)
             }
-            sawSuccess = true
-            if let candidate = Self.newestUpdate(fromReleasesJSON: data, tagPrefix: tagPrefix, currentVersion: Self.currentVersion) {
-                if best == nil || Self.isNewer(candidate.version, than: best!.version) {
-                    best = candidate
-                }
-            }
-            nextURL = CLAPModelDownloader.nextLinkURL(from: http.value(forHTTPHeaderField: "Link"))
-        }
-
-        if !sawSuccess {
+            statusMessage = best.map { String(format: LS("analyzer.update.available"), $0.version) }
+                ?? LS("analyzer.update.upToDate")
+            return best
+        } catch {
             statusMessage = LS("analyzer.update.checkFailed")
-        } else if let best {
-            statusMessage = String(format: LS("analyzer.update.available"), best.version)
-        } else {
-            statusMessage = LS("analyzer.update.upToDate")
+            return nil
         }
-        return best
     }
 
     /// Pure parser for unit testing and pagination.
@@ -122,81 +137,47 @@ final class AnalyzerUpdater {
             return
         }
 
-        // Verify SHA-256 when a checksum asset is published alongside the DMG.
-        if let shaURLStr = info.sha256URL, let shaURL = URL(string: shaURLStr),
-           let (shaData, shaResp) = try? await URLSession.shared.data(from: shaURL),
-           (shaResp as? HTTPURLResponse)?.statusCode == 200,
-           let expected = CLAPModelDownloader.parseSHA256(String(bytes: shaData, encoding: .utf8) ?? "", forFile: info.dmgName) {
-            do {
-                let actual = try CLAPModelDownloader.sha256Hex(of: dmg)
-                guard actual == expected else {
-                    try? FileManager.default.removeItem(at: dmg)
-                    statusMessage = LS("analyzer.update.checksumFailed")
-                    isInstalling = false
-                    return
-                }
-            } catch {
-                try? FileManager.default.removeItem(at: dmg)
-                statusMessage = LS("analyzer.update.checksumFailed")
-                isInstalling = false
-                return
-            }
+        // A checksum that is missing or can't be read counts as a mismatch.
+        guard let shaURL = info.sha256URL.flatMap(URL.init(string:)),
+              let (shaData, shaResp) = try? await URLSession.shared.data(from: shaURL),
+              (shaResp as? HTTPURLResponse)?.statusCode == 200,
+              let expected = CLAPModelDownloader.parseSHA256(String(bytes: shaData, encoding: .utf8) ?? "", forFile: info.dmgName),
+              let actual = try? CLAPModelDownloader.sha256Hex(of: dmg), actual == expected else {
+            try? FileManager.default.removeItem(at: dmg)
+            statusMessage = LS("analyzer.update.checksumFailed")
+            isInstalling = false
+            return
         }
 
-        launchInstaller(dmgURL: dmg, managedByLaunchd: SingleInstance.startedByLaunchAgent)
+        do {
+            try launchInstaller(dmgURL: dmg, managedByLaunchd: SingleInstance.startedByLaunchAgent)
+        } catch {
+            statusMessage = String(format: LS("analyzer.update.installFailed"), error.localizedDescription)
+            isInstalling = false
+            return
+        }
         try? await Task.sleep(nanoseconds: 600_000_000)
         NSApp.terminate(nil)
     }
 
-    private func launchInstaller(dmgURL: URL, managedByLaunchd: Bool) {
-        let destApp = Bundle.main.bundleURL
-        let pid = ProcessInfo.processInfo.processIdentifier
-        let uid = getuid()
+    private func launchInstaller(dmgURL: URL, managedByLaunchd: Bool) throws {
         let tmp = FileManager.default.temporaryDirectory
-        let mountPoint = tmp.appendingPathComponent("rsanalyzer-mnt")
         let scriptURL = tmp.appendingPathComponent("rsanalyzer-install.sh")
-        let appName = destApp.lastPathComponent
         let relaunch = managedByLaunchd
-            ? "launchctl kickstart -k gui/\(uid)/\(SingleInstance.launchAgentLabel) 2>/dev/null || open \"$DEST\""
+            ? "launchctl kickstart -k gui/$UID/\(SingleInstance.launchAgentLabel) 2>/dev/null || open \"$DEST\""
             : "open \"$DEST\""
-
-        let script = """
-        #!/bin/bash
-        set -u
-        DMG="\(dmgURL.path)"
-        DEST="\(destApp.path)"
-        MNT="\(mountPoint.path)"
-        for _ in $(seq 1 40); do kill -0 \(pid) 2>/dev/null || break; sleep 0.1; done
-        if kill -0 \(pid) 2>/dev/null; then kill \(pid) 2>/dev/null; sleep 0.5; kill -9 \(pid) 2>/dev/null; sleep 0.3; fi
-        rm -rf "$MNT"; mkdir -p "$MNT"
-        hdiutil attach "$DMG" -mountpoint "$MNT" -nobrowse -noautoopen -noverify -quiet || { \(relaunch); exit 1; }
-        SRC="$MNT/\(appName)"
-        if [ ! -d "$SRC" ]; then hdiutil detach "$MNT" -quiet -force; \(relaunch); exit 1; fi
-        if ! codesign --verify --deep --strict "$SRC" >/dev/null 2>&1; then
-          hdiutil detach "$MNT" -quiet -force
-          \(relaunch)
-          exit 1
-        fi
-        rm -rf "$DEST.new"
-        ditto "$SRC" "$DEST.new" || { hdiutil detach "$MNT" -quiet -force; \(relaunch); exit 1; }
-        hdiutil detach "$MNT" -quiet -force
-        if ! codesign --verify --deep --strict "$DEST.new" >/dev/null 2>&1; then
-          rm -rf "$DEST.new"
-          \(relaunch)
-          exit 1
-        fi
-        rm -rf "$DEST.old"
-        [ -d "$DEST" ] && mv "$DEST" "$DEST.old"
-        mv "$DEST.new" "$DEST" || { [ -d "$DEST.old" ] && mv "$DEST.old" "$DEST"; \(relaunch); exit 1; }
-        rm -rf "$DEST.old"
-        rm -f "$DMG"
-        \(relaunch)
-        """
-        try? script.write(to: scriptURL, atomically: true, encoding: .utf8)
+        // Without a developer signature of its own (a local build) the app can only check that the update is intact.
+        let requirement = UpdateInstallScript.requirement(team: Self.runningTeamID())
+        try UpdateInstallScript.make(requirement: requirement, relaunch: relaunch)
+            .write(to: scriptURL, atomically: true, encoding: .utf8)
         let launcher = Process()
-        launcher.executableURL = URL(fileURLWithPath: "/bin/bash")
-        launcher.arguments = ["-c", "nohup bash '\(scriptURL.path)' >/dev/null 2>&1 &"]
-        try? launcher.run()
+        launcher.executableURL = URL(fileURLWithPath: "/usr/bin/nohup")
+        launcher.arguments = ["/bin/bash", scriptURL.path, dmgURL.path, Bundle.main.bundleURL.path,
+                              tmp.appendingPathComponent("rsanalyzer-mnt").path, Self.resultURL.path,
+                              String(ProcessInfo.processInfo.processIdentifier)]
+        launcher.standardOutput = FileHandle.nullDevice
+        launcher.standardError = FileHandle.nullDevice
+        try launcher.run()
     }
 
     static func isNewer(_ a: String, than b: String) -> Bool {

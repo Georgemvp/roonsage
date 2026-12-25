@@ -49,7 +49,7 @@ enum ScreenshotGenerator {
             .environment(\.colorScheme, .dark)
             .environment(\.controlActiveState, .active)
             .background(Color(red: 0.145, green: 0.145, blue: 0.155))
-        renderPNG(onboarding, size: CGSize(width: 560, height: 420), to: outDir.appendingPathComponent("onboarding.png"))
+        renderPNG(onboarding, size: CGSize(width: 560, height: 500), to: outDir.appendingPathComponent("onboarding.png"))
         print("Rendered 6 screenshots to \(outDir.path)")
     }
 

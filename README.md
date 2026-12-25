@@ -26,11 +26,11 @@ _Connects directly to your Roon Core. No server, no Docker, no Python backend re
 
 - **Fast & smooth:** Single-pass 48 kHz audio decode + in-memory downsampling, WAL-backed SQLite `DatabasePool` (with automatic passive checkpointing), batched backfills, FSEvents live folder watching, known-twin path caching, off-main CLAP loading, and zero SQLite queries on `@MainActor`.
 - **Clean, self-contained:** No Qobuz dependency and no Ollama tagger — audio tagging uses library-relative z-score CLAP zero-shot scoring.
-- **GitHub-ready:** EN + NL localization, 3-step onboarding wizard, 9-stage pipeline view, Problem Files manager (with exact failure reasons), automatic **Diagnostics** tab (`GET /diagnostics`, `roonsage-analyzer diagnostics`, rotated JSONL logs, latency/error/UI-hitch/memory/WAL alerts), QR pairing, 1-click CLAP model downloader, SHA-256 + `codesign`-verified auto-updater, and full [HTTP API docs](docs/API.md).
+- **GitHub-ready:** EN + NL localization, 3-step onboarding wizard, 9-stage pipeline view, Problem Files manager (with exact failure reasons), automatic **Diagnostics** tab (`GET /diagnostics`, `roonsage-analyzer diagnostics`, rotated JSONL logs, latency/error/UI-hitch/memory/WAL alerts), QR pairing, 1-click CLAP model downloader, auto-updater that only accepts this developer's signature, and full [HTTP API docs](docs/API.md).
 
-See [`SECURITY.md`](SECURITY.md) for the network/auth threat model and [`docs/API.md`](docs/API.md) for endpoint documentation.
+See [`SECURITY.md`](SECURITY.md) for who can reach the servers and what is sent to online services, and [`docs/API.md`](docs/API.md) for endpoint documentation.
 
-> Note: Download `RoonSage-Analyzer-<version>.dmg` (plus optional `SHA256SUMS.txt` and `roonsage-analyzer-cli-<version>.zip`) from [Releases](https://github.com/Georgemvp/roonsage/releases).
+> Requires macOS 14 or later on a Mac with Apple silicon. Download `RoonSage-Analyzer-<version>.dmg` (plus optional `SHA256SUMS.txt` and `roonsage-analyzer-cli-<version>.zip`) from [Releases](https://github.com/Georgemvp/roonsage/releases).
 
 ### Screenshots (RoonSage Analyzer v2.1)
 
@@ -239,7 +239,9 @@ CI: `.github/workflows/native-tests.yml` (primary) runs the Swift suites; the `r
 
 ## License & credits
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). Licences of included software: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+The retired web app in `legacy-docker/`, the guides `docs/synology-setup-guide.md` and `docs/gemini-free-credit-guide.md`, and the older screenshots of that web app started from work by Eric Wilson. That part keeps its own MIT notice: [legacy-docker/LICENSE](legacy-docker/LICENSE).
 
 - [Roon Labs](https://roon.app) for the Extension, Browse, and discovery (SOOD/MOO) APIs
 - [GRDB.swift](https://github.com/groue/GRDB.swift) for the local database

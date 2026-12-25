@@ -1442,6 +1442,11 @@
 "analyzer.banner.issuesTitle" = "%d onleesbare bestanden · %d meldingen";
 "analyzer.banner.issuesBody" = "Bekijk beschadigde bestanden in de tab Probleembestanden en probeer ze desgewenst opnieuw.";
 "analyzer.banner.viewProblems" = "Bekijk";
+"analyzer.banner.databaseTitle" = "De database is niet bruikbaar";
+"analyzer.banner.databaseBody" = "%@. Tot dit is opgelost wordt er niets geanalyseerd of gedeeld. Er is een back-up.";
+"analyzer.banner.databaseBodyNoBackup" = "%@. Tot dit is opgelost wordt er niets geanalyseerd of gedeeld. Er is geen bruikbare back-up gevonden.";
+"analyzer.banner.restoreBackup" = "Zet back-up terug";
+"analyzer.banner.restoreConfirm" = "%@ vervangt de huidige database. De huidige bestanden blijven ernaast bewaard. De app start opnieuw.";
 "analyzer.card.library" = "Bibliotheek";
 "analyzer.card.liveWatch" = "Live bewaking";
 "analyzer.card.tracksAnalyzed" = "%d tracks geanalyseerd";
@@ -1481,6 +1486,7 @@
 "analyzer.clap.noRelease" = "Geen gepubliceerde CLAP-modelbundel gevonden.";
 "analyzer.clap.installed" = "CLAP-model v%@ geïnstalleerd.";
 "analyzer.progress.walk" = "%d / %d · %@ tracks/u · nog %@ · %d mislukt";
+"analyzer.progress.scanned" = "%d bestanden bekeken, nog niets te analyseren";
 "analyzer.stage.audio" = "Audio-analyse";
 "analyzer.stage.audioDesc" = "BPM, Camelot-toonsoort, loudness en CLAP-vector in één leesronde.";
 "analyzer.stage.embeddings" = "CLAP Embeddings (v3)";
@@ -1538,7 +1544,10 @@
 "analyzer.devices.revoke" = "Intrekken";
 "analyzer.devices.securityTitle" = "Beveiliging";
 "analyzer.devices.enforce" = "Forceer apparaatgoedkeuring";
-"analyzer.devices.enforceHelp" = "Aan: alleen het toegangstoken en goedgekeurde apparaten (of vertrouwde LAN/Tailscale-peers) krijgen toegang.";
+"analyzer.devices.enforceHelp" = "Aan: een apparaat dat hierboven niet onder valt, heeft het toegangstoken of jouw goedkeuring nodig. Uit: zo'n apparaat mag lezen, totdat je het eerste apparaat goedkeurt.";
+"analyzer.devices.trustHome" = "Vertrouw mijn thuisnetwerk en tailnet";
+"analyzer.devices.trustHomeOn" = "Aan: elk apparaat op je lokale netwerk of Tailscale kan zonder token je bibliotheek en luistergeschiedenis lezen en Roon bedienen. Zet dit uit op een netwerk dat je met anderen deelt.";
+"analyzer.devices.trustHomeOff" = "Uit: elk apparaat heeft het toegangstoken of jouw goedkeuring hierboven nodig, ook thuis.";
 "analyzer.onboarding.title" = "Welkom bij RoonSage Analyzer";
 "analyzer.onboarding.step" = "Stap %d van %d";
 "analyzer.onboarding.folderTitle" = "Kies je muziekmap";
@@ -1552,6 +1561,9 @@
 "analyzer.onboarding.skip" = "Overslaan";
 "analyzer.onboarding.next" = "Volgende";
 "analyzer.onboarding.start" = "Start analyseren";
+"analyzer.onboarding.lookups" = "Zoek genres en populariteit online op";
+"analyzer.onboarding.lookupsHelp" = "Stuurt artiest, titel en album van je nummers naar MusicBrainz en Deezer. Je muziekbestanden verlaten deze Mac nooit.";
+"analyzer.onboarding.trustHomeHelp" = "Uit: je keurt elk nieuw apparaat één keer goed, bij Apparaten. Aan: elk apparaat op je netwerk verbindt zonder token. Zet dit alleen aan als je het netwerk niet met anderen deelt.";
 "analyzer.settings.tabAnalysis" = "Analyse";
 "analyzer.settings.tabServer" = "Server";
 "analyzer.settings.tabIntegrations" = "Koppelingen";
@@ -1581,8 +1593,7 @@
 "analyzer.settings.lastfmFailed" = "Last.fm-koppeling mislukt.";
 "analyzer.settings.lastfmApprove" = "Keur goed in de browser en klik daarna op Rond koppeling af.";
 "analyzer.settings.dataset" = "Offline dataset (MusicMoveArr)";
-"analyzer.settings.datasetHelp" = "%d / %d tracks hebben een ISRC.";
-"analyzer.settings.datasetFetch" = "Haal dataset op";
+"analyzer.settings.datasetHelp" = "%d / %d tracks hebben een ISRC. Optioneel: het pad naar een metadata.db die je zelf hebt gemaakt met native/scripts/distill-datasets.sh.";
 "analyzer.settings.discovery" = "Ontdek Wekelijks & Ontdekkingen";
 "analyzer.settings.dwEnabled" = "Ontdek Wekelijks inschakelen";
 "analyzer.settings.dwInterval" = "Ververs elke %d dagen";
@@ -1614,6 +1625,7 @@
 "analyzer.status.identity" = "ISRC/MBID uit tags lezen…";
 "analyzer.status.lyrics" = "Songteksten verzamelen…";
 "analyzer.status.attributes" = "Sonische kenmerken berekenen…";
+"analyzer.status.waitingForCLAP" = "Wachten tot het CLAP-model is gedownload…";
 "analyzer.maintenance.launchAgentActive" = "Niet nodig: %@ start de analyzer al automatisch.";
 "analyzer.maintenance.backingUp" = "Back-up maken…";
 "analyzer.maintenance.backupDone" = "Back-up gemaakt: %@";
@@ -1624,10 +1636,6 @@
 "analyzer.maintenance.backup" = "Maak back-up";
 "analyzer.maintenance.vacuum" = "Optimaliseer database";
 "analyzer.maintenance.revealData" = "Toon datamap";
-"analyzer.dataset.searching" = "Zoeken naar dataset-release…";
-"analyzer.dataset.none" = "Geen dataset-release gevonden.";
-"analyzer.dataset.downloading" = "Dataset v%@ downloaden…";
-"analyzer.dataset.done" = "Dataset v%@ actief.";
 "analyzer.update.checkFailed" = "Kon updates niet controleren.";
 "analyzer.update.available" = "Update beschikbaar: v%@";
 "analyzer.update.upToDate" = "Je draait de nieuwste versie.";
@@ -1637,6 +1645,8 @@
 "analyzer.update.install" = "Update & herstart";
 "analyzer.update.checkNow" = "Controleer op updates";
 "analyzer.update.checkShort" = "Updates";
+"analyzer.update.installFailed" = "Update niet geïnstalleerd: %@.";
+"analyzer.update.installFailedHelp" = "De vorige versie draait nog. Je kunt de update zelf van GitHub downloaden.";
 "analyzer.menubar.open" = "Open venster";
 "analyzer.menubar.quit" = "Afsluiten";
 "analyzer.settings.producers" = "Bronnen";

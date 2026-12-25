@@ -12,23 +12,29 @@ import Foundation
 /// Two hard MusicBrainz rules are baked in:
 ///   • a descriptive `User-Agent` is REQUIRED — generic agents get HTTP 403,
 ///   • anonymous callers get ~1 request/second — exceeding it returns 503.
-/// The actor serialises every request through a reservation gate so concurrent
-/// callers queue at ≥`minInterval` spacing instead of hammering the service.
+/// Every request goes through the shared `ProviderGate`, together with the other
+/// MusicBrainz client in the app (`MusicBrainzDiscoveryClient`): the limit counts
+/// per IP address, not per client.
+///
+/// The genre lookups throw `LookupUnavailable` when the service gave no answer.
+/// An empty result means MusicBrainz answered and has no genres.
 public actor MusicBrainzClient {
     public static let shared = MusicBrainzClient()
 
     private let base = "https://musicbrainz.org/ws/2"
+    static let service = "musicbrainz"
     private let userAgent: String
-    /// Minimum spacing between requests. 1.1s leaves headroom under MB's 1 req/s.
-    private let minInterval: TimeInterval
-    /// The next instant a request is allowed to fire. Reserved BEFORE the await
-    /// so overlapping callers serialise instead of all reading the same slot.
-    private var nextSlot: Date = .distantPast
+    private let session: URLSession
+    nonisolated let gate: ProviderGate
+    private let pause: @Sendable (TimeInterval) async -> Void
 
     public init(userAgent: String = "RoonSage/2.0 ( https://github.com/georgemvp/roonsage )",
-                minInterval: TimeInterval = 1.1) {
+                session: URLSession = .shared, gate: ProviderGate = .shared,
+                pause: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }) {
         self.userAgent = userAgent
-        self.minInterval = max(0, minInterval)
+        self.session = session
+        self.gate = gate
+        self.pause = pause
     }
 
     // MARK: - Genres for an album / track
@@ -37,21 +43,21 @@ public actor MusicBrainzClient {
     /// best release candidate by search, then reads genres off its release-group
     /// (cleaner/more stable than a specific pressing), falling back to the
     /// release and then its free-text tags. Empty when nothing matches.
-    public func genresForAlbum(artist: String, album: String, minVotes: Int = 1, limit: Int = 6) async -> [String] {
+    public func genresForAlbum(artist: String, album: String, minVotes: Int = 1, limit: Int = 6) async throws -> [String] {
         let a = artist.trimmingCharacters(in: .whitespaces)
         let al = album.trimmingCharacters(in: .whitespaces)
         guard !a.isEmpty, !al.isEmpty else { return [] }
         let query = "release:\(lucene(al)) AND artist:\(lucene(a))"
         guard let url = url("/release", query: ["query": query, "limit": "3"]),
-              let json = await getJSON(url),
+              let json = try await getJSON(url),
               let releases = json["releases"] as? [[String: Any]], !releases.isEmpty else { return [] }
         let best = releases[0]
         if let rg = best["release-group"] as? [String: Any], let rgID = rg["id"] as? String,
-           let g = await genresForEntity("release-group", id: rgID, minVotes: minVotes, limit: limit), !g.isEmpty {
+           let g = try await genresForEntity("release-group", id: rgID, minVotes: minVotes, limit: limit), !g.isEmpty {
             return g
         }
         if let relID = best["id"] as? String,
-           let g = await genresForEntity("release", id: relID, minVotes: minVotes, limit: limit), !g.isEmpty {
+           let g = try await genresForEntity("release", id: relID, minVotes: minVotes, limit: limit), !g.isEmpty {
             return g
         }
         return []
@@ -59,16 +65,16 @@ public actor MusicBrainzClient {
 
     /// Controlled-vocabulary genres for a single recording (artist + title) —
     /// the fallback used when an album lookup misses (compilations, singles).
-    public func genresForTrack(artist: String, title: String, minVotes: Int = 1, limit: Int = 6) async -> [String] {
+    public func genresForTrack(artist: String, title: String, minVotes: Int = 1, limit: Int = 6) async throws -> [String] {
         let a = artist.trimmingCharacters(in: .whitespaces)
         let t = title.trimmingCharacters(in: .whitespaces)
         guard !a.isEmpty, !t.isEmpty else { return [] }
         let query = "recording:\(lucene(t)) AND artist:\(lucene(a))"
         guard let url = url("/recording", query: ["query": query, "limit": "3"]),
-              let json = await getJSON(url),
+              let json = try await getJSON(url),
               let recs = json["recordings"] as? [[String: Any]], let first = recs.first,
               let recID = first["id"] as? String else { return [] }
-        return await genresForEntity("recording", id: recID, minVotes: minVotes, limit: limit) ?? []
+        return try await genresForEntity("recording", id: recID, minVotes: minVotes, limit: limit) ?? []
     }
 
     /// Controlled-vocabulary genres (or free-text tags) for an ARTIST — the last
@@ -77,11 +83,11 @@ public actor MusicBrainzClient {
     /// so this recovers genres for a large share of the otherwise-blank backlog. The
     /// genres are the artist's overall style, a reasonable proxy for any of their
     /// tracks. Resolves the artist by exact-ish name match, then reads its genres.
-    public func genresForArtist(artist: String, minVotes: Int = 1, limit: Int = 6) async -> [String] {
+    public func genresForArtist(artist: String, minVotes: Int = 1, limit: Int = 6) async throws -> [String] {
         let a = artist.trimmingCharacters(in: .whitespaces)
         guard !a.isEmpty else { return [] }
         guard let url = url("/artist", query: ["query": "artist:\(lucene(a))", "limit": "3"]),
-              let json = await getJSON(url),
+              let json = try await getJSON(url),
               let artists = json["artists"] as? [[String: Any]] else { return [] }
         // Prefer an exact normalized-name hit; else a high-scoring top result — same
         // discipline as the discovery resolver, to avoid attaching a namesake's genres.
@@ -93,15 +99,15 @@ public actor MusicBrainzClient {
             if chosenID == nil, (cand["score"] as? Int ?? 0) >= 90 { chosenID = id }
         }
         guard let artistID = chosenID else { return [] }
-        return await genresForEntity("artist", id: artistID, minVotes: minVotes, limit: limit) ?? []
+        return try await genresForEntity("artist", id: artistID, minVotes: minVotes, limit: limit) ?? []
     }
 
     /// Genres on a specific MB entity (`release-group` / `release` / `recording`),
     /// sorted by descending vote count and thresholded at `minVotes`. Falls back
     /// to the entity's free-text `tags` when it carries no controlled genres.
-    private func genresForEntity(_ type: String, id: String, minVotes: Int, limit: Int) async -> [String]? {
+    private func genresForEntity(_ type: String, id: String, minVotes: Int, limit: Int) async throws -> [String]? {
         guard let url = url("/\(type)/\(id)", query: ["inc": "genres+tags"]),
-              let json = await getJSON(url) else { return nil }
+              let json = try await getJSON(url) else { return nil }
         if let genres = json["genres"] as? [[String: Any]], !genres.isEmpty {
             let names = sortedNames(genres, minVotes: minVotes, limit: limit)
             if !names.isEmpty { return names }
@@ -140,7 +146,7 @@ public actor MusicBrainzClient {
         var offset = 0
         while true {
             guard let url = url("/genre/all", query: ["limit": "\(pageSize)", "offset": "\(offset)"]),
-                  let json = await getJSON(url),
+                  let json = try? await getJSON(url),
                   let arr = json["genres"] as? [[String: Any]] else {
                 return GenreVocabulary(nodes: out, complete: false)   // fetch/parse failed mid-way
             }
@@ -166,7 +172,7 @@ public actor MusicBrainzClient {
     /// caller treats nil as "hierarchy unavailable" and keeps a flat vocabulary.
     public func parentGenres(mbid: String) async -> [String]? {
         guard let url = url("/genre/\(mbid)", query: ["inc": "genre-rels"]),
-              let json = await getJSON(url) else { return nil }
+              let json = try? await getJSON(url) else { return nil }
         guard let rels = json["relations"] as? [[String: Any]] else { return nil }
         var parents: [String] = []
         for rel in rels {
@@ -183,32 +189,40 @@ public actor MusicBrainzClient {
     // MARK: - HTTP
 
     /// Reserve the next rate-limit slot, sleep until it, then fetch + decode JSON.
-    /// Retries once on 503 (rate limited). nil on any non-200 / decode failure —
-    /// enrichment is best-effort and never throws.
-    private func getJSON(_ url: URL) async -> [String: Any]? {
-        for attempt in 0..<2 {
-            let allowed = await ProviderGate.shared.awaitSlot(for: "musicbrainz")
-            guard allowed else { return nil }
+    /// Sits out a 503 (`BusyRetry`). nil only when MusicBrainz itself says there
+    /// is nothing (400/404/410); anything else without a usable body throws.
+    private func getJSON(_ url: URL) async throws -> [String: Any]? {
+        for attempt in 0..<BusyRetry.attempts {
+            guard await gate.awaitSlot(for: Self.service) else { throw unavailable("paused after errors") }
             var req = URLRequest(url: url, timeoutInterval: 30)
             req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
             req.setValue("application/json", forHTTPHeaderField: "Accept")
-            guard let (data, resp) = try? await URLSession.shared.data(for: req) else {
-                await ProviderGate.shared.recordFailure(for: "musicbrainz", error: "network")
-                return nil
+            guard let (data, resp) = try? await session.data(for: req) else {
+                await gate.recordFailure(for: Self.service, error: "network")
+                throw unavailable("network")
             }
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if code == 200 {
-                await ProviderGate.shared.recordSuccess(for: "musicbrainz")
-                return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            // A 200 without JSON is a login page of the network, not MusicBrainz.
+            if code == 200, let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                await gate.recordSuccess(for: Self.service)
+                return json
             }
-            await ProviderGate.shared.recordFailure(for: "musicbrainz", error: "HTTP \(code)")
-            if code == 503, attempt == 0 {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)   // back off, then retry once
+            if [400, 404, 410].contains(code) {
+                await gate.recordSuccess(for: Self.service)
+                return nil
+            }
+            if code == 503, attempt < BusyRetry.attempts - 1, !Task.isCancelled {
+                await pause(BusyRetry.delay(attempt: attempt, response: resp as? HTTPURLResponse))
                 continue
             }
-            return nil
+            await gate.recordFailure(for: Self.service, error: "HTTP \(code)")
+            throw unavailable("HTTP \(code)")
         }
-        return nil
+        throw unavailable("HTTP 503")
+    }
+
+    private func unavailable(_ reason: String) -> LookupUnavailable {
+        LookupUnavailable(service: Self.service, reason: reason)
     }
 
     private func url(_ path: String, query: [String: String]) -> URL? {

@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor
 struct AnalyzerRootView: View {
     @Environment(AnalyzerModel.self) private var model
-    @State private var section: Section? = .overview
+    @Binding var section: Section?
     @State private var pendingCount = 0
     @State private var showOnboarding = false
 

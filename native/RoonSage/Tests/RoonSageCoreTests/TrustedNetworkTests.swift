@@ -55,5 +55,25 @@ final class TrustedNetworkTests: XCTestCase {
         XCTAssertFalse(TrustedNetwork.isTrusted("192.168.178.67"))
         TrustedNetwork.enabled = true
         XCTAssertTrue(TrustedNetwork.isTrusted("192.168.178.67"))
+        UserDefaults.standard.removeObject(forKey: key)
+        XCTAssertFalse(TrustedNetwork.isTrusted("192.168.178.67"), "off until the owner turns it on")
+    }
+
+    func testAnExistingInstallKeepsItsDevicesConnected() throws {
+        let name = "trusted-network-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        func stored() -> Bool? { defaults.object(forKey: TrustedNetwork.key) as? Bool }
+
+        // New install: off, and the second start (which looks like an existing install) does not turn it on.
+        TrustedNetwork.settleDefault(existingInstall: false, in: defaults)
+        XCTAssertEqual(stored(), false)
+        TrustedNetwork.settleDefault(existingInstall: true, in: defaults)
+        XCTAssertEqual(stored(), false)
+
+        // Existing install that never touched the switch: stays on.
+        defaults.removeObject(forKey: TrustedNetwork.key)
+        TrustedNetwork.settleDefault(existingInstall: true, in: defaults)
+        XCTAssertEqual(stored(), true)
     }
 }

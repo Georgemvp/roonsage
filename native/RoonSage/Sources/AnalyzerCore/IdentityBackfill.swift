@@ -5,7 +5,7 @@ import Foundation
 public struct IdentityProgress: Sendable {
     public var checked: Int      // rows whose tags have been read
     public var withIdentity: Int // rows carrying an ISRC or a MusicBrainz id
-    public var repaired: Int     // rows whose artist/album held a UUID, this run
+    public var repaired: Int     // rows whose artist, album or title was wrong, this run
     public var total: Int
 }
 
@@ -18,13 +18,14 @@ public struct IdentityProgress: Sendable {
 /// had been read straight past, because the substring matching that harvested
 /// artist/album never looked for it.
 ///
-/// It also repairs the damage that same matching did. `MUSICBRAINZ_ARTISTID`
-/// contains "ARTIST" and `MUSICBRAINZ_ALBUMID` contains "ALBUM", so in files
-/// where the MusicBrainz tag was enumerated first the UUID was stored as the
-/// artist and album NAME — 412 rows, keyed on a UUID, unmatchable by anything.
-/// The reader no longer does that, but a stored row stays wrong until someone
-/// rewrites it, and the corrected names produce a different `match_key` (the
-/// primary key), so the repair has to move the row.
+/// It also repairs the damage that same matching did. `DEEZER_ARTIST_ID` and
+/// `MUSICBRAINZ_ARTISTID` contain "ARTIST" and `ALBUMARTIST` contains "ALBUM", so
+/// whichever tag came first in the file was stored as the artist or album NAME:
+/// thousands of rows keyed on a number, unmatchable by anything, and albums named
+/// after the artist, which no genre lookup finds. The reader no longer does that,
+/// but a stored row stays wrong until someone rewrites it, and a corrected artist
+/// produces a different `match_key` (the primary key), so the repair has to move
+/// the row.
 ///
 /// Resumable and idempotent: a row is stamped `identity_checked_at` even when it
 /// yields nothing, so a cancelled run continues and a finished one costs a single
@@ -65,7 +66,7 @@ public final class IdentityBackfill {
                     AnalyzerIssues.shared.write("\(pending.count) identiteiten") {
                         try store.setIdentityBatch(pending, checkedAt: Self.now())
                     }
-                    AnalyzerIssues.shared.record("volume", "muziekschijf niet aangekoppeld, identiteit gestopt")
+                    AnalyzerIssues.shared.record("volume", "music drive not mounted, identity pass stopped")
                     return repaired
                 }
                 let url = URL(fileURLWithPath: row.filePath)
@@ -78,18 +79,26 @@ public final class IdentityBackfill {
                 // Repair BEFORE writing identity: the repair can move the row to a
                 // different primary key, and the identity write addresses it by key.
                 var key = row.matchKey
-                if Self.isMBID(row.artist) || Self.isMBID(row.album) {
-                    let artist = Self.isMBID(row.artist) ? meta.artist : row.artist
-                    let album = Self.isMBID(row.album) ? meta.album : row.album
-                    let newKey = TrackIdentity.matchKey(artist: artist, album: album, title: meta.title)
+                if let names = Self.repairedNames(row, tags: meta) {
                     do {
                         let outcome = try store.repairIdentityNames(
-                            matchKey: row.matchKey, artist: artist, album: album, newMatchKey: newKey)
+                            matchKey: row.matchKey, artist: names.artist, album: names.album, title: names.title,
+                            newMatchKey: names.key)
                         repaired += 1
-                        if outcome == .droppedDuplicate { continue }
-                        if outcome == .rekeyed { key = newKey }
+                        if outcome == .droppedDuplicate {
+                            // The row with the right name takes over the file when it points at the place where this
+                            // file used to be, or at an older version of it. Otherwise the next walk would analyse it
+                            // again. The time is that of the analysis: a later change must still be noticed.
+                            let right = store.rowState(matchKey: names.key)
+                            let isOlder = right.map { $0.filePath == row.filePath && $0.fileMtime >= 0 && $0.fileMtime < row.fileMtime }
+                            if isOlder == true || LibraryWalker.isMoved(row: right, path: row.filePath) {
+                                try store.relink(matchKey: names.key, path: row.filePath, mtime: row.fileMtime)
+                            }
+                            continue
+                        }
+                        if outcome == .rekeyed { key = names.key }
                     } catch {
-                        AnalyzerIssues.shared.record("write", "identiteit-herstel \(row.matchKey): \(error)")
+                        AnalyzerIssues.shared.record("write", "identity repair \(row.matchKey): \(error)")
                     }
                 }
 
@@ -116,6 +125,22 @@ public final class IdentityBackfill {
                                     withIdentity: store.hardIdentityCount(),
                                     repaired: repaired, total: total))
         return repaired
+    }
+
+    /// The names the file gives now, when the stored ones differ. nil when nothing has to change, or when the file
+    /// has no artist or title (then the stored names are the best there is, unless they are an id).
+    ///
+    /// The key moves only when the artist or title is really a different one. A row whose names were right keeps the
+    /// key it has, also when an older version would spell it differently.
+    static func repairedNames(_ row: FeatureStore.IdentityCandidate, tags: TrackMetadata)
+        -> (artist: String?, album: String?, title: String?, key: String)? {
+        guard let title = tags.title, tags.artist != nil || isMBID(row.artist) else { return nil }
+        let artist = tags.artist
+        let album = tags.album ?? (isMBID(row.album) || row.album == row.artist ? nil : row.album)
+        guard artist != row.artist || album != row.album || title != row.title else { return nil }
+        let before = TrackIdentity.matchKey(artist: row.artist, album: nil, title: row.title)
+        let after = TrackIdentity.matchKey(artist: artist, album: nil, title: title)
+        return (artist, album, title, before == after ? row.matchKey : after)
     }
 
     /// A stored name that is really a MusicBrainz id. Shape test only — no real

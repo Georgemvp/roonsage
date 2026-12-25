@@ -103,19 +103,46 @@ public struct MetadataReader {
             return
         }
 
-        // Belt and braces for tag schemes we haven't seen: a bare UUID is an
-        // identifier, never a name a human typed.
-        if raw.contains("ARTIST"), m.artist == nil, !looksLikeMBID(value) { m.artist = value }
-        else if raw.contains("ALBUM"), m.album == nil, !looksLikeMBID(value) { m.album = value }
-        else if raw.contains("TITLE"), m.title == nil, !looksLikeMBID(value) { m.title = value }
-        else if raw.contains("GENRE"), m.genre == nil { m.genre = value }
-        else if raw.contains("DATE") || raw.contains("YEAR"), m.year == nil,
-                let y = saneYear(value) { m.year = y }
+        // Names only from the tags that hold them. Matching on a part of the tag name
+        // took DEEZER_ARTIST_ID for the artist and ALBUMARTIST for the album: in the
+        // real library 8% of the tracks had a number as artist and 27% the artist as
+        // album (measured 2026-12-25). `applyLooseName` handles other spellings.
+        switch squashed {
+        case "ARTIST", "ALBUMARTIST":
+            if !isReference(squashed, value) { m.artist = m.artist ?? value }
+        case "ALBUM":
+            if !isReference(squashed, value) { m.album = m.album ?? value }
+        case "TITLE":
+            if !isReference(squashed, value) { m.title = m.title ?? value }
+        default:
+            if raw.contains("GENRE") { m.genre = m.genre ?? value }
+            else if raw.contains("DATE") || raw.contains("YEAR"), m.year == nil { m.year = saneYear(value) }
+        }
+    }
+
+    /// Second pass, for a file without a plain artist, album or title tag: accept a
+    /// name from a related tag (ARTISTS, ALBUMTITLE), never from an id, link or credit
+    /// that only mentions it.
+    static func applyLooseName(_ raw: String, _ value: String, into m: inout TrackMetadata) {
+        let squashed = raw.filter { $0.isLetter || $0.isNumber }
+        guard !squashed.hasPrefix("MUSICBRAINZ"), !isReference(squashed, value) else { return }
+        if squashed.contains("ARTIST") { m.artist = m.artist ?? value }
+        else if squashed.contains("ALBUM") { m.album = m.album ?? value }
+        else if squashed.contains("TITLE"), !squashed.contains("SUBTITLE") { m.title = m.title ?? value }
+    }
+
+    /// The tag points at an artist, album or title, or says something about it, but does
+    /// not name it. A bare UUID is never a name either, whatever the tag is called.
+    private static func isReference(_ squashed: String, _ value: String) -> Bool {
+        let endings = ["ID", "IDS", "URL", "LINK", "SORT", "GAIN", "PEAK", "COMMENT", "VERSION", "TYPE", "STATUS", "COUNT"]
+        return endings.contains(where: squashed.hasSuffix) || looksLikeMBID(value)
+            || value.isEmpty || value.hasPrefix("http://") || value.hasPrefix("https://")
     }
 
     public static func read(url: URL) -> TrackMetadata {
         let asset = AVURLAsset(url: url)
         var m = TrackMetadata()
+        var tags: [(name: String, value: String)] = []
 
         func apply(_ items: [AVMetadataItem]) {
             for item in items {
@@ -133,15 +160,18 @@ public struct MetadataReader {
                     }
                 }
                 // Vorbis/ID3 raw keys (FLAC etc. surface here, not commonMetadata).
-                if let raw = (item.key as? String)?.uppercased() ?? item.identifier?.rawValue.uppercased(),
+                // An identifier carries the key space in front ("vorb/ARTIST").
+                if let raw = (item.key as? String) ?? item.identifier?.rawValue.split(separator: "/").last.map(String.init),
                    let value {
-                    applyRawTag(raw, value, into: &m)
+                    tags.append((raw.uppercased(), value))
+                    applyRawTag(raw.uppercased(), value, into: &m)
                 }
             }
         }
 
         apply(asset.commonMetadata)
         apply(asset.metadata)
+        for tag in tags { applyLooseName(tag.name, tag.value, into: &m) }
         return m
     }
 

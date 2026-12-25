@@ -58,7 +58,7 @@ enum SingleInstance {
             // Someone opened the app while the supervised copy is already
             // running. Bring that one forward so the double-click still does
             // something visible, then get out of the way.
-            Log.warning("er draait al een RoonSage Analyzer (pid \(others.map(\.processIdentifier))) — deze kopie sluit zichzelf af", category: .app)
+            Log.warning("RoonSage Analyzer is already running (pid \(others.map(\.processIdentifier))); this copy quits", category: .app)
             others.first?.activate(options: [.activateAllWindows])
             exit(0)
         }
@@ -66,7 +66,7 @@ enum SingleInstance {
         // We are launchd's copy: keep the supervised process and retire the
         // others. Exiting instead would hand the machine to an unsupervised
         // instance *and* make KeepAlive respawn us every 10 s.
-        Log.warning("tweede RoonSage Analyzer gevonden (pid \(others.map(\.processIdentifier))) — die wordt afgesloten; één Roon-extensie per Core", category: .app)
+        Log.warning("second RoonSage Analyzer found (pid \(others.map(\.processIdentifier))); it is told to quit, because a Core accepts one copy of the extension", category: .app)
         for app in others { app.terminate() }
         // Give a graceful quit a moment, then insist: a lingering copy keeps
         // kicking us off the Core, which is the whole problem.
@@ -75,6 +75,26 @@ enum SingleInstance {
             Thread.sleep(forTimeInterval: 0.25)
         }
         for app in siblings where !app.isTerminated { app.forceTerminate() }
+    }
+
+    /// Quits this app and starts it again, through launchd when that supervises it.
+    @MainActor
+    static func relaunch() {
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let start = startedByLaunchAgent
+            ? "launchctl kickstart gui/$UID/\(launchAgentLabel) 2>/dev/null || open \"$1\"" : "open \"$1\""
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/nohup")
+        process.arguments = ["/bin/bash", "-c", "while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done; \(start)",
+                             "relaunch", Bundle.main.bundleURL.path]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            NSApp.terminate(nil)
+        } catch {
+            Log.error("relaunch failed: \(error.localizedDescription)", category: .app)
+        }
     }
 
     /// Keep exactly one autostart route. The LaunchAgent is the documented
@@ -90,10 +110,10 @@ enum SingleInstance {
         guard SMAppService.mainApp.status == .enabled else { return false }
         do {
             try SMAppService.mainApp.unregister()
-            Log.warning("login-item uitgezet: \(launchAgentLabel) start de analyzer al — twee autostarts gaven twee servers en een flapperende Roon-verbinding", category: .app)
+            Log.warning("login item turned off: \(launchAgentLabel) already starts the analyzer, and two copies compete for the ports and the Roon connection", category: .app)
             return true
         } catch {
-            Log.error("login-item kon niet worden uitgezet: \(error.localizedDescription)", category: .app)
+            Log.error("login item could not be turned off: \(error.localizedDescription)", category: .app)
             return false
         }
     }

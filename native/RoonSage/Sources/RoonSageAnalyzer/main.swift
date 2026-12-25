@@ -25,8 +25,11 @@ case "analyze":
     print("Analyzing \(args[2]) with \(workers) workers (resumable)…")
     print(clap == nil ? "  CLAP embeddings: off (scalar-only)" : "  CLAP embeddings: on (\(clap!.modelVersion))")
     let (ok, failed) = await LibraryWalker(store: store, concurrency: workers, clap: clap).run(musicDir: args[2]) { p in
-        if (p.done + p.failed) % 50 == 0 {
-            print(String(format: "  %d/%d (%.1f/s, ETA %.0fs, %d failed)", p.done + p.failed, p.total, p.rate, p.etaSeconds, p.failed))
+        let finished = p.done + p.failed
+        if finished > 0, finished % 50 == 0 {
+            print(String(format: "  %d/%d (%.1f/s, ETA %.0fs, %d failed)", finished, p.total, p.rate, p.etaSeconds, p.failed))
+        } else if p.scanned % 6400 == 0 {
+            print("  \(p.scanned) files checked")
         }
     }
     print("Done. \(ok) analyzed, \(failed) failed. Store holds \(store.count()) tracks.")
@@ -218,7 +221,8 @@ case "backup":
     let store = try FeatureStore(path: option("--db") ?? FeatureStore.defaultPath())
     let dest = args[2]
     try store.backup(toPath: dest)
-    print("Backup created and queued for verification: \(dest)")
+    try FeatureStore.verify(path: dest)
+    print("Backup created and verified: \(dest)")
 
 case "vacuum":
     let store = try FeatureStore(path: option("--db") ?? FeatureStore.defaultPath())
@@ -287,7 +291,7 @@ case "key":
         }
     }
 
-case "":
+case "", "help", "-h", "--help":
     print("""
     usage: roonsage-analyzer <command>
       analyze <musicdir> [--db path] [--workers N] [--no-clap]   walk + analyze + store
@@ -304,8 +308,11 @@ case "":
       validate <musicdir> --reference <csv> [--limit N]  measure BPM/key accuracy
       key <audiofile> … [--max-seconds N]              key estimate + pitch profile as JSON lines
       <audiofile> …                                    analyze single file(s)
+
+    environment:
+      ROONSAGE_SHARE_TOKEN    token that `serve` asks from other devices; without it anyone on your network can read
     """)
-    exit(1)
+    exit(command.isEmpty ? 1 : 0)
 
 default:
     for path in args.dropFirst() {

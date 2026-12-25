@@ -200,7 +200,7 @@ public final class FeatureStore {
     }
 
     /// Throws unless the database at `path` passes SQLite's integrity check.
-    static func verify(path: String) throws {
+    public static func verify(path: String) throws {
         var config = Configuration()
         config.readonly = true
         let result = try DatabaseQueue(path: path, configuration: config).read { db in
@@ -419,6 +419,26 @@ public final class FeatureStore {
                     value TEXT
                 )
             """)
+
+            // Up to 2.1.0 a lookup during an outage was stamped as "looked up, nothing found" (measured: 24,615 rows
+            // stamped faster than MusicBrainz allows, all without genres). Which stamps are false cannot be told
+            // afterwards, so every fruitless one is dropped once and asked again.
+            if try String.fetchOne(db, sql: "SELECT value FROM analyzer_meta WHERE key = 'fruitless_lookups_reset'") == nil {
+                try db.execute(sql: """
+                    UPDATE track_features SET mb_checked_at = NULL, mb_artist_checked_at = NULL
+                    WHERE mb_genres IS NULL AND mb_checked_at IS NOT NULL
+                """)
+                try db.execute(sql: "UPDATE track_features SET deezer_genre_checked_at = NULL WHERE deezer_genres IS NULL")
+                try db.execute(sql: "UPDATE track_features SET popularity_checked_at = NULL WHERE popularity IS NULL")
+                try db.execute(sql: "INSERT INTO analyzer_meta (key, value) VALUES ('fruitless_lookups_reset', '1')")
+            }
+
+            // Up to 2.1.0 the tag reader took an artist id for the artist and the album artist for the album. The file
+            // still has the right names, so every row is read once more and repaired (`IdentityBackfill`).
+            if try String.fetchOne(db, sql: "SELECT value FROM analyzer_meta WHERE key = 'names_reread'") == nil {
+                try db.execute(sql: "UPDATE track_features SET identity_checked_at = NULL")
+                try db.execute(sql: "INSERT INTO analyzer_meta (key, value) VALUES ('names_reread', '1')")
+            }
 
             // Files the walk could not analyse (nearly always damaged audio). Without this memory every daily walk
             // decoded them again, and the only list of them was the log. Read by the status service.
@@ -646,7 +666,8 @@ public final class FeatureStore {
     }
 
     /// Point a row at the file's new location. The measurements stay (same recording); passes that already gave up
-    /// on the old path get another try, except a key that the current estimator did determine.
+    /// on the old path get another try, except a key that the current estimator did determine. The tags are read again
+    /// too: while the file was missing, a wrong name could not be corrected.
     public func relink(matchKey: String, path: String, mtime: Double) throws {
         let updatedAt = Self.nowISO()
         try dbWriter.write { db in
@@ -656,6 +677,7 @@ public final class FeatureStore {
                     WHEN (CASE WHEN native_camelot IS NOT NULL THEN native_key_model ELSE key_model END) IS ?
                     THEN key_checked_at ELSE NULL END,
                   loudness_checked_at = CASE WHEN loudness IS NULL THEN NULL ELSE loudness_checked_at END,
+                  identity_checked_at = NULL,
                   updated_at = ?
                 WHERE match_key = ?
                 """, arguments: [path, mtime, KeyAnalyzer.model, updatedAt, matchKey])
@@ -1031,8 +1053,18 @@ public final class FeatureStore {
                       key_confidence=excluded.key_confidence, key_model=excluded.key_model,
                       energy=excluded.energy, energy_model=excluded.energy_model,
                       duration=excluded.duration, analyzed_at=excluded.analyzed_at,
-                      embedding=excluded.embedding, embedding_model=excluded.embedding_model, moods=excluded.moods,
-                      attributes=excluded.attributes, loudness=excluded.loudness,
+                      -- An analysis without a vector (no CLAP model, or a failed embed) keeps the vector the
+                      -- row had, with everything derived from it. Without a model the row loses its model name,
+                      -- so the first walk that does have one computes the vector again.
+                      embedding=COALESCE(excluded.embedding, embedding),
+                      embedding_model=CASE WHEN excluded.embedding IS NOT NULL OR embedding IS NULL
+                                             OR excluded.embedding_model IS NULL
+                                           THEN excluded.embedding_model ELSE embedding_model END,
+                      moods=CASE WHEN excluded.embedding IS NULL AND embedding IS NOT NULL
+                                 THEN moods ELSE excluded.moods END,
+                      attributes=CASE WHEN excluded.embedding IS NULL AND embedding IS NOT NULL
+                                      THEN attributes ELSE excluded.attributes END,
+                      loudness=excluded.loudness,
                       -- COALESCE, not overwrite: a file without an ISRC tag must not
                       -- wipe the one the dataset sidecar supplied. A tag that IS
                       -- present wins, because it is in the file itself.
@@ -1084,7 +1116,7 @@ public final class FeatureStore {
         (try? dbWriter.read { db in
             let r = try Row.fetchOne(db, sql: """
                 SELECT COUNT(*) AS c, COUNT(embedding) AS e, COUNT(tags) AS t, COUNT(attributes) AS a,
-                       COUNT(mb_genres) AS g, COUNT(popularity) AS p,
+                       COUNT(mb_genres) AS g, COUNT(popularity) AS p, COUNT(deezer_genres) AS dg,
                        SUM(CASE WHEN attributes LIKE '%"arousal"%' THEN 1 ELSE 0 END) AS ar,
                        SUM(CASE WHEN tags_model = ? THEN 1 ELSE 0 END) AS tm,
                        COUNT(identity_checked_at) AS id,
@@ -1092,7 +1124,7 @@ public final class FeatureStore {
                        strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-10 minutes') AS quiet
                 FROM track_features
             """, arguments: [ClapTagVocabulary.version])
-            // `g`/`p` fold in MB + popularity progress. `ar` (arousal coverage)
+            // `g`/`p`/`dg` fold in MB, popularity and Deezer-genre progress. `ar` (arousal coverage)
             // is folded in because adding a NEW attribute AXIS to already-populated
             // `attributes` JSON leaves COUNT(attributes) unchanged — without this
             // term a re-derived axis would never propagate to clients / library.db.
@@ -1108,9 +1140,12 @@ public final class FeatureStore {
             // runs — a client must not re-pull the whole corpus every 30 s — and exact once it has gone quiet.
             let stamp = r?["k"] as String? ?? "", quiet = r?["quiet"] as String? ?? ""
             let keys = stamp < quiet ? stamp : String(stamp.prefix(13))
-            return "\(r?["c"] as Int? ?? 0)/\(r?["e"] as Int? ?? 0)/\(r?["t"] as Int? ?? 0)/\(r?["a"] as Int? ?? 0)/\(r?["g"] as Int? ?? 0)/\(r?["p"] as Int? ?? 0)/\(r?["ar"] as Int? ?? 0)/\(r?["tm"] as Int? ?? 0)/\(r?["id"] as Int? ?? 0)/\(keys)"
-        }) ?? "0/0/0/0/0/0/0/0/0/"
+            return "\(r?["c"] as Int? ?? 0)/\(r?["e"] as Int? ?? 0)/\(r?["t"] as Int? ?? 0)/\(r?["a"] as Int? ?? 0)/\(r?["g"] as Int? ?? 0)/\(r?["p"] as Int? ?? 0)/\(r?["ar"] as Int? ?? 0)/\(r?["tm"] as Int? ?? 0)/\(r?["id"] as Int? ?? 0)/\(r?["dg"] as Int? ?? 0)/\(keys)"
+        }) ?? Self.unreadableSignature
     }
+
+    /// The content signature when the database could not be read. An empty library has a normal signature.
+    public static let unreadableSignature = "unreadable"
 
     /// Resolve a streamable on-disk file for a track's match key — backs the
     /// `/audio` endpoint (local playback on the phone). Tries the stored PK
@@ -1315,7 +1350,8 @@ public final class FeatureStore {
 
     /// Store the genres for a set of tracks and mark them enriched. An empty
     /// `genres` still stamps `mb_checked_at` (so a fruitless lookup isn't retried)
-    /// but leaves `mb_genres` NULL.
+    /// and leaves `mb_genres` as it was: an album lookup covers every track on the
+    /// album, also those that already got genres through the artist.
     public func setMBGenres(matchKeys: [String], genres: [String], checkedAt: String) throws {
         guard !matchKeys.isEmpty else { return }
         let value: String? = genres.isEmpty ? nil
@@ -1325,7 +1361,7 @@ public final class FeatureStore {
             let ph = matchKeys.map { _ in "?" }.joined(separator: ",")
             var args: [DatabaseValueConvertible?] = [value, checkedAt, checkedAt]
             args.append(contentsOf: matchKeys as [DatabaseValueConvertible])
-            try db.execute(sql: "UPDATE track_features SET mb_genres = ?, mb_checked_at = ?, updated_at = ? WHERE match_key IN (\(ph))",
+            try db.execute(sql: "UPDATE track_features SET mb_genres = COALESCE(?, mb_genres), mb_checked_at = ?, updated_at = ? WHERE match_key IN (\(ph))",
                            arguments: StatementArguments(args))
         }
     }
@@ -1386,7 +1422,7 @@ public final class FeatureStore {
             let ph = matchKeys.map { _ in "?" }.joined(separator: ",")
             var args: [DatabaseValueConvertible?] = [value, checkedAt, checkedAt]
             args.append(contentsOf: matchKeys as [DatabaseValueConvertible])
-            try db.execute(sql: "UPDATE track_features SET deezer_genres = ?, deezer_genre_checked_at = ?, updated_at = ? WHERE match_key IN (\(ph))",
+            try db.execute(sql: "UPDATE track_features SET deezer_genres = COALESCE(?, deezer_genres), deezer_genre_checked_at = ?, updated_at = ? WHERE match_key IN (\(ph))",
                            arguments: StatementArguments(args))
         }
     }
@@ -1482,7 +1518,7 @@ public final class FeatureStore {
     /// leaves the value NULL.
     public func setPopularity(matchKey: String, popularity: Int?, checkedAt: String) throws {
         try dbWriter.write { db in
-            try db.execute(sql: "UPDATE track_features SET popularity = ?, popularity_checked_at = ?, updated_at = ? WHERE match_key = ?",
+            try db.execute(sql: "UPDATE track_features SET popularity = COALESCE(?, popularity), popularity_checked_at = ?, updated_at = ? WHERE match_key = ?",
                            arguments: [popularity, checkedAt, checkedAt, matchKey])
         }
     }
@@ -1860,8 +1896,10 @@ public final class FeatureStore {
     public struct IdentityCandidate: Sendable {
         public let matchKey: String
         public let filePath: String
+        public let fileMtime: Double
         public let artist: String?
         public let album: String?
+        public let title: String?
     }
 
     /// Rows whose tags have never been read for identity. Resumable: a row is
@@ -1870,15 +1908,16 @@ public final class FeatureStore {
     public func tracksNeedingIdentity(limit: Int) -> [IdentityCandidate] {
         (try? dbWriter.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT match_key, file_path, artist, album FROM track_features
+                SELECT match_key, file_path, file_mtime, artist, album, title FROM track_features
                 WHERE identity_checked_at IS NULL
                   AND file_path IS NOT NULL AND file_path != ''
                 LIMIT ?
             """, arguments: [limit])
         })?.compactMap { r in
             guard let mk = r["match_key"] as String?, let p = r["file_path"] as String? else { return nil }
-            return IdentityCandidate(matchKey: mk, filePath: p,
-                                     artist: r["artist"] as String?, album: r["album"] as String?)
+            return IdentityCandidate(matchKey: mk, filePath: p, fileMtime: r["file_mtime"] as Double? ?? 0,
+                                     artist: r["artist"] as String?, album: r["album"] as String?,
+                                     title: r["title"] as String?)
         } ?? []
     }
 
@@ -1946,26 +1985,37 @@ public final class FeatureStore {
         }
     }
 
-    /// Outcome of repairing a row whose artist/album held a MusicBrainz id
-    /// instead of a name (the MetadataReader bug — 412 rows in the real library).
+    /// Outcome of repairing a row whose artist, album or title held something else
+    /// than the name (an id, or the artist as album; see `IdentityBackfill`).
     public enum IdentityRepair: String, Sendable { case renamed, rekeyed, droppedDuplicate }
 
     /// Put the real names back, and move the row to the key those names produce.
     ///
-    /// The stored key was built from a UUID, so the correct key is a different
+    /// If the key was built from the wrong name, the correct key is a different
     /// string — and `match_key` is the primary key. Three outcomes: the key is
     /// unchanged (just rename), the correct key is free (rename + rekey), or a
     /// correct row already exists (this one is a duplicate of it — drop it, or
     /// the library shows the track twice).
+    ///
+    /// Lookups that found nothing under the old name are asked again.
+    /// `title` nil keeps the stored title.
     @discardableResult
-    public func repairIdentityNames(matchKey: String, artist: String?, album: String?,
+    public func repairIdentityNames(matchKey: String, artist: String?, album: String?, title: String? = nil,
                                     newMatchKey: String) throws -> IdentityRepair {
-        try dbWriter.write { db in
+        let askAgain = """
+            mb_checked_at = CASE WHEN mb_genres IS NULL THEN NULL ELSE mb_checked_at END,
+            mb_artist_checked_at = CASE WHEN mb_genres IS NULL THEN NULL ELSE mb_artist_checked_at END,
+            deezer_genre_checked_at = CASE WHEN deezer_genres IS NULL THEN NULL ELSE deezer_genre_checked_at END,
+            popularity_checked_at = CASE WHEN popularity IS NULL THEN NULL ELSE popularity_checked_at END
+            """
+        return try dbWriter.write { db in
             let updatedAt = Self.nowISO()
             guard newMatchKey != matchKey,
                   !newMatchKey.replacingOccurrences(of: "\u{1f}", with: "").isEmpty else {
-                try db.execute(sql: "UPDATE track_features SET artist = ?, album = ?, updated_at = ? WHERE match_key = ?",
-                               arguments: [artist, album, updatedAt, matchKey])
+                try db.execute(sql: """
+                    UPDATE track_features SET artist = ?, album = ?, title = COALESCE(?, title), updated_at = ?, \(askAgain)
+                    WHERE match_key = ?
+                """, arguments: [artist, album, title, updatedAt, matchKey])
                 return .renamed
             }
             let taken = try Bool.fetchOne(
@@ -1973,11 +2023,15 @@ public final class FeatureStore {
                 arguments: [newMatchKey]) ?? false
             if taken {
                 try db.execute(sql: "DELETE FROM track_features WHERE match_key = ?", arguments: [matchKey])
+                try db.execute(sql: "DELETE FROM track_lyrics WHERE match_key = ?", arguments: [matchKey])
                 return .droppedDuplicate
             }
             try db.execute(sql: """
-                UPDATE track_features SET match_key = ?, artist = ?, album = ?, updated_at = ? WHERE match_key = ?
-            """, arguments: [newMatchKey, artist, album, updatedAt, matchKey])
+                UPDATE track_features SET match_key = ?, artist = ?, album = ?, title = COALESCE(?, title), updated_at = ?,
+                \(askAgain) WHERE match_key = ?
+            """, arguments: [newMatchKey, artist, album, title, updatedAt, matchKey])
+            try db.execute(sql: "UPDATE OR REPLACE track_lyrics SET match_key = ? WHERE match_key = ?",
+                           arguments: [newMatchKey, matchKey])
             return .rekeyed
         }
     }

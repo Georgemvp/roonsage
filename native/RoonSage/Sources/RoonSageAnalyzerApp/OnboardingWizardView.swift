@@ -19,7 +19,7 @@ struct OnboardingWizardView: View {
             Divider()
             footer
         }
-        .frame(width: 560, height: 420)
+        .frame(width: 560, height: 500)
         .fileImporter(isPresented: $showFolderPicker, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result {
                 model.musicPath = url.path
@@ -88,6 +88,23 @@ struct OnboardingWizardView: View {
                 Text(LS("analyzer.onboarding.readyBody"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
+
+                @Bindable var model = model
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(LS("analyzer.onboarding.lookups"), isOn: Binding(
+                        get: { model.autoEnrich || model.autoDeezerGenre || model.autoPopularity },
+                        set: { model.autoEnrich = $0; model.autoDeezerGenre = $0; model.autoPopularity = $0 }
+                    ))
+                    Text(LS("analyzer.onboarding.lookupsHelp"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Toggle(LS("analyzer.devices.trustHome"), isOn: $model.trustHomeNetwork)
+                    Text(LS("analyzer.onboarding.trustHomeHelp"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 VStack(alignment: .leading, spacing: 8) {
                     LabeledContent(LS("analyzer.network.featureAPI"), value: "http://\(model.localAddresses.first ?? "127.0.0.1"):\(model.port)")
