@@ -69,7 +69,7 @@ struct SimpleRootView: View {
     @AppStorage("lastZoneID") private var lastZoneID: String = ""
     @State private var didRestoreZone = false
 
-    enum SimpleTab: Hashable { case library, search, more }
+    enum SimpleTab: Hashable { case library, mixes, search, more }
 
     var body: some View {
         TabView(selection: $tab) {
@@ -80,6 +80,13 @@ struct SimpleRootView: View {
             .nowPlayingBarDocked()
             .tabItem { Label { LT("nav.library") } icon: { Image(systemName: "square.stack") } }
             .tag(SimpleTab.library)
+
+            NavigationStack {
+                UnifiedMixesView(openSettings: { showSettings = true })
+            }
+            .nowPlayingBarDocked()
+            .tabItem { Label { LT("unified.tabMixes") } icon: { Image(systemName: "wand.and.stars") } }
+            .tag(SimpleTab.mixes)
 
             NavigationStack {
                 SimpleSearchView()
@@ -99,10 +106,9 @@ struct SimpleRootView: View {
         .environment(\.navigateTo, NavigateAction { go(to: $0) })
         .task(id: client.trackCount) { await store.load(client) }
         .task {
-            // Same first-run courtesy as the classic shell: an empty client
-            // pulls from a server it can see. Plex-only devices fill via the
-            // Plex sync that Core schedules itself.
-            if client.trackCount == 0, !client.isSyncing {
+            // Defer server /library pulls until Plex-first onboarding completes and Plex is not owning the library.
+            if client.plexOnboardingDone, !client.plexIsLibrarySource,
+               client.trackCount == 0, !client.isSyncing {
                 _ = await client.autoSyncEverythingFromServer()
             }
         }
@@ -420,10 +426,37 @@ private struct SimpleArtistRow: View {
 @MainActor
 struct SimpleSearchView: View {
     @Environment(RoonClient.self) private var client
+    @State private var searchMode: SearchMode = .library
     @State private var query = ""
     @State private var results: RoonClient.SearchResults?
 
+    enum SearchMode: String, CaseIterable, Identifiable {
+        case library, sonic
+        var id: String { rawValue }
+    }
+
     var body: some View {
+        VStack(spacing: 0) {
+            Picker(LS("nav.search"), selection: $searchMode) {
+                Text(LS("nav.library")).tag(SearchMode.library)
+                Text(LS("unified.searchSonicTab")).tag(SearchMode.sonic)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, Spacing.md)
+            .padding(.vertical, Spacing.xs)
+
+            if searchMode == .sonic {
+                SonicSearchView()
+            } else {
+                librarySearchList
+            }
+        }
+        .navigationTitle(LS("nav.search"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarLeading) { OutputSelector() } }
+    }
+
+    private var librarySearchList: some View {
         List {
             if let artists = results?.artists, !artists.isEmpty {
                 Section(LS("simple.artists")) {
@@ -457,9 +490,6 @@ struct SimpleSearchView: View {
             }
         }
         .listStyle(.plain)
-        .navigationTitle(LS("nav.search"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarLeading) { OutputSelector() } }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                     prompt: LS("simple.searchPrompt"))
         .overlay {
@@ -529,6 +559,15 @@ struct SimpleMoreView: View {
     var body: some View {
         List {
             Section {
+                NavigationLink {
+                    UnifiedTasteInsightsView(openSettings: { showSettings = true })
+                } label: {
+                    Label {
+                        Text(LS("unified.tasteInsightsTitle")).foregroundStyle(.primary)
+                    } icon: {
+                        Image(systemName: "chart.bar.xaxis").foregroundStyle(Color.roonGold)
+                    }
+                }
                 ForEach(items) { item in
                     Button { open(item) } label: {
                         Label { Text(item.title).foregroundStyle(.primary) } icon: {

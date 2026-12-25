@@ -80,6 +80,47 @@ final class PlexLibrarySourceTests: XCTestCase {
         XCTAssertEqual(parsed.matchKey, mk)
     }
 
+    func testArtworkKeyPointsAtTheAlbumNotTheTrack() async throws {
+        try await db.ingestPlexTracks([
+            plex("108053", artist: "&on&on", title: "Don't Say a Word", album: "DJ-Kicks",
+                 albumRatingKey: "90244", thumb: "/library/metadata/108052/thumb/1780791239"),
+        ])
+        let imageKey = try await db.pool.read { db in
+            try String.fetchOne(db, sql: "SELECT image_key FROM tracks WHERE id = 'plex::108053'")
+        }
+        let parsed = try XCTUnwrap(DatabaseManager.parsePlexImageKey(try XCTUnwrap(imageKey)))
+        XCTAssertEqual(parsed.ratingKey, "108052",
+                       "artwork must point at the album from thumb, not the track")
+    }
+
+    func testArtworkKeyFallsBackToTheAlbumRatingKeyWithoutThumb() {
+        XCTAssertEqual(
+            DatabaseManager.plexArtworkRatingKey(thumb: nil, albumRatingKey: "90244",
+                                                 trackRatingKey: "108053"),
+            "90244")
+        XCTAssertEqual(
+            DatabaseManager.plexArtworkRatingKey(thumb: "   ", albumRatingKey: "  ",
+                                                 trackRatingKey: "108053"),
+            "108053")
+    }
+
+    func testArtworkKeyPrefersTheTracksOwnThumbOverTheAlbum() {
+        XCTAssertEqual(
+            DatabaseManager.plexArtworkRatingKey(thumb: "/library/metadata/108053/thumb/17",
+                                                 albumRatingKey: "90244",
+                                                 trackRatingKey: "108053"),
+            "108053")
+    }
+
+    func testUnknownThumbShapeFallsThroughInsteadOfMintingAKey() {
+        for odd in ["/library/metadata/108052/art/17", "/photo/:/transcode?url=x",
+                    "/library/metadata//thumb/17", "", "thumb"] {
+            XCTAssertNil(DatabaseManager.plexRatingKey(inThumbPath: odd), "unexpectedly accepted: \(odd)")
+        }
+        XCTAssertEqual(DatabaseManager.plexRatingKey(inThumbPath: "/library/metadata/90244/thumb/1"), "90244")
+        XCTAssertNil(DatabaseManager.plexRatingKey(inThumbPath: "/library/metadata/90244/thumb"))
+    }
+
     func testParsePlexImageKeyRejectsOtherSchemes() {
         XCTAssertNil(DatabaseManager.parsePlexImageKey("local::abc"))
         XCTAssertNil(DatabaseManager.parsePlexImageKey("plex::geen-pipe"))

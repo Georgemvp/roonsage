@@ -673,7 +673,8 @@ struct RootView: View {
     /// so a fresh client configures itself without manual steps. Existing data
     /// is left untouched — refreshing later is manual via Settings → Server.
     private func autoPullFromServerIfEmpty() async {
-        guard client.trackCount == 0, !client.isSyncing else { return }
+        guard client.plexOnboardingDone, !client.plexIsLibrarySource,
+              client.trackCount == 0, !client.isSyncing else { return }
         _ = await client.autoSyncEverythingFromServer()
     }
 

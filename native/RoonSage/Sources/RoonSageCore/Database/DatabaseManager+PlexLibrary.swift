@@ -95,6 +95,39 @@ extension DatabaseManager {
         plexKeyPrefix + ratingKey + "|" + matchKey
     }
 
+    /// Which ratingKey actually carries a cover behind it.
+    ///
+    /// **Not the track's.** A Plex track typically carries no artwork of its own:
+    /// `/photo/:/transcode?url=/library/metadata/<track-rk>/thumb` answers 404,
+    /// whereas the album's ratingKey returns the cover JPEG.
+    /// Preference order:
+    ///   1. the ratingKey inside the track's own `thumb` path;
+    ///   2. `parentRatingKey` (`albumRatingKey`), when `thumb` is absent/unknown;
+    ///   3. `trackRatingKey`, so the key is never empty.
+    public static func plexArtworkRatingKey(
+        thumb: String?,
+        albumRatingKey: String?,
+        trackRatingKey: String
+    ) -> String {
+        if let fromThumb = plexRatingKey(inThumbPath: thumb) { return fromThumb }
+        if let albumRatingKey {
+            let trimmed = albumRatingKey.trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return trackRatingKey
+    }
+
+    /// `/library/metadata/<ratingKey>/thumb/<timestamp>` -> `<ratingKey>`.
+    /// Requires the timestamp segment (`parts.count >= 5`) so malformed paths fall through.
+    static func plexRatingKey(inThumbPath path: String?) -> String? {
+        guard let path else { return nil }
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        guard parts.count >= 5,
+              parts[0] == "library", parts[1] == "metadata", parts[3] == "thumb",
+              !parts[2].isEmpty, !parts[4].isEmpty else { return nil }
+        return parts[2]
+    }
+
     /// Inverse of `plexImageKey`. nil when this is not a Plex artwork key.
     public static func parsePlexImageKey(_ key: String) -> (ratingKey: String, matchKey: String)? {
         guard key.hasPrefix(plexKeyPrefix) else { return nil }
@@ -222,7 +255,14 @@ extension DatabaseManager {
                         // `plexImageKey`. A standalone device has no analyser to
                         // ask, so a key that only pointed at `/artwork` would
                         // leave it with a library of blank covers.
-                        Self.plexImageKey(ratingKey: c.ratingKey, matchKey: Self.plexMatchKey(c)),
+                        Self.plexImageKey(
+                            ratingKey: Self.plexArtworkRatingKey(
+                                thumb: c.thumb,
+                                albumRatingKey: c.albumRatingKey,
+                                trackRatingKey: c.ratingKey
+                            ),
+                            matchKey: Self.plexMatchKey(c)
+                        ),
                         albumKey,       // album_fp
                         Self.plexSource,
                         c.filePath,

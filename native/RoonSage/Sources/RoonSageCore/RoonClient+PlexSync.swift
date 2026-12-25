@@ -214,6 +214,8 @@ extension RoonClient {
         do {
             let result = try await db.ingestPlexTracks(rows)
             try? await db.setSyncState(key: "plex_synced_at", value: Self.isoNow())
+            refreshTrackCount()
+            refreshGenreCount()
             return .imported(result)
         } catch {
             return .failed("importeren mislukt: \(error)")
