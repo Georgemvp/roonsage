@@ -320,13 +320,18 @@ extension UnifiedAPIRouter {
               let rows = old["tracks"] as? [[String: Any]] else { return [] }
         let reasons = old["track_reasons"] as? [String: String] ?? [:]
         let byID = await database.unifiedTracks(ids: rows.compactMap { ($0["rating_key"] as? String).map(TrackKey.internalID) })
-        return rows.compactMap { r in
+        // In steps, with types: as one expression this is too much for the compiler on GitHub's machines.
+        return rows.compactMap { (r: [String: Any]) -> SmartMixGenerator.GeneratedTrackDTO? in
             guard let key = r["rating_key"] as? String else { return nil }
-            let t = byID[TrackKey.internalID(key)]
-            return .init(
-                ratingKey: TrackKey.internalID(key), title: r["title"] as? String ?? t?.title ?? "",
-                artist: r["artist"] as? String ?? t?.artist ?? "", album: r["album"] as? String ?? t?.album ?? "",
-                year: r["year"] as? Int, durationMs: r["duration_ms"] as? Int, imageKey: t?.imageKey ?? t?.albumKey,
+            let id: String = TrackKey.internalID(key)
+            let t: UnifiedTrackMeta? = byID[id]
+            let title: String = (r["title"] as? String) ?? t?.title ?? ""
+            let artist: String = (r["artist"] as? String) ?? t?.artist ?? ""
+            let album: String = (r["album"] as? String) ?? t?.album ?? ""
+            let image: String? = t?.imageKey ?? t?.albumKey
+            return SmartMixGenerator.GeneratedTrackDTO(
+                ratingKey: id, title: title, artist: artist, album: album,
+                year: r["year"] as? Int, durationMs: r["duration_ms"] as? Int, imageKey: image,
                 bpm: t?.bpm, camelot: t?.camelot, energy: t?.energy, reason: reasons[key], group: nil, taste: nil)
         }
     }
