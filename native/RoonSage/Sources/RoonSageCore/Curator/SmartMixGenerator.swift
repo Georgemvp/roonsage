@@ -455,7 +455,10 @@ public enum SmartMixGenerator {
         let namedInPrompt = Set(deduped.map { TrackIdentity.normalisedPrimaryArtist($0.artist) })
             .filter { $0.count >= 3 && promptWords.contains(" \($0) ") }.union(namedArtists)
         if !artistsAreFilter {
-            deduped = MixSelection.spread(deduped, perArtist: request.discovery == true ? 3 : 5, needed: wantCount * 4, except: namedInPrompt)
+            // The full number of candidates stays: a long list is what keeps the mixes varied. A discovery corner is
+            // small, so there the artists come first.
+            let small = request.discovery == true
+            deduped = MixSelection.spread(deduped, perArtist: small ? 3 : 5, needed: small ? wantCount * 4 : maxAI, except: namedInPrompt)
         }
         func group(_ t: UnifiedTrackMeta) -> String {
             ListenerBalance.classify(artist: t.artist, title: t.title, heardSongs: hist.songs, artistCounts: hist.artists)

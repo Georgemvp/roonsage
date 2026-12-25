@@ -328,7 +328,7 @@ final class UnifiedMixTests: XCTestCase {
         let many = (1...20).map { UnifiedTrackMeta(id: "a\($0)", title: "S\($0)", artist: "Band") }
         let rest = (1...20).map { UnifiedTrackMeta(id: "b\($0)", title: "S\($0)", artist: "Solo \($0)") }
         XCTAssertEqual(MixSelection.spread(many + rest, perArtist: 5, needed: 10, except: []).count, 25)
-        XCTAssertEqual(MixSelection.spread(many + rest, perArtist: 5, needed: 30, except: []).count, 40, "too few left: keep all")
+        XCTAssertEqual(MixSelection.spread(many + rest, perArtist: 5, needed: 30, except: []).count, 30, "filled up")
         XCTAssertEqual(MixSelection.spread(many + rest, perArtist: 5, needed: 10, except: ["band"]).count, 40)
         let mixed = MixSelection.withNew(many, ranked: many + rest, share: 0.3) { $0.id.hasPrefix("b") }
         XCTAssertEqual(mixed.count, 20)

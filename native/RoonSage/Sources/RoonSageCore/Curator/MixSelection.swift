@@ -313,15 +313,16 @@ public enum MixSelection {
     }
 
     /// Keeps `perArtist` tracks of each artist, best first, so that a few well-filled artists don't crowd the others
-    /// out of the list the AI sees. Leaves the list alone where that would keep fewer than `needed`.
+    /// out of the list the AI sees. Where that keeps fewer than `needed`, the best of the others fill it up.
     static func spread(_ ranked: [UnifiedTrackMeta], perArtist: Int, needed: Int, except named: Set<String>) -> [UnifiedTrackMeta] {
         var count: [String: Int] = [:]
-        let kept = ranked.filter { t in
+        var kept: [UnifiedTrackMeta] = [], others: [UnifiedTrackMeta] = []
+        for t in ranked {
             let artist = TrackIdentity.normalisedPrimaryArtist(t.artist)
             count[artist, default: 0] += 1
-            return named.contains(artist) || count[artist]! <= perArtist
+            if named.contains(artist) || count[artist]! <= perArtist { kept.append(t) } else { others.append(t) }
         }
-        return kept.count >= needed ? kept : ranked
+        return kept + others.prefix(max(0, needed - kept.count))
     }
 
     /// Makes sure that `share` of the candidates is by artists the listener doesn't know: their taste score is
