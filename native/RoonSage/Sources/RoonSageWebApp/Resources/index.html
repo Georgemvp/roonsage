@@ -2,310 +2,38 @@
 <html lang="nl">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>RoonSage</title>
+  <meta name="theme-color" content="#121216">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="/icons/manifest.webmanifest">
+  <link rel="icon" type="image/png" href="/icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="/icons/icon-180.png">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="brand-dot"></span>
-      <span class="brand-name">RoonSage</span>
-      <span class="brand-tag">Unified</span>
-    </div>
-    <div id="roon-bar" class="roon-bar">
-      <div class="np-meta">
-        <div id="np-title" class="np-title">Geen muziek bezig</div>
-        <div id="np-artist" class="np-artist">Kies een zone of nummer</div>
-      </div>
-      <div class="np-controls">
-        <button id="btn-prev" class="icon-btn" title="Vorige">⏮</button>
-        <button id="btn-playpause" class="icon-btn primary" title="Afspelen / Pauze">⏯</button>
-        <button id="btn-next" class="icon-btn" title="Volgende">⏭</button>
-        <select id="zone-select" class="zone-select" aria-label="Roon zone"></select>
-        <input id="zone-volume" class="volume-slider" type="range" min="0" max="100" value="40" title="Volume">
-        <button id="btn-more-like" class="chip-btn" title="Meer zoals dit">Meer zoals dit</button>
-      </div>
-    </div>
-  </header>
-
-  <nav class="tabbar" role="tablist">
-    <button class="tab active" data-tab="mixes" role="tab">Mixen</button>
-    <button class="tab" data-tab="schedules" role="tab">Gepland</button>
-    <button class="tab" data-tab="library" role="tab">Bibliotheek</button>
-    <button class="tab" data-tab="sonic" role="tab">Sonic Lab &amp; DJ</button>
-    <button class="tab" data-tab="insights" role="tab">Smaak &amp; Inzichten</button>
-    <button class="tab" data-tab="analyzer" role="tab">Analyzer &amp; Instellingen</button>
+  <nav class="nav" aria-label="Hoofdmenu">
+    <div class="brand"><img src="/icons/icon-192.png" alt="" width="30" height="30"><span>RoonSage</span></div>
+    <a class="tab" href="#maken" data-tab="maken"><svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span>Maken</span></a>
+    <a class="tab" href="#automatisch" data-tab="automatisch"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 109 9h-2a7 7 0 11-2-4.9L14 10h7V3l-2.6 2.6A9 9 0 0012 3zm-1 4v6l4.5 2.6 1-1.7-3.5-2V7z"/></svg><span>Automatisch</span></a>
+    <a class="tab" href="#zoeken" data-tab="zoeken"><svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 105.2 11.7l5 5 1.5-1.4-5-5A7 7 0 0010 3zm0 2a5 5 0 110 10 5 5 0 010-10z"/></svg><span>Zoeken</span></a>
+    <a class="tab" href="#smaak" data-tab="smaak"><svg viewBox="0 0 24 24"><path d="M12 21S3 15.5 3 9.2A4.8 4.8 0 0112 6.900a4.800 4.800 0 019 2.300C21 15.500 12 21 12 21z"/></svg><span>Smaak</span></a>
+    <a class="tab" href="#instellingen" data-tab="instellingen"><svg viewBox="0 0 24 24"><path d="M4 6h9v2H4zm13 0h3v2h-3zM14 4h2v6h-2zM4 16h3v2H4zm7 0h9v2h-9zM8 14h2v6H8zM4 11h16v2H4z"/></svg><span>Instellingen</span></a>
   </nav>
 
-  <main class="container">
-    <!-- TAB 1: MIXEN -->
-    <section id="tab-mixes" class="panel active">
-      <div class="mode-pills">
-        <button class="mode-pill active" data-mode="prompt">Prompt Mix</button>
-        <button class="mode-pill" data-mode="journey">Muzikale Reis</button>
-        <button class="mode-pill" data-mode="albums">Album-aanrader</button>
-      </div>
-
-      <div id="mix-prompt-card" class="card">
-        <textarea id="mix-prompt" rows="3" placeholder="Beschrijf je mix: sfeer, genre, tijdperk, of bijvoorbeeld 'rustige zondagmiddag zonder zang'..."></textarea>
-        <div class="row wrap gap mt">
-          <label class="field">Aantal
-            <input id="mix-count" type="number" min="5" max="100" value="25">
-          </label>
-          <label class="field">Seizoen
-            <select id="mix-seasonal">
-              <option value="subtle" selected>Subtiel</option>
-              <option value="strong">Sterk</option>
-              <option value="off">Uit</option>
-            </select>
-          </label>
-          <label class="field">Energieboog
-            <select id="mix-arc">
-              <option value="auto" selected>Automatisch</option>
-              <option value="build">Opbouwen</option>
-              <option value="peak">Piek</option>
-              <option value="steady">Gelijkmatig</option>
-              <option value="wind_down">Afbouwen</option>
-              <option value="high">Hoog</option>
-              <option value="none">Geen</option>
-            </select>
-          </label>
-          <button id="btn-generate" class="btn primary">Maak mix</button>
-        </div>
-        <div id="mix-ideas" class="chips mt"></div>
-      </div>
-
-      <div id="mix-journey-card" class="card hidden">
-        <div class="grid-2 gap">
-          <label class="field">Startnummer (rating key)
-            <input id="journey-start" type="text" placeholder="Zoek eerst in Bibliotheek of plak key">
-          </label>
-          <label class="field">Eindnummer (rating key)
-            <input id="journey-end" type="text" placeholder="Zoek eerst in Bibliotheek of plak key">
-          </label>
-        </div>
-        <div class="row gap mt">
-          <label class="field">Stappen
-            <input id="journey-count" type="number" min="5" max="60" value="20">
-          </label>
-          <button id="btn-journey" class="btn primary">Start reis</button>
-        </div>
-      </div>
-
-      <div id="mix-albums-card" class="card hidden">
-        <div class="row gap">
-          <input id="album-prompt" class="grow" type="text" placeholder="Welk soort album zoek je?">
-          <button id="btn-album-rec" class="btn primary">Vraag albums</button>
-        </div>
-        <div id="album-rec-results" class="album-grid mt"></div>
-      </div>
-
-      <div id="mix-progress" class="progress hidden">
-        <div class="progress-bar"><div id="mix-progress-fill" class="progress-fill"></div></div>
-        <span id="mix-progress-text">Bezig...</span>
-      </div>
-
-      <div id="mix-result" class="card hidden mt">
-        <div class="row between wrap gap">
-          <div>
-            <h2 id="res-title">—</h2>
-            <p id="res-narrative" class="muted"></p>
-          </div>
-          <div class="row gap">
-            <span id="res-cost" class="badge"></span>
-            <button id="btn-save-playlist" class="btn primary">Opslaan in Plex + Roon</button>
-            <button id="btn-play-result" class="btn">Speel op Roon</button>
-          </div>
-        </div>
-        <canvas id="energy-canvas" width="900" height="90" class="energy-canvas mt"></canvas>
-        <div id="res-tracks" class="track-list mt"></div>
-      </div>
-
-      <div class="card mt">
-        <h3>Recente resultaten</h3>
-        <div id="results-history" class="list mt-sm"></div>
-      </div>
-    </section>
-
-    <!-- TAB 2: GEPLAND -->
-    <section id="tab-schedules" class="panel">
-      <div class="grid-2 gap">
-        <div class="card hero-card">
-          <h3>Dagdeelmix</h3>
-          <p class="muted">Eén playlist die vóór elk dagdeel (05, 11, 17, 23 uur) automatisch ververst wordt met het weer en seizoen.</p>
-          <div id="dagdeel-info" class="badge mt-sm">Laden...</div>
-          <div class="row gap mt">
-            <button id="btn-dagdeel-start" class="btn primary">Activeer / Ververs nu</button>
-          </div>
-        </div>
-        <div class="card hero-card">
-          <h3>Ontdekkingsmix</h3>
-          <p class="muted">Elke week een onderbelichte klankhoek uit je eigen bibliotheek (nummers die je al een jaar niet hoorde).</p>
-          <div id="discovery-info" class="badge mt-sm">Laden...</div>
-          <div class="row gap mt">
-            <button id="btn-discovery-start" class="btn primary">Activeer / Ververs nu</button>
-          </div>
-        </div>
-      </div>
-      <div class="card mt">
-        <div class="row between">
-          <h3>Alle geplande mixen</h3>
-          <button id="btn-refresh-schedules" class="btn">Vernieuwen</button>
-        </div>
-        <div id="schedules-list" class="list mt"></div>
-      </div>
-    </section>
-
-    <!-- TAB 3: BIBLIOTHEEK -->
-    <section id="tab-library" class="panel">
-      <div class="card">
-        <div class="row gap">
-          <input id="lib-search" class="grow" type="text" placeholder="Zoek op titel, artiest of album...">
-          <button id="btn-lib-search" class="btn primary">Zoek</button>
-          <button id="btn-lib-sync" class="btn">Sync</button>
-        </div>
-        <div id="lib-stats" class="muted mt-sm"></div>
-      </div>
-      <div id="lib-results" class="track-list mt"></div>
-    </section>
-
-    <!-- TAB 4: SONIC LAB & DJ -->
-    <section id="tab-sonic" class="panel">
-      <div class="grid-2 gap">
-        <div class="card">
-          <h3>Sonic Search (CLAP)</h3>
-          <div class="row gap mt-sm">
-            <input id="sonic-query" class="grow" type="text" placeholder="Bijv. 'dromerige ambient piano' of 'funk met blazers'">
-            <button id="btn-sonic-search" class="btn primary">Zoek op klank</button>
-          </div>
-          <div id="sonic-results" class="track-list mt"></div>
-        </div>
-        <div class="card">
-          <h3>Song Alchemy</h3>
-          <p class="muted">Combineer startnummers (+ / − rating keys gescheiden door komma's).</p>
-          <input id="alchemy-plus" class="mt-sm" type="text" placeholder="+ Track keys (bijv. plex::123,plex::456)">
-          <input id="alchemy-minus" class="mt-sm" type="text" placeholder="− Wegblenden keys">
-          <button id="btn-alchemy" class="btn primary mt-sm">Meng klanken</button>
-          <div id="alchemy-results" class="track-list mt"></div>
-        </div>
-      </div>
-
-      <div class="card mt">
-        <div class="row between">
-          <h3>Music Map (2D CLAP PCA · gekleurd op Camelot)</h3>
-          <button id="btn-load-map" class="btn">Laad kaart</button>
-        </div>
-        <canvas id="music-map" width="900" height="360" class="music-map mt"></canvas>
-        <div id="map-hover" class="muted mt-sm">Klik op een punt om direct af te spelen of details te zien.</div>
-      </div>
-
-      <div class="grid-2 gap mt">
-        <div class="card">
-          <h3>DJ Set Builder</h3>
-          <div class="row gap mt-sm">
-            <input id="dj-seed" class="grow" type="text" placeholder="Optionele start key">
-            <input id="dj-count" type="number" min="5" max="50" value="18" style="width:70px">
-            <button id="btn-dj-set" class="btn primary">Bouw set</button>
-          </div>
-          <div id="dj-set-results" class="track-list mt"></div>
-        </div>
-        <div class="card">
-          <h3>Live DJ Suggesties</h3>
-          <div class="row gap mt-sm">
-            <input id="live-dj-seed" class="grow" type="text" placeholder="Track rating key">
-            <button id="btn-live-dj" class="btn primary">Volgende nummers</button>
-          </div>
-          <div id="live-dj-results" class="track-list mt"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 5: SMAAK & INZICHTEN -->
-    <section id="tab-insights" class="panel">
-      <div class="grid-2 gap">
-        <div class="card">
-          <h3>Smaakprofiel</h3>
-          <div id="taste-profile-box" class="mt-sm muted">Laden...</div>
-        </div>
-        <div class="card">
-          <h3>Bekend &amp; Nieuw Balans</h3>
-          <div id="balance-bars" class="mt-sm"></div>
-        </div>
-      </div>
-      <div class="card mt">
-        <h3>Bevindingen uit je luistergedrag (|z| ≥ 2)</h3>
-        <div id="insights-findings" class="list mt-sm"></div>
-      </div>
-      <div class="card mt">
-        <h3>Geleerde Affinity-gewichten</h3>
-        <div id="affinity-weights" class="weights-grid mt-sm"></div>
-      </div>
-    </section>
-
-    <!-- TAB 6: ANALYZER & INSTELLINGEN -->
-    <section id="tab-analyzer" class="panel">
-      <div class="grid-2 gap">
-        <div class="card">
-          <h3>Audio Analyzer &amp; Kalibratie</h3>
-          <div id="analyzer-status-box" class="mt-sm muted">Laden...</div>
-          <div class="row gap mt">
-            <button id="btn-calibrate" class="btn primary">Kalibreer nu</button>
-            <button id="btn-moods-sync" class="btn">Sync Plex Moods</button>
-          </div>
-        </div>
-        <div class="card">
-          <h3>Diagnostiek</h3>
-          <div id="diagnostics-box" class="mt-sm muted">Laden...</div>
-        </div>
-      </div>
-      <div class="card mt">
-        <h3>Instellingen</h3>
-        <form id="settings-form" class="grid-2 gap mt">
-          <label class="field">LLM Provider
-            <select id="cfg-provider">
-              <option value="mistral">Mistral</option>
-              <option value="anthropic">Anthropic</option>
-              <option value="openai">OpenAI</option>
-              <option value="gemini">Gemini</option>
-              <option value="ollama">Ollama</option>
-              <option value="custom">Custom</option>
-            </select>
-          </label>
-          <label class="field">Model
-            <input id="cfg-model" type="text">
-          </label>
-          <label class="field">API Key (laat leeg om te behouden)
-            <input id="cfg-apikey" type="password" placeholder="••••••">
-          </label>
-          <label class="field">Taal playlists
-            <select id="cfg-lang">
-              <option value="Dutch">Nederlands</option>
-              <option value="English">English</option>
-            </select>
-          </label>
-          <label class="field">Roon M3U8 map
-            <input id="cfg-roondir" type="text" placeholder="/Volumes/4tbdrive/Muziek/_Playlists">
-          </label>
-          <label class="field">ListenBrainz gebruiker
-            <input id="cfg-lbuser" type="text">
-          </label>
-          <label class="field">Weer breedtegraad
-            <input id="cfg-lat" type="number" step="0.01">
-          </label>
-          <label class="field">Weer lengtegraad
-            <input id="cfg-lon" type="number" step="0.01">
-          </label>
-          <div class="row gap">
-            <button type="submit" class="btn primary">Opslaan</button>
-            <span id="cfg-status" class="muted"></span>
-          </div>
-        </form>
-      </div>
-    </section>
+  <main id="main">
+    <section id="tab-maken" class="panel"></section>
+    <section id="tab-automatisch" class="panel"></section>
+    <section id="tab-zoeken" class="panel"></section>
+    <section id="tab-smaak" class="panel"></section>
+    <section id="tab-instellingen" class="panel"></section>
   </main>
 
-  <div id="toast" class="toast hidden"></div>
+  <aside id="roon-bar" class="roon-bar" aria-label="Speelt nu op Roon"></aside>
+  <dialog id="sheet" class="sheet"></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <noscript>RoonSage heeft JavaScript nodig.</noscript>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>

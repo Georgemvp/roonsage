@@ -1,65 +1,5 @@
+import AudioAnalysis
 import Foundation
-
-private struct RoonNowPlayingSnapshot: Sendable, Encodable {
-    let title: String
-    let artist: String?
-    let album: String?
-    let length: Int?
-    let seekPosition: Double?
-    let imageKey: String?
-
-    enum CodingKeys: String, CodingKey {
-        case title, artist, album, length
-        case seekPosition = "seek_position"
-        case imageKey = "image_key"
-    }
-}
-
-private struct RoonZoneSnapshot: Sendable, Encodable {
-    let zoneID: String
-    let displayName: String
-    let state: String
-    let volume: Int?
-    let isMuted: Bool
-    let nowPlaying: RoonNowPlayingSnapshot?
-
-    enum CodingKeys: String, CodingKey {
-        case state, volume
-        case zoneID = "zone_id"
-        case displayName = "display_name"
-        case isMuted = "is_muted"
-        case nowPlaying = "now_playing"
-    }
-}
-
-private struct RoonStatusSnapshot: Sendable, Encodable {
-    let status: String
-    let zones: [RoonZoneSnapshot]
-}
-
-private struct RoonNowZoneRow: Sendable, Encodable {
-    let zoneID: String
-    let displayName: String
-    let state: String
-    let title: String?
-    let artist: String?
-    let album: String?
-    let imageKey: String?
-    let seekPosition: Double?
-    let length: Int?
-
-    enum CodingKeys: String, CodingKey {
-        case state, title, artist, album, length
-        case zoneID = "zone_id"
-        case displayName = "display_name"
-        case imageKey = "image_key"
-        case seekPosition = "seek_position"
-    }
-}
-
-private struct RoonNowResponse: Sendable, Encodable {
-    let zones: [RoonNowZoneRow]
-}
 
 extension UnifiedAPIRouter {
 
@@ -79,13 +19,27 @@ extension UnifiedAPIRouter {
     func handleRoonAndLibraryRoutes(method: String, path: String, query: [String: String], body: Data) async -> (String, Data, String)? {
         // Library endpoints
         if method == "GET", path == "/api/library/stats" || path == "/api/library/stats/cached" {
-            let total = (try? await database.trackCount()) ?? 0
-            let genres = await database.topGenres(limit: 40)
+            let numbers = await numbers()
+            let genres = await database.topGenres(limit: 400)
             let moods = await database.allMoodNames()
             return Self.jsonResponse([
-                "total_tracks": total,
-                "genres": genres.map { ["genre": $0.genre, "count": $0.count] as [String: Any] },
+                "total_tracks": numbers.plexTracks,
+                "genres": genres.map { ["genre": $0.genre, "name": $0.genre, "count": $0.count] as [String: Any] },
+                "decades": numbers.decades.map { ["name": $0.name, "count": $0.count] as [String: Any] },
                 "moods": moods.prefix(40).map { ["mood": $0.mood, "count": $0.count] as [String: Any] },
+            ])
+        }
+
+        if method == "GET", path == "/api/library/status" {
+            let numbers = await numbers()
+            let (syncing, problem) = await MainActor.run {
+                (RoonClient.shared.isSyncing || RoonClient.shared.plexSyncRunning, RoonClient.shared.plexLastSyncMessage)
+            }
+            let last = ["plex_synced_at", "last_sync"].compactMap { (try? database.syncStateValue(forKey: $0)) ?? nil }.first
+            return Self.jsonResponse([
+                "track_count": numbers.plexTracks, "is_syncing": syncing,
+                "synced_at": Self.orNull(last),
+                "plex_connected": await plexConnected(), "needs_resync": false, "interrupted": false, "error": Self.orNull(problem),
             ])
         }
 
@@ -122,28 +76,18 @@ extension UnifiedAPIRouter {
         }
 
         if method == "GET", path == "/api/library/search" {
-            let q = (query["q"] ?? "").lowercased()
             let limit = min(200, max(1, Int(query["limit"] ?? "40") ?? 40))
-            let rows = await database.unifiedTrackRows()
-            let matches = rows.filter { t in
-                q.isEmpty || t.title.lowercased().contains(q)
-                    || t.artist.lowercased().contains(q)
-                    || t.album.lowercased().contains(q)
-            }.prefix(limit)
-            return Self.jsonResponse(matches.map { t in
-                [
-                    "rating_key": t.id, "title": t.title, "artist": t.artist, "album": t.album,
-                    "year": t.year as Any, "bpm": t.bpm as Any, "camelot": t.camelot as Any,
-                    "energy": t.energy as Any, "image_key": t.imageKey as Any,
-                    "duration_ms": t.duration.map { Int($0 * 1000) } as Any,
-                ] as [String: Any]
+            let found = await database.searchUnifiedTracks(query["q"] ?? "", limit: limit)
+            return Self.jsonResponse(found.map { t in
+                Self.trackDict(t).merging(["art_url": "/api/art/\(t.albumKey ?? t.id)"]) { a, _ in a }
             })
         }
 
         if method == "POST", path == "/api/library/sync" {
             await MainActor.run {
                 let c = RoonClient.shared
-                if c.plexLinked { Task { await c.runPlexSync() } }
+                // The server reads Plex's own key on this Mac, so "linked" (a sign-in on a phone) is not the question here.
+                if c.plexSyncEnabled || c.plexLinked { Task { await c.runPlexSync() } }
                 else { c.startSync() }
             }
             return Self.jsonResponse(["started": true])
@@ -155,9 +99,8 @@ extension UnifiedAPIRouter {
             guard !rawID.isEmpty, !rawID.contains(".."), !rawID.contains("\0") else {
                 return Self.errorResponse("400 Bad Request", "Invalid track ID")
             }
-            let altID = rawID.hasPrefix("plex::") ? String(rawID.dropFirst(6)) : "plex::\(rawID)"
-            let rows = await database.unifiedTrackRows()
-            let track = rows.first { $0.id == rawID || $0.id == altID || $0.matchKey == rawID }
+            let id = TrackKey.internalID(rawID)
+            let track = await database.unifiedTracks(ids: [id])[id]
             let resolvedPath: String? = track?.filePath.flatMap { $0.isEmpty ? nil : $0 }
                 ?? track?.matchKey.flatMap { bridge.audioFilePath?($0) }
                 ?? bridge.audioFilePath?(rawID)
@@ -175,141 +118,150 @@ extension UnifiedAPIRouter {
         // Artwork proxy (avoids exposing Plex token to browser)
         if method == "GET", path.hasPrefix("/api/art/") {
             let rawID = String(path.dropFirst("/api/art/".count)).removingPercentEncoding ?? ""
-            let key = rawID.hasPrefix("plex::") ? String(rawID.dropFirst(6)) : rawID
-            if let plex = await Self.currentPlexClient(),
+            // A track's own picture is often empty; its album has the cover.
+            let id = TrackKey.internalID(rawID)
+            let album = await database.unifiedTracks(ids: [id])[id]?.albumKey
+            if let key = TrackKey.plexRatingKey(album ?? id), let plex = await plexClient(),
                let data = try? await plex.albumArtData(albumRatingKey: key, size: Int(query["size"] ?? "300") ?? 300) {
                 return ("200 OK", data, "image/jpeg")
             }
             return ("404 Not Found", Data(), "text/plain")
         }
 
-        // Roon status, zones, Now Playing & playback control
-        if method == "GET", path == "/api/roon" {
-            let snapshot: RoonStatusSnapshot = await MainActor.run {
-                let c = RoonClient.shared
-                let zones: [RoonZoneSnapshot] = c.zones.map { z in
-                    let vol = z.outputs.first?.volume
-                    let np = z.nowPlaying.map { item in
-                        RoonNowPlayingSnapshot(
-                            title: item.title,
-                            artist: item.artist,
-                            album: item.album,
-                            length: item.length,
-                            seekPosition: z.seekPosition,
-                            imageKey: item.imageKey
-                        )
-                    }
-                    return RoonZoneSnapshot(
-                        zoneID: z.id,
-                        displayName: z.displayName,
-                        state: z.state.rawValue,
-                        volume: vol?.value,
-                        isMuted: vol?.isMuted ?? false,
-                        nowPlaying: np
-                    )
-                }
-                return RoonStatusSnapshot(
-                    status: c.connectionState.isConnected ? "connected" : "disconnected",
-                    zones: zones
-                )
-            }
-            return Self.encodableResponse(snapshot)
-        }
+        return await handleRoonRoutes(method: method, path: path, query: query, body: body)
+    }
 
-        if method == "GET", path == "/api/roon/now" {
-            let response: RoonNowResponse = await MainActor.run {
-                let zones = RoonClient.shared.zones.map { z in
-                    RoonNowZoneRow(
-                        zoneID: z.id,
-                        displayName: z.displayName,
-                        state: z.state.rawValue,
-                        title: z.nowPlaying?.title,
-                        artist: z.nowPlaying?.artist,
-                        album: z.nowPlaying?.album,
-                        imageKey: z.nowPlaying?.imageKey,
-                        seekPosition: z.seekPosition,
-                        length: z.nowPlaying?.length
-                    )
-                }
-                return RoonNowResponse(zones: zones)
+    // MARK: - Roon
+
+    private static func roonFailure(_ error: Error) -> (String, Data, String) {
+        let status = switch error {
+        case RoonControlError.notConnected: "503 Service Unavailable"
+        case RoonControlError.unknownZone, RoonControlError.unknownPlaylist, RoonControlError.notInLibrary: "404 Not Found"
+        case RoonControlError.unknownAction, RoonControlError.noVolume: "400 Bad Request"
+        default: "409 Conflict"
+        }
+        return errorResponse(status, error.localizedDescription)
+    }
+
+    private static func volumeDict(_ zone: Zone) -> Any {
+        guard let out = zone.outputs.first(where: { $0.volume != nil }), let v = out.volume else { return NSNull() }
+        let steps = v.type == "incremental"
+        return ["output_id": out.id, "type": v.type ?? "number", "min": v.min, "max": v.max,
+                "value": steps ? NSNull() : v.value as Any, "step": v.step, "is_muted": v.isMuted] as [String: Any]
+    }
+
+    private func handleRoonRoutes(method: String, path: String, query: [String: String], body: Data) async -> (String, Data, String)? {
+        guard path == "/api/roon" || path.hasPrefix("/api/roon/") else { return nil }
+
+        if method == "GET", path == "/api/roon" || path == "/api/roon/now" {
+            let (zones, connected) = await MainActor.run {
+                (RoonClient.shared.zones, RoonClient.shared.connectionState.isConnected)
             }
-            return Self.encodableResponse(response)
+            if path == "/api/roon" {
+                return Self.jsonResponse([
+                    "enabled": true, "status": connected ? "connected" : "disconnected",
+                    "error": NSNull(), "hint": connected ? NSNull() : "Geen verbinding met Roon." as Any,
+                    "zones": zones.sorted { $0.displayName.lowercased() < $1.displayName.lowercased() }.map { z in
+                        [
+                            "id": z.id, "zone_id": z.id, "name": z.displayName, "display_name": z.displayName,
+                            "state": z.state.rawValue, "volume": Self.volumeDict(z),
+                            "now_playing": z.nowPlaying.map { np in
+                                [np.artist, np.title].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " - ")
+                            } ?? "",
+                        ] as [String: Any]
+                    },
+                ])
+            }
+            var rows: [[String: Any]] = []
+            for z in zones.sorted(by: { ($0.state == .playing ? 0 : 1, $0.displayName) < ($1.state == .playing ? 0 : 1, $1.displayName) }) {
+                guard let np = z.nowPlaying, !np.title.isEmpty else { continue }
+                let track = await database.libraryTrack(artist: np.artist, title: np.title)
+                rows.append([
+                    "zone_id": z.id, "zone": z.displayName, "display_name": z.displayName, "state": z.state.rawValue,
+                    "title": np.title, "artist": np.artist ?? "", "album": np.album ?? "",
+                    "length": Self.orNull(np.length), "position": Self.orNull(z.seekPosition.map { Int($0) }),
+                    "rating_key": Self.orNull(track?.id), "album_key": Self.orNull(track?.albumKey),
+                    "volume": Self.volumeDict(z),
+                ])
+            }
+            return Self.jsonResponse(["zones": rows])
         }
 
         if method == "GET", path == "/api/roon/playlist" {
-            let title = query["title"] ?? ""
-            return Self.jsonResponse(["found": false, "titles": [], "note": "Playlists synced via M3U8: \(title)"])
+            do {
+                let titles = try await RoonClient.shared.roonPlaylistTitles(query["title"] ?? "")
+                return Self.jsonResponse(["found": titles != nil, "titles": titles ?? []])
+            } catch { return Self.roonFailure(error) }
         }
 
-        if method == "POST", path == "/api/roon/play" {
-            let d = Self.parseJSONBody(body)
-            let zoneID = (d["zone_id"] as? String) ?? ""
-            var title = d["title"] as? String
-            if let sid = d["schedule_id"] as? String, let sched = await database.getScheduledMix(id: sid) {
-                title = sched.playlistTitle
-            }
-            guard !zoneID.isEmpty, let title, !title.isEmpty else {
-                return Self.errorResponse("400 Bad Request", "zone_id and title/schedule_id required")
-            }
-            runLog.write(kind: "roon", record: ["zone_id": zoneID, "title": title, "shuffle": d["shuffle"] as? Bool ?? false, "ok": true])
-            let cmd: [String: Any] = ["action": "play_playlist", "zone_id": zoneID, "name": title]
-            if let cmdData = try? JSONSerialization.data(withJSONObject: cmd) {
-                let client = await MainActor.run { RoonClient.shared }
-                _ = await client.runRemoteCommandData(cmdData)
-            }
-            return Self.jsonResponse(["playing": title])
+        guard method == "POST" else { return nil }
+        let d = Self.parseJSONBody(body)
+        guard let zoneID = d["zone_id"] as? String, !zoneID.isEmpty else {
+            return Self.errorResponse("400 Bad Request", "Kies een Roon-zone.")
         }
-
-        if method == "POST", path == "/api/roon/control" {
-            let d = Self.parseJSONBody(body)
-            guard let zoneID = d["zone_id"] as? String, let action = d["action"] as? String else {
-                return Self.errorResponse("400 Bad Request", "zone_id and action required")
+        var log: [String: Any] = ["zone_id": zoneID, "command": String(path.dropFirst("/api/roon/".count))]
+        do {
+            var answer: [String: Any] = ["ok": true]
+            switch path {
+            case "/api/roon/play":
+                var title = d["title"] as? String ?? ""
+                if let sid = d["schedule_id"] as? String, let sched = await database.getScheduledMix(id: sid) {
+                    title = sched.playlistTitle
+                }
+                let shuffle = d["shuffle"] as? Bool ?? false
+                let keys = ((d["track_keys"] as? [String]) ?? []).map(TrackKey.internalID)
+                log["title"] = title
+                if !keys.isEmpty {
+                    // A mix that isn't saved: hand the tracks over one by one.
+                    let byID = await database.unifiedTracks(ids: keys)
+                    var tracks = keys.compactMap { byID[$0] }
+                    if shuffle { tracks.shuffle() }
+                    try await RoonClient.shared.playInZone(tracks.map(Self.roonRecord), zoneID: zoneID)
+                } else {
+                    guard !title.isEmpty else { return Self.errorResponse("400 Bad Request", "Kies wat er moet spelen.") }
+                    try await RoonClient.shared.playRoonPlaylist(title, zoneID: zoneID, shuffle: shuffle)
+                }
+                answer["playing"] = title
+            case "/api/roon/control":
+                let action = d["action"] as? String ?? ""
+                log["action"] = action
+                try await RoonClient.shared.controlZone(zoneID, action: action)
+                answer["action"] = action
+            case "/api/roon/volume":
+                let how = d["how"] as? String ?? "absolute"
+                let value = Int(((d["value"] as? NSNumber)?.doubleValue ?? 0).rounded())
+                log["how"] = how
+                log["value"] = value
+                try await RoonClient.shared.changeZoneVolume(zoneID, how: how, value: value)
+            case "/api/roon/play-album":
+                let artist = d["artist"] as? String ?? "", album = d["album"] as? String ?? "", title = d["title"] as? String ?? ""
+                let name = "\(artist) - \(title.isEmpty ? album : title)"
+                log["title"] = name
+                let tracks: [UnifiedTrackMeta]
+                if title.isEmpty {
+                    // The same album can be there from Plex and from Roon: one copy of each song is enough.
+                    var seen: Set<String> = []
+                    tracks = await database.albumTracks(artist: artist, album: album)
+                        .filter { seen.insert(TrackIdentity.normalise($0.title)).inserted }
+                } else {
+                    tracks = [await database.libraryTrack(artist: artist, title: title)].compactMap { $0 }
+                }
+                guard !tracks.isEmpty else { throw RoonControlError.notInLibrary(name) }
+                try await RoonClient.shared.playInZone(tracks.map(Self.roonRecord), zoneID: zoneID)
+                answer["playing"] = name
+            default:
+                return nil
             }
-            let cmd: [String: Any] = ["action": action, "zone_id": zoneID]
-            let client = await MainActor.run { RoonClient.shared }
-            let ok = await client.runRemoteCommandData(
-                (try? JSONSerialization.data(withJSONObject: cmd)) ?? Data()
-            )
-            return ok ? Self.jsonResponse(["ok": true, "action": action])
-                      : Self.errorResponse("409 Conflict", "Roon control failed")
+            runLog.write(kind: "roon", record: log.merging(["ok": true]) { a, _ in a })
+            return Self.jsonResponse(answer)
+        } catch {
+            runLog.write(kind: "roon", record: log.merging(["ok": false, "error": error.localizedDescription]) { a, _ in a })
+            return Self.roonFailure(error)
         }
+    }
 
-        if method == "POST", path == "/api/roon/volume" {
-            let d = Self.parseJSONBody(body)
-            guard let zoneID = d["zone_id"] as? String else {
-                return Self.errorResponse("400 Bad Request", "zone_id required")
-            }
-            let how = (d["how"] as? String) ?? "absolute"
-            let value = (d["value"] as? Double) ?? 0
-            let cmd: [String: Any] = [
-                "action": how == "mute" ? "mute" : (how == "unmute" ? "unmute" : "set_volume"),
-                "zone_id": zoneID,
-                "value": value,
-            ]
-            let client = await MainActor.run { RoonClient.shared }
-            _ = await client.runRemoteCommandData(
-                (try? JSONSerialization.data(withJSONObject: cmd)) ?? Data()
-            )
-            return Self.jsonResponse(["ok": true])
-        }
-
-        if method == "POST", path == "/api/roon/play-album" {
-            let d = Self.parseJSONBody(body)
-            guard let zoneID = d["zone_id"] as? String, let artist = d["artist"] as? String else {
-                return Self.errorResponse("400 Bad Request", "zone_id and artist required")
-            }
-            let album = (d["album"] as? String) ?? ""
-            let title = (d["title"] as? String) ?? ""
-            let cmd: [String: Any] = title.isEmpty
-                ? ["action": "play_album", "zone_id": zoneID, "artist": artist, "album": album]
-                : ["action": "play_track", "zone_id": zoneID, "artist": artist, "title": title, "album": album]
-            let client = await MainActor.run { RoonClient.shared }
-            _ = await client.runRemoteCommandData(
-                (try? JSONSerialization.data(withJSONObject: cmd)) ?? Data()
-            )
-            return Self.jsonResponse(["playing": title.isEmpty ? "\(artist) - \(album)" : "\(artist) - \(title)"])
-        }
-
-        return nil
+    /// Roon has its own ids, so a library row is looked up there by artist and title.
+    private static func roonRecord(_ t: UnifiedTrackMeta) -> TrackRecord {
+        TrackRecord(id: BrowseService.qobuzSearchKey(artist: t.artist, title: t.title), title: t.title, artist: t.artist, album: t.album)
     }
 }

@@ -1,42 +1,32 @@
-import { authHeaders, promptForToken } from './api.js';
+import { send } from './api.js';
 
+/// Reads a stream of events until it ends. An `error` event, or an end without `complete`, is thrown.
 export async function streamSSE(path, body, handlers) {
-  const payload = JSON.stringify(body);
-  const doFetch = () => fetch(path, {
+  const res = await send(path, {
     method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json', Accept: 'text/event-stream' }),
-    body: payload,
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify(body),
   });
-  let res = await doFetch();
-  if (res.status === 401 && promptForToken()) {
-    res = await doFetch();
-  }
-  if (!res.ok || !res.body) {
-    throw new Error(`HTTP ${res.status}`);
-  }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-
+  let complete = false;
   while (true) {
-    const { value, done } = await reader.read();
+    const { value, done } = await reader.read().catch(() => { throw new Error('De verbinding werd verbroken.'); });
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
-    let sep;
-    while ((sep = buffer.indexOf('\n\n')) !== -1) {
-      const frame = buffer.slice(0, sep);
-      buffer = buffer.slice(sep + 2);
-      let event = 'message';
-      let dataStr = '';
-      for (const line of frame.split('\n')) {
-        if (line.startsWith('event:')) event = line.slice(6).trim();
-        else if (line.startsWith('data:')) dataStr += line.slice(5).trim();
-      }
-      if (!dataStr) continue;
-      try {
-        const data = JSON.parse(dataStr);
-        if (handlers[event]) handlers[event](data);
-      } catch (_) {}
+    let end;
+    while ((end = buffer.indexOf('\n\n')) !== -1) {
+      const lines = buffer.slice(0, end).split('\n');
+      buffer = buffer.slice(end + 2);
+      const event = lines.find(l => l.startsWith('event:'))?.slice(6).trim() || 'message';
+      const text = lines.filter(l => l.startsWith('data:')).map(l => l.slice(5).trim()).join('');
+      if (!text) continue;
+      const data = JSON.parse(text);
+      if (event === 'error') throw new Error(data.message || 'Het maken is mislukt.');
+      if (event === 'complete') complete = true;
+      handlers[event]?.(data);
     }
   }
+  if (!complete) throw new Error('De verbinding stopte voordat de mix klaar was.');
 }

@@ -33,13 +33,16 @@ extension UnifiedAPIRouter {
         // Song Alchemy (vector arithmetic: sum(plus) - sum(minus))
         if method == "POST", path == "/api/sonic/alchemy" {
             let d = Self.parseJSONBody(body)
-            let plusIDs = (d["plus"] as? [String]) ?? []
-            let minusIDs = (d["minus"] as? [String]) ?? []
+            let plusIDs = ((d["plus"] as? [String]) ?? []).map(TrackKey.internalID)
+            let minusIDs = ((d["minus"] as? [String]) ?? []).map(TrackKey.internalID)
             let limit = min(100, max(1, (d["limit"] as? Int) ?? 25))
             guard let matrix = await database.embeddingsMatrix() else {
                 return Self.errorResponse("503 Service Unavailable", "No embeddings available")
             }
             let idx = matrix.indexByKey()
+            guard plusIDs.contains(where: { idx[$0] != nil }) else {
+                return Self.errorResponse("400 Bad Request", "Kies minstens één nummer dat al op klank is geanalyseerd.")
+            }
             var acc = [Float](repeating: 0, count: matrix.dim)
             for id in plusIDs {
                 if let r = idx[id] {
@@ -62,23 +65,23 @@ extension UnifiedAPIRouter {
             guard let matrix = await database.embeddingsMatrix() else {
                 return Self.jsonResponse(["points": []])
             }
-            let meta = await database.unifiedTrackRows()
-            let byID = Dictionary(meta.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             let step = max(1, matrix.count / maxPoints)
             var sampledIDs: [String] = []
             var sampledFlat: [Float] = []
-            for r in stride(from: 0, to: matrix.count, by: step) {
+            let hasPlex = matrix.keys.contains(where: TrackKey.isPlex)
+            for r in stride(from: 0, to: matrix.count, by: step) where !hasPlex || TrackKey.isPlex(matrix.keys[r]) {
                 sampledIDs.append(matrix.keys[r])
                 sampledFlat.append(contentsOf: matrix.vector(at: r))
                 if sampledIDs.count >= maxPoints { break }
             }
+            let byID = await database.unifiedTracks(ids: sampledIDs)
             let pts = PCAProjector.project(flat: sampledFlat, n: sampledIDs.count, dim: matrix.dim)
             let out: [[String: Any]] = zip(sampledIDs, pts).map { tid, pt in
                 let m = byID[tid]
                 return [
                     "rating_key": tid, "x": (pt.x * 1000).rounded() / 1000, "y": (pt.y * 1000).rounded() / 1000,
                     "title": m?.title ?? "", "artist": m?.artist ?? "", "camelot": m?.camelot ?? "",
-                    "bpm": m?.bpm as Any, "energy": m?.energy as Any,
+                    "bpm": Self.orNull(m?.bpm), "energy": Self.orNull(m?.energy), "image_key": Self.orNull(m?.imageKey ?? m?.albumKey),
                 ]
             }
             return Self.jsonResponse(["points": out])
@@ -87,42 +90,46 @@ extension UnifiedAPIRouter {
         // DJ Set builder (harmonic Camelot + BPM flow)
         if method == "POST", path == "/api/dj/set" {
             let d = Self.parseJSONBody(body)
-            let seedID = d["seed_key"] as? String
+            let seedID = (d["seed_key"] as? String).map(TrackKey.internalID)
             let targetCount = min(60, max(5, (d["track_count"] as? Int) ?? 20))
-            let rows = await database.unifiedTrackRows().filter { $0.bpm != nil && $0.camelot != nil }
+            // The start may be any track, a live one too; what follows it are regular recordings.
+            let known = await database.unifiedTrackRows().filter { $0.bpm != nil && $0.camelot != nil }
+            let rows = MixSelection.playable(known).filter { !$0.isLive && !TrackIdentity.looksLikeOuttake(title: $0.title) }
             guard !rows.isEmpty else { return Self.jsonResponse(["tracks": []]) }
-            let start = seedID.flatMap { sid in rows.first { $0.id == sid } } ?? rows[0]
+            let seed = seedID.flatMap { sid in known.first { $0.id == sid } }
+            if seedID != nil, seed == nil {
+                return Self.errorResponse("400 Bad Request", "Van dit nummer zijn tempo en toonsoort nog niet bekend.")
+            }
+            let start = seed ?? rows.randomElement()!
+            // Mixing well is not enough: the next track also has to sound like it belongs, and be somebody else's.
+            let matrix = await database.embeddingsMatrix()
+            let near = matrix.map { SoundAffinity.bonuses(near: [start.id], matrix: $0, allowed: Set(rows.map(\.id))) } ?? [:]
+            var artists: Set<String> = [TrackIdentity.normalisedPrimaryArtist(start.artist)]
             var used: Set<String> = [start.id]
             var set = [start]
             while set.count < targetCount {
                 let last = set.last!
                 let compat = Camelot.compatible(last.camelot ?? "")
                 let bpm0 = last.bpm ?? 120
-                let next = rows.filter { !used.contains($0.id) }.min { a, b in
-                    func cost(_ t: UnifiedTrackMeta) -> Double {
-                        let keyPen = compat.contains(t.camelot ?? "") ? 0.0 : 4.0
-                        let bpmDiff = abs((t.bpm ?? bpm0) - bpm0)
-                        return keyPen + bpmDiff / 10.0
-                    }
-                    return cost(a) < cost(b)
+                func cost(_ t: UnifiedTrackMeta) -> Double {
+                    let keyPen = compat.contains(t.camelot ?? "") ? 0.0 : 4.0
+                    return keyPen + abs((t.bpm ?? bpm0) - bpm0) / 10.0 - (near[t.id] ?? 0)
                 }
-                guard let chosen = next else { break }
+                let free = rows.lazy.filter { !used.contains($0.id) }.map { (cost($0), $0) }.sorted { $0.0 < $1.0 }
+                guard let chosen = (free.first { !artists.contains(TrackIdentity.normalisedPrimaryArtist($0.1.artist)) } ?? free.first)?.1
+                else { break }
+                artists.insert(TrackIdentity.normalisedPrimaryArtist(chosen.artist))
                 used.insert(chosen.id)
                 set.append(chosen)
             }
-            return Self.jsonResponse(["tracks": set.map { t in
-                [
-                    "rating_key": t.id, "title": t.title, "artist": t.artist, "album": t.album,
-                    "bpm": t.bpm as Any, "camelot": t.camelot as Any, "energy": t.energy as Any,
-                    "image_key": t.imageKey as Any,
-                ] as [String: Any]
-            }])
+            return Self.jsonResponse(["tracks": set.map(Self.trackDict)])
         }
 
         // Live DJ harmonic next tracks
         if method == "GET", path == "/api/dj/live" {
-            let key = query["key"] ?? ""
-            let all = await database.unifiedTrackRows()
+            let key = TrackKey.internalID(query["key"] ?? "")
+            let rows = await database.unifiedTrackRows()
+            let all = MixSelection.playable(rows) + rows.filter { $0.id == key && !TrackKey.isPlex(key) }
             guard let seed = all.first(where: { $0.id == key }) else {
                 return Self.jsonResponse(["seed": NSNull(), "suggestions": []])
             }
@@ -132,11 +139,14 @@ extension UnifiedAPIRouter {
                 .sorted { abs(($0.bpm ?? bpm0) - bpm0) < abs(($1.bpm ?? bpm0) - bpm0) }
                 .prefix(20)
             return Self.jsonResponse([
-                "seed": ["rating_key": seed.id, "title": seed.title, "artist": seed.artist, "bpm": seed.bpm as Any, "camelot": seed.camelot as Any],
-                "suggestions": picks.map { t in
-                    ["rating_key": t.id, "title": t.title, "artist": t.artist, "bpm": t.bpm as Any, "camelot": t.camelot as Any, "energy": t.energy as Any] as [String: Any]
-                },
+                "seed": Self.trackDict(seed), "suggestions": picks.map(Self.trackDict),
             ])
+        }
+
+        // MediaSage fetched the analyses over HTTP; here they are in the same database.
+        if method == "POST", path == "/api/audio/import" {
+            await cache.forget()
+            return Self.jsonResponse(["started": false, "ok": true, "detail": "Analyses staan al in dezelfde bibliotheek."])
         }
 
         // Analyzer status, diagnostics, calibration & Plex mood sync
@@ -167,17 +177,22 @@ extension UnifiedAPIRouter {
             return Self.jsonResponse(report)
         }
         if method == "POST", path == "/api/moods/sync" {
-            guard let plex = await Self.currentPlexClient(),
+            guard let plex = await plexClient(),
                   let section = try? await plex.musicSection() else {
                 return Self.errorResponse("503 Service Unavailable", "Plex not available")
             }
-            let tags = (try? await plex.moodTags(inSection: section.key)) ?? []
             var pairs: [(trackID: String, mood: String)] = []
-            for tag in tags {
-                let keys = (try? await plex.trackRatingKeys(inSection: section.key, moodID: tag.id)) ?? []
-                for k in keys { pairs.append(("plex::\(k)", tag.title)) }
-            }
-            try? await database.replacePlexMoods(pairs)
+            let tags: [PlexClient.MoodTag]
+            do {
+                tags = try await plex.moodTags(inSection: section.key)
+                for tag in tags {
+                    let keys = try await plex.trackRatingKeys(inSection: section.key, moodID: tag.id)
+                    for k in keys { pairs.append((TrackKey.plexPrefix + k, tag.title)) }
+                }
+                // Half an answer must not replace the tags that are there.
+                guard !pairs.isEmpty else { throw PlexClient.PlexError.malformedResponse("geen stemmingen") }
+                try await database.replacePlexMoods(pairs)
+            } catch { return Self.errorResponse("502 Bad Gateway", error.localizedDescription) }
             return Self.jsonResponse(["ok": true, "moods": tags.count, "links": pairs.count])
         }
 
@@ -204,23 +219,19 @@ extension UnifiedAPIRouter {
         var scores = [Float](repeating: 0, count: matrix.count)
         vDSP_mmul(normFlat, 1, q, 1, &scores, 1, vDSP_Length(matrix.count), 1, vDSP_Length(matrix.dim))
 
-        let topIdx = (0..<matrix.count)
-            .filter { !excluding.contains(matrix.keys[$0]) }
+        // One row per song, the copy Plex can play.
+        let hasPlex = matrix.keys.contains(where: TrackKey.isPlex)
+        var seen: Set<String> = []
+        let ranked = (0..<matrix.count)
+            .filter { !excluding.contains(matrix.keys[$0]) && (!hasPlex || TrackKey.isPlex(matrix.keys[$0])) }
             .sorted { scores[$0] > scores[$1] }
-            .prefix(limit)
-
-        let meta = await database.unifiedTrackRows()
-        let byID = Dictionary(meta.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let items: [[String: Any]] = topIdx.compactMap { r in
-            let tid = matrix.keys[r]
-            guard let t = byID[tid] else { return nil }
-            return [
-                "rating_key": t.id, "title": t.title, "artist": t.artist, "album": t.album,
-                "score": ((Double(scores[r]) * 1000).rounded() / 1000),
-                "bpm": t.bpm as Any, "camelot": t.camelot as Any, "energy": t.energy as Any,
-                "image_key": t.imageKey as Any,
-            ]
+        var hits: [Int] = []
+        for r in ranked where hits.count < limit {
+            if seen.insert(matrix.matchKeys[r]).inserted { hits.append(r) }
         }
-        return jsonResponse(["tracks": items])
+        let byID = await database.unifiedTracks(ids: hits.map { matrix.keys[$0] })
+        return jsonResponse(["tracks": hits.compactMap { r -> [String: Any]? in
+            byID[matrix.keys[r]].map { trackDict($0).merging(["score": (Double(scores[r]) * 1000).rounded() / 1000]) { a, _ in a } }
+        }])
     }
 }

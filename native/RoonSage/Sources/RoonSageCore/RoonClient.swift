@@ -341,6 +341,8 @@ public final class RoonClient {
         zoneMap = Dictionary(uniqueKeysWithValues: new.map { ($0.id, $0) })
     }
     public internal(set) var isSyncing = false
+    /// The Plex import is running; `isSyncing` is about the Roon walk.
+    public internal(set) var plexSyncRunning = false
     public internal(set) var syncProgress = SyncProgress(phase: "", albumsCompleted: 0, albumsTotal: 0, tracksFound: 0)
     public internal(set) var trackCount = 0
     public internal(set) var isGenreSyncing = false

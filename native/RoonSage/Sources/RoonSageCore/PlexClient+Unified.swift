@@ -192,10 +192,6 @@ extension PlexClient {
                 toRemove.append(itemID)
             }
         }
-        for itemID in toRemove {
-            _ = try? await requestData(method: "DELETE", path: "/playlists/\(playlistID)/items/\(itemID)",
-                                       query: [], acceptJSON: false)
-        }
         let missingKeys = ratingKeys.filter { existingByKey[$0] == nil }
         if !missingKeys.isEmpty {
             let machineID = try await machineIdentifier()
@@ -213,6 +209,16 @@ extension PlexClient {
                freshIDs[rk] == nil {
                 freshIDs[rk] = itemID
             }
+        }
+        // Plex skips keys it does not know without an error, so count what really landed.
+        let landed = ratingKeys.filter { freshIDs[$0] != nil }.count
+        guard landed * 10 >= Set(ratingKeys).count * 9 else {
+            throw PlexError.malformedResponse("maar \(landed) van de \(ratingKeys.count) nummers staan in de playlist")
+        }
+        // Only now drop the old ones: a failure above leaves the previous playlist playable.
+        for itemID in toRemove {
+            _ = try await requestData(method: "DELETE", path: "/playlists/\(playlistID)/items/\(itemID)",
+                                      query: [], acceptJSON: false)
         }
         var previousItemID: String?
         for rk in ratingKeys {

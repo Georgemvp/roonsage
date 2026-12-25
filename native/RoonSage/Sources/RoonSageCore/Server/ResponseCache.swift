@@ -1,0 +1,113 @@
+import Foundation
+
+/// Remembers what is expensive to work out (seconds on a large library) and changes slowly. Pages and MacStatus ask
+/// for the same numbers every minute; callers that arrive while a value is being made wait for that one.
+actor ResponseCache {
+    private struct Entry { let made: Date; let value: any Sendable }
+    private var entries: [String: Entry] = [:]
+    private var making: [String: Task<any Sendable, Never>] = [:]
+
+    /// With `stale`, a value up to that old is returned at once while a new one is made in the background. The health
+    /// check uses it: on a busy Mac, making the numbers took longer than MacStatus waits, which then reported a failure.
+    func value<T: Sendable>(_ key: String, seconds: TimeInterval, stale: TimeInterval = 0,
+                            _ make: @escaping @Sendable () async -> T) async -> T {
+        if let e = entries[key], let v = e.value as? T {
+            let age = Date().timeIntervalSince(e.made)
+            if age < seconds { return v }
+            if age < stale {
+                if making[key] == nil { Task { _ = await self.refresh(key, make) } }
+                return v
+            }
+        }
+        return await refresh(key, make)
+    }
+
+    private func refresh<T: Sendable>(_ key: String, _ make: @escaping @Sendable () async -> T) async -> T {
+        if let running = making[key], let v = await running.value as? T { return v }
+        let task = Task<any Sendable, Never> { await make() }
+        making[key] = task
+        let made = await task.value
+        making[key] = nil
+        entries[key] = Entry(made: Date(), value: made)
+        return made as! T  // swiftlint:disable:this force_cast
+    }
+
+    func forget(_ key: String? = nil) {
+        if let key { entries[key] = nil } else { entries.removeAll() }
+    }
+}
+
+struct HistorySummary: Sendable {
+    let songs: Set<String>
+    let artists: [String: Int]
+    let ownMix: [String: Double]
+    let listens: Int
+    let matched: Int
+    let newest: Double?
+}
+
+extension UnifiedAPIRouter {
+    func history() async -> HistorySummary {
+        let db = database
+        return await cache.value("history", seconds: 600) {
+            let listens = await db.combinedListenHistory()
+            let s = ListenerBalance.historySummary(listens: listens)
+            return HistorySummary(songs: s.songs, artists: s.artists, ownMix: s.ownMix, listens: listens.count,
+                                  matched: listens.filter { $0.trackID != nil }.count, newest: listens.last?.timestamp)
+        }
+    }
+
+    func profile() async -> ListenerBalance.ProfileSummary {
+        let db = database
+        return await cache.value("profile", seconds: 1800) { await ListenerBalance.buildProfile(database: db) }
+    }
+
+    func tasteRanks() async -> [String: Double] {
+        let db = database, model = tasteModel
+        return await cache.value("ranks", seconds: 900) { await model.ranks(database: db).0 }
+    }
+
+    func numbers() async -> DatabaseManager.LibraryNumbers {
+        let db = database
+        return await cache.value("numbers", seconds: 600, stale: 86_400) { await db.libraryNumbers() }
+    }
+
+    func plexConnected() async -> Bool {
+        let plexClient = plexClient
+        return await cache.value("plex", seconds: 60, stale: 300) {
+            guard let plex = await plexClient() else { return false }
+            return (try? await plex.machineIdentifier()) != nil
+        }
+    }
+
+    /// "1200 → 0.85" group, taste and heart for a set of tracks, keyed by library id.
+    func listenerView(of tracks: [UnifiedTrackMeta]) async -> [String: [String: Any]] {
+        let hist = await history(), ranks = await tasteRanks(), votes = await database.currentVotes()
+        var out: [String: [String: Any]] = [:]
+        for t in tracks {
+            var e: [String: Any] = [
+                "favourite": votes[t.id] == "up",
+                "group": ListenerBalance.classify(artist: t.artist, title: t.title,
+                                                  heardSongs: hist.songs, artistCounts: hist.artists),
+            ]
+            if let r = ranks[t.id] { e["taste"] = Self.round2(r) }
+            out[t.id] = e
+        }
+        return out
+    }
+
+    static func round2(_ v: Double) -> Double { (v * 100).rounded() / 100 }
+
+    /// nil becomes JSON null.
+    static func orNull(_ v: Any?) -> Any { v ?? NSNull() }
+
+    static func trackDict(_ t: UnifiedTrackMeta) -> [String: Any] {
+        [
+            "rating_key": t.id, "title": t.title, "artist": t.artist, "album": t.album,
+            "album_key": orNull(t.albumKey), "image_key": orNull(t.imageKey ?? t.albumKey),
+            "year": orNull(t.year), "duration_ms": orNull(t.duration.map { Int($0 * 1000) }),
+            "bpm": orNull(t.bpm.map { ($0 * 10).rounded() / 10 }), "camelot": orNull(t.camelot),
+            "energy": orNull(t.energy.map(round2)),
+        ]
+    }
+}

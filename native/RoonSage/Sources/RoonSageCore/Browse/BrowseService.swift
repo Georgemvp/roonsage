@@ -226,6 +226,52 @@ actor BrowseService {
         return result
     }
 
+    // MARK: - Playlists
+
+    private static let playlistSession = "roonsage_playlists"
+
+    private func playlistItem(names: Set<String>) async throws -> Item? {
+        try await browseAll(to: nil, sessionKey: Self.playlistSession, hierarchy: "playlists", popAll: true)
+            .first { names.contains($0.title) && $0.itemKey != nil }
+    }
+
+    /// The titles Roon has for a playlist right now, nil when it doesn't know it. Only looks: no zone, no action.
+    ///
+    /// Roon reads a changed M3U8 a moment after it was written; playing before that starts the old contents.
+    func playlistTitles(names: Set<String>) async throws -> [String]? {
+        guard let item = try await playlistItem(names: names) else { return nil }
+        // The first entry is the button that plays the whole list; it has no artist line.
+        return try await browseAll(to: item.itemKey, sessionKey: Self.playlistSession, hierarchy: "playlists")
+            .filter { !($0.subtitle ?? "").isEmpty }.map(\.title)
+    }
+
+    /// Plays a playlist by its name in Roon. False when Roon doesn't know it (yet).
+    func playPlaylist(names: Set<String>, zoneID: String, shuffle: Bool) async throws -> Bool {
+        guard let item = try await playlistItem(names: names) else { return false }
+        func step(_ key: String?) async throws -> [Item] {
+            var body: [String: Any] = ["hierarchy": "playlists", "zone_or_output_id": zoneID,
+                                       "multi_session_key": Self.playlistSession]
+            if let key { body["item_key"] = key }
+            let resp = try await transport.request("\(RoonService.browse)/browse", body: body)
+            guard let list = resp["list"] as? [String: Any], let count = list["count"] as? Int, count > 0 else { return [] }
+            return try await load(hierarchy: "playlists", sessionKey: Self.playlistSession, offset: 0, count: min(count, 20))
+        }
+        // Playlist → "Play Playlist" → Play Now / Shuffle.
+        var items = try await step(item.itemKey)
+        for _ in 0..<3 {
+            let actions = items.filter { $0.hint == "action" && $0.itemKey != nil }
+            if !actions.isEmpty {
+                let wanted = shuffle ? "Shuffle" : "Play Now"
+                let action = actions.first { $0.title.localizedCaseInsensitiveContains(wanted) } ?? actions[0]
+                _ = try await step(action.itemKey)
+                return true
+            }
+            guard let next = items.first(where: { $0.hint == "action_list" && $0.itemKey != nil }) else { return false }
+            items = try await step(next.itemKey)
+        }
+        return false
+    }
+
     // MARK: - Genre mapping
 
     /// Walk the Roon `genres` hierarchy and return albumTitle(lowercased) → [genre].

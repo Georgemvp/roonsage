@@ -240,7 +240,8 @@ public actor LLMClient {
     /// the truncated attempt are summed into the returned usage so cost tracking stays honest.
     public func completeWithUsage(
         system: String, user: String, config: LLMConfig,
-        jsonMode: Bool = false, temperature: Double? = nil, maxTokens: Int = 4096
+        jsonMode: Bool = false, temperature: Double? = nil, maxTokens: Int = 4096,
+        timeout: TimeInterval? = nil
     ) async throws -> CompletionWithUsage {
         var totalPrompt = 0
         var totalCompletion = 0
@@ -249,7 +250,7 @@ public actor LLMClient {
             let cap = attempt == 0 ? maxTokens : max(maxTokens * 2, 8192)
             let res = try await completeOnceWithUsage(
                 system: system, user: user, config: config,
-                jsonMode: jsonMode, temperature: temperature, maxTokens: cap
+                jsonMode: jsonMode, temperature: temperature, maxTokens: cap, timeout: timeout
             )
             totalPrompt += res.promptTokens
             totalCompletion += res.completionTokens
@@ -258,6 +259,8 @@ public actor LLMClient {
                 retried = true
                 continue
             }
+            // Half an answer is not an answer: callers would parse whatever happened to fit.
+            if truncated { throw LLMError.truncated }
             return CompletionWithUsage(
                 text: res.text,
                 promptTokens: totalPrompt,
@@ -271,7 +274,7 @@ public actor LLMClient {
 
     private func completeOnceWithUsage(
         system: String, user: String, config: LLMConfig,
-        jsonMode: Bool, temperature: Double?, maxTokens: Int
+        jsonMode: Bool, temperature: Double?, maxTokens: Int, timeout: TimeInterval?
     ) async throws -> (text: String, promptTokens: Int, completionTokens: Int, finishReason: String?) {
         switch config.provider {
         case .ollama:
@@ -291,7 +294,7 @@ public actor LLMClient {
                 "Content-Type": "application/json",
                 "x-api-key": config.apiKey,
                 "anthropic-version": "2023-06-01",
-            ], provider: .anthropic)
+            ], provider: .anthropic, timeout: timeout)
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let content = json["content"] as? [[String: Any]],
                   let text = (content.first { ($0["type"] as? String) == "text" }?["text"] as? String)
@@ -310,13 +313,12 @@ public actor LLMClient {
                     ["role": "user", "content": user],
                 ],
             ]
-            if let temperature { body["temperature"] = temperature }
-            if maxTokens > 0 { body["max_tokens"] = maxTokens }
+            Self.applySampling(to: &body, model: config.effectiveModel, temperature: temperature, maxTokens: maxTokens)
             if jsonMode { body["response_format"] = ["type": "json_object"] }
             let data = try await send(jsonBody: body, to: url, headers: [
                 "Content-Type": "application/json",
                 "Authorization": "Bearer \(config.apiKey)",
-            ], provider: config.provider)
+            ], provider: config.provider, timeout: timeout)
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let choices = json["choices"] as? [[String: Any]],
                   let first = choices.first,
@@ -446,8 +448,7 @@ public actor LLMClient {
                 ["role": "user",   "content": user]
             ]
         ]
-        if let temperature { body["temperature"] = temperature }
-        if maxTokens > 0 { body["max_tokens"] = maxTokens }
+        Self.applySampling(to: &body, model: config.effectiveModel, temperature: temperature, maxTokens: maxTokens)
         if jsonMode { body["response_format"] = ["type": "json_object"] }
 
         let data = try await send(jsonBody: body, to: url, headers: [
@@ -523,9 +524,26 @@ public actor LLMClient {
             body["tools"] = tools.map(\.openAIDefinition)
             body["tool_choice"] = "auto"
         }
+        applySampling(to: &body, model: model, temperature: temperature, maxTokens: maxTokens)
+        return body
+    }
+
+    /// Output room for a reasoning model: thinking counts towards `max_tokens`, and a 25-track mix has
+    /// used 17,300 tokens. A normal cap ends the answer before it starts.
+    static let reasoningMaxTokens = 32_000
+
+    /// Temperature and output cap for an OpenAI-shaped request. Mistral's reasoning models steer with
+    /// `reasoning_effort` instead and answer a `temperature` with HTTP 400.
+    nonisolated static func applySampling(
+        to body: inout [String: Any], model: String, temperature: Double?, maxTokens: Int
+    ) {
+        if let effort = ModelCatalog.reasoningEffort(model: model) {
+            body["reasoning_effort"] = effort
+            body["max_tokens"] = max(maxTokens, reasoningMaxTokens)
+            return
+        }
         if let temperature { body["temperature"] = temperature }
         if maxTokens > 0 { body["max_tokens"] = maxTokens }
-        return body
     }
 
     /// Parse an OpenAI-shaped chat reply into text + tool calls. Arguments may
@@ -567,15 +585,18 @@ public actor LLMClient {
     /// (timeouts, dropped connections, 429, 5xx) with exponential backoff.
     /// 401/403/4xx fail fast — retrying a bad key just wastes the user's time.
     private func send(
-        jsonBody: [String: Any], to url: URL, headers: [String: String], provider: LLMConfig.Provider
+        jsonBody: [String: Any], to url: URL, headers: [String: String], provider: LLMConfig.Provider,
+        timeout requestedTimeout: TimeInterval? = nil
     ) async throws -> Data {
-        let timeout: TimeInterval = provider == .ollama ? 180 : 60
+        let isReasoning = jsonBody["reasoning_effort"] != nil
+        let timeout = requestedTimeout ?? (provider == .ollama || isReasoning ? 180 : 60)
         var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = "POST"
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         req.httpBody = try JSONSerialization.data(withJSONObject: jsonBody)
 
-        let maxAttempts = 3
+        // A long generation that timed out once is retried once: three rounds of minutes help nobody.
+        let maxAttempts = timeout > 60 ? 2 : 3
         var attempt = 0
         while true {
             attempt += 1
@@ -670,6 +691,8 @@ public enum LLMError: LocalizedError {
     case providerError(String)
     case network(URLError)
     case toolsUnsupported(String)
+    /// The model hit its output cap twice; the answer is incomplete.
+    case truncated
 
     public var errorDescription: String? {
         switch self {
@@ -688,6 +711,8 @@ public enum LLMError: LocalizedError {
             "De AI gaf een fout: \(message)"
         case .network(let e):
             LLMError.describe(e)
+        case .truncated:
+            "Het antwoord van de AI werd afgekapt — vraag minder nummers of kies een ander model."
         case .toolsUnsupported(let provider):
             "De chat-DJ werkt nog niet met \(provider) — kies Mistral, OpenAI, Gemini of Ollama bij Instellingen → LLM."
         }

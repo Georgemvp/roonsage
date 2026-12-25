@@ -12,8 +12,16 @@ public final class UnifiedAPIRouter: Sendable {
     public let mixScheduler = MixScheduler()
     public let lbRecs = ListenBrainzRecs()
     public let runLog: RunLogStore
+    let cache = ResponseCache()
 
-    public init(database: DatabaseManager, bridge: AnalyzerBridge = .empty, runLog: RunLogStore = .shared) {
+    /// Where Plex is. Replaceable, so a test can never reach the real server.
+    let plexClient: @Sendable () async -> PlexClient?
+
+    public init(
+        database: DatabaseManager, bridge: AnalyzerBridge = .empty, runLog: RunLogStore = .shared,
+        plexClient: @escaping @Sendable () async -> PlexClient? = { await UnifiedAPIRouter.currentPlexClient() }
+    ) {
+        self.plexClient = plexClient
         self.database = database
         self.bridgeLock = OSAllocatedUnfairLock(initialState: bridge)
         self.runLog = runLog
@@ -55,8 +63,12 @@ public final class UnifiedAPIRouter: Sendable {
         return obj
     }
 
+    static var appVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev" }
+
     /// Resolves the active Plex client from `RoonClient.shared` (or local prefs token on macOS).
     public static func currentPlexClient() async -> PlexClient? {
+        // The unit tests run on the same Mac as the real Plex.
+        guard NSClassFromString("XCTestCase") == nil else { return nil }
         let baseStr = await MainActor.run { RoonClient.shared.plexBaseURL }
         guard let url = URL(string: baseStr),
               let token = PlexClient.availableToken(), !token.isEmpty else { return nil }
@@ -73,24 +85,36 @@ public final class UnifiedAPIRouter: Sendable {
             return Self.jsonResponse(["status": "ok"])
         }
         if method == "GET", path == "/api/health" {
-            let trackCount = (try? await database.trackCount()) ?? 0
-            let taste = await tasteModel.status(database: database)
-            let lbState = await database.listenBrainzRecState()
+            let numbers = await numbers()
+            var taste = await tasteModel.status(database: database)
+            if taste["dayparts"] == nil { taste["dayparts"] = [String]() }
             let calState = await database.loadCalibrationState()
             let analyzer = bridge.analyzerHealth?() ?? ["status": "unavailable"]
-            let roonSummary = await database.roonPlaySummary(days: 7)
+            let llm = LLMConfigStore.load()
+            let folder = RoonM3U8Exporter.playlistDirectory
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
             return Self.jsonResponse([
                 "status": "ok",
                 "backend": "roonsage-unified-swift",
-                "library_tracks": trackCount,
+                "version": Self.appVersion,
+                "library_tracks": numbers.plexTracks,
+                "plex_connected": await plexConnected(),
+                "media_server": "plex",
+                "llm_configured": llm.provider == .ollama || !llm.apiKey.isEmpty,
+                "roon": [
+                    "enabled": RoonM3U8Exporter.isEnabled, "folder": folder,
+                    "writable": RoonM3U8Exporter.isEnabled && FileManager.default.isWritableFile(atPath: folder),
+                    "playlists": files.filter { $0.hasSuffix(".m3u8") && !$0.hasPrefix(".") }.count,
+                ] as [String: Any],
+                "sonic": ["moods": numbers.moods, "tagged_tracks": numbers.moodTagged, "syncing": false] as [String: Any],
+                "audio": [
+                    "available": numbers.withVector > 0, "matched": numbers.withSound, "embedded": numbers.withVector,
+                    "library_tracks": numbers.plexTracks, "importing": false,
+                ] as [String: Any],
                 "taste": taste,
                 "calibration": calState,
                 "analyzer": analyzer,
-                "listening": [
-                    "recommendations": lbState,
-                    "roon_plays_7d": roonSummary.byOutcome,
-                    "roon_plays_total": roonSummary.total,
-                ] as [String: Any],
+                "listening": await listeningStatus(),
             ])
         }
         if method == "GET", path == "/api/models" {
@@ -108,7 +132,12 @@ public final class UnifiedAPIRouter: Sendable {
             if method == "GET" {
                 let llm = LLMConfigStore.load()
                 return Self.jsonResponse([
+                    "version": Self.appVersion,
                     "llm_provider": llm.provider.rawValue,
+                    "llm_providers": LLMConfig.Provider.allCases.map(\.rawValue),
+                    "llm_configured": llm.provider == .ollama || !llm.apiKey.isEmpty,
+                    "plex_connected": await plexConnected(),
+                    "media_server": "plex",
                     "llm_model": llm.effectiveModel,
                     "llm_base_url": llm.baseURL,
                     "has_api_key": !llm.apiKey.isEmpty,
@@ -122,7 +151,7 @@ public final class UnifiedAPIRouter: Sendable {
             }
             if method == "POST" {
                 let d = Self.parseJSONBody(body)
-                if let lang = d["playlist_language"] as? String { SmartMixGenerator.playlistLanguage = lang }
+                if let lang = d["playlist_language"] as? String, !lang.isEmpty { SmartMixGenerator.playlistLanguage = lang }
                 if let dir = d["roon_playlist_dir"] as? String { RoonM3U8Exporter.playlistDirectory = dir }
                 if let we = d["weather_enabled"] as? Bool { UserDefaults.standard.set(we, forKey: "weather_enabled") }
                 if let lat = d["weather_lat"] as? Double { UserDefaults.standard.set(lat, forKey: "weather_lat") }
@@ -130,7 +159,8 @@ public final class UnifiedAPIRouter: Sendable {
                 if let lb = d["listenbrainz_user"] as? String { UserDefaults.standard.set(lb, forKey: "listenbrainz_user") }
                 var llm = LLMConfigStore.load()
                 var llmChanged = false
-                if let pStr = d["llm_provider"] as? String, let prov = LLMConfig.Provider(rawValue: pStr) {
+                if let pStr = d["llm_provider"] as? String, 
+                   let prov = LLMConfig.Provider.allCases.first(where: { $0.rawValue.lowercased() == pStr.lowercased() }) {
                     llm.provider = prov; llmChanged = true
                 }
                 if let m = d["llm_model"] as? String { llm.model = m; llmChanged = true }
@@ -173,10 +203,10 @@ public final class UnifiedAPIRouter: Sendable {
                     database: database,
                     tasteModel: tasteModel,
                     discoveryEngine: discoveryEngine,
-                    runLog: runLog
-                ) { event, payload in
-                    sendChunk(Self.formatSSE(event: event, data: payload))
-                }
+                    runLog: runLog,
+                    textEmbed: bridge.textEmbed,
+                    emit: { event, payload in sendChunk(Self.formatSSE(event: event, data: payload)) }
+                )
             } catch {
                 sendChunk(Self.formatSSE(event: "error", data: ["message": error.localizedDescription]))
             }
@@ -185,21 +215,23 @@ public final class UnifiedAPIRouter: Sendable {
 
         if path == "/api/journey/stream" {
             let d = Self.parseJSONBody(body)
-            let startKey = (d["start_key"] as? String) ?? ""
-            let endKey = (d["end_key"] as? String) ?? ""
+            let startKey = TrackKey.internalID((d["start_key"] as? String) ?? "")
+            let endKey = TrackKey.internalID((d["end_key"] as? String) ?? "")
             let count = (d["track_count"] as? Int) ?? 25
             guard !startKey.isEmpty, !endKey.isEmpty else {
                 sendChunk(Self.formatSSE(event: "error", data: ["message": "start_key and end_key are required"]))
                 return true
             }
             sendChunk(Self.formatSSE(event: "progress", data: ["step": "fetching", "message": "Bibliotheek en klankvectoren laden..."]))
-            let pool = await database.unifiedTrackRows()
+            let all = await database.unifiedTrackRows()
+            let ends = all.filter { $0.id == startKey || $0.id == endKey }
+            let pool = MixSelection.playable(all).filter { $0.id != startKey && $0.id != endKey } + ends
             guard let matrix = await database.embeddingsMatrix() else {
                 sendChunk(Self.formatSSE(event: "error", data: ["message": "Geen klankvectoren beschikbaar."]))
                 return true
             }
             let (bonuses, _) = await tasteModel.bonuses(database: database)
-            let banned = await database.bannedTrackIDs().subtracting([startKey, endKey])
+            let banned = await database.bannedTrackIDs(for: nil).subtracting([startKey, endKey])
             do {
                 let pathTracks = try JourneyEngine.findPath(
                     startID: startKey, endID: endKey, count: max(3, min(80, count)),
@@ -232,7 +264,7 @@ public final class UnifiedAPIRouter: Sendable {
                     idx += 5
                 }
                 sendChunk(Self.formatSSE(event: "complete", data: [
-                    "track_count": dtos.count, "playlist_title": title,
+                    "track_count": dtos.count, "playlist_title": title, "result_id": NSNull(),
                     "narrative": narrative, "track_reasons": reasons,
                 ]))
             } catch {

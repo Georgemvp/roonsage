@@ -1,0 +1,101 @@
+import Foundation
+
+/// What went wrong with a Roon button, in words for the listener.
+public enum RoonControlError: LocalizedError {
+    case notConnected
+    case unknownZone
+    case noVolume
+    case unknownAction(String)
+    case unknownPlaylist(String)
+    case notInLibrary(String)
+    case failed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .notConnected: "Geen verbinding met Roon."
+        case .unknownZone: "Deze Roon-zone is er niet (meer)."
+        case .noVolume: "Het volume van deze zone is niet te regelen."
+        case .unknownAction(let what): "Onbekende opdracht: \(what)."
+        case .unknownPlaylist(let name): "Roon kent de playlist '\(name)' nog niet. Een nieuwe playlist staat er na ongeveer een halve minuut."
+        case .notInLibrary(let what): "'\(what)' staat niet in je bibliotheek."
+        case .failed(let why): "Roon voerde de opdracht niet uit: \(why)"
+        }
+    }
+}
+
+/// Roon commands for the `/api/roon/*` routes. Unlike the app's own buttons these throw, so the web page, the
+/// iPhone and MacStatus hear it when nothing happened.
+@MainActor
+extension RoonClient {
+
+    private func zone(_ id: String) throws -> Zone {
+        guard connectionState.isConnected else { throw RoonControlError.notConnected }
+        guard let zone = zones.first(where: { $0.id == id }) else { throw RoonControlError.unknownZone }
+        return zone
+    }
+
+    private func send(_ op: (TransportService) async throws -> Void) async throws {
+        guard let service = transportService else { throw RoonControlError.notConnected }
+        do { try await op(service) } catch { throw RoonControlError.failed(error.localizedDescription) }
+    }
+
+    public func controlZone(_ zoneID: String, action: String) async throws {
+        _ = try zone(zoneID)
+        guard let control = TransportService.Control(rawValue: action.lowercased().replacingOccurrences(of: "_", with: "")) else {
+            throw RoonControlError.unknownAction(action)
+        }
+        try await send { try await $0.control(control, zoneID: zoneID) }
+    }
+
+    /// `how`: absolute, relative, mute or unmute. Applies to every output of the zone that has a volume.
+    public func changeZoneVolume(_ zoneID: String, how: String, value: Int) async throws {
+        let outputs = try zone(zoneID).outputs.filter { $0.volume != nil }
+        guard !outputs.isEmpty else { throw RoonControlError.noVolume }
+        for output in outputs {
+            switch how {
+            case "mute", "unmute":
+                try await send { try await $0.mute(outputID: output.id, muted: how == "mute") }
+            case "absolute", "relative":
+                var target = value
+                if how == "absolute", let v = output.volume, v.max > v.min { target = min(max(value, v.min), v.max) }
+                try await send { try await $0.changeVolume(outputID: output.id, how: how, value: target) }
+            default:
+                throw RoonControlError.unknownAction(how)
+            }
+        }
+    }
+
+    private static func roonNames(_ title: String) -> Set<String> { [title, RoonM3U8Exporter.safeFilename(title)] }
+
+    public func playRoonPlaylist(_ title: String, zoneID: String, shuffle: Bool) async throws {
+        _ = try zone(zoneID)
+        guard let browse = browseService else { throw RoonControlError.notConnected }
+        // Roon may still be reading a file that was written a moment ago.
+        for attempt in 0..<3 {
+            if attempt > 0 { try await Task.sleep(for: .milliseconds(1500)) }
+            do {
+                if try await browse.playPlaylist(names: Self.roonNames(title), zoneID: zoneID, shuffle: shuffle) { return }
+            } catch { throw RoonControlError.failed(error.localizedDescription) }
+        }
+        throw RoonControlError.unknownPlaylist(title)
+    }
+
+    /// Titles Roon has in a playlist, nil when it doesn't know the playlist.
+    public func roonPlaylistTitles(_ title: String) async throws -> [String]? {
+        guard connectionState.isConnected, let browse = browseService else { throw RoonControlError.notConnected }
+        return try await browse.playlistTitles(names: Self.roonNames(title))
+    }
+
+    /// Starts the first track and queues the rest in the background; that takes a second or so per track.
+    public func playInZone(_ tracks: [TrackRecord], zoneID: String) async throws {
+        _ = try zone(zoneID)
+        guard let browse = browseService else { throw RoonControlError.notConnected }
+        guard let first = tracks.first else { return }
+        do {
+            try await browse.playByBrowse(itemKey: first.id, title: first.title, artist: first.artist, zoneID: zoneID)
+        } catch { throw RoonControlError.failed("'\(first.title)' is niet gevonden in Roon.") }
+        let rest = Array(tracks.dropFirst())
+        guard !rest.isEmpty else { return }
+        Task { await self.queueTracks(rest, next: false, zoneID: zoneID) }
+    }
+}

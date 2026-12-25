@@ -21,6 +21,7 @@ final class RequestLimiterTests: XCTestCase {
         XCTAssertEqual(RequestLimiter.bucketClass(forPath: "/library"), "heavy")
         XCTAssertEqual(RequestLimiter.bucketClass(forPath: "/discover-weekly/refresh"), "heavy")
         XCTAssertEqual(RequestLimiter.bucketClass(forPath: "/playback"), "default")
+        XCTAssertEqual(RequestLimiter.bucketClass(forPath: "/api/art/plex::1"), "covers")
     }
 
     // MARK: - Ordinary use

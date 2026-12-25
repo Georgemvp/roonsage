@@ -110,8 +110,32 @@ public enum TrackIdentity {
     /// be live on one route and studio on the other — `excludeLive` filters the
     /// stations, DJ sets and Sonic DNA on exactly this flag.
     public static func looksLive(title: String?, context: String?) -> Bool {
-        let hints = ["live", "concert", "unplugged", "acoustic"]
-        let combined = ((title ?? "") + (context ?? "")).lowercased()
-        return hints.contains { combined.contains($0) }
+        matches(liveTitle, title) || matches(liveAlbum, context)
+    }
+
+    /// Demos, numbered takes, rough mixes and broadcast sessions: in the library because of a box set, not what
+    /// somebody means when they ask for a song. Only looks behind a bracket or dash, so a song may be called "Demo".
+    public static func looksLikeOuttake(title: String?) -> Bool { matches(outtake, title) }
+
+    // As words, never as letters: "Stayin' Alive", "Olivia" and every piano concerto are studio recordings.
+    private static let liveTitle = pattern(
+        #"[(\[\-–—:;/,][^(\[]*\blive\b|\blive (?:at|in|from|on|aus|uit) (?!the edge|my|your|a |this|me)"#
+            + #"|\b(?:unplugged|in concert|en concert|concert version|live version|live session)\b"#)
+    private static let liveAlbum = pattern(
+        #"[(\[\-–—:;/,.][^(\[]*\blive\b|^live\b(?! and let)|\blive (?:at|in|from|on|aus|uit)\b|\blive(?:!|\s*[(\[]|\s*$| \d{4})"#
+            + #"|\b(?:unplugged|in concert|en concert|the concert|concert at|concert for|bootleg)\b"#)
+    private static let outtake = pattern(
+        #"[(\[\-–—:;/,][^)\]]*\b(?:demos?|out-?takes?|takes? \d+|(?:alternate|alternative|early|first|original|master|session) take"#
+            + #"|(?:alternate|alternative|early) (?:version|mix)|(?:rough|monitor) mix|work(?:ing)? tape|songwriting diary|rehearsals?"#
+            + #"|backing track|karaoke|false starts?|unfinished|run-?through|home recording|studio chat|isolated"#
+            + #"|(?:bbc|radio|top gear)[^)\]]* sessions?|radio session)\b"#)
+
+    private static func pattern(_ p: String) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: p, options: .caseInsensitive)
+    }
+
+    private static func matches(_ re: NSRegularExpression, _ text: String?) -> Bool {
+        guard let text, !text.isEmpty else { return false }
+        return re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 }

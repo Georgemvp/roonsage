@@ -128,9 +128,9 @@ extension RoonClient {
                 case .disabled:
                     return .skipped
                 case .noToken:
-                    // Plex not installed here, or Preferences.xml unreadable.
-                    // Retry slowly rather than failing loudly: this is opt-in.
-                    return .retry(after: 60 * 60)
+                    // The sync is switched on (otherwise: `.disabled`) but cannot run. Reporting
+                    // that as "completed" hid a week without a single import.
+                    return .failed("Geen Plex-sleutel gevonden: koppel Plex in de instellingen", retryAfter: 60 * 60)
                 case .noMusicSection:
                     return .failed("Plex heeft geen muzieksectie")
                 case let .failed(message):
@@ -158,6 +158,9 @@ extension RoonClient {
     /// is a two-pass protocol that buys nothing here.
     @discardableResult
     public func runPlexSync() async -> PlexSyncOutcome {
+        guard !plexSyncRunning else { return .disabled }
+        plexSyncRunning = true
+        defer { plexSyncRunning = false }
         let outcome = await performPlexSync()
         plexLastSyncMessage = Self.describe(outcome)
         return outcome

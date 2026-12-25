@@ -17,6 +17,18 @@ summarise the major native milestones. RoonSage began as a Docker web app; that
 source and its changelog were removed on 2026-12-25 and are still in the git
 history.
 
+### Analyzer v3.0.1 — one server, one web page (2026-12-25, not published yet)
+
+MediaSage's mixes, planner and web page are part of the Analyzer. This version makes them do what MediaSage did, and tells what goes wrong.
+
+- **Mixes:** an AI that fails, or picks too few tracks, is an error with its reason. Before, the mix was filled up in silence. Mixes hold only tracks that Plex has, with the AI's own reason for each. Demos, numbered takes and radio sessions stay out unless you ask for them. An artist appears once, twice at most, and artists you don't know yet get their share of the list the AI chooses from.
+- **Live recordings:** a title counted as live when it had "live", "concert" or "acoustic" anywhere in it, so every piano concerto and "Stayin' Alive" were kept out of all mixes. About 2,600 tracks in the author's library take part again.
+- **Library:** with more than one music library in Plex, the import read the first one, which could be the audiobooks. It now takes the one with the most tracks.
+- **Planner:** a mix keeps its old tracks when Plex doesn't accept the new ones; switching a schedule off during a run is kept; a deleted playlist is made again.
+- **Web page:** written again for phone and desktop, with covers, a player bar for Roon, searching instead of typing track numbers, adjusting a mix after it is made, and an icon for the home screen. Tabs: Maken, Automatisch, Zoeken, Smaak, Instellingen.
+- **Speed:** searching went from 7 seconds to a hundredth of a second. Covers have their own request limit and stay in the browser for a week.
+- **MacStatus:** all fields it reads are there.
+
 ### Analyzer v2.2 — ready for other people (2026-12-25)
 
 Result of the audit in `native/docs/ANALYZER_AUDIT_2026-12-24.md`.

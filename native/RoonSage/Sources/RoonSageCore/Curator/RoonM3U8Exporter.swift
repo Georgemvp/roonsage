@@ -88,6 +88,17 @@ public enum RoonM3U8Exporter {
         }
     }
 
+    /// Writes a playlist from library ids (either form), looking up where the files are.
+    @discardableResult
+    public static func write(name: String, trackIDs: [String], database: DatabaseManager) async -> WriteResult {
+        let byID = Dictionary(await database.unifiedTrackRows().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let items = trackIDs.compactMap { id -> TrackItem? in
+            guard let t = byID[TrackKey.internalID(id)], let path = t.filePath else { return nil }
+            return TrackItem(filePath: path, artist: t.artist, title: t.title, durationSeconds: Int(t.duration ?? 0))
+        }
+        return writePlaylist(name: name, tracks: items)
+    }
+
     @discardableResult
     public static func renamePlaylist(old: String, new: String, folder: String? = nil) -> Bool {
         let dir = (folder ?? playlistDirectory).trimmingCharacters(in: .whitespacesAndNewlines)

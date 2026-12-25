@@ -165,6 +165,17 @@ final class UnifiedAPITests: XCTestCase {
         XCTAssertNil(StaticFileServer.serve(requestPath: "/js/%2e%2e/../../etc/passwd", rootURL: root))
         XCTAssertNil(StaticFileServer.serve(requestPath: "/js/../index.html", rootURL: root))
 
+        // Everything the page asks for is there, and the scripts import only what exists.
+        let html = String(decoding: index.data, as: UTF8.self)
+        var wanted = html.matches(of: #/(?:src|href)="(/[^"]+)"/#).map { String($0.1) }
+        let scripts = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("js").path)
+        for name in scripts {
+            let code = try String(contentsOf: root.appendingPathComponent("js/\(name)"), encoding: .utf8)
+            wanted += code.matches(of: #/from '\./([^']+)'/#).map { "/js/" + String($0.1) }
+        }
+        XCTAssertGreaterThan(wanted.count, 15)
+        for path in Set(wanted) { XCTAssertNotNil(StaticFileServer.serve(requestPath: path, rootURL: root), path) }
+
         // Byte range helper sanity
         XCTAssertEqual(LibraryShareServer.parseByteRange("bytes=0-3", totalSize: 10), 0..<4)
         XCTAssertEqual(LibraryShareServer.parseByteRange("bytes=6-", totalSize: 10), 6..<10)
@@ -199,7 +210,7 @@ final class UnifiedAPITests: XCTestCase {
         ))
         XCTAssertNil(LibraryShareServer.authorize(
             method: "POST", path: "/api/feedback",
-            header: "POST /api/feedback HTTP/1.1\r\nHost: caspers-mac-mini-1.tail2c3c4.ts.net:5765\r\n",
+            header: "POST /api/feedback HTTP/1.1\r\nHost: mac-mini.example.ts.net:5765\r\n",
             loopback: true, peerIP: "127.0.0.1"
         ))
         XCTAssertEqual(LibraryShareServer.authorize(

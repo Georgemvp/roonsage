@@ -1,3 +1,4 @@
+import AudioAnalysis
 import GRDB
 
 enum Schema {
@@ -980,6 +981,18 @@ enum Schema {
                 t.column("valence_cv_auc", .double)
                 t.column("labelled_count", .integer)
                 t.column("updated_at", .text).notNull()
+            }
+        }
+
+        // "live", "concert" and "acoustic" used to count anywhere in a title, so concertos and "Stayin' Alive" were
+        // kept out of every mix. The rows that are there are judged again.
+        migrator.registerMigration("v56_live_flag_by_word") { db in
+            let rows = try Row.fetchAll(db, sql: "SELECT id, title, album, is_live FROM tracks")
+            for r in rows {
+                let live = TrackIdentity.looksLive(title: r["title"], context: r["album"])
+                if live != (r["is_live"] as Bool? ?? false) {
+                    try db.execute(sql: "UPDATE tracks SET is_live = ? WHERE id = ?", arguments: [live, r["id"] as String])
+                }
             }
         }
 

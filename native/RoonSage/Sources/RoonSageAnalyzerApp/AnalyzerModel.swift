@@ -1317,6 +1317,7 @@ final class AnalyzerModel {
         let discoveryEngine = DiscoveryCornerEngine()
         let mixScheduler = MixScheduler()
         let lbRecs = ListenBrainzRecs()
+        let lbListens = ListenBrainzListens()
 
         Task {
             await TaskScheduler.shared.register(
@@ -1333,7 +1334,8 @@ final class AnalyzerModel {
                     tasteModel: router?.tasteModel ?? tasteModel,
                     discoveryEngine: router?.discoveryEngine ?? discoveryEngine,
                     plexClient: plex,
-                    runLog: router?.runLog ?? .shared
+                    runLog: router?.runLog ?? .shared,
+                    textEmbed: router?.bridge.textEmbed
                 )
                 return ran > 0 ? .completed : .skipped
             }
@@ -1348,6 +1350,27 @@ final class AnalyzerModel {
                 let router = await MainActor.run { RoonClient.shared.unifiedRouter }
                 _ = await (router?.tasteModel ?? tasteModel).ranks(database: db, forceRetrain: true)
                 return .completed
+            }
+
+            await TaskScheduler.shared.register(
+                name: "unified-listenbrainz-listens",
+                title: "Luistergeschiedenis van ListenBrainz ophalen",
+                interval: 3600,
+                initialDelay: 90
+            ) {
+                let defaults = UserDefaults.standard
+                let username = (defaults.string(forKey: "listenbrainz_user") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !username.isEmpty,
+                      let db = await MainActor.run(body: { RoonClient.shared.database }) else { return .skipped }
+                do {
+                    try await lbListens.sync(username: username, database: db)
+                    defaults.set(ISO8601DateFormatter().string(from: Date()), forKey: "listenbrainz_listens_synced_at")
+                    defaults.removeObject(forKey: "listenbrainz_listens_error")
+                    return .completed
+                } catch {
+                    defaults.set(error.localizedDescription, forKey: "listenbrainz_listens_error")
+                    return .failed(error.localizedDescription)
+                }
             }
 
             await TaskScheduler.shared.register(

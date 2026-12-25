@@ -11,7 +11,8 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 BACKUP_DIR="$HOME/Backups/roonsage-unified-cutover-$STAMP"
 ROONSAGE_DB="$HOME/Library/Application Support/RoonSage/library.db"
 ANALYZER_DB="$HOME/Library/Application Support/RoonSageAnalyzer/analyzer.db"
-MEDIASAGE_DB="/Users/casper/mediasage-docker/data/library_cache.db"
+MEDIASAGE_DB="${MEDIASAGE_DB:-$HOME/mediasage-docker/data/library_cache.db}"
+VERSION="${1:?usage: cutover-unified.sh <version, e.g. 3.0.1>}"
 
 echo "=== RoonSage Unified Cutover ($STAMP) ==="
 echo "Backup folder: $BACKUP_DIR"
@@ -39,16 +40,16 @@ echo ""
 read -r -p "Proceed to deploy new RoonSage Analyzer.app and migrate data? [y/N] " CONFIRM
 [[ "$CONFIRM" == "y" || "$CONFIRM" == "Y" ]] || { echo "Aborted."; exit 0; }
 
-echo "3) Copying non-secret MediaSage settings into com.roonsage.analyzer..."
-defaults write com.roonsage.analyzer roon_playlist_dir -string "/Volumes/4tbdrive/Muziek/_Playlists"
-defaults write com.roonsage.analyzer weather_enabled -bool true
-defaults write com.roonsage.analyzer weather_lat -float 53.22
-defaults write com.roonsage.analyzer weather_lon -float 6.57
-defaults write com.roonsage.analyzer listenbrainz_user -string "CassoMclasso"
-defaults write com.roonsage.analyzer playlist_language -string "dutch"
+echo "3) Settings (only those given as environment variables; the rest is on the web page under Instellingen)..."
+set_default() { [[ -z "$3" ]] || defaults write com.roonsage.analyzer "$1" "$2" "$3"; }
+set_default roon_playlist_dir -string "${ROON_PLAYLIST_DIR:-}"
+set_default weather_lat -float "${WEATHER_LAT:-}"
+set_default weather_lon -float "${WEATHER_LON:-}"
+set_default listenbrainz_user -string "${LISTENBRAINZ_USER:-}"
+set_default playlist_language -string "${PLAYLIST_LANGUAGE:-}"
 
-echo "4) Deploying RoonSage Analyzer.app (runs schema migrations v52-v55 on startup)..."
-"$REPO_ROOT/native/scripts/deploy-analyzer-local.sh" "3.0.0"
+echo "4) Deploying RoonSage Analyzer.app (updates the database on startup)..."
+"$REPO_ROOT/native/scripts/deploy-analyzer-local.sh" "$VERSION"
 
 echo "5) Migrating MediaSage history, schedules, mixes, moods & votes into library.db..."
 python3 "$REPO_ROOT/native/scripts/migrate-from-mediasage.py" --apply \
@@ -77,6 +78,7 @@ curl -sfI http://127.0.0.1:5765/ | head -n 5
 cat <<'EOF'
 
 === Manual follow-up ===
+- Switch the planned mixes on (web page, Automatisch). Only now: with both servers running every mix is made twice.
 - Disable old statusdienst MediaSage dump/calibration copy job in ~/statusdienst (no longer needed; calibration & features run in-process).
 - Verify Tailscale Serve on :5765 still points to 127.0.0.1:5765.
 - Test iOS app: link Plex (fast local playback) and confirm server connection shows Mixen, Taste v2, Sonic Search & Roon zones.
