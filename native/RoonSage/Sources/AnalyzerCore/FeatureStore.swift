@@ -666,7 +666,8 @@ public final class FeatureStore {
     }
 
     /// Point a row at the file's new location. The measurements stay (same recording); passes that already gave up
-    /// on the old path get another try, except a key that the current estimator did determine.
+    /// on the old path get another try, except a key that the current estimator did determine. The tags are read again
+    /// too: while the file was missing, a wrong name could not be corrected.
     public func relink(matchKey: String, path: String, mtime: Double) throws {
         let updatedAt = Self.nowISO()
         try dbWriter.write { db in
@@ -676,6 +677,7 @@ public final class FeatureStore {
                     WHEN (CASE WHEN native_camelot IS NOT NULL THEN native_key_model ELSE key_model END) IS ?
                     THEN key_checked_at ELSE NULL END,
                   loudness_checked_at = CASE WHEN loudness IS NULL THEN NULL ELSE loudness_checked_at END,
+                  identity_checked_at = NULL,
                   updated_at = ?
                 WHERE match_key = ?
                 """, arguments: [path, mtime, KeyAnalyzer.model, updatedAt, matchKey])

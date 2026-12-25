@@ -172,9 +172,10 @@ final class IdentityStoreTests: XCTestCase {
             // Only the album is wrong: the row keeps its key, also when that key is an old spelling.
             row("old spelling", artist: "Nancy Sinatra", album: "Nancy Sinatra", title: "Bang Bang",
                 path: try file("bang", title: "Bang Bang")),
-            // A row with the right name exists, but its file has moved to where the wrong row points.
+            // A row with the right artist exists, but its file has moved to where the wrong row points. It was read when
+            // its file was gone already, so its album could not be corrected then.
             row(key("1032", "Sand"), artist: "1032", album: "Start Walkin’", title: "Sand", path: moved),
-            row(key("Nancy Sinatra", "Sand"), artist: "Nancy Sinatra", album: "Start Walkin’", title: "Sand",
+            row(key("Nancy Sinatra", "Sand"), artist: "Nancy Sinatra", album: "Nancy Sinatra", title: "Sand",
                 path: dir + "/gone.flac"),
             // The file is gone: nothing to read, nothing to change.
             row(key("77", "Lost"), artist: "77", album: "X", title: "Lost", path: dir + "/lost.flac"),
@@ -184,8 +185,9 @@ final class IdentityStoreTests: XCTestCase {
 
         let repaired = await IdentityBackfill(store: store, throttleMs: 0).run { _ in }
 
-        XCTAssertEqual(repaired, 3)
+        XCTAssertEqual(repaired, 4)
         XCTAssertEqual(store.count(), 4)
+        XCTAssertEqual(try column("album", key: key("Nancy Sinatra", "Sand"), at: path), "Start Walkin’")
         let jackson = key("Nancy Sinatra", "Jackson")
         XCTAssertEqual(try column("artist", key: jackson, at: path), "Nancy Sinatra")
         XCTAssertNil(try column("mb_checked_at", key: jackson, at: path), "asked again under the right name")
