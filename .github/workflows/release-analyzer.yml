@@ -117,6 +117,8 @@ jobs:
           **RoonSage Analyzer** — standalone native macOS audio analyzer and feature/streaming server (macOS 14+, Apple silicon).
 
           ### Highlights
+          - Smart mixes from your own Plex library with an AI of your choice, planned mixes, and saving to Plex and Roon
+          - One web page for phone and desktop (`:5767`): make and adjust mixes, plan them, search, and see what it learned of your taste
           - Single-pass audio decoding: BPM, learned HPCP Camelot key, BS.1770 loudness, and 512-dim CLAP embeddings
           - Zero-shot audio-grounded tagging (library-relative z-score calibration) — no Ollama tagger required
           - WAL-backed SQLite `DatabasePool`, batched backfills, FSEvents live folder watching, and known-twin caching

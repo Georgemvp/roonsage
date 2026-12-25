@@ -325,19 +325,15 @@ def migrate(src_path: str, dst_path: str, apply: bool) -> dict[str, dict[str, in
                 st["inserted"] = after - before
                 st["skipped"] = st["source"] - st["inserted"]
 
-        # 8. track_bans + track_skips -> mix_votes (deduped on track_id|schedule_id|vote)
+        # 8. track_bans -> mix_votes (deduped on track_id|schedule_id|vote). Not track_skips: one skip cost a track a
+        #    point in MediaSage, while a "down" vote keeps it out of the mix for good.
         vote_rows: list[tuple[str, str | None, str, str]] = []
         if table_exists(src, "track_bans"):
             for r in src.execute("SELECT rating_key, schedule_id, banned_at FROM track_bans"):
                 tid = plex_id(r["rating_key"])
                 if tid:
                     vote_rows.append((tid, r["schedule_id"], "down", r["banned_at"] or now_iso))
-        if table_exists(src, "track_skips"):
-            for r in src.execute("SELECT rating_key, schedule_id, playlist_since FROM track_skips"):
-                tid = plex_id(r["rating_key"])
-                if tid:
-                    vote_rows.append((tid, r["schedule_id"], "down", r["playlist_since"] or now_iso))
-        if vote_rows or table_exists(src, "track_bans") or table_exists(src, "track_skips"):
+        if vote_rows or table_exists(src, "track_bans"):
             st = ensure("mix_votes")
             st["source"] = len(vote_rows)
             if dst:
