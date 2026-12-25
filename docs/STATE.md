@@ -23,8 +23,8 @@ het streamen en de sonische analyse; de analyzer voegt BPM/Camelot/vectoren toe 
 DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 
 ## Now
-**2026-12-25, branch `fix/unified-mixes`: analyzer 3.0.1 — UITGEROLD op de mini, NIET openbaar, planner bewust op pauze.**
-- **Stand:** de oude container `mediasage` maakt de vijf geplande mixen nog; in de nieuwe app staan ze alle vijf uit. Zet ze pas aan als de container stopt, anders wordt elke mix dubbel gemaakt. Poort 5765 op de Mac is al van de nieuwe app.
+**2026-12-25: analyzer 3.0.1 — gemerged, uitgerold op de mini en de enige server.**
+- **Stand:** de container `mediasage` is op 25-12 om 18:38 gestopt (niet verwijderd: `docker start mediasage` is de weg terug, maar zet dan eerst de vijf mixen uit). De vijf geplande mixen staan aan in RoonSage; de Dagdeelmix is die avond echt ververst. MacStatus kopieert geen ijking meer naar de analyzer.
 - **Hersteld:** AI-fouten zijn zichtbaar in plaats van stil aangevuld; alleen Plex-nummers in een mix; Plex-import las sinds 17-12 "Audiobooks" (1.391) in plaats van "Music" (76.271); live-herkenning op hele woorden (migratie `v56`, ~2.600 nummers terug); demo's en studiotakes blijven eruit; verzoeklimiet niet meer voor eigen Mac.
 - **Webpagina** opnieuw geschreven (5 tabs, telefoon en desktop, manifest en iconen). Bekijken zonder iets te wijzigen: een doorgeefserver die alles behalve GET tegenhoudt.
 - **iPhone:** de losse RoonSage-app wordt vervangen door de MacStatus-app (repo MacStatus, `apps/ios`, zelfde bundle-id `com.roonsage.ios`), zonder speler. `native/iosapp` staat er nog.

@@ -17,7 +17,7 @@ summarise the major native milestones. RoonSage began as a Docker web app; that
 source and its changelog were removed on 2026-12-25 and are still in the git
 history.
 
-### Analyzer v3.0.1 — one server, one web page (2026-12-25, not published yet)
+### Analyzer v3.0.1 — one server, one web page (2026-12-25)
 
 MediaSage's mixes, planner and web page are part of the Analyzer. This version makes them do what MediaSage did, and tells what goes wrong.
 
@@ -27,6 +27,7 @@ MediaSage's mixes, planner and web page are part of the Analyzer. This version m
 - **Planner:** a mix keeps its old tracks when Plex doesn't accept the new ones; switching a schedule off during a run is kept; a deleted playlist is made again.
 - **Web page:** written again for phone and desktop, with covers, a player bar for Roon, searching instead of typing track numbers, adjusting a mix after it is made, and an icon for the home screen. Tabs: Maken, Automatisch, Zoeken, Smaak, Instellingen.
 - **Speed:** searching went from 7 seconds to a hundredth of a second. Covers have their own request limit and stay in the browser for a week.
+- **Moving from MediaSage:** a track skipped once is no longer taken over as a thumbs down.
 - **MacStatus:** all fields it reads are there.
 
 ### Analyzer v2.2 — ready for other people (2026-12-25)
