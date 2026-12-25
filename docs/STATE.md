@@ -23,7 +23,7 @@ het streamen en de sonische analyse; de analyzer voegt BPM/Camelot/vectoren toe 
 DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 
 ## Now
-**2026-12-25, branch `fix/analyzer-publicatieklaar`: analyzer 2.2.0 klaar voor publicatie — UITGEROLD op de mini, concept-PR open, nog niet als release geplaatst.**
+**Release 2026-12-25 (PR #39 + #40): analyzer-v2.2.0 — OPENBAAR op GitHub en UITGEROLD op de mini.** PR #40 haalde de oude Docker-webapp weg (nog in de git-geschiedenis).
 Rapport: `native/docs/ANALYZER_AUDIT_2026-12-24.md` (18 punten opgelost, keuzes onder *Besloten*).
 - **Live:** 2.2.0 sinds 2026-12-25 03:41 (commit `ccac8df`, `deploy-analyzer-local.sh 2.2.0`; de versie van vóór deze branch is `.bak-2.1.0-20261224234047`;
   databaseback-up van vóór de reparatie: `backups/analyzer-pre-names.db`). Zonder token vanaf het thuisnetwerk: 200; vreemde `Host` of `Origin`: 401.
@@ -31,8 +31,8 @@ Rapport: `native/docs/ANALYZER_AUDIT_2026-12-24.md` (18 punten opgelost, keuzes 
 - **Loopt vanzelf door:** ~43.400 nummers zonder genre bij MusicBrainz, in de eerste minuten 83% treffers. Volgen: `SELECT COUNT(mb_genres), SUM(mb_checked_at IS NULL) FROM track_features` op `analyzer.db`.
 - **Bewijs:** `check-local.sh HEAD --no-report` op `ccac8df`: `all checks passed in 173s`.
 - **Op GitHub:** model als release `clap-coreml-v1.0.0`; release `dataset-v1` verwijderd (kopie in `~/Backups/analyzer/dataset-v1/`).
-- **Wacht op Casper:** PR samenvoegen en `analyzer-v2.2.0` taggen (dat plaatst een openbare release).
-- UNVERIFIED tot die tag: goedkeuring door Apple van de CLI en het goedkeuringsbewijs aan de app zelf.
+- **Release gecontroleerd:** controlegetallen kloppen; app en CLI getekend door team 5W3QDZ94FH en goedgekeurd door Apple, app en DMG dragen het goedkeuringsbewijs. De DMG zelf is niet getekend (`spctl -t open`: no usable signature); de app erin wordt geaccepteerd.
+- Meldt GitHub "The job was not acquired by Runner of type hosted", dan was er geen vrije Mac: `gh run rerun <id> --failed`.
 
 **2026-12-24, branch `docs/analyzer-v2.1-docs-screenshots`: documentatie & v2.1-screenshots bijgewerkt (nog niet gepusht).**
 - 6 geanonimiseerde `@2x` SwiftUI-screenshots gerenderd via `--screenshot-demo` (gebruikt `AnalyzerModel(demoShowcase: true)` + `RoonClient(demoMode: true)`, raakt live DB/Keychain/`UserDefaults`/poorten niet) in `docs/images/analyzer/` (`overview`, `pipeline`, `diagnostics`, `network`, `settings`, `onboarding`), plus kleine UI-polish (`DiagnosticsView` 5 KPI-tegels op 1 rij, `AnalyzerUpdater.currentVersion` fallback `2.1.0`).
@@ -208,7 +208,7 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 - test/build: `cd native/RoonSage && swift build && swift test`; release: `swift build -c release --product RoonSage`; lint: `swiftlint lint --config .swiftlint.yml`
 - `xcode-select` wijst naar de CLT: zet `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` voor `swift test` (anders "unable to resolve module dependency: 'XCTest'") en voor swiftlint (anders mist `sourcekitdInProc`). `swift test` schrijft in het echte `~/Library/Application Support/RoonSage/logs/roonsage.log`.
 - iOS: `cd native/iosapp && xcodegen generate`, dan `xcodebuild -project RoonSageiOS.xcodeproj -scheme RoonSageiOS -sdk iphonesimulator -derivedDataPath build/dd build`
-- Tag-namespaces: app `vX.Y.Z` · iOS `ios-vX.Y.Z` · analyzer `analyzer-vX.Y.Z`. Laatst getagd: v1.10.301 / ios-v1.7.266 / analyzer-v2.1.0.
+- Tag-namespaces: app `vX.Y.Z` · iOS `ios-vX.Y.Z` · analyzer `analyzer-vX.Y.Z`. Laatst getagd: v1.10.301 / ios-v1.7.266 / analyzer-v2.2.0.
 - Analyzer uitrollen op de mini: `native/scripts/deploy-analyzer-local.sh <versie>` (bouwt, tekent met Developer ID, zet de oude terug als de nieuwe niet antwoordt). Een tag levert een DMG, geen uitrol.
 - Alle controles in één keer: `native/scripts/check-local.sh HEAD --no-report` (schone kopie van een commit, ~3 min).
 - MusicBrainz antwoordt vaak 503 met `Retry-After: 1` als het druk is; dat is geen storing (`BusyRetry` in `AudioAnalysis/ProviderGate.swift`).
