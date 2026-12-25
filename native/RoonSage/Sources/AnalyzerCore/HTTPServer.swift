@@ -261,6 +261,11 @@ public final class HTTPServer: @unchecked Sendable {
             return
         }
 
+        if method == "POST", path == "/calibration" {
+            receiveCalibration(conn, head: head, firstBody: firstBody, exempt: exempt, peerIP: peerIP, startedAt: startedAt)
+            return
+        }
+
         if path == "/health", method == "GET" || method == "HEAD" {
             let body = Self.healthBody(tracks: store.fastCount(),
                                        issues: AnalyzerIssues.shared.snapshot(),
@@ -526,6 +531,62 @@ public final class HTTPServer: @unchecked Sendable {
     // MARK: - Search by recording
 
     static let maxAudioEmbedBytes = 10 * 1024 * 1024
+    static let maxCalibrationBytes = 25 * 1024 * 1024
+
+    private func receiveCalibration(_ conn: NWConnection, head: String, firstBody: Data,
+                                    exempt: Bool, peerIP: String, startedAt: ContinuousClock.Instant) {
+        @Sendable func reply(_ status: String, _ json: String) {
+            sendRaw(conn, status: status, headers: ["Content-Type": "application/json"], body: Data(json.utf8))
+            Self.recordHTTP(path: "/calibration", status: status, startedAt: startedAt)
+        }
+        if token != nil, !exempt, authThrottler.isThrottled(peerIP) {
+            return reply("429 Too Many Requests", "{\"error\":\"too many attempts\"}")
+        }
+        guard isAuthorized(path: "/calibration", request: head, exempt: exempt, peerIP: peerIP) else {
+            return reply("401 Unauthorized", "{\"error\":\"unauthorized\"}")
+        }
+        guard let length = Self.headerValue("Content-Length", in: head).flatMap(Int.init), length > 0 else {
+            return reply("411 Length Required", "{\"error\":\"Content-Length required\"}")
+        }
+        guard length <= Self.maxCalibrationBytes else {
+            return reply("413 Payload Too Large", "{\"error\":\"calibration payload too large\"}")
+        }
+        let bodyTimeout = Task {
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled else { return }
+            conn.cancel()
+        }
+        readBody(conn, have: firstBody, need: length) { [weak self] body in
+            bodyTimeout.cancel()
+            guard let self else { conn.cancel(); return }
+            guard let body else { return reply("400 Bad Request", "{\"error\":\"incomplete body\"}") }
+            Task.detached {
+                guard let parsed = try? JSONDecoder().decode(SoundCalibration.self, from: body),
+                      parsed.format == 1 else {
+                    return reply("422 Unprocessable Entity", "{\"error\":\"invalid calibration json\"}")
+                }
+                let path = SoundCalibration.defaultPath()
+                let url = URL(fileURLWithPath: path)
+                do {
+                    try FileManager.default.createDirectory(
+                        at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+                    )
+                    try body.write(to: url, options: .atomic)
+                } catch {
+                    return reply("500 Internal Server Error", "{\"error\":\"failed to persist calibration\"}")
+                }
+                let outcome = await CalibrationBackfill(store: self.store, path: path).run()
+                let resp: [String: Any] = [
+                    "version": parsed.version,
+                    "updated": outcome.updated,
+                    "error": outcome.error as Any,
+                ]
+                let data = (try? JSONSerialization.data(withJSONObject: resp)) ?? Data("{}".utf8)
+                self.sendRaw(conn, status: "200 OK", headers: ["Content-Type": "application/json"], body: data)
+                Self.recordHTTP(path: "/calibration", status: "200 OK", startedAt: startedAt)
+            }
+        }
+    }
 
     private func receiveAudioEmbed(_ conn: NWConnection, head: String, firstBody: Data,
                                    exempt: Bool, peerIP: String, startedAt: ContinuousClock.Instant) {

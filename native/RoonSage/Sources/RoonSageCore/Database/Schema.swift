@@ -820,6 +820,169 @@ enum Schema {
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_tracks_file_path ON tracks(file_path)")
         }
 
+        // Unified backend (MediaSage intelligence ported natively into RoonSage):
+        // Plex moods, exact Roon play/skip events, and ListenBrainz recommendations.
+        migrator.registerMigration("v52_unified_plays_and_moods") { db in
+            try db.create(table: "plex_moods", ifNotExists: true) { t in
+                t.column("track_id", .text).notNull()
+                t.column("mood", .text).notNull()
+                t.primaryKey(["track_id", "mood"])
+            }
+            try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_plex_moods_mood ON plex_moods(mood)")
+
+            try db.create(table: "roon_play_events", ifNotExists: true) { t in
+                t.column("started_at", .integer).notNull()
+                t.column("zone", .text).notNull()
+                t.column("artist", .text)
+                t.column("title", .text)
+                t.column("album", .text)
+                t.column("length_s", .double)
+                t.column("played_s", .double)
+                t.column("outcome", .text).notNull()
+                t.column("track_id", .text)
+                t.primaryKey(["started_at", "zone"])
+            }
+            try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_roon_play_events_track ON roon_play_events(track_id)")
+
+            try db.create(table: "listenbrainz_recs", ifNotExists: true) { t in
+                t.column("track_id", .text).notNull()
+                t.column("source", .text).notNull()
+                t.column("score", .double).notNull()
+                t.column("synced_at", .text).notNull()
+                t.primaryKey(["track_id", "source"])
+            }
+            try db.create(table: "listenbrainz_recs_state", ifNotExists: true) { t in
+                t.primaryKey("id", .integer)
+                t.column("fetched_at", .double)
+                t.column("cf_total", .integer)
+                t.column("cf_matched", .integer)
+                t.column("explore_title", .text)
+                t.column("explore_total", .integer)
+                t.column("explore_matched", .integer)
+                t.column("error", .text)
+            }
+        }
+
+        migrator.registerMigration("v53_taste_v2_and_discovery") { db in
+            try db.create(table: "taste_model_v2", ifNotExists: true) { t in
+                t.primaryKey("id", .integer)
+                t.column("version", .text).notNull()
+                t.column("vector_sig", .text).notNull()
+                t.column("info_json", .text).notNull()
+                t.column("listens_count", .integer).notNull()
+                t.column("scores_blob", .blob)
+                t.column("keys_json", .text)
+                t.column("updated_at", .text).notNull()
+            }
+            try db.create(table: "taste_history_v2", ifNotExists: true) { t in
+                t.column("trained_at", .double).notNull()
+                t.column("positives", .integer)
+                t.column("auc", .double)
+                t.column("auc_new", .double)
+                t.column("recall_all", .double)
+                t.column("recall_new", .double)
+                t.column("weights_json", .text)
+            }
+            try db.create(table: "discovery_clusters_v2", ifNotExists: true) { t in
+                t.primaryKey("track_id", .text)
+                t.column("cluster", .integer).notNull()
+            }
+            try db.create(table: "discovery_centroids_v2", ifNotExists: true) { t in
+                t.primaryKey("cluster", .integer)
+                t.column("vector", .blob).notNull()
+            }
+            try db.create(table: "discovery_history_v2", ifNotExists: true) { t in
+                t.column("at", .double).notNull()
+                t.column("centroid_json", .text).notNull()
+                t.column("label", .text)
+            }
+            try db.create(table: "discovery_meta_v2", ifNotExists: true) { t in
+                t.primaryKey("id", .integer)
+                t.column("synced_at", .text)
+                t.column("n_tracks", .integer)
+                t.column("k", .integer)
+            }
+        }
+
+        migrator.registerMigration("v54_scheduled_mixes_and_presets") { db in
+            try db.create(table: "scheduled_mixes", ifNotExists: true) { t in
+                t.primaryKey("id", .text)
+                t.column("playlist_id", .text)
+                t.column("playlist_title", .text).notNull()
+                t.column("frequency", .text).notNull()
+                t.column("hour", .integer).notNull()
+                t.column("weekday", .integer).notNull()
+                t.column("timezone", .text).notNull()
+                t.column("request_json", .text).notNull()
+                t.column("enabled", .integer).notNull().defaults(to: 1)
+                t.column("next_run_at", .text)
+                t.column("last_run_at", .text)
+                t.column("running_since", .text)
+                t.column("failure_count", .integer).notNull().defaults(to: 0)
+                t.column("last_error", .text)
+                t.column("cost_per_run", .double).notNull().defaults(to: 0)
+                t.column("created_at", .text).notNull()
+            }
+            try db.create(table: "schedule_runs", ifNotExists: true) { t in
+                t.primaryKey("id", .text)
+                t.column("schedule_id", .text).notNull()
+                t.column("ran_at", .text).notNull()
+                t.column("moment_label", .text)
+                t.column("narrative", .text)
+                t.column("track_ids_json", .text).notNull()
+                t.column("reasons_json", .text)
+                t.column("features_json", .text)
+                t.column("cost", .double).notNull().defaults(to: 0)
+                t.column("duration_s", .double).notNull().defaults(to: 0)
+                t.column("outcome", .text).notNull()
+                t.column("error", .text)
+            }
+            try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_schedule_runs_sched ON schedule_runs(schedule_id, ran_at DESC)")
+
+            try db.create(table: "mix_presets", ifNotExists: true) { t in
+                t.primaryKey("id", .text)
+                t.column("name", .text).notNull()
+                t.column("request_json", .text).notNull()
+                t.column("created_at", .text).notNull()
+            }
+            try db.create(table: "mix_results", ifNotExists: true) { t in
+                t.primaryKey("id", .text)
+                t.column("result_type", .text).notNull()
+                t.column("title", .text).notNull()
+                t.column("subtitle", .text)
+                t.column("prompt", .text)
+                t.column("snapshot_json", .text).notNull()
+                t.column("request_json", .text)
+                t.column("track_count", .integer).notNull()
+                t.column("art_key", .text)
+                t.column("created_at", .text).notNull()
+            }
+            try db.create(table: "mix_votes", ifNotExists: true) { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("track_id", .text).notNull()
+                t.column("schedule_id", .text)
+                t.column("vote", .text).notNull()
+                t.column("created_at", .text).notNull()
+            }
+            try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_mix_votes_track ON mix_votes(track_id)")
+        }
+
+        migrator.registerMigration("v55_genre_groups_and_calibration") { db in
+            try db.create(table: "genre_groups", ifNotExists: true) { t in
+                t.primaryKey("name", .text)
+                t.column("genres_json", .text).notNull()
+                t.column("updated_at", .text).notNull()
+            }
+            try db.create(table: "calibration_state", ifNotExists: true) { t in
+                t.primaryKey("id", .integer)
+                t.column("version", .text).notNull()
+                t.column("energy_cv_auc", .double)
+                t.column("valence_cv_auc", .double)
+                t.column("labelled_count", .integer)
+                t.column("updated_at", .text).notNull()
+            }
+        }
+
         try migrator.migrate(db)
     }
 }

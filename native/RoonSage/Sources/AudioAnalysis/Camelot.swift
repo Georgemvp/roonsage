@@ -26,4 +26,14 @@ public enum Camelot {
         let minus1 = ((num - 2 + 12) % 12) + 1
         return ["\(num)\(letter)", "\(num)\(other)", "\(plus1)\(letter)", "\(minus1)\(letter)"]
     }
+
+    /// Approximate Camelot wheel distance (`0` = same key, `1` = harmonic neighbor, max `7`).
+    public static func distance(_ a: String, _ b: String) -> Int {
+        let ua = a.uppercased(), ub = b.uppercased()
+        guard let la = ua.last, la == "A" || la == "B", let na = Int(ua.dropLast()), (1...12).contains(na),
+              let lb = ub.last, lb == "A" || lb == "B", let nb = Int(ub.dropLast()), (1...12).contains(nb)
+        else { return 0 }
+        let raw = abs(na - nb)
+        return min(raw, 12 - raw) + (la == lb ? 0 : 1)
+    }
 }

@@ -1878,6 +1878,26 @@ public final class FeatureStore {
         }) ?? 0
     }
 
+    /// Loads one embedding per `match_key` matching `model`, for in-process calibration training.
+    public func embeddingsForCalibration(model: String) -> [(key: String, vec: [Float])] {
+        (try? dbWriter.read { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT match_key, embedding FROM track_features
+                WHERE embedding IS NOT NULL AND embedding_model = ?
+                GROUP BY match_key
+                ORDER BY match_key
+            """, arguments: [model])
+            return rows.compactMap { r in
+                guard let mk = r["match_key"] as String?,
+                      let data = r["embedding"] as Data?,
+                      data.count >= 16,
+                      data.count % 4 == 0 else { return nil }
+                let vec = data.withUnsafeBytes { raw in Array(raw.bindMemory(to: Float.self)) }
+                return (mk, vec)
+            }
+        }) ?? []
+    }
+
     /// How many rows already carry energy on the current scale (for progress).
     public func energyCurrentCount() -> Int {
         (try? dbWriter.read { db in

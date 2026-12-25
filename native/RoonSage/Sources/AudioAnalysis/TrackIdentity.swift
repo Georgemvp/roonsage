@@ -88,6 +88,11 @@ public enum TrackIdentity {
     /// compatibility but intentionally ignored (editions/box-sets diverge). The
     /// title is stripped of Roon's track-number prefix, feat credits, and
     /// remaster/edition annotations so both sides agree.
+    /// Normalised primary artist (lowercased, diacritics folded, multi-artist split).
+    public static func normalisedPrimaryArtist(_ artist: String?) -> String {
+        normalise(primaryArtist(artist))
+    }
+
     public static func matchKey(artist: String?, album: String?, title: String?) -> String {
         "\(normalise(primaryArtist(artist)))\u{1f}\(normalise(cleanTitle(title)))"
     }
