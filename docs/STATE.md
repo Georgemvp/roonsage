@@ -25,12 +25,11 @@ DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 ## Now
 **2026-12-25, branch `fix/analyzer-publicatieklaar`: analyzer 2.2.0 klaar voor publicatie — UITGEROLD op de mini, concept-PR open, nog niet als release geplaatst.**
 Rapport: `native/docs/ANALYZER_AUDIT_2026-12-24.md` (18 punten opgelost, keuzes onder *Besloten*).
-- **Live:** 2.2.0 sinds 2026-12-25 00:55 (commit `a4ac203`, `deploy-analyzer-local.sh 2.2.0`; vorige app `.bak-2.2.0-20261225005531`, vóór deze branch `.bak-2.1.0-20261224234047`;
-  databaseback-up `backups/analyzer-pre-names.db`, 92.007 rijen, `quick_check` ok). Zonder token vanaf het thuisnetwerk: 200; vreemde `Host` of `Origin`: 401.
-- **Loopt vanzelf door:** alle tags opnieuw lezen (`names_reread`) en 7.520 rijen met een getal als artiest plus ~25.000 met de artiest als album herstellen; duurt uren als Plex de schijf
-  bezet houdt. Daarna pas de 51.100 open genres bij MusicBrainz. Volgen: `SELECT COUNT(identity_checked_at), SUM(mb_checked_at IS NULL) FROM track_features` op `analyzer.db`.
-- **Proef op een kopie:** 45.420 rijen gelezen, album = artiest 7.702 → 2.237; van 2.346 getal-rijen 1.829 dubbele weg en 517 hernoemd; steekproef van 344 FLAC's: naam, titel en album 100% gelijk aan de tag.
-- **Bewijs:** `check-local.sh HEAD --no-report` op `a4ac203`: `all checks passed in 194s`.
+- **Live:** 2.2.0 sinds 2026-12-25 03:41 (commit `ccac8df`, `deploy-analyzer-local.sh 2.2.0`; de versie van vóór deze branch is `.bak-2.1.0-20261224234047`;
+  databaseback-up van vóór de reparatie: `backups/analyzer-pre-names.db`). Zonder token vanaf het thuisnetwerk: 200; vreemde `Host` of `Origin`: 401.
+- **Namen hersteld:** alle tags opnieuw gelezen, 92.007 → 84.865 rijen (7.150 dubbele weg); getal als artiest 7.520 → 4 (die bestanden bestaan niet meer); Plex-nummers met analyse 49.654 → 49.871.
+- **Loopt vanzelf door:** ~43.400 nummers zonder genre bij MusicBrainz, in de eerste minuten 83% treffers. Volgen: `SELECT COUNT(mb_genres), SUM(mb_checked_at IS NULL) FROM track_features` op `analyzer.db`.
+- **Bewijs:** `check-local.sh HEAD --no-report` op `ccac8df`: `all checks passed in 173s`.
 - **Op GitHub:** model als release `clap-coreml-v1.0.0`; release `dataset-v1` verwijderd (kopie in `~/Backups/analyzer/dataset-v1/`).
 - **Wacht op Casper:** PR samenvoegen en `analyzer-v2.2.0` taggen (dat plaatst een openbare release).
 - UNVERIFIED tot die tag: goedkeuring door Apple van de CLI en het goedkeuringsbewijs aan de app zelf.

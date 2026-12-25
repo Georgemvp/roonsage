@@ -26,7 +26,7 @@ Wat onder *Open* staat, houdt publicatie niet tegen.
 | 15 | CLI in de release niet goedgekeurd door Apple; app zonder eigen goedkeuringsbewijs | `spctl` weigert de CLI | buildscript en workflow aangepast (**pas te bevestigen bij de volgende release**) |
 | 16 | Licenties van GRDB en CLAP niet vermeld; Apple-chip niet als eis genoemd | release en README | `THIRD_PARTY_NOTICES.md`, README, SETUP |
 | 17 | MusicBrainz antwoordt regelmatig "druk, probeer het over 1 s" (503, voor iedereen). De analyzer telde dat als storing en wachtte steeds langer, tot 5 minuten | na de uitrol 51.103 open nummers en geen voortgang; met korte herhalingen lukten 25 van 25 opzoekingen | dezelfde vraag opnieuw na de wachttijd die de server noemt, hooguit 6 keer (`BusyRetry`) |
-| 18 | **Verkeerde namen uit de tags:** elk veld met "ARTIST" of "ALBUM" in de naam telde mee, en het eerste in het bestand won. Een Deezer-, Qobuz- of Tidal-nummer werd de artiest, de albumartiest werd het album. Zulke nummers passen nergens bij en krijgen geen genre | 7.520 rijen met een getal als artiest, 25.010 met de artiest als album | alleen de velden die de naam bevatten (`MetadataReader`); alle tags eenmalig opnieuw gelezen en de rijen hersteld (`IdentityBackfill`); opzoeken wacht daarop |
+| 18 | **Verkeerde namen uit de tags:** elk veld met "ARTIST" of "ALBUM" in de naam telde mee, en het eerste in het bestand won. Een Deezer-, Qobuz- of Tidal-nummer werd de artiest, de albumartiest werd het album. Zulke nummers passen nergens bij en krijgen geen genre | 7.520 rijen met een getal als artiest, 25.010 met de artiest als album | alleen de velden die de naam bevatten (`MetadataReader`); alle tags eenmalig opnieuw gelezen en de rijen hersteld (`IdentityBackfill`); opzoeken wacht daarop. Op de mini: getal-artiesten 7.520 → 4, 7.150 dubbele rijen weg, daarna 83% treffers bij de eerste 310 opzoekingen (eerst 0) |
 
 ## Geheugen
 Zelfde map, zelfde database zonder `known_twins`, alleen de CLI verschilt (footprint in MB):
@@ -54,7 +54,7 @@ geprofiteerd van bestanden die nog in het geheugen van macOS stonden, dus dit ze
 | Punt | Waarom |
 |---|---|
 | `/features?since=` meldt geen verwijderde nummers | een client die alleen wijzigingen haalt, houdt ze |
-| ≈17.800 rijen zonder bestand | uit eerdere verplaatsingen |
+| ≈15.300 rijen zonder bestand | uit eerdere verplaatsingen |
 | Ogg, Opus, WMA, APE en DSD | worden overgeslagen; staat nu in SETUP |
 | Mac- en iOS-app | missen `CFBundleLocalizations`: zonder keuze in Instellingen volgen ze de systeemtaal niet |
 | README van het geheel | belooft "No server required", SETUP zegt dat de server verplicht is |
