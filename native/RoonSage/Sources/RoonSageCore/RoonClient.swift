@@ -94,6 +94,11 @@ public final class RoonClient {
     }
     public internal(set) var zones: [Zone] = []
 
+    /// Exact play & skip tracker (fed from `applyZoneUpdate`).
+    public let playTracker = RoonPlayTracker()
+    /// Injected Analyzer/CLAP/Webapp capabilities (kept out of RoonSageCore/iOS).
+    public var analyzerBridge: AnalyzerBridge = .empty
+
     /// Last.fm historie-import voortgang (zie `RoonClient+Lastfm`).
     public internal(set) var lastfmImportInProgress = false
     public internal(set) var lastfmImportStatus = ""
@@ -752,9 +757,10 @@ public final class RoonClient {
         UserDefaults.standard.set(enabled, forKey: "library_share_enabled")
         if enabled {
             guard shareServer == nil, let db = database else { return }
-            let server = LibraryShareServer(database: db)
+            let server = LibraryShareServer(database: db, bridge: analyzerBridge)
             try? server.start()
             shareServer = server
+            Task { await playTracker.attach(database: db) }
         } else {
             shareServer?.stop()
             shareServer = nil
@@ -762,6 +768,25 @@ public final class RoonClient {
     }
 
     public var isLibrarySharing: Bool { shareServer != nil }
+
+    /// The running unified `/api/*` router, if the share server is active.
+    public var unifiedRouter: UnifiedAPIRouter? { shareServer?.unifiedRouter }
+
+    /// Attach or hot-swap the live `AnalyzerBridge` on both `RoonClient` and any
+    /// already-running `LibraryShareServer` (which auto-starts inside `RoonClient.init()`).
+    public func configureUnifiedServer(bridge: AnalyzerBridge) {
+        analyzerBridge = bridge
+        shareServer?.unifiedRouter.updateBridge(bridge)
+    }
+
+    /// Restart the running share server so listener port changes (e.g. `unified_web_port`) apply immediately.
+    public func restartLibrarySharing() {
+        let wasSharing = isLibrarySharing
+        guard wasSharing else { return }
+        shareServer?.stop()
+        shareServer = nil
+        setLibrarySharing(enabled: true)
+    }
 
     /// Turn the daily ListenBrainz playlist import on/off (persisted). Enabling
     /// runs an import immediately; disabling stops the loop. No-op off the server.
@@ -1265,8 +1290,24 @@ public final class RoonClient {
         if let seeks = body["zones_seek_changed"] as? [[String: Any]] {
             for s in seeks {
                 guard let zid = s["zone_id"] as? String else { continue }
-                if let pos = s["seek_position"] as? Double { liveSeek[zid] = pos }
-                else if let pos = s["seek_position"] as? Int { liveSeek[zid] = Double(pos) }
+                let seekPos: Double?
+                if let pos = s["seek_position"] as? Double { seekPos = pos }
+                else if let pos = s["seek_position"] as? Int { seekPos = Double(pos) }
+                else { seekPos = nil }
+                if let seekPos {
+                    liveSeek[zid] = seekPos
+                    if let zone = zoneMap[zid], let np = zone.nowPlaying {
+                        let tracker = playTracker
+                        Task {
+                            await tracker.observe(
+                                zoneID: zid, zoneName: zone.displayName,
+                                title: np.title, artist: np.artist, album: np.album,
+                                lengthSeconds: np.length.map(Double.init),
+                                seekPosition: seekPos, state: zone.state.rawValue
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -1314,6 +1355,17 @@ public final class RoonClient {
             // play-pause), so a snapshot doesn't briefly overlay the previous
             // track's position before the next per-second frame arrives.
             liveSeek[zone.id] = zone.seekPosition ?? 0
+            let tracker = playTracker
+            let dbRef = database
+            Task {
+                await tracker.attach(database: dbRef)
+                await tracker.observe(
+                    zoneID: zone.id, zoneName: zone.displayName,
+                    title: zone.nowPlaying?.title, artist: zone.nowPlaying?.artist, album: zone.nowPlaying?.album,
+                    lengthSeconds: zone.nowPlaying?.length.map(Double.init),
+                    seekPosition: zone.seekPosition, state: zone.state.rawValue
+                )
+            }
             maybeAutoplayGuestDJ(for: zone)
         }
         for id in toRemove {

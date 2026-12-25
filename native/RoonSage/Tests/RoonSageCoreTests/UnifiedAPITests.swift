@@ -1,0 +1,184 @@
+import Foundation
+import RoonSageWebApp
+import XCTest
+@testable import RoonSageCore
+
+final class UnifiedAPITests: XCTestCase {
+    private var tempDir: URL!
+    private var db: DatabaseManager!
+    private var logStore: RunLogStore!
+    private var router: UnifiedAPIRouter!
+
+    override func setUpWithError() throws {
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("roonsage-api-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        db = try DatabaseManager(url: tempDir.appendingPathComponent("library.db"))
+        let dir = tempDir!
+        logStore = RunLogStore(directoryURL: dir.appendingPathComponent("logs", isDirectory: true))
+        let mockBridge = AnalyzerBridge(
+            textEmbed: { query in query.isEmpty ? nil : [1.0, 0.0, 0.0, 0.0] },
+            audioFilePath: { mk in mk == "mk-audio" ? dir.appendingPathComponent("sample.flac").path : nil },
+            analyzerHealth: { ["status": "ok", "total": 2, "clap_ready": true] }
+        )
+        router = UnifiedAPIRouter(database: db, bridge: mockBridge, runLog: logStore)
+    }
+
+    override func tearDownWithError() throws {
+        router = nil
+        db = nil
+        if let tempDir { try? FileManager.default.removeItem(at: tempDir) }
+    }
+
+    private func seedSampleLibrary() async throws {
+        try await db.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO tracks (id, title, artist, album, album_key, year, is_live, match_key, source)
+                VALUES
+                    ('plex::1', 'Alpha', 'Artist A', 'Album A', 'plex::100', 2020, 0, 'mk-audio', 'plex'),
+                    ('plex::2', 'Beta', 'Artist B', 'Album B', 'plex::200', 2021, 0, 'mk-beta', 'plex')
+            """)
+            let vecA: [Float] = [1, 0, 0, 0]
+            let vecB: [Float] = [0, 1, 0, 0]
+            let blobA = vecA.withUnsafeBytes { Data($0) }
+            let blobB = vecB.withUnsafeBytes { Data($0) }
+            try db.execute(sql: """
+                INSERT INTO track_audio_features (match_key, bpm, bpm_confidence, camelot, energy, embedding)
+                VALUES
+                    ('mk-audio', 120.0, 0.9, '8A', 0.72, ?),
+                    ('mk-beta', 122.0, 0.9, '9A', 0.65, ?)
+            """, arguments: [blobA, blobB])
+        }
+    }
+
+    func testHealthAndLivezAndSeasonsAndDayparts() async throws {
+        try await seedSampleLibrary()
+
+        let livez = await router.handle(method: "GET", path: "/api/livez", target: "/api/livez", body: Data())
+        XCTAssertEqual(livez?.0, "200 OK")
+
+        let health = await router.handle(method: "GET", path: "/api/health", target: "/api/health", body: Data())
+        XCTAssertEqual(health?.0, "200 OK")
+        let hObj = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(health?.1)) as? [String: Any])
+        XCTAssertEqual(hObj["backend"] as? String, "roonsage-unified-swift")
+        XCTAssertEqual(hObj["library_tracks"] as? Int, 2)
+
+        let seasons = await router.handle(method: "GET", path: "/api/seasons/now", target: "/api/seasons/now", body: Data())
+        XCTAssertEqual(seasons?.0, "200 OK")
+
+        let dayparts = await router.handle(method: "GET", path: "/api/dayparts", target: "/api/dayparts", body: Data())
+        XCTAssertEqual(dayparts?.0, "200 OK")
+
+        let insights = await router.handle(method: "GET", path: "/api/insights", target: "/api/insights?days=30", body: Data())
+        XCTAssertEqual(insights?.0, "200 OK")
+    }
+
+    func testTasteSoundAndLibraryRoutes() async throws {
+        try await seedSampleLibrary()
+
+        let profile = await router.handle(method: "GET", path: "/api/taste/profile", target: "/api/taste/profile", body: Data())
+        XCTAssertEqual(profile?.0, "200 OK")
+
+        let tResp = await router.handle(method: "GET", path: "/api/tracks/taste", target: "/api/tracks/taste?keys=plex::1,plex::2", body: Data())
+        XCTAssertEqual(tResp?.0, "200 OK")
+
+        let sResp = await router.handle(method: "GET", path: "/api/tracks/sound", target: "/api/tracks/sound?keys=plex::1", body: Data())
+        XCTAssertEqual(sResp?.0, "200 OK")
+        let sObj = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(sResp?.1)) as? [String: Any])
+        let tracks = try XCTUnwrap(sObj["tracks"] as? [String: [String: Any]])
+        XCTAssertEqual(tracks["plex::1"]?["bpm"] as? Int, 120)
+        XCTAssertEqual(tracks["plex::1"]?["camelot"] as? String, "8A")
+
+        let artists = await router.handle(method: "GET", path: "/api/library/artists", target: "/api/library/artists", body: Data())
+        XCTAssertEqual(artists?.0, "200 OK")
+        let albums = await router.handle(method: "GET", path: "/api/library/albums", target: "/api/library/albums", body: Data())
+        XCTAssertEqual(albums?.0, "200 OK")
+    }
+
+    func testSchedulesAndPresetsCRUD() async throws {
+        let createSchedBody = Data(#"{"playlist_title":"Ochtendtest","frequency":"daily","hour":7,"weekday":0,"request":{"prompt":"rustig"}}"#.utf8)
+        let created = await router.handle(method: "POST", path: "/api/schedules", target: "/api/schedules", body: createSchedBody)
+        XCTAssertEqual(created?.0, "200 OK")
+        let cObj = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(created?.1)) as? [String: Any])
+        let schedID = try XCTUnwrap(cObj["id"] as? String)
+
+        let list = await router.handle(method: "GET", path: "/api/schedules", target: "/api/schedules", body: Data())
+        let lObj = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(list?.1)) as? [String: Any])
+        XCTAssertEqual((lObj["schedules"] as? [[String: Any]])?.count, 1)
+
+        let del = await router.handle(method: "DELETE", path: "/api/schedules/\(schedID)", target: "/api/schedules/\(schedID)", body: Data())
+        XCTAssertEqual(del?.0, "200 OK")
+
+        let presetBody = Data(#"{"name":"Weekend","request":{"prompt":"jazz"}}"#.utf8)
+        let pCreated = await router.handle(method: "POST", path: "/api/presets", target: "/api/presets", body: presetBody)
+        XCTAssertEqual(pCreated?.0, "200 OK")
+        let pObj = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(pCreated?.1)) as? [String: Any])
+        XCTAssertEqual(pObj["request_json"] as? String, #"{"prompt":"jazz"}"#)
+        let pid = try XCTUnwrap(pObj["id"] as? String)
+
+        let pDel = await router.handle(method: "DELETE", path: "/api/presets/\(pid)", target: "/api/presets/\(pid)", body: Data())
+        XCTAssertEqual(pDel?.0, "200 OK")
+    }
+
+    func testSonicSearchDJLiveAndAudioPreview() async throws {
+        try await seedSampleLibrary()
+        let fakeFLAC = Data("fLaC0123456789".utf8)
+        try fakeFLAC.write(to: tempDir.appendingPathComponent("sample.flac"))
+
+        let sonic = await router.handle(
+            method: "POST", path: "/api/sonic/search", target: "/api/sonic/search",
+            body: Data(#"{"query":"warm analog","limit":5}"#.utf8)
+        )
+        XCTAssertEqual(sonic?.0, "200 OK")
+        let sonicObj = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(sonic?.1)) as? [String: Any])
+        let hits = try XCTUnwrap(sonicObj["tracks"] as? [[String: Any]])
+        XCTAssertEqual(hits.first?["rating_key"] as? String, "plex::1")
+
+        let dj = await router.handle(method: "GET", path: "/api/dj/live", target: "/api/dj/live?key=plex::1", body: Data())
+        XCTAssertEqual(dj?.0, "200 OK")
+        let djObj = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(dj?.1)) as? [String: Any])
+        let sugg = try XCTUnwrap(djObj["suggestions"] as? [[String: Any]])
+        XCTAssertEqual(sugg.first?["rating_key"] as? String, "plex::2")
+
+        let audio = await router.handle(method: "GET", path: "/api/audio/plex::1", target: "/api/audio/plex::1", body: Data())
+        XCTAssertEqual(audio?.0, "200 OK")
+        XCTAssertEqual(audio?.2, "audio/flac")
+        XCTAssertEqual(audio?.1, fakeFLAC)
+
+        let badAudio = await router.handle(method: "GET", path: "/api/audio/../secret", target: "/api/audio/../secret", body: Data())
+        XCTAssertEqual(badAudio?.0, "400 Bad Request")
+    }
+
+    func testSSEFramingAndStaticWebAppSecurity() throws {
+        let frame = UnifiedAPIRouter.formatSSE(event: "progress", data: ["step": "curating"])
+        let text = String(decoding: frame, as: UTF8.self)
+        XCTAssertTrue(text.hasPrefix("event: progress\ndata: "))
+        XCTAssertTrue(text.hasSuffix("\n\n"))
+
+        let root = try XCTUnwrap(WebAppBundle.rootURL)
+        let index = try XCTUnwrap(StaticFileServer.serve(requestPath: "/", rootURL: root))
+        XCTAssertEqual(index.status, "200 OK")
+        XCTAssertTrue(index.contentType.hasPrefix("text/html"))
+        XCTAssertTrue(String(decoding: index.data, as: UTF8.self).contains("RoonSage"))
+
+        XCTAssertNil(StaticFileServer.serve(requestPath: "/../Package.swift", rootURL: root))
+        XCTAssertNil(StaticFileServer.serve(requestPath: "/js/%2e%2e/../../etc/passwd", rootURL: root))
+        XCTAssertNil(StaticFileServer.serve(requestPath: "/js/../index.html", rootURL: root))
+
+        // Byte range helper sanity
+        XCTAssertEqual(LibraryShareServer.parseByteRange("bytes=0-3", totalSize: 10), 0..<4)
+        XCTAssertEqual(LibraryShareServer.parseByteRange("bytes=6-", totalSize: 10), 6..<10)
+        XCTAssertEqual(LibraryShareServer.parseByteRange("bytes=-4", totalSize: 10), 6..<10)
+        XCTAssertNil(LibraryShareServer.parseByteRange("bytes=20-30", totalSize: 10))
+    }
+
+    func testShareServerAuthExemptsLivezOnly() {
+        let prev = LibraryShareServer.enforceToken
+        LibraryShareServer.enforceToken = true
+        defer { LibraryShareServer.enforceToken = prev }
+
+        XCTAssertNil(LibraryShareServer.authorize(method: "GET", path: "/api/livez", header: "Host: example.com\r\n", loopback: false, peerIP: "203.0.113.10"))
+        let deniedHealth = LibraryShareServer.authorize(method: "GET", path: "/api/health", header: "Host: example.com\r\n", loopback: false, peerIP: "203.0.113.10")
+        XCTAssertEqual(deniedHealth?.0, "401 Unauthorized")
+    }
+}

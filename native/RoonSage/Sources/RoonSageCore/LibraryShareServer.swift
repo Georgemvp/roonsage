@@ -331,8 +331,11 @@ public final class LibraryShareServer: @unchecked Sendable {
     }
 
     private let port: UInt16
+    private let webPort: UInt16
     private let database: DatabaseManager
+    public let unifiedRouter: UnifiedAPIRouter
     private var listener: NWListener?
+    private var webListener: NWListener?
 
     // /library is rebuilt (tens of MB for a large library) on each request, and
     // clients re-pull it whenever the /playback libraryRevision shifts (its
@@ -343,10 +346,18 @@ public final class LibraryShareServer: @unchecked Sendable {
     private let advertise: Bool
 
     /// `advertise: false` keeps the server out of the list that the apps discover (for tests).
-    public init(port: UInt16 = LibraryShareServer.defaultPort, database: DatabaseManager, advertise: Bool = true) {
+    public init(
+        port: UInt16 = LibraryShareServer.defaultPort,
+        webPort: UInt16 = UInt16(clamping: UserDefaults.standard.integer(forKey: "unified_web_port")),
+        database: DatabaseManager,
+        advertise: Bool = true,
+        bridge: AnalyzerBridge = .empty
+    ) {
         self.port = port
+        self.webPort = webPort
         self.database = database
         self.advertise = advertise
+        self.unifiedRouter = UnifiedAPIRouter(database: database, bridge: bridge)
     }
 
     public func start() throws {
@@ -361,11 +372,24 @@ public final class LibraryShareServer: @unchecked Sendable {
         listener.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
         listener.start(queue: .global())
         self.listener = listener
+
+        // Optional secondary alias listener (e.g. :5765 at cutover from Docker MediaSage)
+        if webPort > 0, webPort != port, let wp = NWEndpoint.Port(rawValue: webPort) {
+            let webParams = NWParameters.tcp
+            webParams.allowLocalEndpointReuse = true
+            if let wl = try? NWListener(using: webParams, on: wp) {
+                wl.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
+                wl.start(queue: .global())
+                self.webListener = wl
+            }
+        }
     }
 
     public func stop() {
         listener?.cancel()
         listener = nil
+        webListener?.cancel()
+        webListener = nil
     }
 
     private func handle(_ conn: NWConnection) {
@@ -454,8 +478,17 @@ public final class LibraryShareServer: @unchecked Sendable {
 
             // The event stream never produces a single body, so it cannot go
             // through `route`/`send`; it takes the connection over entirely.
-            if Self.requestTarget(header).path.hasPrefix("/events") {
+            let targetInfo = Self.requestTarget(header)
+            if targetInfo.path.hasPrefix("/events") {
                 self.startEventStream(conn, header: header, loopback: loopback, peerIP: peerIP)
+                return
+            }
+
+            // POST SSE streams for unified mix/journey generation
+            if targetInfo.method == "POST",
+               targetInfo.path == "/api/generate/stream" || targetInfo.path == "/api/journey/stream" {
+                self.startPOSTEventStream(conn, path: targetInfo.path, header: header, body: body,
+                                          loopback: loopback, peerIP: peerIP)
                 return
             }
 
@@ -530,6 +563,31 @@ public final class LibraryShareServer: @unchecked Sendable {
 
     /// Paths whose body must never be stored anywhere, not even revalidated from
     /// a local copy — it carries credentials.
+    private func startPOSTEventStream(_ conn: NWConnection, path: String, header: String, body: Data,
+                                      loopback: Bool, peerIP: String) {
+        let reqContentType = Self.headerValue("Content-Type", in: header)?.lowercased() ?? ""
+        if reqContentType.split(separator: ";").first?.trimmingCharacters(in: .whitespaces) != "application/json" {
+            Log.warning("share-server: rejected POST \(path) — non-JSON Content-Type ‘\(reqContentType)’ (CSRF guard)", category: .network)
+            send(conn, status: "415 Unsupported Media Type", body: Data("json content-type required".utf8), ctype: "text/plain")
+            return
+        }
+        if let denial = Self.authorize(method: "POST", path: path, header: header,
+                                       loopback: loopback, peerIP: peerIP) {
+            send(conn, status: denial.0, body: denial.1, ctype: denial.2)
+            return
+        }
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\nConnection: close\r\n\r\n"
+        conn.send(content: Data(head.utf8), completion: .contentProcessed { [weak self] err in
+            guard let self, err == nil else { conn.cancel(); return }
+            Task {
+                _ = await self.unifiedRouter.streamPOST(path: path, body: body) { chunk in
+                    conn.send(content: chunk, completion: .contentProcessed { _ in })
+                }
+                conn.send(content: nil, isComplete: true, completion: .contentProcessed { _ in conn.cancel() })
+            }
+        })
+    }
+
     private static func mustNotStore(_ requestHeader: String) -> Bool {
         let requestLine = requestHeader.split(separator: "\r\n").first.map(String.init) ?? ""
         let target = requestLine.split(separator: " ").dropFirst().first.map(String.init) ?? ""
@@ -558,10 +616,23 @@ public final class LibraryShareServer: @unchecked Sendable {
             }
         }
 
+        // Byte-range slicing for audio previews so HTML5 <audio> can seek.
+        let isAudio = ctype.hasPrefix("audio/")
+        if isAudio, status.hasPrefix("200") {
+            extraHeaders += "Accept-Ranges: bytes\r\n"
+            if let rangeHeader = Self.headerValue("Range", in: requestHeader),
+               let slice = Self.parseByteRange(rangeHeader, totalSize: payload.count) {
+                let total = payload.count
+                status = "206 Partial Content"
+                extraHeaders += "Content-Range: bytes \(slice.lowerBound)-\(slice.upperBound - 1)/\(total)\r\n"
+                payload = payload.subdata(in: slice)
+            }
+        }
+
         // gzip when the client advertised it and the body is worth compressing.
         // URLSession sends `Accept-Encoding: gzip` and decompresses transparently,
-        // so this needs no client change.
-        if status.hasPrefix("200"), !payload.isEmpty,
+        // so this needs no client change. Skip already-compressed audio payloads.
+        if status.hasPrefix("200"), !isAudio, !payload.isEmpty,
            HTTPPayload.clientAcceptsGzip(requestHeader),
            let zipped = HTTPPayload.gzip(payload) {
             payload = zipped
@@ -640,7 +711,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         // Exactly `/health`, not a prefix: `/health/detail` names task failures,
         // disk pressure and host addresses, so it must NOT inherit the open
         // discovery probe's exemption.
-        guard path != "/health" else { return nil }
+        guard path != "/health", path != "/api/livez" else { return nil }
         // Every exemption below holds only for a caller that used a local address (see HostHeader).
         let local = HostHeader.isLocal(host: headerValue("Host", in: header), origin: headerValue("Origin", in: header))
         if local, loopback, !sensitive { return nil }
@@ -727,6 +798,20 @@ public final class LibraryShareServer: @unchecked Sendable {
             let ok = await RoonClient.shared.runRemoteCommandData(body)
             return ok ? ("200 OK", Data("{\"ok\":true}".utf8), "application/json")
                       : ("400 Bad Request", Data("bad command".utf8), "text/plain")
+        }
+
+        // Unified /api/* router (MediaSage + MacStatus + Sonic/DJ + Analyzer)
+        if let apiResp = await unifiedRouter.handle(method: method, path: path, target: target, body: body) {
+            return apiResp
+        }
+
+        // Static bundled Webapp (/, /style.css, /js/*, /icons/*)
+        if method == "GET", let webRoot = unifiedRouter.bridge.webAppRootURL,
+           path == "/" || path == "/style.css" || path.hasPrefix("/js/") || path.hasPrefix("/icons/") || path == "/favicon.ico" {
+            if let asset = StaticFileServer.serve(requestPath: path, rootURL: webRoot) {
+                return (asset.status, asset.data, asset.contentType)
+            }
+            return ("404 Not Found", Data("not found".utf8), "text/plain")
         }
         // Server-side AI playlist generation: runs the full pipeline on the
         // server-of-record and logs its trace centrally. Token-gated (non-GET).
@@ -1181,6 +1266,30 @@ public final class LibraryShareServer: @unchecked Sendable {
             diff |= (x ^ y)
         }
         return diff == 0
+    }
+
+    static func parseByteRange(_ header: String, totalSize: Int) -> Range<Int>? {
+        guard totalSize > 0, header.lowercased().hasPrefix("bytes=") else { return nil }
+        let spec = header.dropFirst(6).split(separator: ",").first?.trimmingCharacters(in: .whitespaces) ?? ""
+        let parts = spec.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2 else { return nil }
+        let startStr = parts[0].trimmingCharacters(in: .whitespaces)
+        let endStr = parts[1].trimmingCharacters(in: .whitespaces)
+        if startStr.isEmpty {
+            guard let suffix = Int(endStr), suffix > 0 else { return nil }
+            let start = max(0, totalSize - suffix)
+            return start..<totalSize
+        }
+        guard let start = Int(startStr), start >= 0, start < totalSize else { return nil }
+        let end: Int
+        if endStr.isEmpty {
+            end = totalSize - 1
+        } else if let parsedEnd = Int(endStr), parsedEnd >= start {
+            end = min(parsedEnd, totalSize - 1)
+        } else {
+            return nil
+        }
+        return start..<(end + 1)
     }
 
     static func headerValue(_ name: String, in header: String) -> String? {

@@ -1695,3 +1695,11 @@
 "analyzer.diagnostics.noData" = "Nog geen timingmetingen vastgelegd.";
 "analyzer.diagnostics.noErrors" = "Geen terugkerende fouten geregistreerd.";
 "analyzer.diagnostics.noEvents" = "Geen overeenkomende gebeurtenissen.";
+"analyzer.webapp.open" = "Open Webapp in browser";
+"analyzer.webapp.applyPort" = "Poort toepassen";
+"analyzer.webapp.aliasPortHelp" = "Optionele extra aliaspoort voor de Webapp (bijv. 5765 bij overstap vanaf MediaSage). Leeg = uit.";
+"analyzer.unified.title" = "Unified Mixen & Curation";
+"analyzer.unified.language" = "Playlist-taal";
+"analyzer.unified.m3uDir" = "Roon M3U8-map";
+"analyzer.unified.lbUser" = "ListenBrainz-gebruikersnaam";
+"analyzer.unified.weather" = "Weer gebruiken voor dagdeelmixen";

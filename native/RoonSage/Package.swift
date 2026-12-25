@@ -11,6 +11,7 @@ let package = Package(
         .library(name: "AudioAnalysis", targets: ["AudioAnalysis"]),
         .library(name: "CLAPEngine", targets: ["CLAPEngine"]),
         .library(name: "AnalyzerCore", targets: ["AnalyzerCore"]),
+        .library(name: "RoonSageWebApp", targets: ["RoonSageWebApp"]),
         .executable(name: "RoonSage", targets: ["RoonSage"]),
         .executable(name: "roonsage-mcp", targets: ["RoonSageMCP"]),
         .executable(name: "roonsage-analyzer", targets: ["RoonSageAnalyzer"]),
@@ -83,15 +84,22 @@ let package = Package(
             dependencies: ["AnalyzerCore", "AudioAnalysis", "CLAPEngine"],
             path: "Sources/RoonSageAnalyzer"
         ),
+        // Bundled zero-build ES6 Webapp — ONLY linked by RoonSageAnalyzerApp so
+        // iOS and core libraries never carry web assets.
+        .target(
+            name: "RoonSageWebApp",
+            path: "Sources/RoonSageWebApp",
+            resources: [.copy("Resources")]
+        ),
         .executableTarget(
             name: "RoonSageAnalyzerApp",
-            dependencies: ["AnalyzerCore", "AudioAnalysis", "CLAPEngine", "RoonSageCore", "RoonSageUI"],
+            dependencies: ["AnalyzerCore", "AudioAnalysis", "CLAPEngine", "RoonSageCore", "RoonSageUI", "RoonSageWebApp"],
             path: "Sources/RoonSageAnalyzerApp",
             exclude: ["Info.plist"]
         ),
         .testTarget(
             name: "RoonSageCoreTests",
-            dependencies: ["RoonSageCore", "RoonSageUI", "AudioAnalysis", "CLAPEngine", "AnalyzerCore"]
+            dependencies: ["RoonSageCore", "RoonSageUI", "AudioAnalysis", "CLAPEngine", "AnalyzerCore", "RoonSageWebApp"]
         ),
     ]
 )

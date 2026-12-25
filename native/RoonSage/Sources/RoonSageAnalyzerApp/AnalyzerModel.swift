@@ -8,6 +8,7 @@ import Observation
 import os
 import RoonSageCore
 import RoonSageUI
+import RoonSageWebApp
 import ServiceManagement
 
 @MainActor
@@ -171,6 +172,15 @@ final class AnalyzerModel {
     private var deezerGenreEnricher: DeezerGenreEnricher?
     private var server: HTTPServer?
     private var clap: CLAPModel?
+    private let clapBox = CLAPBox()
+
+    private nonisolated func currentCLAP() -> CLAPModel? {
+        clapBox.get()
+    }
+
+    private func setSharedCLAP(_ model: CLAPModel?) {
+        clapBox.set(model)
+    }
 
     private var diskPipelineTask: Task<Void, Never>?
     private var networkPipelineTask: Task<Void, Never>?
@@ -358,6 +368,7 @@ final class AnalyzerModel {
     func startAutomaticWork() {
         AnalyzerIssues.shared.onIssue = { Log.error($0, category: .audio) }
         registerLocalFeatureSync()
+        registerUnifiedBridgeAndJobs()
         startServingIfNeeded()
         loadCLAPIfNeeded()
         autoCalibrationLoop()
@@ -1073,6 +1084,7 @@ final class AnalyzerModel {
         guard CLAPModel.resourceDir(customDir: customURL) != nil else {
             clapLoadState = .missing
             clap = nil
+            setSharedCLAP(nil)
             server?.attachCLAP(nil)
             return
         }
@@ -1081,6 +1093,7 @@ final class AnalyzerModel {
             let loaded = await Task.detached(priority: .utility) { CLAPModel.load(from: customURL) }.value
             guard let self else { return }
             self.clap = loaded
+            self.setSharedCLAP(loaded)
             self.server?.attachCLAP(loaded)
             if let loaded {
                 Task { await SonicFit.shared.register(ClapSonicFit(clap: loaded)) }
@@ -1230,6 +1243,157 @@ final class AnalyzerModel {
         nonisolated(unsafe) let storeRef = store
         RoonClient.shared.localFeatureSyncHandler = { db in
             await Self.performLocalFeatureSync(store: storeRef, database: db)
+        }
+    }
+
+    private func registerUnifiedBridgeAndJobs() {
+        guard !isDemoMode, let store else { return }
+        nonisolated(unsafe) let storeRef = store
+        let bridge = AnalyzerBridge(
+            textEmbed: { [weak self] query in
+                guard let model = self?.currentCLAP() else { return nil }
+                return try? model.textEmbedding(query)
+            },
+            audioEmbed: { [weak self] data, ext in
+                guard let model = self?.currentCLAP(), !data.isEmpty else { return nil }
+                let safeExt = ext.filter { $0.isLetter || $0.isNumber }.lowercased()
+                let fileExt = safeExt.isEmpty ? "m4a" : safeExt
+                let tmp = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("roonsage-listen-\(UUID().uuidString).\(fileExt)")
+                defer { try? FileManager.default.removeItem(at: tmp) }
+                do {
+                    try data.write(to: tmp, options: .atomic)
+                    return try model.embed(url: tmp)
+                } catch {
+                    return nil
+                }
+            },
+            audioFilePath: { matchKey in
+                storeRef.filePath(forMatchKey: matchKey)
+            },
+            analyzerHealth: { [weak self] in
+                let st = storeRef.stats()
+                let clapReady = self?.currentCLAP() != nil
+                return [
+                    "status": "ok",
+                    "total": st.total,
+                    "embedded": st.embedded,
+                    "clap_ready": clapReady,
+                    "tagged": st.tagged,
+                    "loudness": st.loudness,
+                ]
+            },
+            analyzerDiagnostics: {
+                AnalyzerDiagnostics.shared.exportJSON(pretty: false)
+            },
+            runCalibration: {
+                guard let db = await MainActor.run(body: { RoonClient.shared.database }) else {
+                    return ["changed": false, "error": "Database unavailable"]
+                }
+                let moods = await db.plexMoodsByMatchKey()
+                let report = await CalibrationTrainer.trainAndApply(store: storeRef, moodsByMatchKey: moods)
+                var out: [String: Any] = [
+                    "changed": report.changed,
+                    "embeddingModel": report.embeddingModel,
+                    "embeddingCount": report.embeddingCount,
+                    "energyLabelled": report.energyLabelled,
+                    "valenceLabelled": report.valenceLabelled,
+                    "overridesPreserved": report.overridesPreserved,
+                    "updatedRows": report.updatedRows,
+                ]
+                if let v = report.version { out["version"] = v }
+                if let e = report.energyCVAUC { out["energyCVAUC"] = e }
+                if let a = report.energyCVAccuracy { out["energyCVAccuracy"] = a }
+                if let va = report.valenceCVAUC { out["valenceCVAUC"] = va }
+                if let err = report.error { out["error"] = err }
+                return out
+            },
+            webAppRootURL: WebAppBundle.rootURL
+        )
+        RoonClient.shared.configureUnifiedServer(bridge: bridge)
+
+        // Register periodic unified intelligence jobs on TaskScheduler (respects persisted last_execution).
+        let tasteModel = TasteModelV2()
+        let discoveryEngine = DiscoveryCornerEngine()
+        let mixScheduler = MixScheduler()
+        let lbRecs = ListenBrainzRecs()
+
+        Task {
+            await TaskScheduler.shared.register(
+                name: "unified-mix-scheduler",
+                title: "Geplande mixen uitvoeren",
+                interval: 60,
+                initialDelay: 45
+            ) {
+                guard let db = await MainActor.run(body: { RoonClient.shared.database }) else { return .skipped }
+                let router = await MainActor.run { RoonClient.shared.unifiedRouter }
+                let plex = await UnifiedAPIRouter.currentPlexClient()
+                let ran = await (router?.mixScheduler ?? mixScheduler).runDue(
+                    database: db,
+                    tasteModel: router?.tasteModel ?? tasteModel,
+                    discoveryEngine: router?.discoveryEngine ?? discoveryEngine,
+                    plexClient: plex,
+                    runLog: router?.runLog ?? .shared
+                )
+                return ran > 0 ? .completed : .skipped
+            }
+
+            await TaskScheduler.shared.register(
+                name: "unified-taste-v2-refresh",
+                title: "Smaakmodel v2 bijwerken",
+                interval: 6 * 3600,
+                initialDelay: 120
+            ) {
+                guard let db = await MainActor.run(body: { RoonClient.shared.database }) else { return .skipped }
+                let router = await MainActor.run { RoonClient.shared.unifiedRouter }
+                _ = await (router?.tasteModel ?? tasteModel).ranks(database: db, forceRetrain: true)
+                return .completed
+            }
+
+            await TaskScheduler.shared.register(
+                name: "unified-listenbrainz-recs",
+                title: "ListenBrainz-aanbevelingen ophalen",
+                interval: 24 * 3600,
+                initialDelay: 180
+            ) {
+                let username = (UserDefaults.standard.string(forKey: "listenbrainz_user") ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !username.isEmpty,
+                      let db = await MainActor.run(body: { RoonClient.shared.database }) else { return .skipped }
+                let router = await MainActor.run { RoonClient.shared.unifiedRouter }
+                let result = await (router?.lbRecs ?? lbRecs).refresh(username: username, database: db)
+                return result.error == nil ? .completed : .failed(result.error ?? "LB refresh failed", retryAfter: 3600)
+            }
+
+            await TaskScheduler.shared.register(
+                name: "unified-moods-and-calibration",
+                title: "Plex-moods synchroniseren & kalibreren",
+                interval: 24 * 3600,
+                initialDelay: 240
+            ) {
+                guard let db = await MainActor.run(body: { RoonClient.shared.database }) else { return .skipped }
+                if let plex = await UnifiedAPIRouter.currentPlexClient(),
+                   let section = try? await plex.musicSection(),
+                   let tags = try? await plex.moodTags(inSection: section.key) {
+                    var pairs: [(trackID: String, mood: String)] = []
+                    for tag in tags {
+                        let keys = (try? await plex.trackRatingKeys(inSection: section.key, moodID: tag.id)) ?? []
+                        for k in keys { pairs.append(("plex::\(k)", tag.title)) }
+                    }
+                    if !pairs.isEmpty { try? await db.replacePlexMoods(pairs) }
+                }
+                let moods = await db.plexMoodsByMatchKey()
+                let report = await CalibrationTrainer.trainAndApply(store: storeRef, moodsByMatchKey: moods)
+                if let version = report.version {
+                    try? await db.saveCalibrationState(
+                        version: version,
+                        energyCVAUC: report.energyCVAUC,
+                        valenceCVAUC: report.valenceCVAUC,
+                        labelledCount: report.energyLabelled
+                    )
+                }
+                return report.error == nil ? .completed : .failed(report.error ?? "Calibration failed", retryAfter: 3600)
+            }
         }
     }
 
@@ -1442,6 +1606,20 @@ final class AnalyzerModel {
             }
         }
         return addrs.sorted()
+    }
+}
+
+/// Thread-safe holder exposing the loaded `CLAPModel` to `@Sendable` bridge closures.
+private final class CLAPBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var model: CLAPModel?
+
+    func get() -> CLAPModel? {
+        lock.withLock { model }
+    }
+
+    func set(_ newModel: CLAPModel?) {
+        lock.withLock { model = newModel }
     }
 }
 

@@ -15,6 +15,14 @@ struct AnalyzerSettingsView: View {
     @State private var tab: SettingsTab = .analysis
     @State private var showCLAPPicker = false
     @State private var revealToken = false
+    @State private var unifiedWebPortText = ""
+    @State private var roonPlaylistDir = ""
+    @State private var listenBrainzUser = ""
+    @State private var playlistLanguage = "dutch"
+    @State private var weatherEnabled = true
+    @State private var weatherLatText = "52.37"
+    @State private var weatherLonText = "4.90"
+    @State private var unifiedSaved = false
 
     // Plex
     @State private var plexPinCode: String?
@@ -195,6 +203,33 @@ struct AnalyzerSettingsView: View {
                 set: { client.setLibrarySharing(enabled: $0) }
             ))
             Text(LS("analyzer.server.shareHelp"))
+                .font(.caption).foregroundStyle(.secondary)
+
+            HStack {
+                Button(LS("analyzer.webapp.open")) {
+                    let token = model.isDemoMode ? model.demoAccessToken : LibraryShareServer.currentToken()
+                    let encoded = token.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? token
+                    if let url = URL(string: "http://127.0.0.1:\(LibraryShareServer.defaultPort)/#token=\(encoded)") {
+                        openURL(url)
+                    }
+                }
+                .disabled(!client.isLibrarySharing && !model.isDemoMode)
+                Spacer()
+            }
+
+            HStack {
+                TextField("5765", text: $unifiedWebPortText)
+                    .frame(width: 90)
+                Spacer()
+                Button(LS("analyzer.webapp.applyPort")) {
+                    let parsed = Int(unifiedWebPortText.trimmingCharacters(in: .whitespaces)) ?? 0
+                    let clamped = (parsed == 0 || (1024...65535).contains(parsed)) ? parsed : 0
+                    UserDefaults.standard.set(clamped, forKey: "unified_web_port")
+                    unifiedWebPortText = clamped > 0 ? String(clamped) : ""
+                    client.restartLibrarySharing()
+                }
+            }
+            Text(LS("analyzer.webapp.aliasPortHelp"))
                 .font(.caption).foregroundStyle(.secondary)
         }
 
@@ -418,6 +453,37 @@ struct AnalyzerSettingsView: View {
             ))
         }
 
+        Section(LS("analyzer.unified.title")) {
+            Picker(LS("analyzer.unified.language"), selection: $playlistLanguage) {
+                Text("Nederlands").tag("dutch")
+                Text("English").tag("english")
+            }
+            TextField(LS("analyzer.unified.m3uDir"), text: $roonPlaylistDir)
+            TextField(LS("analyzer.unified.lbUser"), text: $listenBrainzUser)
+            Toggle(LS("analyzer.unified.weather"), isOn: $weatherEnabled)
+            if weatherEnabled {
+                HStack {
+                    TextField("52.37", text: $weatherLatText).frame(width: 90)
+                    TextField("4.90", text: $weatherLonText).frame(width: 90)
+                    Spacer()
+                }
+            }
+            Button(unifiedSaved ? LS("analyzer.settings.saved") : LS("settings.save")) {
+                SmartMixGenerator.playlistLanguage = playlistLanguage
+                RoonM3U8Exporter.playlistDirectory = roonPlaylistDir.trimmingCharacters(in: .whitespaces)
+                UserDefaults.standard.set(listenBrainzUser.trimmingCharacters(in: .whitespaces), forKey: "listenbrainz_user")
+                UserDefaults.standard.set(weatherEnabled, forKey: "weather_enabled")
+                if let lat = Double(weatherLatText.replacingOccurrences(of: ",", with: ".")) {
+                    UserDefaults.standard.set(lat, forKey: "weather_lat")
+                }
+                if let lon = Double(weatherLonText.replacingOccurrences(of: ",", with: ".")) {
+                    UserDefaults.standard.set(lon, forKey: "weather_lon")
+                }
+                unifiedSaved = true
+                Task { try? await Task.sleep(for: .seconds(2)); unifiedSaved = false }
+            }
+        }
+
         Section(LS("analyzer.settings.discovery")) {
             Toggle(LS("analyzer.settings.dwEnabled"), isOn: $dwEnabled)
                 .onChange(of: dwEnabled) { _, v in client.discoverWeeklyEnabled = v }
@@ -562,6 +628,14 @@ struct AnalyzerSettingsView: View {
         discAdventure = client.discoveryAdventurousness
         discDisabled = client.discoveryDisabledProducers
         discCooldown = client.discoveryRejectionCooldownDays
+        let webPort = UserDefaults.standard.integer(forKey: "unified_web_port")
+        unifiedWebPortText = webPort > 0 ? String(webPort) : ""
+        playlistLanguage = SmartMixGenerator.playlistLanguage
+        roonPlaylistDir = RoonM3U8Exporter.playlistDirectory
+        listenBrainzUser = UserDefaults.standard.string(forKey: "listenbrainz_user") ?? ""
+        weatherEnabled = WeatherService.isEnabled
+        weatherLatText = String(format: "%.2f", WeatherService.latitude)
+        weatherLonText = String(format: "%.2f", WeatherService.longitude)
     }
 
     private func lfStartAuth() async {

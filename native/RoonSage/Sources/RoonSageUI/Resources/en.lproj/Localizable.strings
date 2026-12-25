@@ -1695,3 +1695,11 @@
 "analyzer.diagnostics.noData" = "No timing samples recorded yet.";
 "analyzer.diagnostics.noErrors" = "No recurring errors recorded.";
 "analyzer.diagnostics.noEvents" = "No matching events.";
+"analyzer.webapp.open" = "Open Webapp in Browser";
+"analyzer.webapp.applyPort" = "Apply Port";
+"analyzer.webapp.aliasPortHelp" = "Optional secondary alias port for the Webapp (e.g. 5765 when switching from MediaSage). Empty = off.";
+"analyzer.unified.title" = "Unified Mixes & Curation";
+"analyzer.unified.language" = "Playlist language";
+"analyzer.unified.m3uDir" = "Roon M3U8 folder";
+"analyzer.unified.lbUser" = "ListenBrainz username";
+"analyzer.unified.weather" = "Use weather for daypart mixes";
