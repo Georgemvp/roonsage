@@ -16,7 +16,6 @@ excluded:
   - native/.venv
   - native/build
   - "**/Tests"
-  - legacy-docker
 
 # Rules that are pure noise on this codebase (DSP uses x/y/i, SwiftUI bodies are
 # long by nature, etc.). Disabling keeps the signal high.

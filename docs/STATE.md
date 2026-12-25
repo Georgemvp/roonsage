@@ -198,7 +198,7 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 - DECISION: namen komen alleen uit de tags die een naam bevatten (ARTIST, ALBUMARTIST, ALBUM, TITLE), nooit uit een veld dat ARTIST of ALBUM alleen in zijn naam heeft — een Deezer-nummer werd zo de artiest (2026-12-25).
 - DECISION: "Thuisnetwerk vertrouwen" uit bij nieuwe installaties, aan bij bestaande (`TrustedNetwork.settleDefault`) — een nieuwe gebruiker keurt zijn apparaten zelf goed (user: "doe alles", 2026-12-24).
 - DECISION: geen openbare dataset meer, wel het CLAP-model als eigen release — verspreidingsrecht van de metadata is niet nagegaan, het model is Apache-2.0 (user: "doe alles", 2026-12-24).
-- DECISION: LICENSE op naam van Casper Jansen; Eric Wilson houdt zijn MIT-tekst alleen in `legacy-docker/` (user: "Roonsage is van mijn niet van Eric Wilson", 2026-12-24).
+- DECISION: LICENSE op naam van Casper Jansen (user: "Roonsage is van mijn niet van Eric Wilson", 2026-12-24). De oude Docker-webapp met alles eromheen is uit de repo (user: "haal de oude webapp eruit en de rest allemaal", 2026-12-25); laatste versie in git: `949c324`.
 - DECISION: kalibratie leeft in MediaSage, de analyzer past alleen toe (dot product per rij) — trainen vraagt
   Plex-moods en Essentia, die de analyzer niet heeft; toepassen kost geen model en geen geheugen.
 - **BESLIST 2026-08-23 (user: "Ja"):** Alchemy, Song Paths en Sonic DNA blijven → CLAPEngine blijft, de analyzer krimpt tot batchjob i.p.v. server, en vergelijkbaar/radio delegeert naar Plex. Plan: `native/docs/PLEX_MIGRATION.md`. Getoetst: Plex' `/nearest` geeft HTTP 200 vanuit een gewone client (99,94% van de tracks geanalyseerd), maar levert géén BPM/toonsoort/loudness en géén ruwe vectoren.

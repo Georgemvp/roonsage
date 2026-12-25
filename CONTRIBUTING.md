@@ -9,9 +9,7 @@ reliably on someone else's machine?**
 | Path | What |
 |------|------|
 | [`native/`](native/) | **Primary** — native macOS & iOS apps (Swift Package + xcodegen iOS app + analyzer) |
-| [`legacy-docker/`](legacy-docker/) | **Deprecated** — original FastAPI web app + MCP server, kept for reference only |
 | `docs/` | Architecture audit, setup guides |
-| `data/` | Runtime data + a few tracked templates (used by the legacy backend) |
 
 ## Native app (primary)
 
@@ -42,14 +40,6 @@ trigger on the `v*`, `ios-v*`, and `analyzer-v*` tag namespaces respectively.
 - SwiftUI views; shared logic in `RoonSageCore`/`RoonSageUI`. GRDB for storage.
 - Comments explain *why* (hidden constraints, workarounds), not *what*.
 - **UI text is Dutch; code and commit messages are English** (repo convention).
-
-## Legacy Docker web-app
-
-The Python/FastAPI stack lives under [`legacy-docker/`](legacy-docker/) and is
-**deprecated** — only touch it for reference fixes. Its setup, tests, and
-architecture rules are documented in
-[`legacy-docker/README.md`](legacy-docker/README.md). Its tests run via
-`.github/workflows/test.yml` (path-filtered to `legacy-docker/**`).
 
 ## Pull requests
 
