@@ -39,24 +39,34 @@ echo ""
 read -r -p "Proceed to deploy new RoonSage Analyzer.app and migrate data? [y/N] " CONFIRM
 [[ "$CONFIRM" == "y" || "$CONFIRM" == "Y" ]] || { echo "Aborted."; exit 0; }
 
-echo "3) Deploying RoonSage Analyzer.app..."
-"$REPO_ROOT/native/scripts/deploy-analyzer-local.sh" "3.0.0"
+echo "3) Copying non-secret MediaSage settings into com.roonsage.analyzer..."
+defaults write com.roonsage.analyzer roon_playlist_dir -string "/Volumes/4tbdrive/Muziek/_Playlists"
+defaults write com.roonsage.analyzer weather_enabled -bool true
+defaults write com.roonsage.analyzer weather_lat -float 53.22
+defaults write com.roonsage.analyzer weather_lon -float 6.57
+defaults write com.roonsage.analyzer listenbrainz_user -string "CassoMclasso"
+defaults write com.roonsage.analyzer playlist_language -string "dutch"
 
-echo "4) Enabling unified Webapp alias port :5765..."
-defaults write com.roonsage.server unified_web_port -int 5765
+echo "4) Deploying RoonSage Analyzer.app (runs schema migrations v52-v55 on startup)..."
+"$REPO_ROOT/native/scripts/deploy-analyzer-local.sh" "3.0.0"
 
 echo "5) Migrating MediaSage history, schedules, mixes, moods & votes into library.db..."
 python3 "$REPO_ROOT/native/scripts/migrate-from-mediasage.py" --apply \
   --mediasage-db "$MEDIASAGE_DB" --target-db "$ROONSAGE_DB"
 
-echo "6) Stopping Docker container 'mediasage' (so :5765 is free)..."
+echo "6) Enabling unified Webapp alias port :5765..."
+defaults write com.roonsage.analyzer unified_web_port -int 5765
+
+echo "7) Stopping Docker container 'mediasage' (so :5765 is free; container kept for rollback)..."
 docker stop mediasage || true
 
-echo "7) Restarting RoonSage Analyzer launch agent to bind :5765..."
-launchctl kickstart -k "gui/$(id -u)/nl.roonsage.analyzer" || true
+echo "8) Restarting RoonSage Analyzer launch agent to bind :5765..."
+launchctl bootout "gui/$(id -u)/nl.roonsage.analyzer" 2>/dev/null || true
+sleep 2
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/nl.roonsage.analyzer.plist"
 sleep 4
 
-echo "8) Verifying unified endpoints..."
+echo "9) Verifying unified endpoints..."
 curl -sf http://127.0.0.1:5765/api/livez && echo ""
 curl -sf http://127.0.0.1:5767/api/livez && echo ""
 curl -sfI http://127.0.0.1:5765/ | head -n 5
@@ -70,6 +80,6 @@ cat <<'EOF'
 
 === Rollback ===
   docker start mediasage
-  defaults delete com.roonsage.server unified_web_port
+  defaults delete com.roonsage.analyzer unified_web_port
   # Restore previous /Applications/RoonSage Analyzer.app.bak-* and DBs from Backup folder if needed.
 EOF

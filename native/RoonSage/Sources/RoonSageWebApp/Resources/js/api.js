@@ -23,34 +23,54 @@ export function authHeaders(extra = {}) {
   return token ? { ...extra, 'X-RoonSage-Token': token } : { ...extra };
 }
 
+export function promptForToken() {
+  if (typeof window === 'undefined' || typeof window.prompt !== 'function') return '';
+  const entered = window.prompt('Voer je RoonSage toegangstoken in (Analyzer → Instellingen → Server):');
+  const trimmed = (entered || '').trim();
+  if (trimmed) {
+    try { localStorage.setItem(TOKEN_KEY, trimmed); } catch (_) {}
+  }
+  return trimmed;
+}
+
+async function fetchWithTokenRetry(path, optionsFactory) {
+  let res = await fetch(path, optionsFactory());
+  if (res.status === 401 && promptForToken()) {
+    res = await fetch(path, optionsFactory());
+  }
+  return res;
+}
+
 export async function apiGet(path) {
-  const res = await fetch(path, { headers: authHeaders({ Accept: 'application/json' }) });
+  const res = await fetchWithTokenRetry(path, () => ({ headers: authHeaders({ Accept: 'application/json' }) }));
   if (!res.ok) throw new Error(await res.text() || `HTTP ${res.status}`);
   return res.json();
 }
 
 export async function apiPost(path, body = {}) {
-  const res = await fetch(path, {
+  const payload = JSON.stringify(body);
+  const res = await fetchWithTokenRetry(path, () => ({
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json', Accept: 'application/json' }),
-    body: JSON.stringify(body),
-  });
+    body: payload,
+  }));
   if (!res.ok) throw new Error(await res.text() || `HTTP ${res.status}`);
   return res.json();
 }
 
 export async function apiPatch(path, body = {}) {
-  const res = await fetch(path, {
+  const payload = JSON.stringify(body);
+  const res = await fetchWithTokenRetry(path, () => ({
     method: 'PATCH',
     headers: authHeaders({ 'Content-Type': 'application/json', Accept: 'application/json' }),
-    body: JSON.stringify(body),
-  });
+    body: payload,
+  }));
   if (!res.ok) throw new Error(await res.text() || `HTTP ${res.status}`);
   return res.json();
 }
 
 export async function apiDelete(path) {
-  const res = await fetch(path, { method: 'DELETE', headers: authHeaders() });
+  const res = await fetchWithTokenRetry(path, () => ({ method: 'DELETE', headers: authHeaders() }));
   if (!res.ok) throw new Error(await res.text() || `HTTP ${res.status}`);
   return res.json();
 }

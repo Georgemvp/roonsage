@@ -722,6 +722,12 @@ public final class LibraryShareServer: @unchecked Sendable {
         // to a caller with a valid token (the route checks that separately).
         if local, !loopback, TrustedNetwork.isTrusted(peerIP) { return nil }
 
+        // Allow loopback /api/* mutations when the owner explicitly enabled TrustedNetwork
+        // (required for local MacStatus dashboard & Tailscale Serve reverse-proxying :5765 -> 127.0.0.1:5765).
+        // CSRF is still blocked by the JSON Content-Type gate + HostHeader.isLocal (Origin/Host check).
+        // Legacy /settings and /command stay strictly token-gated on loopback.
+        if local, loopback, TrustedNetwork.enabled, path.hasPrefix("/api/") { return nil }
+
         // Brute-force throttle: after 5 consecutive bad tokens an IP gets
         // 429s for a few seconds — no token comparison, no oracle.
         if authThrottler.isThrottled(peerIP) {

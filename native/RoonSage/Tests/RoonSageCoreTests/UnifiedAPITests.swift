@@ -181,4 +181,53 @@ final class UnifiedAPITests: XCTestCase {
         let deniedHealth = LibraryShareServer.authorize(method: "GET", path: "/api/health", header: "Host: example.com\r\n", loopback: false, peerIP: "203.0.113.10")
         XCTAssertEqual(deniedHealth?.0, "401 Unauthorized")
     }
+
+    func testTrustedLoopbackAPIMutationsRespectHostOriginAndFlag() {
+        let prevEnforce = LibraryShareServer.enforceToken
+        let prevTrust = UserDefaults.standard.object(forKey: TrustedNetwork.key)
+        LibraryShareServer.enforceToken = true
+        defer {
+            LibraryShareServer.enforceToken = prevEnforce
+            UserDefaults.standard.set(prevTrust, forKey: TrustedNetwork.key)
+        }
+
+        TrustedNetwork.enabled = true
+        XCTAssertNil(LibraryShareServer.authorize(
+            method: "POST", path: "/api/feedback",
+            header: "POST /api/feedback HTTP/1.1\r\nHost: 127.0.0.1:5765\r\n",
+            loopback: true, peerIP: "127.0.0.1"
+        ))
+        XCTAssertNil(LibraryShareServer.authorize(
+            method: "POST", path: "/api/feedback",
+            header: "POST /api/feedback HTTP/1.1\r\nHost: caspers-mac-mini-1.tail2c3c4.ts.net:5765\r\n",
+            loopback: true, peerIP: "127.0.0.1"
+        ))
+        XCTAssertEqual(LibraryShareServer.authorize(
+            method: "POST", path: "/api/feedback",
+            header: "POST /api/feedback HTTP/1.1\r\nHost: 127.0.0.1:5765\r\nOrigin: https://evil.example\r\n",
+            loopback: true, peerIP: "127.0.0.1"
+        )?.0, "401 Unauthorized")
+        XCTAssertEqual(LibraryShareServer.authorize(
+            method: "POST", path: "/api/feedback",
+            header: "POST /api/feedback HTTP/1.1\r\nHost: evil.example\r\n",
+            loopback: true, peerIP: "127.0.0.1"
+        )?.0, "401 Unauthorized")
+        XCTAssertEqual(LibraryShareServer.authorize(
+            method: "POST", path: "/command",
+            header: "POST /command HTTP/1.1\r\nHost: 127.0.0.1:5767\r\n",
+            loopback: true, peerIP: "127.0.0.1"
+        )?.0, "401 Unauthorized")
+        XCTAssertEqual(LibraryShareServer.authorize(
+            method: "GET", path: "/settings",
+            header: "GET /settings HTTP/1.1\r\nHost: 127.0.0.1:5767\r\n",
+            loopback: true, peerIP: "127.0.0.1"
+        )?.0, "401 Unauthorized")
+
+        TrustedNetwork.enabled = false
+        XCTAssertEqual(LibraryShareServer.authorize(
+            method: "POST", path: "/api/feedback",
+            header: "POST /api/feedback HTTP/1.1\r\nHost: 127.0.0.1:5765\r\n",
+            loopback: true, peerIP: "127.0.0.1"
+        )?.0, "401 Unauthorized")
+    }
 }

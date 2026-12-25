@@ -1,11 +1,16 @@
-import { authHeaders } from './api.js';
+import { authHeaders, promptForToken } from './api.js';
 
 export async function streamSSE(path, body, handlers) {
-  const res = await fetch(path, {
+  const payload = JSON.stringify(body);
+  const doFetch = () => fetch(path, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json', Accept: 'text/event-stream' }),
-    body: JSON.stringify(body),
+    body: payload,
   });
+  let res = await doFetch();
+  if (res.status === 401 && promptForToken()) {
+    res = await doFetch();
+  }
   if (!res.ok || !res.body) {
     throw new Error(`HTTP ${res.status}`);
   }

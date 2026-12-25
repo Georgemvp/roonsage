@@ -26,12 +26,14 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>RoonSage verbindt met je Roon Core op het lokale netwerk om je muziek te bedienen.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_roonsage._tcp</string>
 	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>RoonSage verbindt met je Roon Core op het lokale netwerk om je muziek te bedienen.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>RoonSage luistert 15 seconden mee om in je bibliotheek te zoeken wat erop lijkt (Luister mee).</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
