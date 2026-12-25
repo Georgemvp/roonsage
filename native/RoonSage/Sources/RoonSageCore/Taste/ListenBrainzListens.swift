@@ -32,9 +32,11 @@ public actor ListenBrainzListens {
         let newest = await database.newestScrobble().map { $0.addingTimeInterval(-2 * 86_400) }
         let from = Int(max(newest ?? .distantPast, now.addingTimeInterval(-90 * 86_400)).timeIntervalSince1970)
         var before = Int(now.timeIntervalSince1970) + 1
-        var read = 0
+        // Stored only when every page is in: the next run starts at the newest listen stored, so what is older than an
+        // unfinished import would never be fetched again.
+        var found: [Page.Listen] = []
         let iso = ISO8601DateFormatter()
-        for _ in 0..<60 {
+        while true {
             var url = URLComponents(string: "https://api.listenbrainz.org/1/user/")!
             url.path += user + "/listens"
             url.queryItems = [.init(name: "count", value: "100"), .init(name: "max_ts", value: "\(before)")]
@@ -42,16 +44,17 @@ public actor ListenBrainzListens {
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
             let listens = try JSONDecoder().decode(Page.self, from: data).payload.listens
             let fresh = listens.filter { $0.listened_at > from }
-            try await database.appendDedupedScrobbles(fresh.compactMap { l in
-                guard let title = l.track_metadata.track_name, let artist = l.track_metadata.artist_name else { return nil }
-                return .init(title: title, artist: artist, album: l.track_metadata.release_name,
-                             playedAt: iso.string(from: Date(timeIntervalSince1970: Double(l.listened_at))))
-            }, source: Self.source, zoneName: "ListenBrainz")
-            read += fresh.count
+            found += fresh
             guard let oldest = listens.map(\.listened_at).min(), fresh.count == listens.count, oldest < before else { break }
             before = oldest
         }
-        return read
+        guard !found.isEmpty else { return 0 }
+        try await database.appendDedupedScrobbles(found.compactMap { l in
+            guard let title = l.track_metadata.track_name, let artist = l.track_metadata.artist_name else { return nil }
+            return .init(title: title, artist: artist, album: l.track_metadata.release_name,
+                         playedAt: iso.string(from: Date(timeIntervalSince1970: Double(l.listened_at))))
+        }, source: Self.source, zoneName: "ListenBrainz")
+        return found.count
     }
 }
 

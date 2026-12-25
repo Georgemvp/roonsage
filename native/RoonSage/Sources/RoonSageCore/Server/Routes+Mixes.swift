@@ -289,7 +289,16 @@ extension UnifiedAPIRouter {
             let playlistID: String
             if let id {
                 try await plex.updatePlaylist(playlistID: id, ratingKeys: plexKeys, summary: summary)
-                if title == nil { title = try await plex.playlists().first { $0.id == id }?.title }
+                let old = try await plex.playlists().first { $0.id == id }?.title
+                if let new = title, let old, new != old {
+                    try await plex.renamePlaylist(playlistID: id, title: new)
+                    RoonM3U8Exporter.renamePlaylist(old: old, new: new)
+                    for var schedule in await database.listScheduledMixes() where schedule.playlistID == id {
+                        schedule.playlistTitle = new
+                        try await database.upsertScheduledMix(schedule)
+                    }
+                }
+                title = title ?? old
                 playlistID = id
             } else {
                 playlistID = try await plex.createPlaylist(title: title ?? "RoonSage Mix", ratingKeys: plexKeys, summary: summary).id

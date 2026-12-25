@@ -28,6 +28,7 @@ MediaSage's mixes, planner and web page are part of the Analyzer. This version m
 - **Web page:** written again for phone and desktop, with covers, a player bar for Roon, searching instead of typing track numbers, adjusting a mix after it is made, and an icon for the home screen. Tabs: Maken, Automatisch, Zoeken, Smaak, Instellingen.
 - **Speed:** searching went from 7 seconds to a hundredth of a second. Covers have their own request limit and stay in the browser for a week.
 - **Moving from MediaSage:** a track skipped once is no longer taken over as a thumbs down.
+- **Listening history:** the first import from ListenBrainz reads all 90 days, however many listens, and starts over when it was cut off.
 - **MacStatus:** all fields it reads are there.
 
 ### Analyzer v2.2 — ready for other people (2026-12-25)

@@ -639,6 +639,54 @@ final class UnifiedMixTests: XCTestCase {
         let tooOld = await cache.value("n", seconds: 0) { 4 }
         XCTAssertEqual(tooOld, 4)
     }
+
+    func testUpdatingAPlaylistWithANewTitleRenamesIt() async throws {
+        try await seed(3)
+        PlexStub.reset(.init(playlists: ["90": ("Old name", [])]))
+        let res = try await call(router(), "POST", "/api/playlist/update",
+                                 ["playlist_id": "90", "title": "New name", "track_keys": ["plex::1", "plex::2"]])
+        XCTAssertEqual(res.json["success"] as? Bool, true)
+        XCTAssertEqual(PlexStub.current.playlists["90"]?.title, "New name")
+        XCTAssertEqual(PlexStub.current.playlists["90"]?.items.count, 2)
+    }
+
+    func testALongListenHistoryIsReadToTheEndOrNotStored() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ListensStub.self]
+        let sync = ListenBrainzListens(session: URLSession(configuration: config))
+        let now = Date(timeIntervalSince1970: 1_798_000_000)
+        ListensStub.set(newest: 1_798_000_000, count: 6_550, failAfter: 5)
+        do { _ = try await sync.sync(username: "me", database: db, now: now); XCTFail("expected an error") } catch {}
+        let stored = await db.newestScrobble()
+        XCTAssertNil(stored, "an unfinished import must not move the starting point")
+        ListensStub.set(newest: 1_798_000_000, count: 6_550, failAfter: nil)
+        let read = try await sync.sync(username: "me", database: db, now: now)
+        XCTAssertEqual(read, 6_550)
+    }
+}
+
+/// ListenBrainz with one listen every 1,000 seconds.
+final class ListensStub: URLProtocol, @unchecked Sendable {
+    private static let state = Locked<(newest: Int, count: Int, failAfter: Int?, asked: Int)>((0, 0, nil, 0))
+    static func set(newest: Int, count: Int, failAfter: Int?) { state.set((newest, count, failAfter, 0)) }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        var s = Self.state.get()
+        s.asked += 1
+        Self.state.set(s)
+        let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems
+        let before = Int(query?.first { $0.name == "max_ts" }?.value ?? "") ?? 0
+        let listens = (0..<s.count).lazy.map { s.newest - $0 * 1_000 }.filter { $0 < before }.prefix(100).map {
+            ["listened_at": $0, "track_metadata": ["artist_name": "A", "track_name": "T\($0)"]] as [String: Any]
+        }
+        let failed = s.failAfter.map { s.asked > $0 } ?? false
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: failed ? 500 : 200, httpVersion: nil, headerFields: nil)!,
+                            cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: (try? JSONSerialization.data(withJSONObject: ["payload": ["listens": Array(listens)]])) ?? Data())
+        client?.urlProtocolDidFinishLoading(self)
+    }
 }
 
 final class Locked<T: Sendable>: @unchecked Sendable {
