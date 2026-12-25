@@ -42,10 +42,10 @@ final class IdentityStoreTests: XCTestCase {
     }
 
     private func row(_ mk: String, artist: String, album: String, title: String = "T",
-                     path: String = "/m/1.flac", isrc: String? = nil) -> TrackFeatureRow {
+                     path: String = "/m/1.flac", mtime: Double = 1, isrc: String? = nil) -> TrackFeatureRow {
         TrackFeatureRow(
             matchKey: mk, artist: artist, title: title, album: album, year: 2001,
-            filePath: path, fileMtime: 1, bpm: 120, bpmConfidence: 0.9,
+            filePath: path, fileMtime: mtime, bpm: 120, bpmConfidence: 0.9,
             keyRoot: "C", keyMode: "major", camelot: "8B", energy: 0.5, duration: 200,
             tags: nil, analyzedAt: "2026-06-27T00:00:00Z", isrc: isrc)
     }
@@ -197,6 +197,26 @@ final class IdentityStoreTests: XCTestCase {
         XCTAssertEqual(try column("file_path", key: key("Nancy Sinatra", "Sand"), at: path), moved)
         XCTAssertEqual(try column("artist", key: key("77", "Lost"), at: path), "77")
         XCTAssertTrue(store.tracksNeedingIdentity(limit: 10).isEmpty)
+    }
+
+    /// Two rows for one file: the right one from before an edit of the tags, the wrong one from after it. The right one
+    /// takes over the time, or the next walk would analyse a file again that was analysed already.
+    func testTheRightRowTakesOverTheTimeOfTheFile() async throws {
+        let (store, path) = try makeStore()
+        let file = NSTemporaryDirectory() + "identity-\(UUID().uuidString).flac"
+        defer { for p in [path, file] { try? FileManager.default.removeItem(atPath: p) } }
+        try TaggedFLAC.write(to: URL(fileURLWithPath: file), tags: [("ARTIST", "Beck"), ("ALBUM", "Sea Change"), ("TITLE", "Lost Cause")])
+        let key = { (artist: String) in TrackIdentity.matchKey(artist: artist, album: nil, title: "Lost Cause") }
+        for marked in [false, true] {
+            try store.upsertBatch([
+                row(key("Beck"), artist: "Beck", album: "Sea Change", title: "Lost Cause", path: file, mtime: marked ? -1 : 100),
+                row(key("302"), artist: "302", album: "Sea Change", title: "Lost Cause", path: file, mtime: 200),
+            ])
+            try makeLegacy([key("302")], at: path)
+            _ = await IdentityBackfill(store: store, throttleMs: 0).run { _ in }
+            XCTAssertEqual(store.count(), 1)
+            XCTAssertEqual(store.rowState(matchKey: key("Beck"))?.fileMtime, marked ? -1 : 200, "a request to analyse again stays")
+        }
     }
 
     func testRowsFromBeforeTheReaderFixAreReadOnceMore() throws {

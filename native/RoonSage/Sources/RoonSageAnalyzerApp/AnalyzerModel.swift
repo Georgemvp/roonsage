@@ -603,6 +603,12 @@ final class AnalyzerModel {
         let fresh = await Task.detached(priority: .utility) { store.stats() }.value
         stats = fresh
 
+        // Names first: the lookups wait for them (`awaitRepairedNames`), and the steps below can take days.
+        if autoIdentity {
+            await runIdentityStage(store: store)
+            if Task.isCancelled || isPausedAll { return }
+        }
+
         if autoLoudness, fresh.total > 0 {
             await runLoudnessStage(store: store)
             if Task.isCancelled || isPausedAll { return }
@@ -613,6 +619,7 @@ final class AnalyzerModel {
         await runWalkStage(store: store, path: path)
         if Task.isCancelled || isPausedAll { return }
 
+        // Again, for the files that the walk found at a new place.
         if autoIdentity {
             await runIdentityStage(store: store)
             if Task.isCancelled || isPausedAll { return }

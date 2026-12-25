@@ -86,10 +86,13 @@ public final class IdentityBackfill {
                             newMatchKey: names.key)
                         repaired += 1
                         if outcome == .droppedDuplicate {
-                            // The row with the right name may still point at the place where this file used to be.
-                            if LibraryWalker.isMoved(row: store.rowState(matchKey: names.key), path: row.filePath),
-                               let mtime = LibraryWalker.mtime(url) {
-                                try store.relink(matchKey: names.key, path: row.filePath, mtime: mtime)
+                            // The row with the right name takes over the file when it points at the place where this
+                            // file used to be, or at an older version of it. Otherwise the next walk would analyse it
+                            // again. The time is that of the analysis: a later change must still be noticed.
+                            let right = store.rowState(matchKey: names.key)
+                            let isOlder = right.map { $0.filePath == row.filePath && $0.fileMtime >= 0 && $0.fileMtime < row.fileMtime }
+                            if isOlder == true || LibraryWalker.isMoved(row: right, path: row.filePath) {
+                                try store.relink(matchKey: names.key, path: row.filePath, mtime: row.fileMtime)
                             }
                             continue
                         }

@@ -1896,6 +1896,7 @@ public final class FeatureStore {
     public struct IdentityCandidate: Sendable {
         public let matchKey: String
         public let filePath: String
+        public let fileMtime: Double
         public let artist: String?
         public let album: String?
         public let title: String?
@@ -1907,14 +1908,14 @@ public final class FeatureStore {
     public func tracksNeedingIdentity(limit: Int) -> [IdentityCandidate] {
         (try? dbWriter.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT match_key, file_path, artist, album, title FROM track_features
+                SELECT match_key, file_path, file_mtime, artist, album, title FROM track_features
                 WHERE identity_checked_at IS NULL
                   AND file_path IS NOT NULL AND file_path != ''
                 LIMIT ?
             """, arguments: [limit])
         })?.compactMap { r in
             guard let mk = r["match_key"] as String?, let p = r["file_path"] as String? else { return nil }
-            return IdentityCandidate(matchKey: mk, filePath: p,
+            return IdentityCandidate(matchKey: mk, filePath: p, fileMtime: r["file_mtime"] as Double? ?? 0,
                                      artist: r["artist"] as String?, album: r["album"] as String?,
                                      title: r["title"] as String?)
         } ?? []
