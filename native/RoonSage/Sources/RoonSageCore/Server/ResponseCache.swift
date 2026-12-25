@@ -7,8 +7,22 @@ actor ResponseCache {
     private var entries: [String: Entry] = [:]
     private var making: [String: Task<any Sendable, Never>] = [:]
 
-    func value<T: Sendable>(_ key: String, seconds: TimeInterval, _ make: @escaping @Sendable () async -> T) async -> T {
-        if let e = entries[key], Date().timeIntervalSince(e.made) < seconds, let v = e.value as? T { return v }
+    /// With `stale`, a value up to that old is returned at once while a new one is made in the background. The health
+    /// check uses it: on a busy Mac, making the numbers took longer than MacStatus waits, which then reported a failure.
+    func value<T: Sendable>(_ key: String, seconds: TimeInterval, stale: TimeInterval = 0,
+                            _ make: @escaping @Sendable () async -> T) async -> T {
+        if let e = entries[key], let v = e.value as? T {
+            let age = Date().timeIntervalSince(e.made)
+            if age < seconds { return v }
+            if age < stale {
+                if making[key] == nil { Task { _ = await self.refresh(key, make) } }
+                return v
+            }
+        }
+        return await refresh(key, make)
+    }
+
+    private func refresh<T: Sendable>(_ key: String, _ make: @escaping @Sendable () async -> T) async -> T {
         if let running = making[key], let v = await running.value as? T { return v }
         let task = Task<any Sendable, Never> { await make() }
         making[key] = task
@@ -55,12 +69,12 @@ extension UnifiedAPIRouter {
 
     func numbers() async -> DatabaseManager.LibraryNumbers {
         let db = database
-        return await cache.value("numbers", seconds: 600) { await db.libraryNumbers() }
+        return await cache.value("numbers", seconds: 600, stale: 86_400) { await db.libraryNumbers() }
     }
 
     func plexConnected() async -> Bool {
         let plexClient = plexClient
-        return await cache.value("plex", seconds: 60) {
+        return await cache.value("plex", seconds: 60, stale: 300) {
             guard let plex = await plexClient() else { return false }
             return (try? await plex.machineIdentifier()) != nil
         }

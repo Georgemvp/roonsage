@@ -624,6 +624,21 @@ final class UnifiedMixTests: XCTestCase {
             XCTAssertFalse(res.json.isEmpty, path)
         }
     }
+
+    func testStaleValueIsReturnedAtOnceWhileANewOneIsMade() async throws {
+        let cache = ResponseCache()
+        let first = await cache.value("n", seconds: 0, stale: 60) { 1 }
+        XCTAssertEqual(first, 1)
+        let started = Date()
+        let old = await cache.value("n", seconds: 0, stale: 60) { try? await Task.sleep(for: .seconds(1)); return 2 }
+        XCTAssertEqual(old, 1)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 0.8)
+        try await Task.sleep(for: .seconds(2))
+        let new = await cache.value("n", seconds: 60) { 3 }
+        XCTAssertEqual(new, 2)
+        let tooOld = await cache.value("n", seconds: 0) { 4 }
+        XCTAssertEqual(tooOld, 4)
+    }
 }
 
 final class Locked<T: Sendable>: @unchecked Sendable {
