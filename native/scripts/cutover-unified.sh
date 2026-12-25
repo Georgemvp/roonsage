@@ -62,7 +62,10 @@ docker stop mediasage || true
 
 echo "8) Restarting RoonSage Analyzer launch agent to bind :5765..."
 launchctl bootout "gui/$(id -u)/nl.roonsage.analyzer" 2>/dev/null || true
-sleep 2
+for _ in $(seq 1 60); do
+  pgrep -f "RoonSage Analyzer.app/Contents/MacOS/RoonSageAnalyzerApp" >/dev/null || break
+  sleep 1
+done
 launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/nl.roonsage.analyzer.plist"
 sleep 4
 

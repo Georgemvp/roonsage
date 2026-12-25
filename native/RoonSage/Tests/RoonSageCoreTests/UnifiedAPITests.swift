@@ -230,4 +230,40 @@ final class UnifiedAPITests: XCTestCase {
             loopback: true, peerIP: "127.0.0.1"
         )?.0, "401 Unauthorized")
     }
+
+    func testWebAliasPortListensOnLoopbackAndSupportsHEAD() async throws {
+        let prevToken = LibraryShareServer.cachedToken
+        LibraryShareServer.cachedToken = "test-token"
+        defer { LibraryShareServer.cachedToken = prevToken }
+
+        let server = LibraryShareServer(
+            port: 57691,
+            webPort: 57692,
+            database: db,
+            advertise: false,
+            bridge: AnalyzerBridge(webAppRootURL: WebAppBundle.rootURL)
+        )
+        try server.start()
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(300))
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 3
+        cfg.timeoutIntervalForResource = 5
+        let session = URLSession(configuration: cfg)
+        defer { session.invalidateAndCancel() }
+
+        let livezURL = URL(string: "http://127.0.0.1:57692/api/livez")!
+        let (livezData, livezResp) = try await session.data(from: livezURL)
+        XCTAssertEqual((livezResp as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertTrue(String(decoding: livezData, as: UTF8.self).contains("\"ok\""))
+
+        var headReq = URLRequest(url: URL(string: "http://127.0.0.1:57692/")!)
+        headReq.httpMethod = "HEAD"
+        let (headData, headResp) = try await session.data(for: headReq)
+        let http = try XCTUnwrap(headResp as? HTTPURLResponse)
+        XCTAssertEqual(http.statusCode, 200)
+        XCTAssertTrue((http.value(forHTTPHeaderField: "Content-Type") ?? "").hasPrefix("text/html"))
+        XCTAssertTrue(headData.isEmpty)
+    }
 }

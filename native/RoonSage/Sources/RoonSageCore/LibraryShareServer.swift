@@ -373,14 +373,31 @@ public final class LibraryShareServer: @unchecked Sendable {
         listener.start(queue: .global())
         self.listener = listener
 
-        // Optional secondary alias listener (e.g. :5765 at cutover from Docker MediaSage)
+        // Optional secondary alias listener (e.g. :5765 at cutover from Docker MediaSage).
+        // Bind strictly to IPv4 loopback so Tailscale Serve holding <tailnet-ip>:5765
+        // does not collide with EADDRINUSE.
         if webPort > 0, webPort != port, let wp = NWEndpoint.Port(rawValue: webPort) {
             let webParams = NWParameters.tcp
             webParams.allowLocalEndpointReuse = true
-            if let wl = try? NWListener(using: webParams, on: wp) {
+            webParams.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: wp)
+            do {
+                let wl = try NWListener(using: webParams)
+                let aliasPort = webPort
+                wl.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        Log.info("share-server: unified web alias listening on 127.0.0.1:\(aliasPort)", category: .network)
+                    case .failed(let err):
+                        Log.error("share-server: unified web alias failed on 127.0.0.1:\(aliasPort): \(err)", category: .network)
+                    default:
+                        break
+                    }
+                }
                 wl.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
                 wl.start(queue: .global())
                 self.webListener = wl
+            } catch {
+                Log.error("share-server: failed to create unified web alias listener on 127.0.0.1:\(webPort): \(error)", category: .network)
             }
         }
     }
@@ -811,8 +828,8 @@ public final class LibraryShareServer: @unchecked Sendable {
             return apiResp
         }
 
-        // Static bundled Webapp (/, /style.css, /js/*, /icons/*)
-        if method == "GET", let webRoot = unifiedRouter.bridge.webAppRootURL,
+        // Static bundled Webapp (/, /style.css, /js/*, /icons/*) — HEAD supported (`send()` omits body).
+        if (method == "GET" || method == "HEAD"), let webRoot = unifiedRouter.bridge.webAppRootURL,
            path == "/" || path == "/style.css" || path.hasPrefix("/js/") || path.hasPrefix("/icons/") || path == "/favicon.ico" {
             if let asset = StaticFileServer.serve(requestPath: path, rootURL: webRoot) {
                 return (asset.status, asset.data, asset.contentType)
