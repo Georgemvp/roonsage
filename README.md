@@ -16,7 +16,7 @@
 
 _Connects directly to your Roon Core. No server, no Docker, no Python backend required._
 
-[Nederlands](README.nl.md) · [Setup Guide](SETUP.md) · [Overview](#what-is-roonsage) · [Platforms](#platforms) · [Features](#features) · [Architecture](#architecture) · [Build & run](#build--run) · [Claude Desktop](#claude-desktop-mcp) · [Analyzer](#audio-analyzer) · [Legacy](#legacy-docker-web-app-deprecated)
+[Nederlands](README.nl.md) · [Setup Guide](SETUP.md) · [Overview](#what-is-roonsage) · [Platforms](#platforms) · [Features](#features) · [Architecture](#architecture) · [Build & run](#build--run) · [Claude Desktop](#claude-desktop-mcp) · [Analyzer](#audio-analyzer-v21)
 
 </div>
 
@@ -216,32 +216,20 @@ The analyzer (CLI `roonsage-analyzer` + the `RoonSageAnalyzerApp` macOS app) wal
 
 ---
 
-## Legacy Docker web-app (deprecated)
-
-> ⚠️ The original self-hosted **FastAPI web app + MCP server** is **deprecated and no longer maintained**. Its full source now lives under [`legacy-docker/`](legacy-docker/) and is kept for reference only. See [`legacy-docker/README.md`](legacy-docker/README.md).
-
-That stack connected to a Roon Core as an Extension, mirrored the library into a SQLite cache, and exposed ~69 MCP tools so Claude Desktop could curate, discover, and control Roon via a web UI. Everything it did is being reimplemented natively. If you're running it, the legacy README has the Docker/config/API reference.
-
----
-
 ## Repository layout
 
 | Path | What |
 |------|------|
 | [`native/`](native/) | **Primary product** — the macOS & iOS apps, shared packages, analyzer, scripts, and docs |
-| [`legacy-docker/`](legacy-docker/) | Deprecated Docker/FastAPI web app + Python MCP server (reference only) |
 | [`docs/`](docs/) | Native audit (`NATIVE_APP_AUDIT.md`) and other docs |
-| `data/` | Runtime data (databases, caches) — git-ignored |
 
-CI: `.github/workflows/native-tests.yml` (primary) runs the Swift suites; the `release-macos` / `release-ios` / `release-analyzer` workflows are tag-triggered. `.github/workflows/test.yml` is path-filtered to `legacy-docker/**`.
+CI: `.github/workflows/native-tests.yml` (primary) runs the Swift suites; the `release-macos` / `release-ios` / `release-analyzer` workflows are tag-triggered.
 
 ---
 
 ## License & credits
 
 MIT — see [LICENSE](LICENSE). Licences of included software: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-The retired web app in `legacy-docker/`, the guides `docs/synology-setup-guide.md` and `docs/gemini-free-credit-guide.md`, and the older screenshots of that web app started from work by Eric Wilson. That part keeps its own MIT notice: [legacy-docker/LICENSE](legacy-docker/LICENSE).
 
 - [Roon Labs](https://roon.app) for the Extension, Browse, and discovery (SOOD/MOO) APIs
 - [GRDB.swift](https://github.com/groue/GRDB.swift) for the local database

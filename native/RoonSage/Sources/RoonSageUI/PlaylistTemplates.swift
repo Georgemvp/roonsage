@@ -1,4 +1,4 @@
-// AUTO-GEGENEREERD uit data/playlist_templates.yaml (63 sjablonen).
+// 63 playlist templates. Edit them here; the YAML file they were once generated from is gone.
 //
 // `name` en `category` zijn de Nederlandse originelen en dienen nu als sleutel +
 // terugval; wat de gebruiker ziet komt uit `displayName` / `displayCategory` en
@@ -6,8 +6,7 @@
 // splitsing kreeg een Engelstalige telefoon een rij Nederlandse playlistnamen
 // tussen vertaalde labels. Prompts blijven Engels: die zijn LLM-invoer, geen UI.
 //
-// Hergenereer je dit bestand, neem `displayName`/`displayCategory` dan mee — en
-// voeg voor elk nieuw sjabloon een `playlistTemplate.<id>` toe in nl én en.
+// Voeg voor elk nieuw sjabloon een `playlistTemplate.<id>` toe in nl én en.
 import Foundation
 
 struct PlaylistTemplate: Identifiable, Hashable {

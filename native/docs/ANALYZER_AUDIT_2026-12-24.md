@@ -48,7 +48,7 @@ geprofiteerd van bestanden die nog in het geheugen van macOS stonden, dus dit ze
 | **CLAP-model stond nergens**, dus de knop "Download" werkte voor niemand | release `clap-coreml-v1.0.0` (720 MB, Apache-2.0, licentietekst in het archief). Getest als nieuwe gebruiker met een lege thuismap: gevonden, gecontroleerd en geïnstalleerd in 33 s; dezelfde uitkomsten als het originele model |
 | **`dataset-v1` was openbaar**: 115 MB metadata van derden, verspreidingsrecht niet nagegaan | release verwijderd, knop en downloadcode weg. Het zelf maken met `distill-datasets.sh` blijft |
 | **Thuisnetwerk vertrouwen** stond standaard aan | uit bij een nieuwe installatie; een bestaande houdt het aan (`TrustedNetwork.settleDefault`) |
-| LICENSE noemde alleen Eric Wilson | nu Casper Jansen. De oude webapp in `legacy-docker/` begon als zijn werk en houdt zijn eigen MIT-tekst |
+| LICENSE noemde alleen Eric Wilson | nu Casper Jansen. De oude webapp, die als werk van Eric Wilson begon, is op 2026-12-25 uit de repo gehaald; in de Swift-code staat geen regel uit zijn 149 commits (vergeleken vanaf 40 tekens) |
 
 ## Open
 | Punt | Waarom |
@@ -58,7 +58,6 @@ geprofiteerd van bestanden die nog in het geheugen van macOS stonden, dus dit ze
 | Ogg, Opus, WMA, APE en DSD | worden overgeslagen; staat nu in SETUP |
 | Mac- en iOS-app | missen `CFBundleLocalizations`: zonder keuze in Instellingen volgen ze de systeemtaal niet |
 | README van het geheel | belooft "No server required", SETUP zegt dat de server verplicht is |
-| `CLAUDE.md.pre-migration-…`, `docs/gemini-free-credit-guide.md` | horen niet in een publieke repo |
 
 ## In orde
 - Geen sleutels of tokens in de volledige git-geschiedenis; geen persoonlijke paden in de gepubliceerde app.

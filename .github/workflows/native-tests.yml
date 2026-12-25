@@ -2,8 +2,7 @@ name: Native Tests (macOS/iOS)
 
 # PRIMARY CI for the native Swift apps under native/. Runs the SPM test suites
 # for the shared packages and a release-build sanity check (CI is stricter than
-# a local debug build). Path-filtered so legacy-docker/** changes don't trigger
-# it — those run the deprecated Python suite in test.yml instead.
+# a local debug build). Path-filtered, so a change to the documentation does not trigger it.
 #
 # Restricted to `main` (+ PRs) on purpose: tags are cut from the same commit
 # already pushed to main, and `paths` filters don't apply to tag pushes — so

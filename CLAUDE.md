@@ -33,7 +33,7 @@ Row matched: write `TRIGGER: <event> -> <doc>`; your next tool call is Read on t
 
 ## Project
 <!-- Project-specific commands, ports, paths, and constraints go below this line. Cap: 40 lines. -->
-starting work / unsure which track (native vs legacy-docker) -> Read docs/guardrails/PROJECT.md#repository-structure-read-first
+starting work / unsure where something lives -> Read docs/guardrails/PROJECT.md#repository-structure-read-first
 working with Roon browse/search/playback semantics -> Read docs/guardrails/PROJECT.md#roon-api-constraints
 Library-first (product constitution): every suggested track must exist either in the user's Roon library or on Qobuz — nothing is hallucinated.
 Native is the primary product — Swift packages native/RoonSage (macOS 14 / iOS 17) + native/RoonProtocol; no Docker/Python in this path.

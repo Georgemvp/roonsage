@@ -1,35 +1,21 @@
 # PROJECT.md — RoonSage project rules
 
-Transported verbatim from the pre-kit CLAUDE.md (snapshot `CLAUDE.md.pre-migration-20260706-1444`, git 9a6b20f).
-Everything else in that snapshot described the deprecated **legacy-docker** stack and was dropped at
-the user's direction (2026-07-06); git history and the snapshot retain the full original.
+The Roon section comes verbatim from the pre-kit CLAUDE.md (git 9a6b20f). The rest of that file described the old
+Docker web app, which was removed on 2026-12-25; git history has it (last in 949c324).
 
 ## Repository structure (READ FIRST)
-The repository now has two tracks:
-
-- **`native/`** — the **primary product**: native macOS & iOS apps (Swift/SwiftUI).
+- **`native/`** — the **product**: native macOS & iOS apps (Swift/SwiftUI).
   Shared SPM package (`native/RoonSage` — RoonSageCore/UI/MCP/AudioAnalysis/Analyzer),
   the protocol package (`native/RoonProtocol`), the iOS app (`native/iosapp`, xcodegen),
   the analyzer, build scripts (`native/scripts/`) and docs (`native/ROADMAP.md`,
-  `native/SIGNING.md`). These apps use their own **GRDB** database and do **not**
-  need the Python backend. CI: `.github/workflows/native-tests.yml` (primary) +
+  `native/SIGNING.md`). These apps use their own **GRDB** database.
+  CI: `.github/workflows/native-tests.yml` +
   the `release-macos`/`release-ios`/`release-analyzer` tag-triggered workflows.
-- **`legacy-docker/`** — the **deprecated** Docker/FastAPI web app + MCP server,
-  being decommissioned and kept for reference only. CI: `.github/workflows/test.yml`
-  (path-filtered to `legacy-docker/**`).
-
-> ⚠️ The "Project Overview", "Commands", "Architecture", and convention sections
-> **below describe the legacy Docker/Python stack**, whose source now lives under
-> `legacy-docker/`. Every relative path mentioned below (`backend/`, `frontend/`,
-> `mcp_server.py`, `tests/`, `requirements*.txt`, `pyproject.toml`,
-> `system_prompt.md`, `scripts/`, `config.example.yaml`, the `Dockerfile` and
-> `docker-compose*.yml`) is now under `legacy-docker/`. Runtime `data/` stays at
-> the repo root. Prefer working in `native/` unless a legacy reference fix is
-> explicitly requested.
+- **`docs/`** — state of the work (`STATE.md`), API reference, audits and these rules.
 
 ## Roon API constraints
 Product/domain constraints that also apply to the native stack (originally documented against the
-legacy Python backend — treat the file/symbol names as legacy references, the behaviour as real):
+removed Python backend — its file and symbol names no longer exist here, the behaviour is real):
 ### Roon API constraints (NOT bugs — work around them)
 
 - **No user ratings**: `user_rating` is always `None`. Any `min_rating` filter code has been removed.

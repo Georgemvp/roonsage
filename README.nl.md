@@ -16,7 +16,7 @@
 
 _Verbindt rechtstreeks met je Roon Core. Geen server, geen Docker, geen Python-backend nodig._
 
-[Engelse README](README.md) · [Installatiegids](SETUP.md) · [Overzicht](#wat-is-roonsage) · [Platforms](#platforms) · [Functies](#functies) · [Architectuur](#architectuur) · [Bouwen & draaien](#bouwen--draaien) · [Claude Desktop](#claude-desktop-mcp) · [Analyzer](#audio-analyzer-v21) · [Legacy](#legacy-docker-webapp-gedeprecieerd)
+[Engelse README](README.md) · [Installatiegids](SETUP.md) · [Overzicht](#wat-is-roonsage) · [Platforms](#platforms) · [Functies](#functies) · [Architectuur](#architectuur) · [Bouwen & draaien](#bouwen--draaien) · [Claude Desktop](#claude-desktop-mcp) · [Analyzer](#audio-analyzer-v21)
 
 </div>
 
@@ -206,32 +206,20 @@ Bouw het met `swift build` (target `roonsage-mcp`) en wijs je `claude_desktop_co
 
 ---
 
-## Legacy Docker-webapp (gedeprecieerd)
-
-> ⚠️ De oorspronkelijke zelf-gehoste **FastAPI-webapp + MCP-server** is **gedeprecieerd en wordt niet meer onderhouden**. De volledige broncode staat nu onder [`legacy-docker/`](legacy-docker/) en wordt enkel als referentie bewaard. Zie [`legacy-docker/README.md`](legacy-docker/README.md).
-
-Die stack verbond met een Roon Core als extensie, spiegelde de bibliotheek naar een SQLite-cache en bood ~69 MCP-tools zodat Claude Desktop via een web-UI kon samenstellen, ontdekken en Roon bedienen. Alles wat het deed wordt native heropgebouwd. Draai je het nog, dan staat in de legacy-README de Docker-/config-/API-referentie.
-
----
-
 ## Repo-indeling
 
 | Pad | Wat |
 |-----|-----|
 | [`native/`](native/) | **Primaire product** — de macOS- & iOS-apps, gedeelde pakketten, analyzer, scripts en docs |
-| [`legacy-docker/`](legacy-docker/) | Gedeprecieerde Docker-/FastAPI-webapp + Python-MCP-server (enkel referentie) |
 | [`docs/`](docs/) | Native audit (`NATIVE_APP_AUDIT.md`) en overige docs |
-| `data/` | Runtime-data (databases, caches) — git-ignored |
 
-CI: `.github/workflows/native-tests.yml` (primair) draait de Swift-suites; de workflows `release-macos` / `release-ios` / `release-analyzer` zijn tag-getriggerd. `.github/workflows/test.yml` is path-gefilterd op `legacy-docker/**`.
+CI: `.github/workflows/native-tests.yml` (primair) draait de Swift-suites; de workflows `release-macos` / `release-ios` / `release-analyzer` zijn tag-getriggerd.
 
 ---
 
 ## Licentie & credits
 
 MIT — zie [LICENSE](LICENSE). Licenties van meegeleverde software: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-De afgeschafte webapp in `legacy-docker/`, de handleidingen `docs/synology-setup-guide.md` en `docs/gemini-free-credit-guide.md`, en de oudere screenshots van die webapp zijn begonnen met werk van Eric Wilson. Dat deel houdt zijn eigen MIT-tekst: [legacy-docker/LICENSE](legacy-docker/LICENSE).
 
 - [Roon Labs](https://roon.app) voor de Extension-, Browse- en discovery-API's (SOOD/MOO)
 - [GRDB.swift](https://github.com/groue/GRDB.swift) voor de lokale database
