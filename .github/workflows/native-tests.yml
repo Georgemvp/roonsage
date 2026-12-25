@@ -84,7 +84,7 @@ jobs:
       # Mirrors the release pipeline: debug `swift test` passes but the release
       # configuration is stricter and has caught build-only failures before.
       - name: RoonSage — release build sanity (shared targets)
-        run: cd native/RoonSage && swift build -c release -Xswiftc -strict-concurrency=complete --product RoonSage
+        run: cd native/RoonSage && swift build -c release -Xswiftc -strict-concurrency=complete --product RoonSageAnalyzerApp
 
   # Builds the SHIPPABLE artifacts (iOS archive + the macOS/analyzer .app
   # bundles) without uploading, so packaging breaks — xcodegen, Info.plist
@@ -115,7 +115,6 @@ jobs:
         run: |
           cd native/RoonSage
           swift build -c release \
-            --product RoonSage \
             --product RoonSageAnalyzerApp \
             --product roonsage-analyzer \
             --product roonsage-mcp

@@ -64,11 +64,10 @@ Design principles:
 
 | Platform | Source | How it ships |
 |----------|--------|--------------|
-| **macOS** (14 Sonoma+) | [`native/RoonSage`](native/RoonSage) — `RoonSage` app target | Signed/notarized **DMG** via the `v*` tag → `Release macOS DMG` workflow (in-app updater picks it up) |
+| **Unified Server + Webapp** (`RoonSage Analyzer.app` + CLI) | [`native/RoonSage`](native/RoonSage) — `RoonSageAnalyzerApp` / `roonsage-analyzer` + bundled `RoonSageWebApp` | DMG via the `analyzer-v*` tag → `Release Analyzer App` workflow |
 | **iOS / iPadOS** (17+) | [`native/iosapp`](native/iosapp) — xcodegen project | **TestFlight** via the `ios-v*` tag → `Release iOS TestFlight` workflow |
-| **Audio Analyzer** | [`native/RoonSage`](native/RoonSage) — `RoonSageAnalyzerApp` / `roonsage-analyzer` CLI | DMG via the `analyzer-v*` tag → `Release Analyzer App` workflow |
 
-> The three tag schemes are **separate** and never share a namespace: Mac app `vX.Y.Z`, analyzer `analyzer-vX.Y.Z`, iOS/TestFlight `ios-vX.Y.Z`. Pushing a tag triggers the matching release workflow.
+> **Unified Architecture (2026-12):** All MediaSage backend intelligence (Taste v2, Affinity, ListenerBalance, ListenBrainz recs, Roon play/skip tracking, smart mix SSE generator, Dagdeelmix/Ontdekkingsmix scheduler, Dutch seasons, weather, journey SLERP, album recommender, covers, M3U8 export, in-process calibration training, and the ES6 Webapp) is now native Swift inside `RoonSage Analyzer.app` (`:5766` analyzer + `:5767` unified `/api/*` & Webapp, optional `:5765` alias). The standalone macOS client `RoonSage.app` has been retired from `Package.swift`. See [`docs/UNIFIED_ARCHITECTURE.md`](docs/UNIFIED_ARCHITECTURE.md).
 
 ---
 

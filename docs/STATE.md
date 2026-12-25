@@ -23,6 +23,13 @@ het streamen en de sonische analyse; de analyzer voegt BPM/Camelot/vectoren toe 
 DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 
 ## Now
+**2026-12-25, branch `feat/unified-native-backend` (worktree `/Users/casper/Projecten/roonsage-unified`): Unified native RoonSage backend + Webapp + Plex-first iOS app gebouwd (nog niet uitgerold / niet gepusht).**
+- **Backend in Swift (`RoonSage Analyzer.app`):** Alle MediaSage-logica geport naar `RoonSageCore`/`AnalyzerCore`/`AudioAnalysis` (migraties `v52`–`v55`, `TasteModelV2`, `AffinityModel`, `ListenerBalance`, `ListenBrainzRecs`, `RoonPlayTracker`, `CalibrationTrainer`, `SmartMixGenerator`, `MixScheduler`, `DiscoveryCornerEngine`, `JourneyEngine`, `DutchSeasons`, `Dayparts`, `WeatherService`, `PlaylistCoverRenderer`, `RoonM3U8Exporter`, `RunInsightsEngine`, `UnifiedAPIRouter` op `:5767` + optioneel alias `:5765`).
+- **Webapp:** Zero-build ES6 SPA gebundeld als `RoonSageWebApp` (alleen gelinkt door `RoonSageAnalyzerApp`).
+- **iOS app (`RoonSageiOS`):** Plex artwork-fix (`plexArtworkRatingKey`), onboarding/import-race gefixt, `refreshTrackCount()` na Plex-sync, `UnifiedServerClient` + 4 tabs (`Bibliotheek`, `Mixen`, `Zoek` incl. `Op klank`, `Meer` incl. `Smaak & inzichten`).
+- **Uitgefaseerd uit build-graph (bestanden bewaard in afwachting van akkoord):** losse macOS-client `RoonSage` uit `Package.swift`, `check-local.sh` en `native-tests.yml` gehaald.
+- **Migratie & cutover:** `native/scripts/migrate-from-mediasage.py` (stdlib-only, default `--dry-run`) + `native/scripts/cutover-unified.sh` (niet automatisch uitgevoerd).
+
 **Release 2026-12-25 (PR #39 + #40): analyzer-v2.2.0 — OPENBAAR op GitHub en UITGEROLD op de mini.** PR #40 haalde de oude Docker-webapp weg (nog in de git-geschiedenis).
 Rapport: `native/docs/ANALYZER_AUDIT_2026-12-24.md` (18 punten opgelost, keuzes onder *Besloten*).
 - **Live:** 2.2.0 sinds 2026-12-25 03:41 (commit `ccac8df`, `deploy-analyzer-local.sh 2.2.0`; de versie van vóór deze branch is `.bak-2.1.0-20261224234047`;

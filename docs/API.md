@@ -95,3 +95,28 @@ Returns embedded or sidecar cover art downscaled to `size` px (clamped `32...120
 
 ### `GET /lyrics?matchKey=<key>`
 Returns `.lrc` sidecar or embedded `SYLT`/`USLT`/Vorbis lyrics as JSON, or `null` if none exist. Accepts both `matchKey` and `match_key`.
+
+---
+
+## Unified Webapp & Intelligence API (`:5767`, optional alias `:5765`)
+
+Served by `LibraryShareServer` + `UnifiedAPIRouter` inside `RoonSage Analyzer.app`. All `/api/*` routes share the same auth gate (loopback, trusted LAN/tailnet peer, or `X-RoonSage-Token`), except `GET /api/livez` (public). All `POST` endpoints (including SSE streams) require `Content-Type: application/json`.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/`, `/style.css`, `/js/*` | Bundled zero-build ES6 Webapp (`RoonSageWebApp`) |
+| `GET` | `/api/livez` | Public liveness probe |
+| `GET` | `/api/health` | Unified backend health (library, Taste v2, calibration, analyzer, Roon plays) |
+| `GET`/`POST` | `/api/config`, `/api/models` | Configuration & model catalog |
+| `POST` | `/api/generate/stream`, `/api/journey/stream` | SSE-streaming smart mix & Journey SLERP generation |
+| `POST` | `/api/analyze/prompt`, `/api/analyze/track`, `/api/filter/preview` | Prompt/track analysis & filter preview |
+| `POST` | `/api/playlist`, `/api/playlist/update` | Save/update Plex playlist + optional Roon M3U8 export |
+| `GET`/`POST`/`PATCH`/`DELETE` | `/api/schedules`, `/api/schedules/{id}`, `/api/schedules/{id}/run` | Scheduled mixes CRUD & manual trigger |
+| `GET`/`POST` | `/api/dayparts`, `/api/dayparts/playlist`, `/api/discovery`, `/api/discovery/playlist`, `/api/seasons/now` | Dagdeelmix, Ontdekkingsmix, Dutch seasons & weather |
+| `GET`/`POST`/`DELETE` | `/api/presets`, `/api/results`, `/api/genres/groups` | Presets, mix result history & genre groups |
+| `POST` | `/api/feedback` | Up / down / allow vote (`mix_votes` + Plex rating) |
+| `GET` | `/api/taste/profile`, `/api/tracks/taste`, `/api/tracks/sound`, `/api/insights`, `/api/listening/*`, `/api/logs/*` | Taste v2, listener balance, insights & JSONL logs |
+| `GET`/`POST` | `/api/library/*`, `/api/art/{id}`, `/api/audio/{id}` | Library search/stats, Plex artwork proxy & Range-aware audio preview |
+| `GET`/`POST` | `/api/roon`, `/api/roon/now`, `/api/roon/play`, `/api/roon/control`, `/api/roon/volume`, `/api/roon/play-album` | Roon zone status & playback control |
+| `POST`/`GET` | `/api/sonic/search`, `/api/sonic/listen`, `/api/sonic/alchemy`, `/api/sonic/music-map`, `/api/dj/set`, `/api/dj/live` | CLAP Sonic Search, Luister mee, Alchemy, PCA Music Map & DJ tools |
+| `GET`/`POST` | `/api/analyzer/status`, `/api/analyzer/diagnostics`, `/api/analyzer/calibrate`, `/api/moods/sync` | In-process Analyzer status, diagnostics, calibration & Plex mood sync |

@@ -10,6 +10,7 @@ ROOT="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 SHA="$(git -C "$ROOT" rev-parse --verify "${1:-HEAD}^{commit}")" || exit 1
 REPORT=1; [[ "${2:-}" == --no-report || "${1:-}" == --no-report ]] && REPORT=0
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+export ROONSAGE_CLAP_CPU_ONLY="${ROONSAGE_CLAP_CPU_ONLY:-1}"
 CACHE="$HOME/Library/Caches/roonsage-checks"; LOG="$CACHE/$SHA.log"; TREE="$CACHE/tree"
 mkdir -p "$CACHE"
 exec 9>"$CACHE/lock"; /usr/bin/lockf -t 0 9 2>/dev/null || { echo "✗ another check is running" >&2; exit 1; }
@@ -40,7 +41,7 @@ step "SwiftLint"             swiftlint lint --config .swiftlint.yml --lenient --
 step "Localization keys"     native/scripts/check-localization.sh --strict
 step "RoonProtocol tests"    swift test --package-path native/RoonProtocol
 step "RoonSage tests"        swift test --package-path native/RoonSage
-for product in RoonSage RoonSageAnalyzerApp roonsage-analyzer roonsage-mcp; do
+for product in RoonSageAnalyzerApp roonsage-analyzer roonsage-mcp; do
   step "Release: $product"   swift build --package-path native/RoonSage -c release --product "$product"
 done
 step "iOS project"           bash -c 'cd native/iosapp && xcodegen generate'

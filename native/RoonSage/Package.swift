@@ -12,7 +12,6 @@ let package = Package(
         .library(name: "CLAPEngine", targets: ["CLAPEngine"]),
         .library(name: "AnalyzerCore", targets: ["AnalyzerCore"]),
         .library(name: "RoonSageWebApp", targets: ["RoonSageWebApp"]),
-        .executable(name: "RoonSage", targets: ["RoonSage"]),
         .executable(name: "roonsage-mcp", targets: ["RoonSageMCP"]),
         .executable(name: "roonsage-analyzer", targets: ["RoonSageAnalyzer"]),
         .executable(name: "RoonSageAnalyzerApp", targets: ["RoonSageAnalyzerApp"]),
@@ -35,12 +34,6 @@ let package = Package(
             dependencies: ["RoonSageCore"],
             path: "Sources/RoonSageUI",
             resources: [.process("Resources")]
-        ),
-        .executableTarget(
-            name: "RoonSage",
-            dependencies: ["RoonSageCore", "RoonSageUI"],
-            path: "Sources/RoonSage",
-            exclude: ["Info.plist"]
         ),
         .executableTarget(
             name: "RoonSageMCP",
