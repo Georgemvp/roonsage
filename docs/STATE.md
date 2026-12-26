@@ -27,7 +27,9 @@ naast het companion-dashboard en de iPhone-app in MacStatus
 - Twee groepen (`section`: `new`/`missing`), één tip per artiest, 24/16 van 40. Ook andere uitgaven tellen als bezit (`AlbumEdition`). Een getoonde tip blijft drie weken weg (`discovery_shown`, migratie `v57`).
 - Duimen (`discovery_votes`) sturen startpunten, genres en bronnen. De reden komt uit feiten (`DiscoveryReason`); `DiscoveryExplanations` (LLM) is weg.
 - `GET /discovery/fragment?id=` voor het luisterfragment (Deezer-adres, een kwartier geldig). Deezer's nummerzoeker mist hele artiesten; daarom daarna via de artiestpagina.
-- `run-status` meldt nu echt `running`. MusicBrainz geeft op drukke momenten veel 503's: na 4 minuten opzoeken gaat de ronde door met wat bekend is (`lookupPatience`).
+- `run-status` meldt nu echt `running`. MusicBrainz geeft hier vaak 503 (SoulSync vraagt vanaf hetzelfde adres): een ronde wacht een pauze af, vraagt onbeantwoorde namen nog eens en gaat na 4 minuten door met wat bekend is.
+- ListenBrainz geeft de populariteit van albums alleen nog met een token; zonder token kiezen we op Deezer-fans.
+- **Bewijs (ronde 107, 26-12):** 38 tips (21/17), 0 al in bezit, 0 eerder getoond, 50 van 55 beluisterd, 11 van de AI, 8 minuten.
 - Binnenhalen doet MacStatus zelf, via het Lidarr-adres van SoulSync (`/lidarr/api/v1/album`, instelling `lidarr_compat.enabled`).
 
 **2026-12-26, branch `fix/diagnostics-mb-genres-and-stats`: analyzer 3.0.3 — `mb_genres`-taxonomiestop en `db:stats`-cache.**

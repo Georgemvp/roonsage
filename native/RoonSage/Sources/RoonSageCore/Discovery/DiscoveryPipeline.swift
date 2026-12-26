@@ -317,7 +317,8 @@ struct DiscoveryPipeline {
         }
 
         // 6. Listen: order on how it sounds. After the filter, so only candidates that can be shown are downloaded.
-        scored = await listen(to: scored)
+        //    What turns out to sound like nothing you play falls below the bar after all.
+        scored = await listen(to: scored).filter { $0.score >= filterContext.scoreThreshold }
 
         // 7. Choose, then look up what only the chosen ones need: an album to start with, and the cover.
         var selected = await chooseWithAlbums(scored, maxItems: maxItems, context: context)
