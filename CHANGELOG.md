@@ -26,6 +26,7 @@ history.
 - **Thumbs count:** accepting or rejecting a tip steers the next round: which artists it starts from, which genres and which sources it trusts.
 - **An honest reason:** the reason says where a tip comes from ("related to Dire Straits, which you played 25 times this month"). It is put together from facts; the sentences that the AI wrote for this are gone.
 - **Listen:** `GET /discovery/fragment?id=` gives a 30-second fragment of a tip.
+- **Busy MusicBrainz:** a round waits when MusicBrainz pauses and asks again for the names that got no answer. Before, those candidates disappeared in silence.
 - **Run status:** `GET /discovery/run-status` says `running` during a round. Before, it reported the previous round as complete, so apps stopped waiting at once.
 - **ListenBrainz recommendations:** one failed request emptied them and blocked a new try for a day. They now stay, and the next try is an hour later.
 

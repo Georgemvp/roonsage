@@ -29,7 +29,7 @@ public actor MusicBrainzDiscoveryClient {
 
     /// Drop the per-run caches (called at the start of each pipeline run so a fresh
     /// run can pick up MB changes, while a single run stays cheap).
-    public func resetCache() { artistCache = [:]; studioCache = [:]; coverCache = [:] }
+    public func resetCache() { artistCache = [:]; studioCache = [:]; coverCache = [:]; patientUntil = nil }
 
     // MARK: - Models
 
@@ -74,10 +74,12 @@ public actor MusicBrainzDiscoveryClient {
         guard !key.isEmpty else { return nil }
         if let cached = artistCache[key] { return cached }
 
+        guard let url = url("/artist", query: ["query": "artist:\(lucene(name))", "limit": "5"]),
+              let json = await cachedJSON(url, key: "mb.artist.\(key)", ttl: TTL.artist) else {
+            return nil     // no answer: not remembered, see `hasAnswer`
+        }
         let match: MBArtistMatch?
-        if let url = url("/artist", query: ["query": "artist:\(lucene(name))", "limit": "5"]),
-           let json = await cachedJSON(url, key: "mb.artist.\(key)", ttl: TTL.artist),
-           let artists = json["artists"] as? [[String: Any]], !artists.isEmpty {
+        if let artists = json["artists"] as? [[String: Any]], !artists.isEmpty {
             let wantNorm = key
             var best: MBArtistMatch?
             for a in artists {
@@ -101,6 +103,9 @@ public actor MusicBrainzDiscoveryClient {
         artistCache[key] = match
         return match
     }
+
+    /// Whether MusicBrainz said anything about this name. "Doesn't exist" drops a candidate, "too busy" must not.
+    public func hasAnswer(name: String) -> Bool { artistCache[TrackIdentity.normalise(name)] != nil }
 
     /// Extract an artist search hit's `tags` array into lowercased names ordered by
     /// vote count (highest first), dropping unvoted/zero-count noise. Best-effort:
@@ -256,10 +261,27 @@ public actor MusicBrainzDiscoveryClient {
         static let studio: TimeInterval = 6 * 3600
     }
 
+    /// How long one run keeps waiting for a MusicBrainz that paused after errors.
+    private static let patience: TimeInterval = 240
+    private var patientUntil: Date?
+
+    /// A place in the queue. A pause is sat out: giving up on it lost every name that was still to be looked up, and a
+    /// round ended with a handful of tips.
+    private func slot() async -> Bool {
+        while !(await ProviderGate.shared.awaitSlot(for: "musicbrainz")) {
+            let until = patientUntil ?? Date().addingTimeInterval(Self.patience)
+            patientUntil = until
+            let open = await ProviderGate.shared.status(for: "musicbrainz").disabledUntil ?? Date()
+            guard open < until, !Task.isCancelled else { return false }
+            try? await Task.sleep(for: .seconds(max(open.timeIntervalSinceNow, 0) + 0.2))
+        }
+        return true
+    }
+
     /// Rate-limited raw fetch (200 → body). Sits out a 503 (`BusyRetry`).
     private func getData(_ url: URL) async -> Data? {
         for attempt in 0..<BusyRetry.attempts {
-            guard await ProviderGate.shared.awaitSlot(for: "musicbrainz") else { return nil }
+            guard await slot() else { return nil }
             var req = URLRequest(url: url, timeoutInterval: 30)
             req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
             req.setValue("application/json", forHTTPHeaderField: "Accept")

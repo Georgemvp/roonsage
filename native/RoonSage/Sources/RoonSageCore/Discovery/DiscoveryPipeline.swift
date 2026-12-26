@@ -140,28 +140,40 @@ struct DiscoveryPipeline {
         //     (kills LLM hallucinations) and canonicalises for a second dedup.
         var resolved: [WorkItem] = []
         let lookupStarted = Date()
-        for var item in merged {
-            // On a busy day MusicBrainz takes seconds per name instead of one. The answers are kept, so
-            // whoever is left out now costs nothing in the next round.
-            if resolved.count >= Self.enoughResolved,
-               Date().timeIntervalSince(lookupStarted) > Self.lookupPatience { break }
-            guard let match = await context.musicBrainz.resolveArtist(name: item.artist) else { continue }
-            item.artist = match.name
-            item.artistMbid = match.mbid
-            // Attach the artist's genres from MB's search tags (free — no extra
-            // request) when the producers left the candidate genre-less, which is
-            // almost always: the web/LB/AI producers emit bare artist/album names.
-            // Without this, genreOverlap + feedbackBoost scoring get empty inputs
-            // (dead no-ops) and the "Ontdek-inzichten" genre trend reads 0. Filter
-            // the noisy folksonomy tags ("british", "1980s", "seen live") down to
-            // real genres via the MB taxonomy; keep the top handful by vote count.
-            // When the taxonomy isn't synced yet the vocabulary is empty — fall back
-            // to the raw tags so the feature still populates rather than staying blank.
-            if item.genres.isEmpty, !match.tags.isEmpty {
-                item.genres = Self.genresFromTags(match.tags, vocabulary: genreVocabulary)
+        var unanswered = merged
+        for _ in 0..<2 {      // whoever got no answer because MusicBrainz was too busy gets a second chance
+            let todo = unanswered
+            unanswered = []
+            for var item in todo {
+                // On a busy day MusicBrainz takes seconds per name instead of one. The answers are kept, so
+                // whoever is left out now costs nothing in the next round.
+                if resolved.count >= Self.enoughResolved,
+                   Date().timeIntervalSince(lookupStarted) > Self.lookupPatience { break }
+                guard let match = await context.musicBrainz.resolveArtist(name: item.artist) else {
+                    if !(await context.musicBrainz.hasAnswer(name: item.artist)) { unanswered.append(item) }
+                    continue
+                }
+                item.artist = match.name
+                item.artistMbid = match.mbid
+                // Attach the artist's genres from MB's search tags (free — no extra
+                // request) when the producers left the candidate genre-less, which is
+                // almost always: the web/LB/AI producers emit bare artist/album names.
+                // Without this, genreOverlap + feedbackBoost scoring get empty inputs
+                // (dead no-ops) and the "Ontdek-inzichten" genre trend reads 0. Filter
+                // the noisy folksonomy tags ("british", "1980s", "seen live") down to
+                // real genres via the MB taxonomy; keep the top handful by vote count.
+                // When the taxonomy isn't synced yet the vocabulary is empty — fall back
+                // to the raw tags so the feature still populates rather than staying blank.
+                if item.genres.isEmpty, !match.tags.isEmpty {
+                    item.genres = Self.genresFromTags(match.tags, vocabulary: genreVocabulary)
+                }
+                resolved.append(item)
             }
-            resolved.append(item)
         }
+        Log.info("""
+            Ontdekkingen: \(raw.count) kandidaten, \(merged.count) opgezocht, \(resolved.count) gevonden, \
+            \(unanswered.count) zonder antwoord van MusicBrainz
+            """, category: .roon)
         resolved = Self.rededupe(resolved)
 
         // 3a-ter. (PERF-M5) Drop identity-rejected candidates (in-library /
