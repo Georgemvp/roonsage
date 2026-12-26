@@ -4,13 +4,13 @@ All notable changes to RoonSage are documented here.
 
 ## Native era (macOS / iOS / Analyzer)
 
-RoonSage is now a native Swift/SwiftUI product. Per-release notes are published
+RoonSage is now a unified native Swift/SwiftUI product. Per-release notes are published
 on **[GitHub Releases](https://github.com/Georgemvp/roonsage/releases)** (the
-in-app updater consumes the same feed), across three independent tag tracks:
+in-app updater consumes the same feed):
 
-- **macOS** — `vX.Y.Z` (current: `v1.10.301`)
-- **iOS** — `ios-vX.Y.Z` (current: `ios-v1.7.266`)
-- **Analyzer** — `analyzer-vX.Y.Z` (current: `analyzer-v2.2.0`)
+- **Analyzer (Unified Server + Webapp)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.0.2`)
+- **iOS (legacy standalone)** — `ios-vX.Y.Z` (latest: `ios-v1.8.0`; on iPhone superseded by **[MacStatus](https://github.com/Georgemvp/MacStatus)** `com.roonsage.ios`)
+- **macOS desktop client** — `vX.Y.Z` (retired after `v1.10.301`; replaced by the bundled Webapp and [MacStatus](https://github.com/Georgemvp/MacStatus))
 
 The per-tag notes on GitHub are authoritative; the themed highlights below
 summarise the major native milestones. RoonSage began as a Docker web app; that
