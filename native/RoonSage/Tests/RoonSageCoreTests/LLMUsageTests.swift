@@ -78,4 +78,26 @@ final class LLMUsageTests: XCTestCase {
         XCTAssertEqual(json["days"] as? Int, 7)
         XCTAssertEqual((json["rows"] as? [[String: Any]])?.first?["purpose"] as? String, "album")
     }
+
+    /// Large 4 used all its room to think and sent no text. That was reported as "wrong model or provider".
+    func testAnswerOfOnlyThinkingIsCutOffAndCounted() async throws {
+        _ = StubProtocol.session { _ in
+            .http(200, #"{"choices":[{"finish_reason":"length","message":{"content":[{"type":"thinking","thinking":[]}]}}],"usage":{"prompt_tokens":100,"completion_tokens":20}}"#)
+        }
+        URLProtocol.registerClass(StubProtocol.self)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("roonsage-usage-\(UUID().uuidString)")
+        defer { URLProtocol.unregisterClass(StubProtocol.self); try? FileManager.default.removeItem(at: dir) }
+        let log = RunLogStore(directoryURL: dir), client = LLMClient()
+        await client.logUsage(to: log)
+        do {
+            _ = try await client.completeWithUsage(
+                system: "s", user: "u", config: LLMConfig(provider: .custom, baseURL: "https://api.mistral.ai", model: "mistral-large-latest", apiKey: "k"),
+                purpose: .album)
+            XCTFail("an answer without text is no answer")
+        } catch LLMError.truncated {}
+        let calls = log.read(kind: LLMUsage.logKind)
+        XCTAssertEqual(calls.count, 2)   // the first try and the one with more room
+        XCTAssertEqual(calls.first?["vendor"] as? String, "mistral")
+        XCTAssertEqual(calls.first?["purpose"] as? String, "album")
+    }
 }

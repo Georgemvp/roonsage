@@ -57,9 +57,15 @@ public enum ModelCatalog {
               inputCostPerMillion: 0.30, outputCostPerMillion: 2.50, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false),
         // Mistral — prices and dates from docs.mistral.ai/models, checked 2026-12-26
         Entry(provider: "mistral", model: "mistral-large-latest", label: "Mistral Large 4", context: 1_000_000,
-              inputCostPerMillion: 0.70, outputCostPerMillion: 2.10, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false, cachedInputCostPerMillion: 0.07),
+              inputCostPerMillion: 0.70, outputCostPerMillion: 2.10, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false, effort: "low", cachedInputCostPerMillion: 0.07),
         Entry(provider: "mistral", model: "mistral-5-flash", label: "Mistral 5 Flash", context: 1_000_000,
               inputCostPerMillion: 0.21, outputCostPerMillion: 0.60, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false, effort: "low", cachedInputCostPerMillion: 0.025),
+        Entry(provider: "mistral", model: "mistral-5-nano", label: "Mistral 5 Nano", context: 1_000_000,
+              inputCostPerMillion: 0.105, outputCostPerMillion: 0.30, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false, effort: "low", cachedInputCostPerMillion: 0.0125),
+        Entry(provider: "mistral", model: "zai-glm-5-3-flash", label: "GLM 5.3 Flash (Z.ai)", context: 1_000_000,
+              inputCostPerMillion: 0.15, outputCostPerMillion: 0.50, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false, effort: "low", cachedInputCostPerMillion: 0.03),
+        Entry(provider: "mistral", model: "deepseek-v4-1-flash-1017", label: "DeepSeek V4.1 Flash", context: 1_000_000,
+              inputCostPerMillion: 0.30, outputCostPerMillion: 1.20, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false, effort: "low", cachedInputCostPerMillion: 0.007),
         Entry(provider: "mistral", model: "mistral-small-latest", label: "Mistral Small 4", context: 256_000,
               inputCostPerMillion: 0.15, outputCostPerMillion: 0.60, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false),
         // Deprecated since 2026-10-31, gone on 2027-04-30; Mistral names Large 4 as the replacement.

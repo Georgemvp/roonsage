@@ -21,6 +21,7 @@ history.
 
 - **Usage:** every answer of the AI is counted: tokens in, repeated input, tokens out, and for what (mix, scheduled playlist, discovery, album tips). `GET /api/usage` gives it per day and model. Mistral shows this only on its own website; its usage API is for Enterprise plans. Prompts and answers are not kept.
 - **Prices:** the prices of Mistral were out of date. Mistral Medium costs $1.50 in and $7.50 out per million tokens; it was counted at $0.40 and $2.00, so mixes were shown almost four times too cheap. Repeated input is counted at its lower price.
+- **More models:** Mistral 5 Nano, GLM 5.3 Flash and DeepSeek V4.1 Flash are in the list, all through Mistral. Mistral Large 4 works: it spent all its room on thinking, and that was reported as a wrong model.
 - **Mistral Medium is going away:** Mistral has replaced it with Large 4 and switches it off on 30 April 2027. It is marked as old in the list of models.
 
 ### Analyzer v3.1.0 — discoveries that are new, and that you can hear (2026-12-26)

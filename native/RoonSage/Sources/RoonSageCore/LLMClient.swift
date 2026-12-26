@@ -331,10 +331,11 @@ public actor LLMClient {
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let choices = json["choices"] as? [[String: Any]],
                   let first = choices.first,
-                  let msg = first["message"] as? [String: Any],
-                  let text = Self.messageText(msg["content"]) else { throw LLMError.invalidResponse }
-            return (stripReasoning(text), LLMUsage.tokens(in: data) ?? .init(),
-                    first["finish_reason"] as? String)
+                  let msg = first["message"] as? [String: Any] else { throw LLMError.invalidResponse }
+            let reason = first["finish_reason"] as? String
+            // A model that thinks until its room is used up sends no text at all: that is an answer cut off, not a broken one.
+            guard let text = Self.messageText(msg["content"]) ?? (reason == "length" ? "" : nil) else { throw LLMError.invalidResponse }
+            return (stripReasoning(text), LLMUsage.tokens(in: data) ?? .init(), reason)
         }
     }
 
