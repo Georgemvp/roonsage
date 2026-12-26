@@ -55,6 +55,7 @@ public final class GenreEnricher {
             onProgress(EnrichProgress(enriched: min(enrichedCount, total), checked: min(checkedCount, total),
                                       albums: albumsDone, total: total))
         }
+        report(force: true)
 
         // Phase A — album-level enrichment (the bulk; one MB lookup per album).
         while !cancelled.get(), !lookups.isDown {
@@ -116,7 +117,12 @@ public final class GenreEnricher {
         }
 
         // Phase C — genre hierarchy for the vocabulary in use.
-        if !lookups.isDown { await buildTaxonomy() }
+        if !lookups.isDown {
+            await buildTaxonomy {
+                albumsDone += 1
+                report()
+            }
+        }
         onProgress(EnrichProgress(enriched: store.mbEnrichedCount(), checked: store.mbCheckedCount(),
                                   albums: albumsDone, total: total))
         return !lookups.isDown
@@ -127,7 +133,7 @@ public final class GenreEnricher {
     /// taxonomy table); per-genre relation lookups run only for in-use genres, and
     /// only those not yet resolved. Roots are stamped with "" so they aren't
     /// re-queried. If MB exposes no relations, parents simply stay flat.
-    func buildTaxonomy() async {
+    func buildTaxonomy(onStep: (() -> Void)? = nil) async {
         let inUse = store.genresInUse()
         guard !inUse.isEmpty else { return }
 
@@ -146,14 +152,22 @@ public final class GenreEnricher {
             AnalyzerIssues.shared.write("MB-taxonomie compleet") { try store.markTaxonomyComplete() }
         }
 
+        var consecutiveNil = 0
         for g in store.unresolvedParentGenres(inUse) {
             if cancelled.get() { break }
             guard let mbid = store.genreMBID(g) else {
                 AnalyzerIssues.shared.write("MB-parent \(g)") { try store.setGenreParent(genre: g, parent: "") }
+                onStep?()
                 continue
             }
             if let parents = await client.parentGenres(mbid: mbid) {
+                consecutiveNil = 0
                 AnalyzerIssues.shared.write("MB-parent \(g)") { try store.setGenreParent(genre: g, parent: parents.first ?? "") }
+                onStep?()
+            } else {
+                consecutiveNil += 1
+                onStep?()
+                if consecutiveNil >= 3 { break }
             }
         }
     }
