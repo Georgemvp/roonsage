@@ -23,7 +23,7 @@ naast het companion-dashboard en de iPhone-app in MacStatus
 (`https://github.com/Georgemvp/MacStatus`).
 
 ## Now
-**2026-12-26, branch `feat/better-discovery`: analyzer 3.1.0 — Ontdekken vernieuwd (lokaal uitgerold; nog geen openbare release).**
+**2026-12-26: analyzer 3.1.0 — Ontdekken vernieuwd (PR #47, gemerged; draait op de mini; openbaar uitgebracht als `analyzer-v3.1.0`, met 3.0.3 erin).**
 - Twee groepen (`section`: `new`/`missing`), één tip per artiest, 24/16 van 40. Ook andere uitgaven tellen als bezit (`AlbumEdition`). Een getoonde tip blijft drie weken weg (`discovery_shown`, migratie `v57`).
 - Duimen (`discovery_votes`) sturen startpunten, genres en bronnen. De reden komt uit feiten (`DiscoveryReason`); `DiscoveryExplanations` (LLM) is weg.
 - `GET /discovery/fragment?id=` voor het luisterfragment (Deezer-adres, een kwartier geldig). Deezer's nummerzoeker mist hele artiesten; daarom daarna via de artiestpagina.
