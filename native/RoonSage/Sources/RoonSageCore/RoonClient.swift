@@ -760,6 +760,7 @@ public final class RoonClient {
         if enabled {
             guard shareServer == nil, let db = database else { return }
             let server = LibraryShareServer(database: db, bridge: analyzerBridge)
+            Task { await LLMClient.shared.logUsage(to: .shared) }
             try? server.start()
             shareServer = server
             Task { await playTracker.attach(database: db) }

@@ -89,7 +89,7 @@ public enum AlbumRecommender {
         guard askAI != nil || llmConfig.provider == .ollama || !llmConfig.apiKey.isEmpty else { throw MixError.aiNotConfigured }
         let ask = askAI ?? { system, user, maxTokens in
             try await LLMClient.shared.completeWithUsage(system: system, user: user, config: llmConfig, jsonMode: true,
-                                                         temperature: 0.4, maxTokens: maxTokens, timeout: 180)
+                                                         temperature: 0.4, maxTokens: maxTokens, timeout: 180, purpose: .album)
         }
         let all = await preview(database: database, genres: genres, decades: decades, limit: .max)
             .filter { $0.trackCount >= 4 && TrackIdentity.normalisedPrimaryArtist($0.artist) != "various artists" }

@@ -200,6 +200,11 @@ public actor LLMClient {
 
     public static let shared = LLMClient()
 
+    private var usageLog: RunLogStore?
+
+    /// Counts the tokens of every answer from here on, for `GET /api/usage`. Off until the server turns it on.
+    public func logUsage(to store: RunLogStore?) { usageLog = store }
+
     /// Returns the LLM's text response.
     ///
     /// - jsonMode: ask the provider for guaranteed-JSON output (Ollama `format`,
@@ -210,7 +215,8 @@ public actor LLMClient {
     /// - maxTokens: response cap; small for numbers-only curation, larger for prose.
     public func complete(
         system: String, user: String, config: LLMConfig,
-        jsonMode: Bool = false, temperature: Double? = nil, maxTokens: Int = 1024
+        jsonMode: Bool = false, temperature: Double? = nil, maxTokens: Int = 1024,
+        purpose: LLMUsage.Purpose = .other
     ) async throws -> String {
         switch config.provider {
         case .ollama:
@@ -218,10 +224,10 @@ public actor LLMClient {
                                         jsonMode: jsonMode, temperature: temperature, maxTokens: maxTokens)
         case .anthropic:
             return try await anthropicMessages(system: system, user: user, config: config,
-                                               temperature: temperature, maxTokens: maxTokens)
+                                               temperature: temperature, maxTokens: maxTokens, purpose: purpose)
         case .openai, .custom, .gemini, .mistral:
             return try await openAICompletions(system: system, user: user, config: config,
-                                               jsonMode: jsonMode, temperature: temperature, maxTokens: maxTokens)
+                                               jsonMode: jsonMode, temperature: temperature, maxTokens: maxTokens, purpose: purpose)
         }
     }
 
@@ -231,6 +237,8 @@ public actor LLMClient {
         public let completionTokens: Int
         public let finishReason: String?
         public let retriedAfterTruncation: Bool
+        /// The part of `promptTokens` that was billed at the lower price for repeated input.
+        public var cachedTokens = 0
 
         public var totalTokens: Int { promptTokens + completionTokens }
     }
@@ -241,19 +249,21 @@ public actor LLMClient {
     public func completeWithUsage(
         system: String, user: String, config: LLMConfig,
         jsonMode: Bool = false, temperature: Double? = nil, maxTokens: Int = 4096,
-        timeout: TimeInterval? = nil
+        timeout: TimeInterval? = nil, purpose: LLMUsage.Purpose = .other
     ) async throws -> CompletionWithUsage {
         var totalPrompt = 0
+        var totalCached = 0
         var totalCompletion = 0
         var retried = false
         for attempt in 0..<2 {
             let cap = attempt == 0 ? maxTokens : max(maxTokens * 2, 8192)
             let res = try await completeOnceWithUsage(
                 system: system, user: user, config: config,
-                jsonMode: jsonMode, temperature: temperature, maxTokens: cap, timeout: timeout
+                jsonMode: jsonMode, temperature: temperature, maxTokens: cap, timeout: timeout, purpose: purpose
             )
-            totalPrompt += res.promptTokens
-            totalCompletion += res.completionTokens
+            totalPrompt += res.tokens.input
+            totalCached += res.tokens.cached
+            totalCompletion += res.tokens.output
             let truncated = (res.finishReason == "length" || res.finishReason == "max_tokens")
             if truncated && attempt == 0 {
                 retried = true
@@ -266,7 +276,8 @@ public actor LLMClient {
                 promptTokens: totalPrompt,
                 completionTokens: totalCompletion,
                 finishReason: res.finishReason,
-                retriedAfterTruncation: retried
+                retriedAfterTruncation: retried,
+                cachedTokens: totalCached
             )
         }
         throw LLMError.invalidResponse
@@ -274,13 +285,14 @@ public actor LLMClient {
 
     private func completeOnceWithUsage(
         system: String, user: String, config: LLMConfig,
-        jsonMode: Bool, temperature: Double?, maxTokens: Int, timeout: TimeInterval?
-    ) async throws -> (text: String, promptTokens: Int, completionTokens: Int, finishReason: String?) {
+        jsonMode: Bool, temperature: Double?, maxTokens: Int, timeout: TimeInterval?,
+        purpose: LLMUsage.Purpose
+    ) async throws -> (text: String, tokens: LLMUsage.Tokens, finishReason: String?) {
         switch config.provider {
         case .ollama:
             let text = try await ollamaChat(system: system, user: user, config: config,
                                             jsonMode: jsonMode, temperature: temperature, maxTokens: maxTokens)
-            return (text, 0, 0, "stop")
+            return (text, .init(), "stop")
         case .anthropic:
             guard let url = URL(string: "https://api.anthropic.com/v1/messages") else { throw LLMError.badURL }
             var body: [String: Any] = [
@@ -294,15 +306,12 @@ public actor LLMClient {
                 "Content-Type": "application/json",
                 "x-api-key": config.apiKey,
                 "anthropic-version": "2023-06-01",
-            ], provider: .anthropic, timeout: timeout)
+            ], provider: .anthropic, timeout: timeout, purpose: purpose)
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let content = json["content"] as? [[String: Any]],
                   let text = (content.first { ($0["type"] as? String) == "text" }?["text"] as? String)
                     ?? (content.first?["text"] as? String) else { throw LLMError.invalidResponse }
-            let usage = json["usage"] as? [String: Any]
-            return (stripReasoning(text),
-                    usage?["input_tokens"] as? Int ?? 0,
-                    usage?["output_tokens"] as? Int ?? 0,
+            return (stripReasoning(text), LLMUsage.tokens(in: data) ?? .init(),
                     json["stop_reason"] as? String)
         case .openai, .custom, .gemini, .mistral:
             guard let url = URL(string: Self.openAIEndpoint(for: config)) else { throw LLMError.badURL }
@@ -318,16 +327,13 @@ public actor LLMClient {
             let data = try await send(jsonBody: body, to: url, headers: [
                 "Content-Type": "application/json",
                 "Authorization": "Bearer \(config.apiKey)",
-            ], provider: config.provider, timeout: timeout)
+            ], provider: config.provider, timeout: timeout, purpose: purpose)
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let choices = json["choices"] as? [[String: Any]],
                   let first = choices.first,
                   let msg = first["message"] as? [String: Any],
                   let text = Self.messageText(msg["content"]) else { throw LLMError.invalidResponse }
-            let usage = json["usage"] as? [String: Any]
-            return (stripReasoning(text),
-                    usage?["prompt_tokens"] as? Int ?? 0,
-                    usage?["completion_tokens"] as? Int ?? 0,
+            return (stripReasoning(text), LLMUsage.tokens(in: data) ?? .init(),
                     first["finish_reason"] as? String)
         }
     }
@@ -355,7 +361,7 @@ public actor LLMClient {
             // room to emit the reply after any hidden thinking — an 8-token cap
             // can be fully consumed by thinking and read as a false failure.
             _ = try await complete(system: "You are a connection test. Reply with the single word OK.",
-                                   user: "OK", config: config, temperature: 0, maxTokens: 128)
+                                   user: "OK", config: config, temperature: 0, maxTokens: 128, purpose: .test)
             return nil
         } catch {
             return (error as? LLMError)?.errorDescription ?? error.localizedDescription
@@ -397,7 +403,7 @@ public actor LLMClient {
 
     private func anthropicMessages(
         system: String, user: String, config: LLMConfig,
-        temperature: Double?, maxTokens: Int
+        temperature: Double?, maxTokens: Int, purpose: LLMUsage.Purpose
     ) async throws -> String {
         guard let url = URL(string: "https://api.anthropic.com/v1/messages") else { throw LLMError.badURL }
         var body: [String: Any] = [
@@ -412,7 +418,7 @@ public actor LLMClient {
             "Content-Type": "application/json",
             "x-api-key": config.apiKey,
             "anthropic-version": "2023-06-01"
-        ], provider: .anthropic)
+        ], provider: .anthropic, purpose: purpose)
         guard let json    = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let content = json["content"] as? [[String: Any]]
         else { throw LLMError.invalidResponse }
@@ -438,7 +444,7 @@ public actor LLMClient {
 
     private func openAICompletions(
         system: String, user: String, config: LLMConfig,
-        jsonMode: Bool, temperature: Double?, maxTokens: Int
+        jsonMode: Bool, temperature: Double?, maxTokens: Int, purpose: LLMUsage.Purpose
     ) async throws -> String {
         guard let url = URL(string: Self.openAIEndpoint(for: config)) else { throw LLMError.badURL }
         var body: [String: Any] = [
@@ -454,7 +460,7 @@ public actor LLMClient {
         let data = try await send(jsonBody: body, to: url, headers: [
             "Content-Type": "application/json",
             "Authorization": "Bearer \(config.apiKey)"
-        ], provider: config.provider)
+        ], provider: config.provider, purpose: purpose)
         guard let json    = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = json["choices"] as? [[String: Any]],
               let msg     = choices.first?["message"] as? [String: Any],
@@ -484,7 +490,7 @@ public actor LLMClient {
     /// custom hosts speak; Anthropic's different shape is not wired up.
     public func chat(
         messages: [LLMChatMessage], tools: [LLMTool], config: LLMConfig,
-        temperature: Double? = 0.3, maxTokens: Int = 1024
+        temperature: Double? = 0.3, maxTokens: Int = 1024, purpose: LLMUsage.Purpose = .chat
     ) async throws -> LLMChatReply {
         guard config.provider != .anthropic else { throw LLMError.toolsUnsupported(config.provider.rawValue) }
         guard let url = URL(string: Self.openAIEndpoint(for: config)) else { throw LLMError.badURL }
@@ -492,7 +498,7 @@ public actor LLMClient {
                                         temperature: temperature, maxTokens: maxTokens)
         var headers = ["Content-Type": "application/json"]
         if !config.apiKey.isEmpty { headers["Authorization"] = "Bearer \(config.apiKey)" }
-        let data = try await send(jsonBody: body, to: url, headers: headers, provider: config.provider)
+        let data = try await send(jsonBody: body, to: url, headers: headers, provider: config.provider, purpose: purpose)
         return try Self.parseChatReply(data)
     }
 
@@ -586,7 +592,7 @@ public actor LLMClient {
     /// 401/403/4xx fail fast — retrying a bad key just wastes the user's time.
     private func send(
         jsonBody: [String: Any], to url: URL, headers: [String: String], provider: LLMConfig.Provider,
-        timeout requestedTimeout: TimeInterval? = nil
+        timeout requestedTimeout: TimeInterval? = nil, purpose: LLMUsage.Purpose = .other
     ) async throws -> Data {
         let isReasoning = jsonBody["reasoning_effort"] != nil
         let timeout = requestedTimeout ?? (provider == .ollama || isReasoning ? 180 : 60)
@@ -604,7 +610,14 @@ public actor LLMClient {
                 let (data, resp) = try await URLSession.shared.data(for: req)
                 let http = resp as? HTTPURLResponse
                 let code = http?.statusCode ?? 0
-                if (200...299).contains(code) { return data }
+                if (200...299).contains(code) {
+                    if let usageLog, let tokens = LLMUsage.tokens(in: data) {
+                        usageLog.write(kind: LLMUsage.logKind, record: LLMUsage.record(
+                            vendor: ModelCatalog.vendor(provider: provider, url: url), model: jsonBody["model"] as? String ?? "",
+                            purpose: purpose, tokens: tokens, limits: LLMUsage.limits(in: http)))
+                    }
+                    return data
+                }
 
                 let message = Self.extractAPIError(from: data)
                 switch code {
