@@ -264,7 +264,7 @@ extension UnifiedAPIRouter {
         style ("like Air", "in de sfeer van Air") does not count: leave it out.
         """
         guard let reply = try? await LLMClient.shared.completeWithUsage(
-            system: system, user: "Request: \(prompt)", config: llm, jsonMode: true, maxTokens: 1500),
+            system: system, user: "Request: \(prompt)", config: llm, jsonMode: true, maxTokens: 1500, purpose: .prompt),
               let obj = MixSelection.jsonObject(in: reply.text) else { return out }
         let names = Dictionary(known.map { ($0.lowercased(), $0) }, uniquingKeysWith: { a, _ in a })
         let genres = (obj["genres"] as? [String] ?? []).compactMap { names[$0.lowercased()] }

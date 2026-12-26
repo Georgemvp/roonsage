@@ -128,6 +128,10 @@ public final class UnifiedAPIRouter: Sendable {
                 }
             }])
         }
+        if method == "GET", path == "/api/usage" {
+            let days = min(max(query["days"].flatMap(Int.init) ?? 62, 1), 400)
+            return Self.jsonResponse(LLMUsage.summary(records: runLog.read(kind: LLMUsage.logKind, limit: .max), days: days))
+        }
         if path == "/api/config" {
             if method == "GET" {
                 let llm = LLMConfigStore.load()

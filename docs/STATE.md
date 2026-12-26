@@ -23,6 +23,12 @@ naast het companion-dashboard en de iPhone-app in MacStatus
 (`https://github.com/Georgemvp/MacStatus`).
 
 ## Now
+**2026-12-26, branch `feat/ai-usage`: analyzer 3.2.0 — verbruik van de AI (draait op de mini; nog geen openbare release).**
+- `LLMClient.send` telt elk antwoord in `logs/runs/usage.jsonl` (`LLMUsage`); `GET /api/usage?days=` telt op per dag, model en doel. MacStatus toont het bij Muziek > Beheer. Mistral's eigen usage-API is alleen voor Enterprise.
+- Regels met `estimated` zijn eenmalig teruggerekend uit de mixlogs van MediaSage en RoonSage (19 t/m 26-12).
+- Prijzen van Mistral nagelopen: Medium 3.5 kost 1,50/7,50 (stond op 0,40/2,00), is vervangen door Large 4 en verdwijnt op 30-04-2027.
+- **Model op de mini: `mistral-5-flash`.** Proef met twee vaste wensen en 2.000 kandidaten, per mix: Flash $0,02 (4/4 gelukt), Medium $0,125, Large 4 (effort `low`) $0,09 en 3 tot 4 minuten, DeepSeek V4.1 Flash $0,036, GLM 5.3 Flash $0,015 maar slordig Nederlands en minder eigen smaak, Small 4 $0,012 en onsamenhangend, Nano $0,012 maar 1 van 2 mislukt (blijft denken).
+
 **2026-12-26: analyzer 3.1.0 — Ontdekken vernieuwd (PR #47, gemerged; draait op de mini; openbaar uitgebracht als `analyzer-v3.1.0`, met 3.0.3 erin).**
 - Twee groepen (`section`: `new`/`missing`), één tip per artiest, 24/16 van 40. Ook andere uitgaven tellen als bezit (`AlbumEdition`). Een getoonde tip blijft drie weken weg (`discovery_shown`, migratie `v57`).
 - Duimen (`discovery_votes`) sturen startpunten, genres en bronnen. De reden komt uit feiten (`DiscoveryReason`); `DiscoveryExplanations` (LLM) is weg.

@@ -57,7 +57,7 @@ public struct AIPicksProducer: DiscoveryProducer {
 
         guard let raw = try? await LLMClient.shared.complete(
             system: system, user: user, config: context.llmConfig,
-            jsonMode: true, temperature: 0.6, maxTokens: 3000) else { return [] }
+            jsonMode: true, temperature: 0.6, maxTokens: 3000, purpose: .discovery) else { return [] }
 
         let picks = Self.parsePicks(raw)
         var out: [Candidate] = []
