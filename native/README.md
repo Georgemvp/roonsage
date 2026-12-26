@@ -1,20 +1,17 @@
-# RoonSage — native (primary product)
+# RoonSage — Native Swift Unified Server, Audio Analyzer & Webapp
 
-The actively-developed RoonSage: native **macOS** & **iOS** apps plus a macOS
-**Analyzer** (the audio-analysis server-of-record). Pure Swift/SwiftUI on a local
-**GRDB** database — no Python backend. For the product overview, features, and
-build/run instructions see the root **[README](../README.md)**.
+The actively-developed RoonSage: a single unified macOS app (`RoonSage Analyzer.app`) bundling the **Audio Analyzer** (`:5766`), the **Unified Intelligence Server** (`:5767` / optional `:5765` alias), and a zero-build ES6 **Webapp**. Pure Swift/SwiftUI on local **GRDB** databases — no Docker, no Python backend. Pairs with **[MacStatus](https://github.com/Georgemvp/MacStatus)** for unified web and iPhone control. For the product overview, features, and build/run instructions see the root **[README](../README.md)**.
 
 ## Layout
 
 | Path | What it is |
 |------|------------|
-| `RoonSage/` | Shared SPM package. Targets: **RoonSageCore** (Roon client, sync, DB, services), **RoonSageUI** (SwiftUI views, shared by both apps), **RoonSageMCP** (Claude Desktop stdio bridge), **AudioAnalysis** (lightweight DSP/identity, no Core ML models), **CLAPEngine** (CLAP Core ML models + single-pass decoder, Analyzer-only), **AnalyzerCore** (WAL `FeatureStore`, orchestration, HTTP v2 server, `AnalyzerDiagnostics`), and the app/CLI executables (`RoonSage`, `RoonSageAnalyzerApp`, `roonsage-analyzer`, `roonsage-mcp`). |
+| `RoonSage/` | Unified SPM package. Targets: **RoonSageCore** (Roon/Plex client, sync, GRDB v52–v56, Taste v2, scheduler, `LibraryShareServer` + `UnifiedAPIRouter`), **RoonSageUI** (shared SwiftUI views), **RoonSageWebApp** (bundled zero-build ES6 webapp, `RoonSageAnalyzerApp`-only), **RoonSageMCP** (Claude Desktop stdio bridge), **AudioAnalysis** (lightweight DSP/identity, no Core ML models), **CLAPEngine** (CLAP Core ML models + single-pass decoder, Analyzer-only), **AnalyzerCore** (WAL `FeatureStore`, orchestration, HTTP v2 server, `AnalyzerDiagnostics`, calibration), and the executables (`RoonSageAnalyzerApp`, `roonsage-analyzer`, `roonsage-mcp`). *(The standalone `RoonSage` macOS desktop target has been retired from `Package.swift`.)* |
 | `RoonProtocol/` | Dependency-free Roon transport protocol codec (MOO/SOOD) + `protocol-check`. |
-| `iosapp/` | iOS/iPadOS app (xcodegen — `project.yml` is the source of truth; the `.xcodeproj` is generated, not committed). Includes the Widgets/Live-Activity extension. |
+| `iosapp/` | Legacy standalone iOS/iPadOS client (xcodegen — `project.yml` is the source of truth). Superseded on the author's setup by **[MacStatus](https://github.com/Georgemvp/MacStatus)**'s iOS app (`com.roonsage.ios`). |
 | `assets/` | App icons + generators (`make-icon.swift`, `make-analyzer-icon.swift`, `make-launch-logo.swift`, `make-icns.sh`). |
-| `scripts/` | Release builds (`build-release.sh`, `build-analyzer-release.sh`) + model setup. |
-| `docs/`, `ROADMAP.md`, `SIGNING.md` | Native docs. Architecture deep-dive: [`../docs/NATIVE_APP_AUDIT.md`](../docs/NATIVE_APP_AUDIT.md). |
+| `scripts/` | Release builds (`build-analyzer-release.sh`, legacy `build-release.sh`), local deploy (`deploy-analyzer-local.sh`), migration/cutover scripts, and model setup. |
+| `docs/`, `ROADMAP.md`, `SIGNING.md` | Native docs. Architecture: [`../docs/UNIFIED_ARCHITECTURE.md`](../docs/UNIFIED_ARCHITECTURE.md) and [`../docs/NATIVE_APP_AUDIT.md`](../docs/NATIVE_APP_AUDIT.md). |
 
 ## Common commands
 
@@ -26,23 +23,19 @@ cd RoonProtocol  && swift test
 # Release-build sanity (CI is stricter than debug — run before tagging)
 cd RoonSage && swift build -c release -Xswiftc -strict-concurrency=complete
 
-# Localization & full local CI verification (clean checkout, all 4 release builds + iOS sim)
+# Localization & full local CI verification
 ./scripts/check-localization.sh --strict
 ./scripts/check-local.sh HEAD --no-report
 
 # Lint (config at repo root)
 swiftlint lint --config ../.swiftlint.yml
 
-# iOS project (regenerate after editing project.yml)
-cd iosapp && xcodegen generate
-
-# Package the apps
-./scripts/build-release.sh          # macOS app + DMG
-./scripts/build-analyzer-release.sh # Analyzer app + DMG
+# Package the Analyzer / Unified Server app + DMG
+./scripts/build-analyzer-release.sh 3.0.2
 ```
 
 ## Releases
 
-Three independent tag tracks, each triggering its own GitHub Actions workflow:
-`vX.Y.Z` (macOS), `ios-vX.Y.Z` (iOS → TestFlight), `analyzer-vX.Y.Z` (Analyzer).
+Primary release track: **`analyzer-vX.Y.Z`** → triggers `Release Analyzer App` and publishes `RoonSage-Analyzer-<version>.dmg` + CLI zip.
+Legacy/retired tracks: **`vX.Y.Z`** (standalone macOS desktop client, retired after `v1.10.301`) and **`ios-vX.Y.Z`** (legacy standalone iOS client, latest `ios-v1.8.0`; superseded by [MacStatus](https://github.com/Georgemvp/MacStatus)).
 Versions are stamped into Info.plist from the tag at build time.

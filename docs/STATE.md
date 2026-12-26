@@ -1,28 +1,32 @@
 <!-- ═══ START HIER (kopieer dit als prompt voor een nieuwe sessie) ═══
-Lees docs/STATE.md, native/docs/AUDIT_PLEX_CLIENT_2026_08_23.md en
-native/docs/PLEX_MIGRATION.md. Doel: RoonSage wordt een Plex-standalone speler —
-Plex is de bibliotheek, de RoonSage-server is een optionele uitbreiding.
+Lees docs/STATE.md, docs/UNIFIED_ARCHITECTURE.md en docs/API.md. Doel: RoonSage
+v3.0+ is de unified native Swift-muziekserver, audio-analyzer en gebundelde
+ES6-webapp (`RoonSage Analyzer.app`), gekoppeld aan MacStatus
+(https://github.com/Georgemvp/MacStatus). De losse macOS-client `RoonSage.app`
+is uitgefaseerd en zit niet meer in Package.swift.
 
-Pak de eerstvolgende open stap uit ## Next. Werk incrementeel: bewerken →
+Werk incrementeel: bewerken →
 cd native/RoonSage && swift build -Xswiftc -strict-concurrency=complete &&
-swift test && swift build -c release --product RoonSage &&
+swift test && swift build -c release --product RoonSageAnalyzerApp &&
 ./native/scripts/check-localization.sh --strict → commit → push + tag
-(v / ios-v / analyzer-v) → STATE.md bijwerken.
+(analyzer-vX.Y.Z) → STATE.md bijwerken.
 
-Die strict-concurrency-vlag is niet optioneel: zonder hem brak CI op v1.10.292
+Die strict-concurrency-vlag is niet optioneel: zonder hem brak CI eerder
 terwijl het lokaal bouwde.
-
-Test met GUI-automatisering, niet alleen met unit-tests: `~/gui-wakker.sh status`,
-dan `~/bin/rs-sim setup` / `build` / `tap X Y` / `shot PAD`. Vrijwel elke echte bug
-van 2026-08-23 kwam uit kijken naar het scherm, niet uit de testsuite.
 ═══════════════════════════════════════════════════════════════════ -->
 
 ## Goal
-Een snelle, stabiele Plexamp/Symfonium-achtige speler. Plex levert de bibliotheek,
-het streamen en de sonische analyse; de analyzer voegt BPM/Camelot/vectoren toe voor
-DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
+Eén snelle, stabiele native Swift-muziekserver en audio-analyzer (`RoonSage
+Analyzer.app` op `:5766`/`:5767`/`:5765`) met Plex-bibliotheek, Roon-bediening,
+CLAP-embeddings, Taste v2, geplande mixen en een gebundelde ES6-webapp —
+naast het companion-dashboard en de iPhone-app in MacStatus
+(`https://github.com/Georgemvp/MacStatus`).
 
 ## Now
+**2026-12-26, branch `docs/audit-readme-macstatus`: audit, README/titels bijgewerkt voor v3.0 en MacStatus gelinkt.**
+- `README.md`, `README.nl.md`, `SETUP.md`, `native/README.md`, `docs/API.md`, `CHANGELOG.md` en `docs/STATE.md` bijgewerkt van v2.1/losse clients naar v3.0 Unified Server + Audio Analyzer + Webapp (`analyzer-v3.0.2`), met wederzijdse links naar `Georgemvp/MacStatus`.
+- Live check `analyzer-v3.0.2` op de mini: `84.915` tracks, `clapReady: true`, Taste v2 AUC `0,853`, maar `/diagnostics` meldt `degraded` (`stage_stalled: mb_genres` en trage `db:stats`).
+
 **2026-12-26, branch `fix/playlist-cover-art`: analyzer 3.0.2 — hoezen van geplande playlists.**
 - De planner gaf `uploadCover` hoessleutels (`plex::174035|artiest…`) in plaats van albumsleutels; geen enkele hoes werd gevonden en Plex kreeg een zwart vlak met de naam. `MixScheduler.coverAlbums` leest beide vormen; zonder één plaatje wordt er niets geüpload.
 - Een hoes met de hand opnieuw maken: `POST /api/schedules/<id>/cover`.

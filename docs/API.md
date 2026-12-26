@@ -1,4 +1,4 @@
-# RoonSage Analyzer HTTP API (`:5766`)
+# RoonSage HTTP API (`:5766` Analyzer & `:5767` / `:5765` Unified Server)
 
 The Analyzer serves analyzed audio features, CLAP embeddings, artwork, lyrics, and Range-aware audio streams over HTTP/1.1 using Apple's `Network` framework.
 
@@ -102,6 +102,8 @@ Returns `.lrc` sidecar or embedded `SYLT`/`USLT`/Vorbis lyrics as JSON, or `null
 
 Served by `LibraryShareServer` + `UnifiedAPIRouter` inside `RoonSage Analyzer.app`. All `/api/*` routes share the same auth gate (loopback, trusted LAN/tailnet peer, or `X-RoonSage-Token`), except `GET /api/livez` (public). All `POST` endpoints (including SSE streams) require `Content-Type: application/json`.
 
+**[MacStatus](https://github.com/Georgemvp/MacStatus)** is a primary local dashboard client of `/api/*` (exposing all eight RoonSage sections plus live Roon playback controls in its web dashboard and iPhone app). Since v3.0.2, loopback access without a token is allowed for `/api/*` dashboard routes including `POST /api/discovery/accept|reject|run` and `POST /api/system/tasks/{name}/run`, while legacy non-`/api` routes such as `/discovery/play`, `/command`, and `/settings` still require a token.
+
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/`, `/style.css`, `/js/*` | Bundled zero-build ES6 Webapp (`RoonSageWebApp`) |
@@ -112,7 +114,10 @@ Served by `LibraryShareServer` + `UnifiedAPIRouter` inside `RoonSage Analyzer.ap
 | `POST` | `/api/analyze/prompt`, `/api/analyze/track`, `/api/filter/preview` | Prompt/track analysis & filter preview |
 | `POST` | `/api/playlist`, `/api/playlist/update` | Save/update Plex playlist + optional Roon M3U8 export |
 | `GET`/`POST`/`PATCH`/`DELETE` | `/api/schedules`, `/api/schedules/{id}`, `/api/schedules/{id}/run` | Scheduled mixes CRUD & manual trigger |
+| `POST` | `/api/schedules/{id}/cover` | Rebuild and upload a scheduled playlist's 4-album cover art |
 | `GET`/`POST` | `/api/dayparts`, `/api/dayparts/playlist`, `/api/discovery`, `/api/discovery/playlist`, `/api/seasons/now` | Dagdeelmix, Ontdekkingsmix, Dutch seasons & weather |
+| `POST` | `/api/discovery/accept`, `/api/discovery/reject`, `/api/discovery/run` | Judge discoveries or start a discovery round from a local dashboard (e.g. MacStatus) |
+| `POST` | `/api/system/tasks/{name}/run` | Trigger a scheduled background task from a local dashboard (e.g. MacStatus) |
 | `GET`/`POST`/`DELETE` | `/api/presets`, `/api/results`, `/api/genres/groups` | Presets, mix result history & genre groups |
 | `POST` | `/api/feedback` | Up / down / allow vote (`mix_votes` + Plex rating) |
 | `GET` | `/api/taste/profile`, `/api/tracks/taste`, `/api/tracks/sound`, `/api/insights`, `/api/listening/*`, `/api/logs/*` | Taste v2, listener balance, insights & JSONL logs |

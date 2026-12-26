@@ -1,12 +1,12 @@
 # RoonSage Setup & Features Guide
 
-**Complete installation instructions, configuration, and feature overview for macOS, iOS, the audio analyzer, and Claude Desktop.**
+**Installation, configuration, and feature guide for RoonSage v3.0 — the unified native macOS music server, Audio Analyzer, bundled ES6 webapp, [MacStatus](https://github.com/Georgemvp/MacStatus) integration, and Claude Desktop MCP.**
 
 - [Quick Start](#quick-start)
 - [System Requirements](#system-requirements)
 - [RoonSage Analyzer (the server)](#roonsage-analyzer-the-server)
-- [macOS App (client)](#macos-app-client)
-- [iOS App (client)](#ios-app-client)
+- [macOS App (client — retired)](#macos-app-client--retired)
+- [iOS App (client — legacy)](#ios-app-client--legacy)
 - [Architecture: Server & Clients](#architecture-server--clients)
 - [Audio Analysis & Features](#audio-analysis--features)
 - [Claude Desktop Integration (MCP)](#claude-desktop-integration-mcp)
@@ -19,61 +19,54 @@
 
 ## Quick Start
 
-RoonSage has two parts:
+RoonSage v3.0 runs as **one native macOS app** (`RoonSage Analyzer.app`) with multiple frontends:
 
-1. **RoonSage Analyzer** (the server — runs once, stays on)
-   - Connects to your Roon Core as an extension
-   - Syncs your library to a local database
-   - Serves everything over HTTP (library, playback, audio features)
-   - Must be installed on an always-on Mac (or Mac Mini near your Roon Core)
+1. **RoonSage Analyzer** (the unified server — runs once, stays on)
+   - Connects to your Plex library and/or Roon Core (single Roon extension)
+   - Analyzes your local audio files (BPM, HPCP Camelot key, LUFS, CLAP embeddings)
+   - Serves the Analyzer HTTP API (`:5766`) and the unified `/api/*` server + bundled ES6 webapp (`:5767`, optional `:5765` alias)
+   - Runs AI mixes, scheduled playlists (*Dagdeelmix*, *Ontdekkingsmix*), Taste v2, album covers, and Roon M3U8 export
 
-2. **RoonSage app** (the client — any Mac or iPhone)
-   - Remote control for your library and playback
-   - Connects to the Analyzer via HTTP
-   - Cannot connect to Roon directly
+2. **Webapp or [MacStatus](https://github.com/Georgemvp/MacStatus)** (the clients)
+   - Open the built-in zero-build ES6 webapp directly at `http://<server-ip>:5767/` (or `:5765`)
+   - Or pair with **[MacStatus](https://github.com/Georgemvp/MacStatus)** for a unified web dashboard, macOS menu bar app, and iPhone/iPad app (`com.roonsage.ios`)
 
 **Setup in 3 minutes:**
 
 1. Download **RoonSage-Analyzer-x.y.z.dmg** from [Releases](https://github.com/Georgemvp/roonsage/releases)
 2. Drag **RoonSage Analyzer** to Applications, launch, and complete the 3-step onboarding wizard (music folder, optional 1-click CLAP model download, endpoints)
-3. Both servers come up automatically (`:5766` Feature API and `:5767` Share/Proxy server)
-4. Install the **RoonSage macOS app** or **iOS app** and scan the QR code or connect via Plex/server URL
+3. Both servers come up automatically (`:5766` Feature API and `:5767` Unified Server & Webapp, optional `:5765` alias)
+4. Open `http://127.0.0.1:5767/` in your browser, or connect **[MacStatus](https://github.com/Georgemvp/MacStatus)** / Claude Desktop MCP
 
 ---
 
 ## System Requirements
 
-### RoonSage Analyzer (server — required)
+### RoonSage Analyzer (unified server — required)
 - **macOS 14 (Sonoma)** or later on a Mac with **Apple silicon** (M1 or newer)
-- **Always-on machine** (Mac Mini recommended, near your Roon Core for stability)
-- **Roon Core** (version 1.8+) on the same network
+- **Always-on machine** (Mac Mini recommended, near your Roon Core / Plex server for stability)
+- **Roon Core** (version 1.8+) and/or **Plex Media Server** on the same network
 - **Music library** on disk (FLAC, ALAC, M4A, AAC, MP3, WAV, AIFF; optional, for audio analysis). Ogg, Opus, WMA, APE and DSD files are skipped
 - ~5–15 minutes per 1000 tracks for initial audio feature extraction
 
-### macOS App (client)
-- **macOS 14 (Sonoma)** or later
-- **RoonSage Analyzer running** somewhere on your network (or the same Mac)
-- Internet connection (for LLM, Qobuz, scrobbling; not required for library browsing)
-
-### iOS App (client)
-- **iOS/iPadOS 17** or later
-- **RoonSage Analyzer running** on your network (same WiFi, or via ZeroTier from outside)
-- Optional: **ZeroTier** (free peer-to-peer VPN) for remote access
+### Bundled Webapp & [MacStatus](https://github.com/Georgemvp/MacStatus) (clients)
+- Any modern desktop or mobile browser for the bundled ES6 webapp (`:5767` / `:5765`)
+- Or **[MacStatus](https://github.com/Georgemvp/MacStatus)** (web dashboard, macOS menu bar, iPhone/iPad app `com.roonsage.ios`) on the same LAN or Tailscale/ZeroTier
 
 ---
 
 ## RoonSage Analyzer (the server)
 
-The **RoonSage Analyzer** is the core of RoonSage. It:
+The **RoonSage Analyzer** is the core of RoonSage v3.0. It:
 
 - **Registers as a Roon extension** — only one Roon extension per network, so the Analyzer owns this slot
-- **Syncs your library** — walks the Roon browse hierarchy, stores everything locally
-- **Serves HTTP on port 5767** — library, settings, playback state, and a playback command proxy (so clients can control Roon)
-- **Extracts audio features** — analyzes BPM, musical key, and CLAP embeddings from your music files; serves via HTTP :5766
+- **Syncs your Plex/Roon library** — stores everything locally in GRDB SQLite
+- **Serves HTTP on port 5767 (optional `:5765` alias)** — the bundled ES6 webapp, unified `/api/*` endpoints (AI mixes, schedules, Taste v2, discovery, Roon control), and legacy RoonSage routes
+- **Extracts audio features** — analyzes BPM, musical key, loudness, and CLAP embeddings from your music files; serves via HTTP `:5766`
 - **Scrobbles to Last.fm / ListenBrainz** — captures plays in real-time
-- **Generates AI playlists** — receives LLM requests from clients
+- **Generates AI playlists & covers** — scheduled and on-demand playlists in Plex and M3U8 in Roon
 
-The macOS and iOS apps are **remote clients** that talk to the Analyzer over HTTP. They cannot function without it.
+The bundled webapp, **[MacStatus](https://github.com/Georgemvp/MacStatus)**, and `roonsage-mcp` are clients that talk to the Analyzer over HTTP.
 
 ### Installation
 
@@ -128,13 +121,11 @@ The Analyzer resumes from where it left off if interrupted (analysis is resumabl
 
 ---
 
-## macOS App (client)
+## macOS App (client — retired)
 
-The **RoonSage macOS app** is a remote control for the Analyzer. It:
-- Displays your full synced library (tracks, albums, artists)
-- Shows live playback state and lets you control zones
-- Sends all commands through the Analyzer to Roon
-- Does NOT connect to Roon directly
+> **Retired in v3.0:** The standalone `RoonSage.app` macOS desktop client was retired after `v1.10.301` and removed from `Package.swift`. Use the built-in ES6 webapp (`http://<server-ip>:5767/`), **[MacStatus](https://github.com/Georgemvp/MacStatus)**, or `RoonSage Analyzer.app` directly instead.
+
+The archived `RoonSage.app` instructions below apply only to legacy releases (`v1.10.301` and earlier):
 
 ### Installation
 
@@ -175,7 +166,9 @@ The app is **signed and notarized**. If you see a security warning:
 
 ---
 
-## iOS App (client)
+## iOS App (client — legacy)
+
+> **Note:** On the author's setup, the standalone RoonSage iOS app (`native/iosapp`, latest `ios-v1.8.0`) has been superseded by the **[MacStatus](https://github.com/Georgemvp/MacStatus)** iPhone/iPad app (same bundle ID `com.roonsage.ios`). `native/iosapp` remains in-repo as a legacy option.
 
 The **RoonSage iOS app** is a remote control for the Analyzer on your iPhone or iPad.
 
@@ -221,28 +214,26 @@ open RoonSageiOS.xcodeproj
 Your Network
 ┌──────────────────────────────────────────────────────┐
 │                                                      │
-│  Roon Core (9330)                                    │
-│       ▼ (Roon Extension API)                         │
+│  Roon Core (9330) + Plex Media Server                │
+│       ▼                                              │
 │  ┌─────────────────────────────────────────────────┐ │
-│  │ RoonSage Analyzer App                           │ │
+│  │ RoonSage Analyzer App (v3.0 unified server)     │ │
 │  │ (always-on server — e.g. Mac Mini)              │ │
 │  │                                                 │ │
 │  │ ├─ Roon WebSocket connection (direct)           │ │
-│  │ ├─ LibraryShareServer (:5767)                   │ │
-│  │ │   └─ /library, /playback, /command, /settings │ │
+│  │ ├─ LibraryShareServer (:5767, alias :5765)      │ │
+│  │ │   └─ Webapp (/), unified /api/*, legacy routes│ │
 │  │ └─ Audio Features Server (:5766)                │ │
-│  │     └─ /features, /embeddings, /text-embed      │ │
+│  │     └─ /features, /embeddings, /diagnostics     │ │
 │  └─────────────────────────────────────────────────┘ │
 │                                                      │
 └──────────────────────────────────────────────────────┘
 
-┌─ Any Device ──────────────────────────────┐
-│  RoonSage macOS or iOS App                │
-│  HTTP client mode                         │
-│                                           │
-│  Talks to :5767 (library/playback proxy)  │
-│  No Roon extension on this device         │
-└───────────────────────────────────────────┘
+┌─ Any Device ────────────────────────────────────────┐
+│  Bundled ES6 Webapp (:5767) · MacStatus (web/iOS)   │
+│  Claude Desktop MCP (roonsage-mcp)                  │
+│  Talks to :5767 / :5765 (no Roon extension needed)  │
+└─────────────────────────────────────────────────────┘
 ```
 
 **Why this design:**
@@ -305,7 +296,7 @@ All stays on your machine.
 
 ### Automatic Diagnostics & CLI
 
-RoonSage Analyzer v2.1 includes built-in telemetry that automatically flags slow operations (`p50`/`p95`/`max`), recurring error bursts, main-thread UI hitches (`≥ 150 ms`), high memory or idle memory growth, large SQLite WAL files (`≥ 64 MB`, auto-checkpointed passively), and stalled pipeline stages.
+RoonSage Analyzer (v2.1+) includes built-in telemetry that automatically flags slow operations (`p50`/`p95`/`max`), recurring error bursts, main-thread UI hitches (`≥ 150 ms`), high memory or idle memory growth, large SQLite WAL files (`≥ 64 MB`, auto-checkpointed passively), and stalled pipeline stages.
 
 - **In the app:** open the **Diagnostics** tab to inspect alerts, slowest operations, error clusters, filterable recent events, or export a JSON report.
 - **Over HTTP:** `GET /diagnostics[?pretty=0|1]` (same auth rules as `/features`; no wildcard CORS) and `"alerts"` in `GET /health`.
@@ -566,7 +557,8 @@ These unlock extra features but RoonSage works fine without them.
 
 ## Need Help?
 
-- **Docs**: [README.md](README.md), [ROADMAP.md](native/ROADMAP.md), [Architecture Audit](docs/NATIVE_APP_AUDIT.md)
+- **Docs**: [README.md](README.md), [UNIFIED_ARCHITECTURE.md](docs/UNIFIED_ARCHITECTURE.md), [API.md](docs/API.md), [ROADMAP.md](native/ROADMAP.md), [Architecture Audit](docs/NATIVE_APP_AUDIT.md)
+- **Companion**: [MacStatus](https://github.com/Georgemvp/MacStatus) (unified web dashboard & iPhone app)
 - **Issues**: [GitHub Issues](https://github.com/Georgemvp/roonsage/issues)
 - **Discussions**: [GitHub Discussions](https://github.com/Georgemvp/roonsage/discussions)
 
