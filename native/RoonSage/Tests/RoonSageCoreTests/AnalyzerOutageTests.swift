@@ -313,4 +313,39 @@ final class AnalyzerOutageTests: XCTestCase {
             } catch {}
         }
     }
+
+    // MARK: - Taxonomy & stats cache
+
+    func testBuildTaxonomyStopsWhenParentRelationsUnavailable() async throws {
+        let store = try store([row("a")])
+        let genres = ["g1", "g2", "g3", "g4", "g5", "g6"]
+        try store.setMBGenres(matchKeys: ["a"], genres: genres, checkedAt: "2026-01-01T00:00:00Z")
+        try store.setArtistMBGenres(matchKeys: ["a"], genres: genres, checkedAt: "2026-01-01T00:00:00Z")
+        try store.upsertGenres(genres.map { MusicBrainzClient.GenreNode(name: $0, mbid: "id-\($0)") })
+        try store.markTaxonomyComplete()
+
+        let calls = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let client = MusicBrainzClient(session: StubProtocol.session { url in
+            if url.path.contains("/genre/") { calls.withLock { $0 += 1 } }
+            return .http(400, "")
+        }, gate: await gate())
+        let enricher = GenreEnricher(store: store, client: client)
+        enricher.pause = { _ in }
+        let progressCount = OSAllocatedUnfairLock<Int>(initialState: 0)
+        _ = await enricher.run { _ in progressCount.withLock { $0 += 1 } }
+
+        XCTAssertEqual(calls.withLock { $0 }, 3, "should stop after 3 consecutive nil parentGenres replies")
+        XCTAssertGreaterThan(progressCount.withLock { $0 }, 0)
+    }
+
+    func testStatsMaxAgeCachesAndRespectsZeroMaxAge() throws {
+        let store = try FeatureStore(path: ":memory:")
+        try store.upsertBatch([row("a")])
+        XCTAssertEqual(store.stats().total, 1)
+
+        try store.upsertBatch([row("b", artist: "Other", album: "Red")])
+        XCTAssertEqual(store.stats(maxAge: 30).total, 1, "cached stats should be reused within maxAge")
+        XCTAssertEqual(store.stats().total, 2, "maxAge 0 must always recompute")
+        XCTAssertEqual(store.stats(maxAge: 30).total, 2, "fresh scan should update the cache")
+    }
 }

@@ -88,6 +88,7 @@ public final class FeatureStore {
     private let dbWriter: any DatabaseWriter
     public let databasePath: String
     private let cachedCount = OSAllocatedUnfairLock<Int>(initialState: 0)
+    private let cachedStats = OSAllocatedUnfairLock<(stats: AnalyzerStats, at: ContinuousClock.Instant)?>(initialState: nil)
 
     private static func nowISO() -> String { Date().ISO8601Format() }
 
@@ -809,7 +810,15 @@ public final class FeatureStore {
     }
 
     /// Reads all dashboard/pipeline counters in one aggregate pass instead of 11 separate queries.
-    public func stats() -> AnalyzerStats {
+    /// Pass a positive `maxAge` (seconds) to reuse a recent snapshot and avoid repeated full-table scans.
+    public func stats(maxAge: TimeInterval = 0) -> AnalyzerStats {
+        if maxAge > 0 {
+            let now = ContinuousClock.now
+            if let entry = cachedStats.withLock({ $0 }),
+               entry.at.duration(to: now) < .seconds(maxAge) {
+                return entry.stats
+            }
+        }
         let t0 = ContinuousClock.now
         var s = AnalyzerStats()
         if let res = try? dbWriter.read({ db -> AnalyzerStats in
@@ -861,6 +870,7 @@ public final class FeatureStore {
         s.databaseSizeBytes = databaseSizeBytes()
         let totalCount = s.total
         cachedCount.withLock { $0 = totalCount }
+        cachedStats.withLock { $0 = (s, ContinuousClock.now) }
         AnalyzerDiagnostics.shared.recordDuration(category: "db", operation: "stats", durationMs: Self.elapsedMs(since: t0), slowThresholdMs: 500)
         return s
     }

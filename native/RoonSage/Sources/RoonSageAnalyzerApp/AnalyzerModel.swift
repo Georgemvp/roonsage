@@ -406,7 +406,7 @@ final class AnalyzerModel {
         diagnostics = AnalyzerDiagnostics.shared.snapshot()
         guard let store else { return }
         Task { [weak self] in
-            let s = await Task.detached(priority: .utility) { store.stats() }.value
+            let s = await Task.detached(priority: .utility) { store.stats(maxAge: 5) }.value
             guard let self else { return }
             self.stats = s
             self.publishFeatureRevision()
@@ -1272,7 +1272,7 @@ final class AnalyzerModel {
                 storeRef.filePath(forMatchKey: matchKey)
             },
             analyzerHealth: { [weak self] in
-                let st = storeRef.stats()
+                let st = storeRef.stats(maxAge: 30)
                 let clapReady = self?.currentCLAP() != nil
                 return [
                     "status": "ok",
@@ -1590,7 +1590,7 @@ final class AnalyzerModel {
         d.updateStageProgress(stage: "identity", done: identity?.checked ?? 0, active: isIdentityBackfilling)
         d.updateStageProgress(stage: "lyrics", done: lyrics?.checked ?? 0, active: isLyricsBackfilling)
         d.updateStageProgress(stage: "tags", done: tag?.tagged ?? 0, active: isTagging)
-        d.updateStageProgress(stage: "mb_genres", done: enrich?.checked ?? 0, active: isEnriching)
+        d.updateStageProgress(stage: "mb_genres", done: (enrich?.checked ?? 0) + (enrich?.albums ?? 0), active: isEnriching)
         d.updateStageProgress(stage: "deezer_genres", done: deezerGenre?.checked ?? 0, active: isDeezerGenreEnriching)
         d.updateStageProgress(stage: "popularity", done: popularity?.checked ?? 0, active: isPopularityEnriching)
     }

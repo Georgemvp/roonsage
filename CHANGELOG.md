@@ -8,7 +8,7 @@ RoonSage is now a unified native Swift/SwiftUI product. Per-release notes are pu
 on **[GitHub Releases](https://github.com/Georgemvp/roonsage/releases)** (the
 in-app updater consumes the same feed):
 
-- **Analyzer (Unified Server + Webapp)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.0.2`)
+- **Analyzer (Unified Server + Webapp)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.0.3`)
 - **iOS (legacy standalone)** — `ios-vX.Y.Z` (latest: `ios-v1.8.0`; on iPhone superseded by **[MacStatus](https://github.com/Georgemvp/MacStatus)** `com.roonsage.ios`)
 - **macOS desktop client** — `vX.Y.Z` (retired after `v1.10.301`; replaced by the bundled Webapp and [MacStatus](https://github.com/Georgemvp/MacStatus))
 
@@ -16,6 +16,11 @@ The per-tag notes on GitHub are authoritative; the themed highlights below
 summarise the major native milestones. RoonSage began as a Docker web app; that
 source and its changelog were removed on 2026-12-25 and are still in the git
 history.
+
+### Analyzer v3.0.3 — diagnostics: mb_genres taxonomy stop & db:stats cache (2026-12-26)
+
+- **MusicBrainz taxonomy (`mb_genres`):** `GenreEnricher.buildTaxonomy` now stops after 3 consecutive unavailable `parentGenres` replies (honoring `MusicBrainzClient.parentGenres`'s contract) and reports progress across Phase C so the `mb_genres` stage no longer triggers a false `stage_stalled` alert.
+- **Database stats (`db:stats`):** `FeatureStore.stats(maxAge:)` caches recent aggregate snapshots; `analyzerHealth` polls reuse a 30 s snapshot and UI refreshes reuse a 5 s snapshot, preventing repeated full-table scans on the 517 MB database.
 
 ### Analyzer v3.0.2 — covers of scheduled playlists (2026-12-26)
 

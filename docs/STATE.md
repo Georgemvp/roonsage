@@ -23,6 +23,10 @@ naast het companion-dashboard en de iPhone-app in MacStatus
 (`https://github.com/Georgemvp/MacStatus`).
 
 ## Now
+**2026-12-26, branch `fix/diagnostics-mb-genres-and-stats`: analyzer 3.0.3 — `mb_genres`-taxonomiestop en `db:stats`-cache.**
+- `GenreEnricher.buildTaxonomy` stopt na 3 opeenvolgende `nil`-antwoorden van `parentGenres` (voorkomt ~1,5 uur zinloze 1 req/s calls) en meldt voortgang in fase C (`report(force: true)` bij start + `enrich.checked + enrich.albums` in `updateStageTelemetry`).
+- `FeatureStore.stats(maxAge:)` hergebruikt recente tellingen (`analyzerHealth`: 30 s, `refresh()`: 5 s; mutaties blijven `maxAge: 0`).
+
 **2026-12-26, branch `docs/audit-readme-macstatus`: audit, README/titels bijgewerkt voor v3.0 en MacStatus gelinkt.**
 - `README.md`, `README.nl.md`, `SETUP.md`, `native/README.md`, `docs/API.md`, `CHANGELOG.md` en `docs/STATE.md` bijgewerkt van v2.1/losse clients naar v3.0 Unified Server + Audio Analyzer + Webapp (`analyzer-v3.0.2`), met wederzijdse links naar `Georgemvp/MacStatus`.
 - Live check `analyzer-v3.0.2` op de mini: `84.915` tracks, `clapReady: true`, Taste v2 AUC `0,853`, maar `/diagnostics` meldt `degraded` (`stage_stalled: mb_genres` en trage `db:stats`).
