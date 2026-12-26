@@ -210,7 +210,8 @@ public actor MusicBrainzDiscoveryClient {
             let candidate = (thumbs?["500"] as? String)
                 ?? (thumbs?["large"] as? String)
                 ?? (pick?["image"] as? String)
-            if let s = candidate { result = URL(string: s) }
+            // The archive still names some of its own files with http, which iOS and any https page refuse to load.
+            if let s = candidate { result = URL(string: s.hasPrefix("http://") ? "https://" + s.dropFirst(7) : s) }
         }
         coverCache[releaseGroupMbid] = result
         return result
