@@ -26,6 +26,7 @@ DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 **2026-12-26, branch `fix/playlist-cover-art`: analyzer 3.0.2 — hoezen van geplande playlists.**
 - De planner gaf `uploadCover` hoessleutels (`plex::174035|artiest…`) in plaats van albumsleutels; geen enkele hoes werd gevonden en Plex kreeg een zwart vlak met de naam. `MixScheduler.coverAlbums` leest beide vormen; zonder één plaatje wordt er niets geüpload.
 - Een hoes met de hand opnieuw maken: `POST /api/schedules/<id>/cover`.
+- Nieuw voor MacStatus: `POST /api/discovery/accept|reject|run` en `POST /api/system/tasks/<naam>/run` (`LibraryShareServer.dashboardRoute`). Zonder `/api` vraagt loopback een token; `/discovery/play`, `/command` en `/settings` blijven bewust dicht.
 
 **2026-12-25: analyzer 3.0.1 — gemerged, uitgerold op de mini en de enige server.**
 - **Stand:** de container `mediasage` is op 25-12 om 18:38 gestopt (niet verwijderd: `docker start mediasage` is de weg terug, maar zet dan eerst de vijf mixen uit). De vijf geplande mixen staan aan in RoonSage; de Dagdeelmix is die avond echt ververst. MacStatus kopieert geen ijking meer naar de analyzer.
