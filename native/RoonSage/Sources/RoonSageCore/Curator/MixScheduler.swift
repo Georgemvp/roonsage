@@ -396,15 +396,26 @@ public actor MixScheduler {
         return f.date(from: text)
     }
 
+    /// The Plex albums behind the tracks, each once and in order. A track's image key carries more than the album
+    /// ("plex::174035|artist…"), so only the part before the bar counts.
+    static func coverAlbums(_ keys: [String]) -> [String] {
+        var seen: Set<String> = []
+        return keys.compactMap { TrackKey.plexRatingKey(String($0.prefix { $0 != "|" })) }.filter { seen.insert($0).inserted }
+    }
+
     /// A cover from the playlist's own albums, with its name on it.
     @discardableResult
     static func uploadCover(
         plexClient: PlexClient, playlistID: String, albumKeys: [String], title: String, subtitle: String
     ) async -> Bool {
-        var seen: Set<String> = []
         var images: [Data] = []
-        for key in albumKeys.compactMap(TrackKey.plexRatingKey) where seen.insert(key).inserted && images.count < 4 {
+        for key in coverAlbums(albumKeys) where images.count < 4 {
             if let data = try? await plexClient.albumArtData(albumRatingKey: key, size: 300) { images.append(data) }
+        }
+        // Without a single picture the cover would be a black square; Plex's own collage is better than that.
+        guard !images.isEmpty else {
+            Log.warning("No album art for the cover of '\(title)'; Plex keeps the one it has", category: .network)
+            return false
         }
         guard let png = PlaylistCoverRenderer.render(images: images, title: title, subtitle: subtitle) else { return false }
         return (try? await plexClient.uploadPlaylistPoster(playlistID: playlistID, pngData: png)) != nil

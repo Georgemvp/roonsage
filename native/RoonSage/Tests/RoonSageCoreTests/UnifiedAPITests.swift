@@ -193,6 +193,21 @@ final class UnifiedAPITests: XCTestCase {
         XCTAssertEqual(deniedHealth?.0, "401 Unauthorized")
     }
 
+    /// MacStatus can judge discoveries and start jobs; nothing that plays, commands or reads settings comes along.
+    func testDashboardRoutesOpenOnlyTheseActions() {
+        XCTAssertEqual(LibraryShareServer.dashboardRoute(method: "POST", path: "/api/discovery/accept"), "/discovery/accept")
+        XCTAssertEqual(LibraryShareServer.dashboardRoute(method: "POST", path: "/api/discovery/reject"), "/discovery/reject")
+        XCTAssertEqual(LibraryShareServer.dashboardRoute(method: "POST", path: "/api/discovery/run"), "/discovery/run")
+        XCTAssertEqual(LibraryShareServer.dashboardRoute(method: "POST", path: "/api/system/tasks/discover-weekly/run"),
+                       "/system/tasks/discover-weekly/run")
+        for path in ["/api/discovery/play", "/api/discovery/playlist", "/api/discovery/run-status", "/api/discovery/accept/x",
+                     "/api/command", "/api/settings", "/api/system/tasks", "/api/system/tasks//run",
+                     "/api/system/tasks/a/b/run", "/api/system/tasks/a/stop", "/discovery/accept"] {
+            XCTAssertNil(LibraryShareServer.dashboardRoute(method: "POST", path: path), path)
+        }
+        XCTAssertNil(LibraryShareServer.dashboardRoute(method: "GET", path: "/api/discovery/run"))
+    }
+
     func testTrustedLoopbackAPIMutationsRespectHostOriginAndFlag() {
         let prevEnforce = LibraryShareServer.enforceToken
         let prevTrust = UserDefaults.standard.object(forKey: TrustedNetwork.key)

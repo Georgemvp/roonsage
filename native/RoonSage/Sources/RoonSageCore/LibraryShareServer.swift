@@ -41,6 +41,7 @@ import UIKit
 ///   GET  /discovery/run-status → DiscoveryRunStatus
 ///   GET  /system/tasks → [TaskScheduler.TaskInfo] (cadans + laatste uitkomst per job)
 ///   POST /system/tasks/{name}/run → trigger een job nu (409 als hij al draait)
+///   POST /api/discovery/accept|reject|run, /api/system/tasks/{name}/run → same actions, for a dashboard on this Mac
 private final class LoopbackPortAlias: @unchecked Sendable {
     private let listenPort: UInt16
     private let targetPort: UInt16
@@ -841,6 +842,17 @@ public final class LibraryShareServer: @unchecked Sendable {
         })
     }
 
+    /// The actions of the older routes that a dashboard on this Mac may start: judging a discovery, a new round, and
+    /// running a job that the scheduler already has. `authorize` opens only `/api/*` to such a dashboard, so they are
+    /// repeated there one by one. `/discovery/play`, `/command` and `/settings` are left out on purpose.
+    static func dashboardRoute(method: String, path: String) -> String? {
+        guard method == "POST", path.hasPrefix("/api/") else { return nil }
+        let route = String(path.dropFirst("/api".count))
+        if ["/discovery/accept", "/discovery/reject", "/discovery/run"].contains(route) { return route }
+        let parts = route.split(separator: "/", omittingEmptySubsequences: false)
+        return parts.count == 5 && route.hasPrefix("/system/tasks/") && !parts[3].isEmpty && parts[4] == "run" ? route : nil
+    }
+
     /// The token gate, shared by `route` and the `/events` stream (which cannot go
     /// through `route` — it never returns a single body). Returns the response to
     /// send when the request must be rejected, or nil when it may proceed.
@@ -925,7 +937,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         let parts = requestLine.split(separator: " ").map(String.init)
         let method = parts.first ?? "GET"
         let target = parts.count > 1 ? parts[1] : "/"
-        let path = target.split(separator: "?").first.map(String.init) ?? target
+        let requested = target.split(separator: "?").first.map(String.init) ?? target
 
         // CSRF hardening: a POST (the only CORS-"simple" state-changing method —
         // GET is read-only, DELETE is always preflighted) must declare JSON. A
@@ -937,15 +949,17 @@ public final class LibraryShareServer: @unchecked Sendable {
             let ctype = Self.headerValue("Content-Type", in: header)?.lowercased() ?? ""
             // The type itself, not somewhere in the value: "text/plain;a=application/json" goes out without a preflight.
             if ctype.split(separator: ";").first?.trimmingCharacters(in: .whitespaces) != "application/json" {
-                Log.warning("share-server: rejected POST \(path) — non-JSON Content-Type ‘\(ctype)’ (CSRF guard)", category: .network)
+                Log.warning("share-server: rejected POST \(requested) — non-JSON Content-Type ‘\(ctype)’ (CSRF guard)", category: .network)
                 return ("415 Unsupported Media Type", Data("json content-type required".utf8), "text/plain")
             }
         }
 
-        if let denial = Self.authorize(method: method, path: path, header: header,
+        if let denial = Self.authorize(method: method, path: requested, header: header,
                                        loopback: loopback, peerIP: peerIP) {
             return denial
         }
+        // From here on a dashboard address is the route it stands for, with that route's own request limit.
+        let path = Self.dashboardRoute(method: method, path: requested) ?? requested
 
         // Budget check, AFTER auth so an unauthorised caller can't spend an
         // approved client's tokens. Keyed on the client's own token (falling back
