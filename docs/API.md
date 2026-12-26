@@ -117,6 +117,9 @@ Served by `LibraryShareServer` + `UnifiedAPIRouter` inside `RoonSage Analyzer.ap
 | `POST` | `/api/schedules/{id}/cover` | Rebuild and upload a scheduled playlist's 4-album cover art |
 | `GET`/`POST` | `/api/dayparts`, `/api/dayparts/playlist`, `/api/discovery`, `/api/discovery/playlist`, `/api/seasons/now` | Dagdeelmix, Ontdekkingsmix, Dutch seasons & weather |
 | `POST` | `/api/discovery/accept`, `/api/discovery/reject`, `/api/discovery/run` | Judge discoveries or start a discovery round from a local dashboard (e.g. MacStatus) |
+| `GET` | `/discovery/recommendations?kind=&limit=` | The tips of the latest round. `section` is `new` (artists you don't have, with an album to start with) or `missing` (albums by artists you play) |
+| `GET` | `/discovery/fragment?id=` | `{url, title, album}`: a 30-second fragment of a tip. The address works for about 15 minutes; 404 when there is none |
+| `GET` | `/discovery/run-status` | `running` during a round, else the state of the latest one |
 | `POST` | `/api/system/tasks/{name}/run` | Trigger a scheduled background task from a local dashboard (e.g. MacStatus) |
 | `GET`/`POST`/`DELETE` | `/api/presets`, `/api/results`, `/api/genres/groups` | Presets, mix result history & genre groups |
 | `POST` | `/api/feedback` | Up / down / allow vote (`mix_votes` + Plex rating) |

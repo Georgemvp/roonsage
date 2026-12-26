@@ -23,15 +23,19 @@ public struct Candidate: Sendable {
     public var releaseGroupMbid: String?
     /// Set by gap-fill (1.0 = fills a real gap) — feeds the album score modifier.
     public var gapPriority: Double?
+    /// Your artists that led to this one, and how (see `SourceRef`).
+    public var seeds: [String]
+    public var relation: String?
 
     public init(kind: RecommendationKind, artist: String, album: String? = nil, year: Int? = nil,
                 genres: [String] = [], similarity: Double? = nil, aiConfidence: Double? = nil,
                 sourceURL: String? = nil, producer: String, artistMbid: String? = nil,
-                releaseGroupMbid: String? = nil, gapPriority: Double? = nil) {
+                releaseGroupMbid: String? = nil, gapPriority: Double? = nil, seeds: [String] = [], relation: String? = nil) {
         self.kind = kind; self.artist = artist; self.album = album; self.year = year
         self.genres = genres; self.similarity = similarity; self.aiConfidence = aiConfidence
         self.sourceURL = sourceURL; self.producer = producer; self.artistMbid = artistMbid
         self.releaseGroupMbid = releaseGroupMbid; self.gapPriority = gapPriority
+        self.seeds = seeds; self.relation = relation
     }
 }
 
@@ -48,14 +52,47 @@ public struct DiscoverySeeds: Sendable {
     public var libraryAlbumKeys: Set<String>
     public var watchlist: [WatchlistArtist]
     public var tasteVector: [Float]?
+    /// What was tipped lately, as `DiscoveryKey.dedupKey`s with and without MusicBrainz ids. A producer that would only
+    /// name the same few again moves on to the next.
+    public var shown: Set<String>
+    /// Names tipped lately, newest first, for the AI.
+    public var shownNames: [String]
+    /// Which part of the longer artist list is used today; see `expansionSeeds`.
+    public var rotation: Int
 
     public init(topArtists: [String] = [], likedArtists: [String] = [], dislikedArtists: [String] = [],
                 libraryArtists: Set<String> = [], libraryGenres: Set<String> = [],
-                libraryAlbumKeys: Set<String> = [], watchlist: [WatchlistArtist] = [], tasteVector: [Float]? = nil) {
+                libraryAlbumKeys: Set<String> = [], watchlist: [WatchlistArtist] = [], tasteVector: [Float]? = nil,
+                shown: Set<String> = [], shownNames: [String] = [], rotation: Int = 0) {
         self.topArtists = topArtists; self.likedArtists = likedArtists
         self.dislikedArtists = dislikedArtists; self.libraryArtists = libraryArtists
         self.libraryGenres = libraryGenres; self.libraryAlbumKeys = libraryAlbumKeys
         self.watchlist = watchlist; self.tasteVector = tasteVector
+        self.shown = shown; self.shownNames = shownNames; self.rotation = rotation
+    }
+
+    /// `count` artists to search from: half are the ones you play now, the other half moves through everything else you
+    /// like, a little further each day. The producers used to take the first few of `likedArtists + topArtists`; the liked
+    /// ones are in alphabetical order, so every run started from the same names and found the same neighbours.
+    public func expansionSeeds(_ count: Int) -> [String] {
+        let disliked = Set(dislikedArtists.map { $0.lowercased() })
+        var seen = Set<String>()
+        func fresh(_ names: [String]) -> [String] {
+            names.filter { let k = $0.lowercased(); return !k.isEmpty && !disliked.contains(k) && seen.insert(k).inserted }
+        }
+        let head = Array(fresh(topArtists).prefix(max(1, count / 2)))
+        seen = Set(head.map { $0.lowercased() })
+        let rest = fresh(likedArtists + topArtists)
+        let take = min(count - head.count, rest.count)
+        guard take > 0 else { return head }
+        let start = (rotation * take) % rest.count
+        return head + (0..<take).map { rest[(start + $0) % rest.count] }
+    }
+
+    public func wasShown(kind: RecommendationKind, artist: String, album: String? = nil,
+                         artistMbid: String? = nil, releaseGroupMbid: String? = nil) -> Bool {
+        !shown.isDisjoint(with: DiscoveryKey.allKeys(kind: kind, artist: artist, album: album, artistMbid: artistMbid,
+                                                     releaseGroupMbid: releaseGroupMbid))
     }
 }
 

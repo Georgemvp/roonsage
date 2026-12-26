@@ -73,7 +73,20 @@ struct DiscoveryPipeline {
     var producers: [DiscoveryProducer]
     var weights: ScoringWeights = .default
     /// Cap on candidates carried into MB resolution (bounds the 1.1s/req budget).
-    var preResolveCap = 90
+    var preResolveCap = 120
+    /// After this many seconds of looking up names, go on with what is known, if that is enough to choose from.
+    static let maxPerSeed = 2
+    static let lookupPatience: TimeInterval = 240
+    static let enoughResolved = 60
+    /// How a fragment of an artist (or album) sounds against your taste, as a CLAP cosine; nil without a model.
+    var sonicFit: (@Sendable (_ artist: String, _ album: String?) async -> Double?)?
+    var sonicWeight = DiscoverySonicFit.rankWeight
+    /// How many of the best-scoring candidates are listened to: each costs a Deezer lookup, a download and an embedding.
+    static let sonicPool = 90
+    /// The albums that are missing get this share of the places at most, new artists the rest.
+    static let missingShare = 0.4
+    /// A section with fewer fresh tips than this is filled up with the ones shown longest ago.
+    static let minimumPerSection = 8
 
     func run(
         seeds: DiscoverySeeds,
@@ -85,9 +98,22 @@ struct DiscoveryPipeline {
         producerReliability: [String: Double] = [:],
         adventurousness: Double = 0.35,
         filterContext: DiscoveryFilterContext,
+        shown: [String: Date] = [:],
+        listening: DiscoveryReason.Listening = .init(),
         maxItems: Int,
         now: Date
     ) async -> RunOutcome {
+        func lastShown(_ it: WorkItem) -> Date? {
+            DiscoveryKey.allKeys(kind: it.kind, artist: it.artist, album: it.album, artistMbid: it.artistMbid,
+                                 releaseGroupMbid: it.releaseGroupMbid).compactMap { shown[$0] }.max()
+        }
+        func identityOK(_ it: WorkItem) -> Bool {
+            // A score that can never trip the (score-dependent) threshold rule, so only the identity rules can fire.
+            DiscoveryFilter.keep(kind: it.kind, artist: it.artist, album: it.album,
+                                 dedupKey: DiscoveryKey.dedupKey(kind: it.kind, artist: it.artist, album: it.album,
+                                                                 artistMbid: it.artistMbid, releaseGroupMbid: it.releaseGroupMbid),
+                                 score: .greatestFiniteMagnitude, context: filterContext)
+        }
 
         // 1. Discover — run every enabled producer concurrently.
         await context.musicBrainz.resetCache()
@@ -106,35 +132,48 @@ struct DiscoveryPipeline {
         guard !raw.isEmpty else { return outcome }
 
         // 2. Merge by pre-resolution identity so cross-producer agreement becomes
-        //    the consensus signal, then keep the strongest `preResolveCap`.
-        var merged = Self.merge(raw)
-        merged.sort { lhs, rhs in
-            if lhs.distinctSources != rhs.distinctSources { return lhs.distinctSources > rhs.distinctSources }
-            return lhs.meanSimilarity > rhs.meanSimilarity
-        }
-        merged = Array(merged.prefix(preResolveCap))
+        //    the consensus signal, then keep `preResolveCap` of what isn't ruled out by
+        //    name already, with a fair share for every producer.
+        let merged = Self.fairShare(Self.merge(raw).filter(identityOK), cap: preResolveCap) { lastShown($0) != nil }
 
         // 3a. Resolve artists against MusicBrainz — drops names MB can't find
         //     (kills LLM hallucinations) and canonicalises for a second dedup.
         var resolved: [WorkItem] = []
-        for var item in merged {
-            guard let match = await context.musicBrainz.resolveArtist(name: item.artist) else { continue }
-            item.artist = match.name
-            item.artistMbid = match.mbid
-            // Attach the artist's genres from MB's search tags (free — no extra
-            // request) when the producers left the candidate genre-less, which is
-            // almost always: the web/LB/AI producers emit bare artist/album names.
-            // Without this, genreOverlap + feedbackBoost scoring get empty inputs
-            // (dead no-ops) and the "Ontdek-inzichten" genre trend reads 0. Filter
-            // the noisy folksonomy tags ("british", "1980s", "seen live") down to
-            // real genres via the MB taxonomy; keep the top handful by vote count.
-            // When the taxonomy isn't synced yet the vocabulary is empty — fall back
-            // to the raw tags so the feature still populates rather than staying blank.
-            if item.genres.isEmpty, !match.tags.isEmpty {
-                item.genres = Self.genresFromTags(match.tags, vocabulary: genreVocabulary)
+        let lookupStarted = Date()
+        var unanswered = merged
+        for _ in 0..<2 {      // whoever got no answer because MusicBrainz was too busy gets a second chance
+            let todo = unanswered
+            unanswered = []
+            for var item in todo {
+                // On a busy day MusicBrainz takes seconds per name instead of one. The answers are kept, so
+                // whoever is left out now costs nothing in the next round.
+                if resolved.count >= Self.enoughResolved,
+                   Date().timeIntervalSince(lookupStarted) > Self.lookupPatience { break }
+                guard let match = await context.musicBrainz.resolveArtist(name: item.artist) else {
+                    if !(await context.musicBrainz.hasAnswer(name: item.artist)) { unanswered.append(item) }
+                    continue
+                }
+                item.artist = match.name
+                item.artistMbid = match.mbid
+                // Attach the artist's genres from MB's search tags (free — no extra
+                // request) when the producers left the candidate genre-less, which is
+                // almost always: the web/LB/AI producers emit bare artist/album names.
+                // Without this, genreOverlap + feedbackBoost scoring get empty inputs
+                // (dead no-ops) and the "Ontdek-inzichten" genre trend reads 0. Filter
+                // the noisy folksonomy tags ("british", "1980s", "seen live") down to
+                // real genres via the MB taxonomy; keep the top handful by vote count.
+                // When the taxonomy isn't synced yet the vocabulary is empty — fall back
+                // to the raw tags so the feature still populates rather than staying blank.
+                if item.genres.isEmpty, !match.tags.isEmpty {
+                    item.genres = Self.genresFromTags(match.tags, vocabulary: genreVocabulary)
+                }
+                resolved.append(item)
             }
-            resolved.append(item)
         }
+        Log.info("""
+            Ontdekkingen: \(raw.count) kandidaten, \(merged.count) opgezocht, \(resolved.count) gevonden, \
+            \(unanswered.count) zonder antwoord van MusicBrainz
+            """, category: .roon)
         resolved = Self.rededupe(resolved)
 
         // 3a-ter. (PERF-M5) Drop identity-rejected candidates (in-library /
@@ -142,7 +181,7 @@ struct DiscoveryPipeline {
         // right after MB canonicalisation gives us stable artist names — instead of
         // only after the album/cover resolution below. None of these rules depend on
         // the release-group MBID (3a-bis), the Qobuz album id (3b), or cover art
-        // (3b-bis/3c), so resolving all of that for a candidate that's guaranteed to
+        // (3c), so resolving all of that for a candidate that's guaranteed to
         // be filtered just burns MB/Qobuz round-trips and wall-clock. Seeds are drawn
         // from top/liked/watchlisted artists, so a meaningful fraction of resolved
         // candidates ARE already-owned by construction (gap-fill's whole job is
@@ -151,14 +190,7 @@ struct DiscoveryPipeline {
         // dedup key, so a cooldown/block that only becomes keyable once 3a-bis sets
         // the release-group MBID is still caught there — this early pass can only
         // drop a strict subset (identity signals that don't need later resolution).
-        resolved = resolved.filter { it in
-            let dedup = DiscoveryKey.dedupKey(kind: it.kind, artist: it.artist, album: it.album,
-                                              artistMbid: it.artistMbid, releaseGroupMbid: it.releaseGroupMbid)
-            // A score that can never trip the (score-dependent) threshold rule, so
-            // only the identity-based rejections (1-4) can fire here.
-            return DiscoveryFilter.keep(kind: it.kind, artist: it.artist, album: it.album,
-                                        dedupKey: dedup, score: .greatestFiniteMagnitude, context: filterContext)
-        }
+        resolved = resolved.filter(identityOK)
         guard !resolved.isEmpty else { return outcome }
 
         // 3a-bis. Validate `.album` candidates that carry no release-group MBID —
@@ -167,17 +199,14 @@ struct DiscoveryPipeline {
         // MBID from MB's own discography, so they skip this). Match the title against
         // the artist's real MB studio discography; on a hit, attach the MBID —
         // upgrading it to a verified album that also earns a real Cover Art Archive
-        // cover in 3b-bis. Titles matching neither here nor on Qobuz (3b) are dropped
+        // cover in step 7. Titles matching neither here nor on Qobuz (3b) are dropped
         // in 3b-drop as likely hallucinations.
         for idx in resolved.indices {
             guard resolved[idx].kind == .album, resolved[idx].releaseGroupMbid == nil,
                   let mbid = resolved[idx].artistMbid, !mbid.isEmpty,
                   let title = resolved[idx].album else { continue }
             let disco = await context.musicBrainz.studioAlbums(artistMbid: mbid)
-            let wantTitle = TrackIdentity.normalise(title)
-            guard !wantTitle.isEmpty,
-                  let hit = disco.first(where: { TrackIdentity.normalise($0.title) == wantTitle })
-            else { continue }
+            guard let hit = disco.first(where: { AlbumEdition.same($0.title, title) }) else { continue }
             resolved[idx].releaseGroupMbid = hit.mbid
             if resolved[idx].year == nil { resolved[idx].year = hit.year }
         }
@@ -215,26 +244,11 @@ struct DiscoveryPipeline {
                 && (it.releaseGroupMbid?.isEmpty ?? true)
         }
 
-        // 3b-bis. For `.album` items that didn't match on Qobuz but DO carry a
-        // MusicBrainz release-group MBID (gap-fill / release-radar candidates are
-        // MB-sourced), fetch the REAL cover from the Cover Art Archive. This is the
-        // actual album's art — unlike 3c's artist-cover stand-in, which for an
-        // album shows a *different* release by the same artist and reads as wrong
-        // art (a "moon" cover on a Coldplay album that isn't that album). Only fills
-        // art, not playability; the qobuzAlbumID stays nil.
-        for idx in resolved.indices {
-            guard resolved[idx].kind == .album, resolved[idx].imageURL == nil,
-                  let rg = resolved[idx].releaseGroupMbid, !rg.isEmpty else { continue }
-            if let url = await context.musicBrainz.coverArt(releaseGroupMbid: rg) {
-                resolved[idx].imageURL = url.absoluteString
-            }
-        }
-
         // 3c. Backfill a representative Qobuz cover for `.artist`-kind items still
         // missing art (they never had a specific album to resolve, so the artist's
         // own cover is an honest stand-in). NOT applied to `.album`-kind items: for
         // an album, a different-release cover of the same artist is misleading, so
-        // an album that resolved on neither Qobuz (3b) nor Cover Art Archive (3b-bis)
+        // an album that resolved on neither Qobuz (3b) nor the Cover Art Archive (step 7)
         // falls through to the placeholder icon instead.
         if let creds = qobuzCreds {
             let coverWants = resolved.enumerated().compactMap { idx, it -> (key: String, artist: String)? in
@@ -258,8 +272,8 @@ struct DiscoveryPipeline {
             resolved = await attachPopularity(resolved, apiKey: creds.apiKey)
         }
 
-        // 4. Score → 5. Filter → order → cap.
-        var scored: [(item: WorkItem, score: Double, comps: ScoreComponents, dedup: String)] = []
+        // 4. Score → 5. Filter.
+        var scored: [Scored] = []
         for it in resolved {
             var comps = ScoreComponents()
             comps.consensus = DiscoveryScoring.consensus(distinctSources: it.distinctSources)
@@ -298,31 +312,24 @@ struct DiscoveryPipeline {
             finalScore = min(max(finalScore + popNudge + relNudge + jitter, 0), 1)
             guard DiscoveryFilter.keep(kind: it.kind, artist: it.artist, album: it.album,
                                        dedupKey: dedup, score: finalScore, context: filterContext) else { continue }
-            scored.append((it, finalScore, comps, dedup))
+            let section: RecommendationSection = it.kind == .album && filterContext.knows(artist: it.artist) ? .missing : .new
+            scored.append(Scored(item: it, score: finalScore, comps: comps, dedup: dedup, section: section, lastShown: lastShown(it)))
         }
-        scored.sort { $0.score > $1.score }
 
-        // Anti-filter-bubble: MMR over the scored list instead of a plain top-N, so
-        // one artist's albums or one genre neighbourhood can't dominate the batch
-        // (the recurring "every Ontdek surface shows near-identical picks" issue).
-        // Relevance stays dominant (λ high); this only breaks up clusters.
-        //
-        // Two TIERS, though, before diversity gets a say: taste-seeded candidates
-        // are re-ranked and filled first, and generic (chart/zeitgeist) ones only
-        // top up whatever slots are left. A weight can't guarantee this — a
-        // globally huge chart artist scores well on consensus AND popularity, so
-        // on a thin day it outranked genuinely personalised picks and the feed
-        // drifted toward "what's popular" instead of "what's yours". Relevance
-        // order and MMR's diversity both still apply WITHIN each tier.
-        let personal = scored.filter { !Self.isGeneric(sources: $0.item.sources) }
-        let generic  = scored.filter {  Self.isGeneric(sources: $0.item.sources) }
-        var selected = DiscoveryRerank.mmr(
-            personal, limit: maxItems,
-            relevance: { $0.score }, artist: { $0.item.artist }, genres: { $0.item.genres })
-        if selected.count < maxItems, !generic.isEmpty {
-            selected += DiscoveryRerank.mmr(
-                generic, limit: maxItems - selected.count,
-                relevance: { $0.score }, artist: { $0.item.artist }, genres: { $0.item.genres })
+        // 6. Listen: order on how it sounds. After the filter, so only candidates that can be shown are downloaded.
+        //    What turns out to sound like nothing you play falls below the bar after all.
+        scored = await listen(to: scored).filter { $0.score >= filterContext.scoreThreshold }
+
+        // 7. Choose, then look up what only the chosen ones need: an album to start with, and the cover.
+        var selected = await chooseWithAlbums(scored, maxItems: maxItems, context: context)
+        // The REAL cover from the Cover Art Archive, by release-group MBID. Never another cover of the same artist: for an
+        // album that reads as wrong art. Only fills art, not playability; the qobuzAlbumID stays nil.
+        for idx in selected.indices {
+            let it = selected[idx].item
+            guard it.imageURL == nil, let album = it.album, let rg = it.releaseGroupMbid, !rg.isEmpty else { continue }
+            var cover = await context.musicBrainz.coverArt(releaseGroupMbid: rg)
+            if cover == nil { cover = await RelatedArtistsClient.shared.albumCover(artist: it.artist, album: album) }
+            selected[idx].item.imageURL = cover?.absoluteString
         }
 
         outcome.personalisedItems = selected.filter { !Self.isGeneric(sources: $0.item.sources) }.count
@@ -331,9 +338,132 @@ struct DiscoveryPipeline {
                 kind: entry.item.kind, artist: entry.item.artist, artistMbid: entry.item.artistMbid,
                 album: entry.item.album, releaseGroupMbid: entry.item.releaseGroupMbid, year: entry.item.year,
                 qobuzAlbumID: entry.item.qobuzAlbumID, imageURL: entry.item.imageURL, score: entry.score,
-                components: entry.comps, sources: entry.item.sources, genres: entry.item.genres, dedupKey: entry.dedup)
+                components: entry.comps, sources: entry.item.sources, genres: entry.item.genres, dedupKey: entry.dedup,
+                section: entry.section,
+                explanation: DiscoveryReason.text(kind: entry.item.kind, artist: entry.item.artist, sources: entry.item.sources,
+                                                  soundsFamiliar: entry.soundsFamiliar, listening: listening))
         }
         return outcome
+    }
+
+    /// A candidate with everything the choice depends on.
+    struct Scored {
+        var item: WorkItem
+        var score: Double
+        var comps = ScoreComponents()
+        var dedup: String
+        var section: RecommendationSection
+        var lastShown: Date?
+        var soundsFamiliar = false
+    }
+
+    // MARK: - Listening
+
+    private func listen(to all: [Scored]) async -> [Scored] {
+        guard let sonicFit else { return all }
+        var out = all.sorted { $0.score > $1.score }
+        let heard = min(Self.sonicPool, out.count)
+        for i in 0..<heard { out[i].comps.sonicFit = await sonicFit(out[i].item.artist, out[i].item.album) }
+        let ranks = DiscoverySonicFit.ranks(out.map(\.comps.sonicFit))
+        for i in out.indices {
+            guard let rank = ranks[i] else { continue }
+            out[i].score = min(max(out[i].score + sonicWeight * (2 * rank - 1), 0), 1)
+            out[i].soundsFamiliar = rank >= DiscoverySonicFit.familiarRank
+        }
+        Log.info("Ontdekkingen: \(out.filter { $0.comps.sonicFit != nil }.count) van \(heard) kandidaten beluisterd", category: .roon)
+        return out
+    }
+
+    // MARK: - Choosing
+
+    /// Pick the batch: every section its share, one tip per artist, nothing you saw lately while there is something new.
+    static func select(_ scored: [Scored], maxItems: Int, minimum: Int = minimumPerSection) -> [Scored] {
+        let sorted = scored.sorted { $0.score != $1.score ? $0.score > $1.score : $0.dedup < $1.dedup }
+        func fill(_ section: RecommendationSection, _ limit: Int) -> [Scored] {
+            var artists = Set<String>()
+            // Fresh before seen, whatever the score, so that a fresh tip isn't dropped for a seen one by the same artist.
+            let mine = sorted.filter { $0.section == section }
+            let unique = (mine.filter { $0.lastShown == nil } + mine.filter { $0.lastShown != nil })
+                .filter { artists.insert($0.item.artist.lowercased()).inserted }
+            func mmr(_ items: [Scored], _ n: Int) -> [Scored] {
+                // Relevance stays dominant (λ high); this only breaks up clusters of one genre.
+                DiscoveryRerank.mmr(items, limit: n, relevance: { $0.score }, artist: { $0.item.artist }, genres: { $0.item.genres })
+            }
+            // Taste-seeded candidates are filled first, and generic (chart) ones only top up
+            // whatever slots are left. A weight can't guarantee this — a globally huge chart
+            // artist scores well on consensus AND popularity.
+            let (fresh, more) = perSeed(unique.filter { $0.lastShown == nil })
+            var out = mmr(fresh.filter { !isGeneric(sources: $0.item.sources) }, limit)
+            out += mmr(fresh.filter { isGeneric(sources: $0.item.sources) }, limit - out.count)
+            let seen = unique.filter { $0.lastShown != nil }.sorted { ($0.lastShown ?? .now) < ($1.lastShown ?? .now) }
+            return out + (more + seen).prefix(max(0, min(minimum, limit) - out.count))
+        }
+        let missing = fill(.missing, Int((Double(maxItems) * missingShare).rounded()))
+        let new = fill(.new, maxItems - missing.count)
+        // Too few new artists leaves room for more missing albums.
+        return new + (new.count + missing.count < maxItems ? fill(.missing, maxItems - new.count) : missing)
+    }
+
+    /// At most `maxPerSeed` tips that hang on one and the same artist: five neighbours of Eric Carmen are one idea, not five.
+    /// Returns what fits, and the rest. Expects the best first.
+    static func perSeed(_ items: [Scored]) -> (within: [Scored], rest: [Scored]) {
+        var used: [String: Int] = [:]
+        var within: [Scored] = [], rest: [Scored] = []
+        for it in items {
+            let seeds = Set(it.item.sources.flatMap { $0.seeds ?? [] }.map { $0.lowercased() })
+            guard seeds.isEmpty || seeds.contains(where: { used[$0, default: 0] < maxPerSeed }) else { rest.append(it); continue }
+            for s in seeds { used[s, default: 0] += 1 }
+            within.append(it)
+        }
+        return (within, rest)
+    }
+
+    /// Keep `cap` candidates, taking turns between the producers. Sorted on similarity alone, a producer without one (the
+    /// AI) or with a modest fixed one always came last, and with more candidates than places none of its tips were ever
+    /// shown. What several producers agree on goes first, what was shown lately goes last.
+    static func fairShare(_ items: [WorkItem], cap: Int, seen: (WorkItem) -> Bool) -> [WorkItem] {
+        func strength(_ it: WorkItem) -> Double { max(it.meanSimilarity, it.sources.compactMap(\.aiConfidence).max() ?? 0) }
+        func key(_ it: WorkItem) -> String { preKey(kind: it.kind, artist: it.artist, album: it.album) }
+        func ordered(_ list: [WorkItem]) -> [WorkItem] {
+            let sorted = list.sorted { strength($0) != strength($1) ? strength($0) > strength($1) : key($0) < key($1) }
+            var out = sorted.filter { $0.distinctSources > 1 }
+            var queues = Dictionary(grouping: sorted.filter { $0.distinctSources <= 1 }) { $0.sources.first?.producer ?? "" }
+                .sorted { $0.key < $1.key }.map { $0.value[...] }
+            while queues.contains(where: { !$0.isEmpty }) {
+                for i in queues.indices { if let next = queues[i].popFirst() { out.append(next) } }
+            }
+            return out
+        }
+        return Array((ordered(items.filter { !seen($0) }) + ordered(items.filter(seen))).prefix(cap))
+    }
+
+    /// Choose, and give every new artist an album to start with: the studio album that most people love. An artist without
+    /// one (a studio project, a cover band) makes place for the next.
+    private func chooseWithAlbums(_ scored: [Scored], maxItems: Int, context: ProducerContext) async -> [Scored] {
+        var pool = scored
+        var starters: [String: MusicBrainzDiscoveryClient.MBReleaseGroup] = [:]
+        var asked = Set<String>()
+        var chosen: [Scored] = []
+        for _ in 0..<5 {
+            chosen = Self.select(pool, maxItems: maxItems)
+            for i in chosen.indices where chosen[i].item.kind == .artist && chosen[i].item.album == nil {
+                guard let mbid = chosen[i].item.artistMbid, !mbid.isEmpty else { continue }
+                if asked.insert(mbid).inserted {
+                    let albums = await context.musicBrainz.studioAlbums(artistMbid: mbid)
+                    let order = await GapFillProducer.lovedOrder(albums, artist: chosen[i].item.artist, artistMbid: mbid, context: context)
+                    starters[mbid] = GapFillProducer.mostLoved(albums, order: order).first
+                }
+                guard let album = starters[mbid] else { continue }
+                chosen[i].item.album = album.title
+                chosen[i].item.releaseGroupMbid = album.mbid
+                chosen[i].item.year = album.year
+            }
+            let bare = Set(chosen.filter { $0.item.kind == .artist && $0.item.album == nil }.map(\.dedup))
+            // Half of them without an album is MusicBrainz not answering, not half of them having none.
+            guard !bare.isEmpty, bare.count * 2 < chosen.count else { break }
+            pool.removeAll { bare.contains($0.dedup) }
+        }
+        return chosen
     }
 
     // MARK: - Popularity (C2)
@@ -409,7 +539,8 @@ struct DiscoveryPipeline {
         for c in candidates {
             let key = preKey(kind: c.kind, artist: c.artist, album: c.album)
             let src = SourceRef(producer: c.producer, similarity: c.similarity,
-                                aiConfidence: c.aiConfidence, url: c.sourceURL)
+                                aiConfidence: c.aiConfidence, url: c.sourceURL,
+                                seeds: c.seeds.isEmpty ? nil : c.seeds, relation: c.relation)
             if var item = byKey[key] {
                 if !item.sources.contains(where: { $0.producer == c.producer }) { item.sources.append(src) }
                 item.genres = Array(Set(item.genres + c.genres))

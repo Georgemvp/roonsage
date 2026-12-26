@@ -24,14 +24,7 @@ public struct ArtistRelationshipsProducer: DiscoveryProducer {
 
     public func discover(seeds: DiscoverySeeds, context: ProducerContext) async -> [Candidate] {
         let disliked = Set(seeds.dislikedArtists.map { $0.lowercased() })
-        var seedList: [String] = []
-        var seen = Set<String>()
-        for a in seeds.likedArtists + seeds.topArtists {
-            let k = a.lowercased()
-            guard !k.isEmpty, !disliked.contains(k), seen.insert(k).inserted else { continue }
-            seedList.append(a)
-            if seedList.count >= maxSeeds { break }
-        }
+        let seedList = seeds.expansionSeeds(maxSeeds)
         guard !seedList.isEmpty else { return [] }
 
         var byMbid: [String: Candidate] = [:]
@@ -41,11 +34,14 @@ public struct ArtistRelationshipsProducer: DiscoveryProducer {
             for r in related where Self.musicalRelations.contains(r.relation) {
                 let key = r.name.lowercased().trimmingCharacters(in: .whitespaces)
                 guard !key.isEmpty, !seeds.libraryArtists.contains(key), !disliked.contains(key),
-                      byMbid[r.mbid] == nil else { continue }
+                      byMbid[r.mbid] == nil,
+                      !seeds.wasShown(kind: .artist, artist: r.name, artistMbid: r.mbid) else { continue }
+                let relation = r.relation == "collaboration" ? DiscoveryReason.Relation.workedWith
+                    : r.forward ? DiscoveryReason.Relation.bandOf : DiscoveryReason.Relation.memberOf
                 byMbid[r.mbid] = Candidate(kind: .artist, artist: r.name, similarity: similarity,
-                                           producer: id, artistMbid: r.mbid)
+                                           producer: id, artistMbid: r.mbid, seeds: [seed], relation: relation)
             }
         }
-        return Array(byMbid.values.prefix(context.perProducerLimit))
+        return DeezerRelatedProducer.best(byMbid.values, limit: context.perProducerLimit)
     }
 }

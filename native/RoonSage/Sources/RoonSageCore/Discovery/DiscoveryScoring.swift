@@ -151,7 +151,7 @@ public enum DiscoveryScoring {
     /// every single run and make a batch irreproducible.
     ///
     /// Reuses `RoonClient.seed64` (FNV-1a) — the same process-independent hash
-    /// `DiscoveryExplanations.signature` relies on, so the value is stable across
+    /// the other seeded choices rely on, so the value is stable across
     /// launches (Swift's own `hashValue` is per-process seeded and would not be).
     public static func dailyJitter(dedupKey: String, dayKey: String) -> Double {
         guard !dedupKey.isEmpty else { return 0 }

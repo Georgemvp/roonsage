@@ -1,33 +1,29 @@
 import XCTest
 @testable import RoonSageCore
 
+/// How a fragment sounds decides by its place among the others, so that a listener whose cosines are all low still gets
+/// an order.
 final class DiscoverySonicFitTests: XCTestCase {
-    private let w = DiscoverySonicFit.sonicFitWeight
-    private let neutral = DiscoverySonicFit.neutralCosine
 
-    func testNeutralCosineGivesNoNudge() {
-        XCTAssertEqual(DiscoverySonicFit.nudge(cosine: neutral), 0, accuracy: 1e-9)
+    func testRanksRunFromZeroToOne() {
+        XCTAssertEqual(DiscoverySonicFit.ranks([0.10, 0.30, 0.20, 0.50, 0.40]).map { $0 ?? -1 }, [0, 0.5, 0.25, 1, 0.75])
     }
 
-    func testAboveNeutralLiftsBelowTrims() {
-        XCTAssertGreaterThan(DiscoverySonicFit.nudge(cosine: neutral + 0.1), 0)
-        XCTAssertLessThan(DiscoverySonicFit.nudge(cosine: neutral - 0.1), 0)
+    func testLevelOfTheCosinesDoesNotMatter() {
+        let a: [Double?] = [0.01, 0.05, 0.02, 0.04, 0.03]
+        XCTAssertEqual(DiscoverySonicFit.ranks(a), DiscoverySonicFit.ranks(a.map { $0! + 0.6 }))
     }
 
-    func testClampedToWeight() {
-        // A cosine far above/below neutral saturates at exactly ±weight.
-        XCTAssertEqual(DiscoverySonicFit.nudge(cosine: 1.0), w, accuracy: 1e-9)
-        XCTAssertEqual(DiscoverySonicFit.nudge(cosine: -1.0), -w, accuracy: 1e-9)
-        // Never exceeds the bound even at the theoretical cosine extreme.
-        XCTAssertLessThanOrEqual(DiscoverySonicFit.nudge(cosine: 5.0), w)
-        XCTAssertGreaterThanOrEqual(DiscoverySonicFit.nudge(cosine: -5.0), -w)
+    func testMissingFragmentGetsNoRankAndTiesShareOne() {
+        let r = DiscoverySonicFit.ranks([nil, 0.1, 0.2, 0.2, 0.3, 0.4])
+        XCTAssertNil(r[0])
+        XCTAssertEqual(r[2], r[3])
+        XCTAssertEqual(r[1], 0)
+        XCTAssertEqual(r[5], 1)
     }
 
-    func testMonotonic() {
-        let a = DiscoverySonicFit.nudge(cosine: 0.2)
-        let b = DiscoverySonicFit.nudge(cosine: 0.4)
-        let c = DiscoverySonicFit.nudge(cosine: 0.5)
-        XCTAssertLessThan(a, b)
-        XCTAssertLessThan(b, c)
+    func testTooFewOrAllEqualSaysNothing() {
+        XCTAssertEqual(DiscoverySonicFit.ranks([0.1, 0.9]), [nil, nil])
+        XCTAssertEqual(DiscoverySonicFit.ranks([Double?](repeating: 0.3, count: 9)), [Double?](repeating: nil, count: 9))
     }
 }

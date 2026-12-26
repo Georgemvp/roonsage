@@ -51,4 +51,10 @@ final class AIPicksParseTests: XCTestCase {
         XCTAssertTrue(AIPicksProducer.parsePicks("not json at all").isEmpty)
         XCTAssertTrue(AIPicksProducer.parsePicks("").isEmpty)
     }
+
+    func testReplyThatWasCutOffKeepsTheCompletePicks() {
+        let picks = AIPicksProducer.parsePicks(#"[{"artist":"J.J. Cale","album":null,"like":"Dire Straits","confidence":0.9},{"artist":"Tony Joe Wh"#)
+        XCTAssertEqual(picks.map(\.artist), ["J.J. Cale"])
+        XCTAssertEqual(picks.first?.like, "Dire Straits")
+    }
 }

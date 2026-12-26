@@ -35,8 +35,15 @@ public struct DiscoveryFilterContext: Sendable {
         self.cooldownDays = cooldownDays; self.scoreThreshold = scoreThreshold; self.now = now
     }
 
-    static func albumKey(artist: String, album: String) -> String {
-        "\(artist.lowercased().trimmingCharacters(in: .whitespaces))|\(album.lowercased().trimmingCharacters(in: .whitespaces))"
+    /// "Beatles" and "The Beatles" are one artist.
+    func owns(artist: String) -> Bool {
+        libraryArtists.contains(artist.lowercased().trimmingCharacters(in: .whitespaces))
+            || libraryArtists.contains(AlbumEdition.artistKey(artist))
+    }
+
+    /// An artist you have or have played: their other albums are "missing", anybody else is "new".
+    func knows(artist: String) -> Bool {
+        owns(artist: artist) || listenedArtists.contains(artist.lowercased().trimmingCharacters(in: .whitespaces))
     }
 }
 
@@ -53,11 +60,11 @@ public enum DiscoveryFilter {
         // 1. Already in the library.
         switch kind {
         case .artist:
-            if c.libraryArtists.contains(a) { return .inLibrary }
+            if c.owns(artist: artist) { return .inLibrary }
         case .album:
-            // An album is "owned" only if we have that exact album — a gap-fill /
+            // An album is "owned" only if we have that album, in any edition — a gap-fill /
             // release-radar album by an owned artist must survive.
-            if let alb = album, c.libraryAlbumKeys.contains(DiscoveryFilterContext.albumKey(artist: a, album: alb)) {
+            if let alb = album, AlbumEdition.owns(c.libraryAlbumKeys, artist: artist, album: alb) {
                 return .inLibrary
             }
         }
@@ -67,11 +74,15 @@ public enum DiscoveryFilter {
         //    gap-fill / release-radar are for.
         if kind == .artist, c.listenedArtists.contains(a) { return .alreadyListened }
 
-        // 3. Permanent block — independent of cooldown, always drops.
-        if let r = c.rejections[dedupKey], r.permanent { return .blocked }
+        // 3. Permanent block — independent of cooldown, always drops. Looked up by id and by name, and an artist you
+        //    turned down takes their albums along.
+        let keys = DiscoveryKey.allKeys(kind: kind, artist: artist, album: album, artistMbid: nil, releaseGroupMbid: nil)
+            .union([dedupKey, DiscoveryKey.dedupKey(kind: .artist, artist: artist, album: nil, artistMbid: nil, releaseGroupMbid: nil)])
+        let rejected = keys.compactMap { c.rejections[$0] }
+        if rejected.contains(where: \.permanent) { return .blocked }
 
         // 4. Rejected within the cooldown window.
-        if let r = c.rejections[dedupKey], !r.permanent, let at = r.rejectedAt {
+        if let at = rejected.compactMap(\.rejectedAt).max() {
             let elapsed = c.now.timeIntervalSince(at)
             if elapsed < Double(c.cooldownDays) * 24 * 60 * 60 { return .cooldown }
         }

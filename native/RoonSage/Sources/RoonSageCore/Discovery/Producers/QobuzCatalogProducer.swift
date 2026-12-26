@@ -25,16 +25,7 @@ public struct QobuzCatalogProducer: DiscoveryProducer {
         guard let q = context.qobuz else { return [] }
         let disliked = Set(seeds.dislikedArtists.map { $0.lowercased() })
 
-        // Liked first (strongest signal), then the taste-ranked top artists. Deduped,
-        // capped, disliked seeds skipped.
-        var seedList: [String] = []
-        var seen = Set<String>()
-        for a in seeds.likedArtists + seeds.topArtists {
-            let k = a.lowercased()
-            guard !k.isEmpty, !disliked.contains(k), seen.insert(k).inserted else { continue }
-            seedList.append(a)
-            if seedList.count >= maxSeeds { break }
-        }
+        let seedList = seeds.expansionSeeds(maxSeeds)
         guard !seedList.isEmpty else { return [] }
 
         var out: [Candidate] = []
@@ -44,13 +35,14 @@ public struct QobuzCatalogProducer: DiscoveryProducer {
                 artist: artist, email: q.email, password: q.password, limit: maxPerArtist * 2)
             var added = 0
             for alb in albums {
-                let key = Self.albumKey(artist: alb.artist, album: alb.title)
-                if seeds.libraryAlbumKeys.contains(key) { continue }       // already owned
+                if AlbumEdition.owns(seeds.libraryAlbumKeys, artist: alb.artist, album: alb.title) { continue }
+                if seeds.wasShown(kind: .album, artist: alb.artist, album: alb.title) { continue }
+                let key = AlbumEdition.keys(artist: alb.artist, album: alb.title).sorted().first ?? alb.id
                 if disliked.contains(alb.artist.lowercased()) { continue }
                 guard seenAlbum.insert(key).inserted else { continue }
                 let year = alb.releaseDate.flatMap { Int($0.prefix(4)) }
                 out.append(Candidate(kind: .album, artist: alb.artist, album: alb.title, year: year,
-                                     similarity: 0.6, producer: id, gapPriority: 0.8))
+                                     similarity: 0.6, producer: id, gapPriority: 0.8, seeds: [artist]))
                 added += 1
                 if added >= maxPerArtist { break }
             }
@@ -58,7 +50,4 @@ public struct QobuzCatalogProducer: DiscoveryProducer {
         return Array(out.prefix(context.perProducerLimit))
     }
 
-    private static func albumKey(artist: String, album: String) -> String {
-        "\(artist.lowercased().trimmingCharacters(in: .whitespaces))|\(album.lowercased().trimmingCharacters(in: .whitespaces))"
-    }
 }

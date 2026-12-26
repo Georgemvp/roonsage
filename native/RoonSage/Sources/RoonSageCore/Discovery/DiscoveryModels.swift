@@ -22,10 +22,20 @@ public struct SourceRef: Codable, Sendable, Hashable {
     public var similarity: Double?     // producer-local 0…1
     public var aiConfidence: Double?   // AI producer only
     public var url: String?
-    public init(producer: String, similarity: Double? = nil, aiConfidence: Double? = nil, url: String? = nil) {
+    public var seeds: [String]?        // the artists of yours that led here, for the reason on the card
+    public var relation: String?       // artist-relationships only: `DiscoveryReason.Relation`
+    public init(producer: String, similarity: Double? = nil, aiConfidence: Double? = nil, url: String? = nil,
+                seeds: [String]? = nil, relation: String? = nil) {
         self.producer = producer; self.similarity = similarity
         self.aiConfidence = aiConfidence; self.url = url
+        self.seeds = seeds; self.relation = relation
     }
+}
+
+/// The two questions the feed answers. They compete for different things, so each gets its own share of a batch.
+public enum RecommendationSection: String, Codable, Sendable {
+    case new        // an artist you don't have, with an album to start with
+    case missing    // an album you don't have, by an artist you do have
 }
 
 /// The composite score broken into its parts (persisted in `score_json`) so the
@@ -38,6 +48,8 @@ public struct ScoreComponents: Codable, Sendable {
     public var feedbackBoost: Double = 0
     public var popularity: Double = 0
     public var albumModifier: Double = 0
+    /// CLAP cosine of a 30-second fragment against your taste; nil when there was no fragment or no model.
+    public var sonicFit: Double?
     public init() {}
 }
 
@@ -95,17 +107,20 @@ public struct RecommendationItemDTO: Codable, Sendable, Identifiable {
     public var explanation: String?
     public var status: String          // pending|accepted|rejected
     public var createdAt: String
+    public var section: RecommendationSection?   // nil: from a server before 3.1.0
 
     public init(id: Int64, kind: RecommendationKind, artist: String, artistMbid: String? = nil,
                 album: String? = nil, releaseGroupMbid: String? = nil, year: Int? = nil,
                 qobuzAlbumID: String? = nil, imageURL: String? = nil, score: Double = 0,
                 components: ScoreComponents? = nil, sources: [SourceRef] = [], genres: [String] = [],
-                explanation: String? = nil, status: String = "pending", createdAt: String) {
+                explanation: String? = nil, status: String = "pending", createdAt: String,
+                section: RecommendationSection? = nil) {
         self.id = id; self.kind = kind; self.artist = artist; self.artistMbid = artistMbid
         self.album = album; self.releaseGroupMbid = releaseGroupMbid; self.year = year
         self.qobuzAlbumID = qobuzAlbumID; self.imageURL = imageURL; self.score = score
         self.components = components; self.sources = sources; self.genres = genres
         self.explanation = explanation; self.status = status; self.createdAt = createdAt
+        self.section = section
     }
 
     /// Whether Accept can actually act on this (must resolve to a Qobuz album).
@@ -201,5 +216,13 @@ public enum DiscoveryKey {
             if let mb = artistMbid, !mb.isEmpty { return "artist|\(mb)" }
             return "artist|\(a)"
         }
+    }
+
+    /// The key by id and the key by name. A producer often has only the name, so a memory that knows one of the two would
+    /// miss the same tip in its other form.
+    static func allKeys(kind: RecommendationKind, artist: String, album: String?,
+                        artistMbid: String?, releaseGroupMbid: String?) -> Set<String> {
+        [dedupKey(kind: kind, artist: artist, album: album, artistMbid: artistMbid, releaseGroupMbid: releaseGroupMbid),
+         dedupKey(kind: kind, artist: artist, album: album, artistMbid: nil, releaseGroupMbid: nil)]
     }
 }

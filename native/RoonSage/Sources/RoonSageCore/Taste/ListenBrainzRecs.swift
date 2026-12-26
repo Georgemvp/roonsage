@@ -40,7 +40,9 @@ public actor ListenBrainzRecs {
 
         if !force {
             let st = await database.listenBrainzRecState()
-            if let last = st["fetched_at"] as? Double, Date().timeIntervalSince1970 - last < Self.refreshInterval {
+            // A pass that failed did not refresh anything, so it doesn't count: the retry an hour later must run.
+            if !(st["error"] is String), let last = st["fetched_at"] as? Double,
+               Date().timeIntervalSince1970 - last < Self.refreshInterval {
                 return RefreshResult(success: true, skipped: true,
                                      cfMatched: st["cf_matched"] as? Int ?? 0,
                                      exploreMatched: st["explore_matched"] as? Int ?? 0,
@@ -136,10 +138,8 @@ public actor ListenBrainzRecs {
             )
             return RefreshResult(success: true, skipped: false, cfMatched: cfMatched, exploreMatched: exMatched, error: nil)
         } catch {
-            try? await database.replaceListenBrainzRecs(
-                [], cfTotal: 0, cfMatched: 0, exploreTitle: nil, exploreTotal: 0, exploreMatched: 0,
-                error: error.localizedDescription
-            )
+            // Keep what we had: one bad answer must not cost a day of recommendations.
+            try? await database.recordListenBrainzRecError(error.localizedDescription)
             return RefreshResult(success: false, skipped: false, cfMatched: 0, exploreMatched: 0,
                                  error: error.localizedDescription)
         }

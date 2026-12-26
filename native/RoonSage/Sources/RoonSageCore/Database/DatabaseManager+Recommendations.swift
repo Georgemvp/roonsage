@@ -26,14 +26,18 @@ extension DatabaseManager {
         public var sources: [SourceRef]
         public var genres: [String]
         public var dedupKey: String
+        public var section: RecommendationSection
+        public var explanation: String?
         public init(kind: RecommendationKind, artist: String, artistMbid: String? = nil,
                     album: String? = nil, releaseGroupMbid: String? = nil, year: Int? = nil,
                     qobuzAlbumID: String? = nil, imageURL: String? = nil, score: Double,
-                    components: ScoreComponents, sources: [SourceRef], genres: [String], dedupKey: String) {
+                    components: ScoreComponents, sources: [SourceRef], genres: [String], dedupKey: String,
+                    section: RecommendationSection = .new, explanation: String? = nil) {
             self.kind = kind; self.artist = artist; self.artistMbid = artistMbid; self.album = album
             self.releaseGroupMbid = releaseGroupMbid; self.year = year; self.qobuzAlbumID = qobuzAlbumID
             self.imageURL = imageURL; self.score = score; self.components = components
             self.sources = sources; self.genres = genres; self.dedupKey = dedupKey
+            self.section = section; self.explanation = explanation
         }
     }
 
@@ -54,17 +58,18 @@ extension DatabaseManager {
         public var sources: [SourceRef]
         public var genres: [String]
         public var explanation: String?
-        public var explanationSig: String?
         public var status: String
         public var dedupKey: String
         public var createdAt: String
+        public var section: RecommendationSection?
 
         public var dto: RecommendationItemDTO {
             RecommendationItemDTO(id: id, kind: kind, artist: artist, artistMbid: artistMbid,
                                   album: album, releaseGroupMbid: releaseGroupMbid, year: year,
                                   qobuzAlbumID: qobuzAlbumID, imageURL: imageURL, score: score,
                                   components: components, sources: sources, genres: genres,
-                                  explanation: explanation, status: status, createdAt: createdAt)
+                                  explanation: explanation, status: status, createdAt: createdAt,
+                                  section: section)
         }
     }
 
@@ -92,11 +97,16 @@ extension DatabaseManager {
                     INSERT INTO recommendation_items
                       (batch_id, kind, artist, artist_mbid, album, release_group_mbid, year,
                        qobuz_album_id, image_url, score, score_json, sources_json, genres_json,
-                       status, dedup_key, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                       status, dedup_key, created_at, section, explanation)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
                 """, arguments: [batchID, it.kind.rawValue, it.artist, it.artistMbid, it.album,
                                  it.releaseGroupMbid, it.year, it.qobuzAlbumID, it.imageURL, it.score,
-                                 scoreJSON, sourcesJSON, genresJSON, it.dedupKey, iso])
+                                 scoreJSON, sourcesJSON, genresJSON, it.dedupKey, iso, it.section.rawValue, it.explanation])
+                let name = DiscoveryKey.dedupKey(kind: it.kind, artist: it.artist, album: it.album, artistMbid: nil, releaseGroupMbid: nil)
+                try db.execute(sql: """
+                    INSERT INTO discovery_shown (dedup_key, name_key, artist, album, shown_at) VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(dedup_key) DO UPDATE SET shown_at = excluded.shown_at
+                """, arguments: [it.dedupKey, name, it.artist, it.album, iso])
             }
             return batchID
         }
@@ -138,28 +148,6 @@ extension DatabaseManager {
         try await pool.write { db in
             try db.execute(sql: "UPDATE recommendation_items SET status = ?, rejected_at = ? WHERE id = ?",
                            arguments: [status, rejectedAt, id])
-        }
-    }
-
-    public func setRecommendationExplanation(id: Int64, explanation: String, sig: String) async throws {
-        try await pool.write { db in
-            try db.execute(sql: "UPDATE recommendation_items SET explanation = ?, explanation_sig = ? WHERE id = ?",
-                           arguments: [explanation, sig, id])
-        }
-    }
-
-    /// The most recent explanation stored for this exact recommendation identity
-    /// under this exact signature (source producers + genres unchanged) — lets a
-    /// recommendation that reappears across daily runs reuse its wording instead
-    /// of paying an LLM call every time. Searches recent history, not just the
-    /// current batch, since `dedup_key` is stable across batches but row ids aren't.
-    public func cachedExplanation(dedupKey: String, sig: String) async throws -> String? {
-        try await pool.read { db in
-            try String.fetchOne(db, sql: """
-                SELECT explanation FROM recommendation_items
-                WHERE dedup_key = ? AND explanation_sig = ? AND explanation IS NOT NULL
-                ORDER BY id DESC LIMIT 1
-            """, arguments: [dedupKey, sig])
         }
     }
 
@@ -291,6 +279,71 @@ extension DatabaseManager {
         }
     }
 
+    // MARK: - What was tipped, and what you thought of it
+
+    /// One tip shown before. Outlives the batches: those are pruned after two weeks, or sooner after a few manual rounds.
+    public struct ShownTip: Sendable {
+        public var dedupKey: String, nameKey: String, artist: String, album: String?, shownAt: Date
+    }
+
+    /// Everything tipped since `date`, newest first.
+    public func shownTips(since date: Date) async throws -> [ShownTip] {
+        try await pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT * FROM discovery_shown WHERE shown_at >= ? ORDER BY shown_at DESC",
+                             arguments: [Self.isoFormatter.string(from: date)]).compactMap { r in
+                guard let at = Self.isoFormatter.date(from: r["shown_at"] as String? ?? "") else { return nil }
+                return ShownTip(dedupKey: r["dedup_key"], nameKey: r["name_key"], artist: r["artist"], album: r["album"], shownAt: at)
+            }
+        }
+    }
+
+    /// A thumb on a tip. Kept for good, unlike the tip itself, so the next rounds can learn from it.
+    public struct DiscoveryVote: Sendable {
+        public var artist: String, section: RecommendationSection?, genres: [String], producers: [String], liked: Bool
+    }
+
+    public func recordDiscoveryVote(_ row: RecommendationRow, liked: Bool) async throws {
+        let enc = JSONEncoder()
+        let genres = String(data: (try? enc.encode(row.genres)) ?? Data("[]".utf8), encoding: .utf8)
+        let producers = String(data: (try? enc.encode(row.sources.map(\.producer))) ?? Data("[]".utf8), encoding: .utf8)
+        try await pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO discovery_votes (dedup_key, artist, album, section, genres_json, producers_json, liked, voted_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(dedup_key) DO UPDATE SET liked = excluded.liked, voted_at = excluded.voted_at
+            """, arguments: [row.dedupKey, row.artist, row.album, row.section?.rawValue, genres, producers, liked,
+                             Self.isoFormatter.string(from: Date())])
+        }
+    }
+
+    /// Newest first.
+    public func discoveryVotes() async throws -> [DiscoveryVote] {
+        @Sendable func list(_ s: String?) -> [String] { s.flatMap { try? JSONDecoder().decode([String].self, from: Data($0.utf8)) } ?? [] }
+        return try await pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT * FROM discovery_votes ORDER BY voted_at DESC").map {
+                DiscoveryVote(artist: $0["artist"], section: ($0["section"] as String?).flatMap(RecommendationSection.init(rawValue:)),
+                              genres: list($0["genres_json"]), producers: list($0["producers_json"]), liked: $0["liked"])
+            }
+        }
+    }
+
+    /// Plays per lowercased artist, of the last 30 days and ever: the facts behind "die je deze maand 27 keer draaide".
+    public func artistListening(now: Date = Date()) async throws -> DiscoveryReason.Listening {
+        let since = Self.isoFormatter.string(from: now.addingTimeInterval(-30 * 86400))
+        return try await pool.read { db in
+            var out = DiscoveryReason.Listening()
+            for r in try Row.fetchAll(db, sql: """
+                SELECT artist, COUNT(*) AS total, SUM(played_at >= ?) AS month FROM listening_history
+                WHERE artist IS NOT NULL AND artist <> '' GROUP BY artist
+            """, arguments: [since]) {
+                let key = (r["artist"] as String).lowercased()
+                out.total[key, default: 0] += r["total"] as Int
+                if let n = r["month"] as Int?, n > 0 { out.month[key, default: 0] += n }
+            }
+            return out
+        }
+    }
+
     // MARK: - Watchlist (feeds Release-Radar)
 
     public func watchlistArtists() async throws -> [WatchlistArtist] {
@@ -373,11 +426,13 @@ extension DatabaseManager {
     public func libraryArtistSet() async throws -> Set<String> {
         try await pool.read { db in
             let names = try String.fetchAll(db, sql: "SELECT DISTINCT artist FROM tracks WHERE artist IS NOT NULL AND artist <> ''")
-            return Set(names.map { $0.lowercased().trimmingCharacters(in: .whitespaces) })
+            // Both as written and as compared, so that "Beatles" finds "The Beatles".
+            return Set(names.flatMap { [$0.lowercased().trimmingCharacters(in: .whitespaces), AlbumEdition.artistKey($0)] })
+                .subtracting([""])
         }
     }
 
-    /// Owned albums as lowercased "artist|album" keys (for album-kind in-library
+    /// Owned albums as lowercased "artist|album" keys, plus the edition-free keys of `AlbumEdition` (for album-kind in-library
     /// filtering — a gap-fill album by an owned artist must NOT be dropped).
     public func libraryAlbumKeySet() async throws -> Set<String> {
         try await pool.read { db in
@@ -388,7 +443,10 @@ extension DatabaseManager {
             for r in rows {
                 let a = (r["artist"] as String? ?? "").lowercased().trimmingCharacters(in: .whitespaces)
                 let al = (r["album"] as String? ?? "").lowercased().trimmingCharacters(in: .whitespaces)
-                if !a.isEmpty, !al.isEmpty { out.insert("\(a)|\(al)") }
+                if !a.isEmpty, !al.isEmpty {
+                    out.insert("\(a)|\(al)")
+                    out.formUnion(AlbumEdition.keys(artist: a, album: al))
+                }
             }
             return out
         }
@@ -451,9 +509,9 @@ extension DatabaseManager {
             sources: sources,
             genres: genres,
             explanation: row["explanation"] as String?,
-            explanationSig: row["explanation_sig"] as String?,
             status: row["status"] as String? ?? "pending",
             dedupKey: row["dedup_key"] as String? ?? "",
-            createdAt: row["created_at"] as String? ?? "")
+            createdAt: row["created_at"] as String? ?? "",
+            section: (row["section"] as String?).flatMap(RecommendationSection.init(rawValue:)))
     }
 }

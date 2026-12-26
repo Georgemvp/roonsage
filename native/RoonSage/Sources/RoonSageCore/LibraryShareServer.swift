@@ -39,6 +39,7 @@ import UIKit
 ///   POST /discovery/accept | /discovery/play | /discovery/reject → DiscoveryActionRequest
 ///   POST /discovery/run    → kick a pipeline pass ({"ok":true})
 ///   GET  /discovery/run-status → DiscoveryRunStatus
+///   GET  /discovery/fragment?id= → {"url","title","album"}: 30 seconds of a tip (404 when Deezer has none)
 ///   GET  /system/tasks → [TaskScheduler.TaskInfo] (cadans + laatste uitkomst per job)
 ///   POST /system/tasks/{name}/run → trigger een job nu (409 als hij al draait)
 ///   POST /api/discovery/accept|reject|run, /api/system/tasks/{name}/run → same actions, for a dashboard on this Mac
@@ -1311,6 +1312,13 @@ public final class LibraryShareServer: @unchecked Sendable {
             let kind = RecommendationKind(rawValue: Self.queryValue("kind", in: target) ?? "all")  // nil = all
             let limit = Int(Self.queryValue("limit", in: target) ?? "") ?? 60
             return ("200 OK", await RoonClient.shared.discoveryRecommendationsData(kind: kind, limit: limit), "application/json")
+        }
+        if method == "GET", path == "/discovery/fragment" {
+            guard let id = Int64(Self.queryValue("id", in: target) ?? ""),
+                  let body = await RoonClient.shared.discoveryFragmentData(itemID: id) else {
+                return ("404 Not Found", Data("no fragment".utf8), "text/plain")
+            }
+            return ("200 OK", body, "application/json")
         }
         if path.hasPrefix("/discovery/stats") {
             return ("200 OK", await RoonClient.shared.discoveryStatsData(), "application/json")

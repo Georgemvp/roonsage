@@ -8,7 +8,7 @@ RoonSage is now a unified native Swift/SwiftUI product. Per-release notes are pu
 on **[GitHub Releases](https://github.com/Georgemvp/roonsage/releases)** (the
 in-app updater consumes the same feed):
 
-- **Analyzer (Unified Server + Webapp)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.0.3`)
+- **Analyzer (Unified Server + Webapp)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.1.0`)
 - **iOS (legacy standalone)** — `ios-vX.Y.Z` (latest: `ios-v1.8.0`; on iPhone superseded by **[MacStatus](https://github.com/Georgemvp/MacStatus)** `com.roonsage.ios`)
 - **macOS desktop client** — `vX.Y.Z` (retired after `v1.10.301`; replaced by the bundled Webapp and [MacStatus](https://github.com/Georgemvp/MacStatus))
 
@@ -16,6 +16,19 @@ The per-tag notes on GitHub are authoritative; the themed highlights below
 summarise the major native milestones. RoonSage began as a Docker web app; that
 source and its changelog were removed on 2026-12-25 and are still in the git
 history.
+
+### Analyzer v3.1.0 — discoveries that are new, and that you can hear (2026-12-26)
+
+- **Two groups:** *new for you* holds artists you don't have yet, each with an album to start with; *missing from your collection* holds albums by artists you already play. One tip per artist, two at most that hang on the same artist of yours, 40 in all.
+- **Nothing you own:** another edition of an album (remaster, deluxe, "The" or not, a subtitle) counts as owned. A tip that you have seen stays away for three weeks.
+- **More sources take part:** the AI's tips were lost when its reply was cut off, the ListenBrainz sources only worked with a token, and the artists you like were always asked in alphabetical order, so every round started from the same few. Each source now gets a fair share.
+- **Sound:** the 30-second fragment of a tip is compared with your taste for 90 candidates, and weighs by rank.
+- **Thumbs count:** accepting or rejecting a tip steers the next round: which artists it starts from, which genres and which sources it trusts.
+- **An honest reason:** the reason says where a tip comes from ("related to Dire Straits, which you played 25 times this month"). It is put together from facts; the sentences that the AI wrote for this are gone.
+- **Listen:** `GET /discovery/fragment?id=` gives a 30-second fragment of a tip.
+- **Busy MusicBrainz:** a round waits when MusicBrainz pauses and asks again for the names that got no answer. Before, those candidates disappeared in silence.
+- **Run status:** `GET /discovery/run-status` says `running` during a round. Before, it reported the previous round as complete, so apps stopped waiting at once.
+- **ListenBrainz recommendations:** one failed request emptied them and blocked a new try for a day. They now stay, and the next try is an hour later.
 
 ### Analyzer v3.0.3 — diagnostics: mb_genres taxonomy stop & db:stats cache (2026-12-26)
 

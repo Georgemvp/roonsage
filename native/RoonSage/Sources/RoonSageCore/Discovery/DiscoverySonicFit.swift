@@ -7,33 +7,30 @@ import Foundation
 // the discovery score can only lean on collaborative/metadata signals. This
 // closes that gap for the top of a batch: fetch a 30 s Deezer preview, CLAP-embed
 // it, and cosine it against the user's (L2-normalized) taste centroid, then fold
-// that sonic fit into the score as a small bounded nudge. Best-effort: a missing
+// that sonic fit into the score, by rank within the batch. Best-effort: a missing
 // preview, a failed decode, or no loaded CLAP model simply leaves the score
-// untouched (the batch degrades to its pre-sonic ranking). The `nudge` mapping is
+// untouched (the batch degrades to its pre-sonic ranking). The `ranks` mapping is
 // pure and unit-tested; `cosineToTaste` is network/IO glue like every producer.
 
 public enum DiscoverySonicFit {
 
-    /// Max score nudge from sonic fit — bounded, like the album/popularity
-    /// modifiers, so a miscalibrated cosine can only re-rank within the ballpark,
-    /// never dominate the collaborative/metadata score.
-    public static let sonicFitWeight = 0.12
+    /// The most that the rank below can add to or take from a score: enough to move a tip from the back to the front.
+    public static let rankWeight = 0.20
+    /// From this rank a tip may say that it sounds like what you play.
+    public static let familiarRank = 0.75
 
-    /// Cosine at which sonic fit is neutral (no nudge). Both vectors are L2-
-    /// normalized, so cosine ∈ [-1, 1]; a track vs a taste centroid clusters in
-    /// roughly [0, 0.6], so 0.3 is a sensible middle.
-    public static let neutralCosine = 0.3
-
-    /// How far above/below `neutral` a cosine must sit to reach the full ±weight.
-    static let cosineScale = 0.3
-
-    /// Map a CLAP cosine to a bounded ± nudge: above `neutral` lifts, below trims,
-    /// clamped to ±`weight`. Linear between, saturating at ±1·weight.
-    public static func nudge(cosine: Double, neutral: Double = neutralCosine, weight: Double = sonicFitWeight) -> Double {
-        let t = max(-1, min(1, (cosine - neutral) / cosineScale))
-        return weight * t
+    /// Where each cosine stands among the others, 0…1. How high a cosine is depends on the taste: somebody with a wide
+    /// one scores low everywhere, and a fixed neutral point (0.3 before) then only pushes everything the same way. The
+    /// order always says something. nil stays nil; fewer than five values say too little and give no order at all.
+    public static func ranks(_ cosines: [Double?]) -> [Double?] {
+        let known = cosines.compactMap { $0 }
+        guard known.count >= 5, let low = known.min(), let high = known.max(), low < high else { return cosines.map { _ in nil } }
+        return cosines.map { c in
+            guard let c else { return nil }
+            let below = known.filter { $0 < c }.count, equal = known.filter { $0 == c }.count
+            return (Double(below) + Double(equal - 1) / 2) / Double(known.count - 1)
+        }
     }
-
 }
 
 /// The CLAP side of sonic fit, behind a protocol so RoonSageCore never links the

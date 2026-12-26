@@ -270,8 +270,8 @@ public struct DiscoverFeedView: View {
                 ?? LS("discoverFeed.buildingFull")
         }
         await client.triggerDiscoveryRun(mood: mood)
-        // Poll up to ~2 minutes for the batch to finish (MB resolve is slow).
-        for _ in 0..<24 {
+        // Poll up to ~6 minutes for the batch to finish (MB resolve is slow).
+        for _ in 0..<72 {
             try? await Task.sleep(nanoseconds: 5 * 1_000_000_000)
             let status = await client.discoveryRunStatus()
             if status.status != "running" && status.itemCount > 0 { break }
