@@ -27,17 +27,19 @@ public struct ListenBrainzExplorationProducer: DiscoveryProducer {
     public func isEnabled(_ context: ProducerContext) -> Bool { context.listenBrainz != nil }
 
     public func discover(seeds: DiscoverySeeds, context: ProducerContext) async -> [Candidate] {
-        guard let creds = context.listenBrainz, let token = creds.token, !token.isEmpty else { return [] }
+        guard let creds = context.listenBrainz else { return [] }
+        let token = creds.token ?? ""     // these lists are public
         let disliked = Set(seeds.dislikedArtists.map { $0.lowercased() })
         var out: [Candidate] = []
 
         // 1) Weekly Exploration → new-to-you artists.
-        out += await explorationArtists(username: creds.username, token: token,
-                                        library: seeds.libraryArtists, disliked: disliked)
+        // Both get their share: 50 tracks of exploration used to fill the limit on their own.
+        out += await explorationArtists(username: creds.username, token: token, seeds: seeds, disliked: disliked)
+            .prefix(context.perProducerLimit * 3 / 5)
 
         // 2) fresh_releases → new albums from artists you listen to.
         out += await freshAlbums(username: creds.username, token: token,
-                                 libraryAlbumKeys: seeds.libraryAlbumKeys, disliked: disliked)
+                                 seeds: seeds, disliked: disliked)
 
         return Array(out.prefix(context.perProducerLimit))
     }
@@ -45,7 +47,7 @@ public struct ListenBrainzExplorationProducer: DiscoveryProducer {
     // MARK: - Sources
 
     private func explorationArtists(username: String, token: String,
-                                    library: Set<String>, disliked: Set<String>) async -> [Candidate] {
+                                    seeds: DiscoverySeeds, disliked: Set<String>) async -> [Candidate] {
         let refs = await ListenBrainzClient.shared.userPlaylists(username: username, token: token, includeCreatedFor: true)
         // Only the genuinely outward playlist(s): "Weekly Exploration" is new music.
         // "Weekly/Daily Jams" are re-listens of music you already own, so skip them
@@ -63,7 +65,8 @@ public struct ListenBrainzExplorationProducer: DiscoveryProducer {
             for track in await ListenBrainzClient.shared.playlistTracks(mbid: ref.mbid, token: token) {
                 guard let artist = track.artist else { continue }
                 let key = artist.lowercased().trimmingCharacters(in: .whitespaces)
-                guard !key.isEmpty, !library.contains(key), !disliked.contains(key),
+                guard !key.isEmpty, !seeds.libraryArtists.contains(key), !disliked.contains(key),
+                      !seeds.wasShown(kind: .artist, artist: artist),
                       seen.insert(key).inserted else { continue }
                 position += 1
                 // High base score — this is LB's own curated on-taste discovery.
@@ -76,7 +79,7 @@ public struct ListenBrainzExplorationProducer: DiscoveryProducer {
     }
 
     private func freshAlbums(username: String, token: String,
-                             libraryAlbumKeys: Set<String>, disliked: Set<String>) async -> [Candidate] {
+                             seeds: DiscoverySeeds, disliked: Set<String>) async -> [Candidate] {
         let releases = await ListenBrainzClient.shared.freshReleases(username: username, token: token, days: freshReleaseDays)
         guard !releases.isEmpty else { return [] }
 
@@ -96,17 +99,20 @@ public struct ListenBrainzExplorationProducer: DiscoveryProducer {
         for rel in releases {
             // Albums/EPs only — skip singles, broadcasts, DJ-mixes and unknown types.
             guard let type = rel.primaryType, type == "Album" || type == "EP" else { continue }
+            guard (rel.secondaryType ?? "").isEmpty else { continue }  // compilations, live records, remixes
             if let date = rel.releaseDate, date > today { continue }   // still upcoming
             let artistKey = rel.artist.lowercased().trimmingCharacters(in: .whitespaces)
             guard !artistKey.isEmpty, !disliked.contains(artistKey) else { continue }
-            let albumKey = "\(artistKey)|\(rel.album.lowercased().trimmingCharacters(in: .whitespaces))"
-            guard !libraryAlbumKeys.contains(albumKey), seen.insert(albumKey).inserted else { continue }
+            guard !AlbumEdition.owns(seeds.libraryAlbumKeys, artist: rel.artist, album: rel.album),
+                  !seeds.wasShown(kind: .album, artist: rel.artist, album: rel.album, releaseGroupMbid: rel.releaseGroupMbid),
+                  seen.insert(AlbumEdition.keys(artist: rel.artist, album: rel.album).sorted().first ?? rel.album).inserted
+            else { continue }
             position += 1
             let year = rel.releaseDate.flatMap { Int($0.prefix(4)) }
             candidates.append(Candidate(kind: .album, artist: rel.artist, album: rel.album, year: year,
                                         similarity: max(0.5, 0.9 - Double(position) * 0.02),
                                         producer: id, artistMbid: rel.artistMbid,
-                                        releaseGroupMbid: rel.releaseGroupMbid))
+                                        releaseGroupMbid: rel.releaseGroupMbid, seeds: [rel.artist]))
         }
         return candidates
     }

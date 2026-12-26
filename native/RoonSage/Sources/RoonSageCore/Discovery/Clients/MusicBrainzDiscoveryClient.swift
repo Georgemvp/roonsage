@@ -59,6 +59,8 @@ public actor MusicBrainzDiscoveryClient {
         public var name: String
         public var mbid: String
         public var relation: String            // e.g. "member of band", "collaboration"
+        /// Read from the artist you asked for: for "member of band", true when that artist is the member.
+        public var forward: Bool
     }
 
     // MARK: - Artist resolution (validation + dedup + hallucination kill)
@@ -229,7 +231,7 @@ public actor MusicBrainzDiscoveryClient {
                   let a = rel["artist"] as? [String: Any],
                   let id = a["id"] as? String, let nm = a["name"] as? String,
                   seen.insert(id).inserted else { continue }
-            out.append(MBRelatedArtist(name: nm, mbid: id, relation: type))
+            out.append(MBRelatedArtist(name: nm, mbid: id, relation: type, forward: rel["direction"] as? String != "backward"))
         }
         return out
     }

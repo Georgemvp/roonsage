@@ -40,36 +40,31 @@ public struct ListenBrainzRadioProducer: DiscoveryProducer {
         let mode = Self.radioMode(context.adventurousness)
         var byMbid: [String: Candidate] = [:]
 
-        // Artist Radio: seed on liked-first, then top-played artists.
-        var seedList: [String] = []
-        var seen = Set<String>()
-        for a in seeds.likedArtists + seeds.topArtists {
-            let k = a.lowercased()
-            guard !k.isEmpty, !disliked.contains(k), seen.insert(k).inserted else { continue }
-            seedList.append(a)
-            if seedList.count >= maxArtistSeeds { break }
-        }
+        // Artist Radio.
+        let seedList = seeds.expansionSeeds(maxArtistSeeds)
         for seed in seedList {
             guard let match = await context.musicBrainz.resolveArtist(name: seed) else { continue }
             let radio = await ListenBrainzClient.shared.artistRadio(mbid: match.mbid, mode: mode, token: creds.token ?? "")
             for r in radio {
                 let key = r.name.lowercased().trimmingCharacters(in: .whitespaces)
-                guard !key.isEmpty, !seeds.libraryArtists.contains(key), !disliked.contains(key) else { continue }
+                guard !key.isEmpty, !seeds.libraryArtists.contains(key), !disliked.contains(key),
+                      !seeds.wasShown(kind: .artist, artist: r.name, artistMbid: r.mbid) else { continue }
                 let existing = byMbid[r.mbid]
-                if existing == nil || (existing!.similarity ?? 0) < r.score {
-                    byMbid[r.mbid] = Candidate(kind: .artist, artist: r.name, similarity: r.score, producer: id, artistMbid: r.mbid)
-                }
+                byMbid[r.mbid] = Candidate(kind: .artist, artist: r.name, similarity: max(existing?.similarity ?? 0, r.score),
+                                           producer: id, artistMbid: r.mbid, seeds: (existing?.seeds ?? []) + [seed])
             }
         }
 
         // Similar-Users: the LB social graph — a few similar listeners' top artists.
-        if let token = creds.token, !token.isEmpty {
+        do {
+            let token = creds.token ?? ""
             let users = await ListenBrainzClient.shared.similarUsers(username: creds.username, token: token)
             for u in users.prefix(maxSimilarUsers) {
                 let top = await ListenBrainzClient.shared.topArtists(username: u.username, range: "month", token: token)
                 for a in top.prefix(maxPerSimilarUser) {
                     let key = a.name.lowercased().trimmingCharacters(in: .whitespaces)
-                    guard !key.isEmpty, !seeds.libraryArtists.contains(key), !disliked.contains(key) else { continue }
+                    guard !key.isEmpty, !seeds.libraryArtists.contains(key), !disliked.contains(key),
+                          !seeds.wasShown(kind: .artist, artist: a.name, artistMbid: a.mbid) else { continue }
                     // Keyed by name (mbid often absent from user-stats) so it still
                     // dedupes against itself across similar users; a real mbid, when
                     // present, is preferred as the key for a tighter dedupe.
@@ -81,8 +76,6 @@ public struct ListenBrainzRadioProducer: DiscoveryProducer {
             }
         }
 
-        return Array(byMbid.values
-            .sorted { ($0.similarity ?? 0) > ($1.similarity ?? 0) }
-            .prefix(context.perProducerLimit))
+        return DeezerRelatedProducer.best(byMbid.values, limit: context.perProducerLimit)
     }
 }

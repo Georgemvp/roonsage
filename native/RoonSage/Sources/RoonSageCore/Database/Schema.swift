@@ -996,6 +996,37 @@ enum Schema {
             }
         }
 
+        // Discovery showed the same tips for weeks: nothing remembered what it had shown beyond the batches it kept, and a
+        // thumb was lost together with its batch.
+        migrator.registerMigration("v57_discovery_memory") { db in
+            try db.alter(table: "recommendation_items") { t in t.add(column: "section", .text) }
+            try db.create(table: "discovery_shown", ifNotExists: true) { t in
+                t.primaryKey("dedup_key", .text)
+                t.column("name_key", .text).notNull()
+                t.column("artist", .text).notNull()
+                t.column("album", .text)
+                t.column("shown_at", .text).notNull()
+            }
+            try db.create(table: "discovery_votes", ifNotExists: true) { t in
+                t.primaryKey("dedup_key", .text)
+                t.column("artist", .text).notNull()
+                t.column("album", .text)
+                t.column("section", .text)
+                t.column("genres_json", .text).notNull()
+                t.column("producers_json", .text).notNull()
+                t.column("liked", .boolean).notNull()
+                t.column("voted_at", .text).notNull()
+            }
+            for r in try Row.fetchAll(db, sql: """
+                SELECT dedup_key, kind, artist, album, MAX(created_at) AS at FROM recommendation_items GROUP BY dedup_key
+            """) {
+                let kind = RecommendationKind(rawValue: r["kind"]) ?? .artist
+                let name = DiscoveryKey.dedupKey(kind: kind, artist: r["artist"], album: r["album"], artistMbid: nil, releaseGroupMbid: nil)
+                try db.execute(sql: "INSERT OR IGNORE INTO discovery_shown (dedup_key, name_key, artist, album, shown_at) VALUES (?, ?, ?, ?, ?)",
+                               arguments: [r["dedup_key"] as String, name, r["artist"] as String, r["album"] as String?, r["at"] as String])
+            }
+        }
+
         try migrator.migrate(db)
     }
 }

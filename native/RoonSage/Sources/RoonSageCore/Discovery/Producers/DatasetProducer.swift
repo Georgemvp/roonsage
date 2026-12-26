@@ -56,7 +56,7 @@ public struct DatasetProducer: DiscoveryProducer {
             let artistKey = r.artist.lowercased()
             if disliked.contains(artistKey) { continue }
             let key = "\(artistKey)|\(r.album.lowercased())"
-            if seeds.libraryAlbumKeys.contains(key) { continue }        // already owned
+            if AlbumEdition.owns(seeds.libraryAlbumKeys, artist: r.artist, album: r.album) { continue }        // already owned
             guard seenAlbum.insert(key).inserted else { continue }
             out.append(Candidate(kind: .album, artist: r.artist, album: r.album, year: r.year,
                                  genres: r.genres, similarity: r.similarity, producer: id))

@@ -14,7 +14,7 @@ public struct GapFillProducer: DiscoveryProducer {
     /// Cap on artists checked per run — each needs an MB resolve + a discography
     /// fetch, both rate-limited (digarr's DEFAULT_MAX_ARTISTS_PER_RUN = 25).
     private let maxArtists = 20
-    private let maxPerArtist = 3
+    private let maxPerArtist = 2
 
     public init() {}
 
@@ -23,23 +23,35 @@ public struct GapFillProducer: DiscoveryProducer {
     public func discover(seeds: DiscoverySeeds, context: ProducerContext) async -> [Candidate] {
         guard !seeds.topArtists.isEmpty else { return [] }
         var out: [Candidate] = []
-        for artist in seeds.topArtists.prefix(maxArtists) {
+        for artist in seeds.expansionSeeds(maxArtists) {
             guard let match = await context.musicBrainz.resolveArtist(name: artist) else { continue }
             let albums = await context.musicBrainz.studioAlbums(artistMbid: match.mbid)
             guard !albums.isEmpty else { continue }
+            // The name you know them by as well: "Yusuf / Cat Stevens" at MusicBrainz is "Cat Stevens" in the library.
             let missing = albums.filter { rg in
-                !seeds.libraryAlbumKeys.contains(Self.albumKey(artist: match.name, album: rg.title))
+                !AlbumEdition.owns(seeds.libraryAlbumKeys, artist: match.name, album: rg.title)
+                    && !AlbumEdition.owns(seeds.libraryAlbumKeys, artist: artist, album: rg.title)
+                    && !seeds.wasShown(kind: .album, artist: match.name, album: rg.title, releaseGroupMbid: rg.mbid)
             }
-            for rg in missing.prefix(maxPerArtist) {
+            guard !missing.isEmpty else { continue }
+            let loved = await ListenBrainzClient.shared.topReleaseGroups(artistMbid: match.mbid)
+            for rg in Self.mostLoved(missing, order: loved).prefix(maxPerArtist) {
                 out.append(Candidate(kind: .album, artist: match.name, album: rg.title, year: rg.year,
                                      similarity: 0.6, producer: id, artistMbid: match.mbid,
-                                     releaseGroupMbid: rg.mbid, gapPriority: 1.0))
+                                     releaseGroupMbid: rg.mbid, gapPriority: 1.0, seeds: [artist]))
             }
         }
         return Array(out.prefix(context.perProducerLimit))
     }
 
-    private static func albumKey(artist: String, album: String) -> String {
-        "\(artist.lowercased().trimmingCharacters(in: .whitespaces))|\(album.lowercased().trimmingCharacters(in: .whitespaces))"
+    /// The album most people play first. It used to be the newest, which for an artist with a long career is seldom the
+    /// one you miss. Albums ListenBrainz has no plays for follow, newest first.
+    static func mostLoved(_ albums: [MusicBrainzDiscoveryClient.MBReleaseGroup],
+                          order: [String]) -> [MusicBrainzDiscoveryClient.MBReleaseGroup] {
+        let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        return albums.enumerated().sorted { a, b in
+            let x = rank[a.element.mbid] ?? Int.max, y = rank[b.element.mbid] ?? Int.max
+            return x != y ? x < y : a.offset < b.offset
+        }.map(\.element)
     }
 }

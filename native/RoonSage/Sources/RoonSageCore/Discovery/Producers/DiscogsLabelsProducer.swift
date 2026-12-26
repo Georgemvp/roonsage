@@ -24,7 +24,7 @@ public struct DiscogsLabelsProducer: DiscoveryProducer {
 
     public func discover(seeds: DiscoverySeeds, context: ProducerContext) async -> [Candidate] {
         guard let token = context.discogsToken else { return [] }
-        let seedArtists = Array(seeds.topArtists.prefix(seedArtistCount))
+        let seedArtists = seeds.expansionSeeds(seedArtistCount)
         guard !seedArtists.isEmpty else { return [] }
 
         var known = Set(seeds.topArtists.map { $0.lowercased() })
@@ -39,11 +39,12 @@ public struct DiscogsLabelsProducer: DiscoveryProducer {
             let releases = await DiscogsClient.shared.releases(forLabel: label, limit: releasesPerLabel, token: token)
             for r in releases {
                 let key = r.artist.lowercased().trimmingCharacters(in: .whitespaces)
-                guard !key.isEmpty, !known.contains(key) else { continue }
+                guard !key.isEmpty, !known.contains(key),
+                      !seeds.wasShown(kind: .album, artist: r.artist, album: r.title) else { continue }
                 known.insert(key)   // one candidate per newly-seen artist, even if they're on several seed labels
                 out.append(Candidate(
                     kind: .album, artist: r.artist, album: r.title, year: r.year,
-                    sourceURL: "https://www.discogs.com/label/\(label.id)", producer: id))
+                    sourceURL: "https://www.discogs.com/label/\(label.id)", producer: id, seeds: [artist]))
                 if out.count >= context.perProducerLimit { return out }
             }
         }

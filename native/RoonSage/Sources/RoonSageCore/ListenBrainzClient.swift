@@ -68,7 +68,7 @@ public actor ListenBrainzClient {
     /// Resolve the username that owns `token` via GET /1/validate-token.
     /// Returns nil when the token is empty/invalid.
     public func resolveUsername(token: String) async -> String? {
-        guard let data = await get("/1/validate-token", token: token) else { return nil }
+        guard !token.isEmpty, let data = await get("/1/validate-token", token: token) else { return nil }
         struct Response: Decodable { let valid: Bool?; let user_name: String? }
         guard let r = try? JSONDecoder().decode(Response.self, from: data),
               r.valid == true, let name = r.user_name, !name.isEmpty else { return nil }
@@ -181,6 +181,7 @@ public actor ListenBrainzClient {
         public let artistMbid: String?
         public let releaseDate: String?   // "YYYY-MM-DD" (may be in the future)
         public let primaryType: String?   // "Album", "Single", "EP", …
+        public let secondaryType: String? // "Compilation", "Live", "Remix", …; nil for a studio album
         public let confidence: Int        // LB's listen-derived relevance score
     }
 
@@ -199,6 +200,7 @@ public actor ListenBrainzClient {
             let release_name: String?
             let release_group_mbid: String?
             let release_group_primary_type: String?
+            let release_group_secondary_type: String?
             let release_date: String?
             let confidence: Int?
         }
@@ -213,9 +215,25 @@ public actor ListenBrainzClient {
                                 artistMbid: rel.artist_mbids?.first,
                                 releaseDate: rel.release_date,
                                 primaryType: rel.release_group_primary_type,
+                                secondaryType: rel.release_group_secondary_type,
                                 confidence: rel.confidence ?? 0)
         }
         return Array(out.sorted { $0.confidence > $1.confidence }.prefix(maxCount))
+    }
+
+    /// `GET /1/popularity/top-release-groups-for-artist/{mbid}`: an artist's albums as release-group ids, most played by all
+    /// ListenBrainz users first. Kept for 30 days; [] when it can't be asked.
+    public func topReleaseGroups(artistMbid: String) async -> [String] {
+        guard !artistMbid.isEmpty else { return [] }
+        let key = "lb.toprg.\(artistMbid)"
+        struct R: Decodable { let release_group_mbid: String? }
+        if let data = await DiscoveryHTTPCache.shared.data(forKey: key, ttl: 30 * 24 * 3600),
+           let ids = try? JSONDecoder().decode([String].self, from: data) { return ids }
+        guard let data = await get("/1/popularity/top-release-groups-for-artist/\(artistMbid)", token: ""),
+              let rows = try? JSONDecoder().decode([R].self, from: data) else { return [] }
+        let ids = rows.compactMap(\.release_group_mbid)
+        if !ids.isEmpty, let data = try? JSONEncoder().encode(ids) { await DiscoveryHTTPCache.shared.store(data, forKey: key) }
+        return ids
     }
 
     // MARK: - Loved tracks (feedback score 1) — for the loves → likes import
@@ -270,9 +288,10 @@ public actor ListenBrainzClient {
     }
 
     private func get(_ path: String, token: String) async -> Data? {
-        guard !token.isEmpty, let url = URL(string: apiBase + path) else { return nil }
+        guard let url = URL(string: apiBase + path) else { return nil }
         var req = URLRequest(url: url)
-        req.setValue("Token \(token)", forHTTPHeaderField: "Authorization")
+        // What somebody plays is public at ListenBrainz: reading works without a token, only writing needs one.
+        if !token.isEmpty { req.setValue("Token \(token)", forHTTPHeaderField: "Authorization") }
         req.timeoutInterval = 20
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }

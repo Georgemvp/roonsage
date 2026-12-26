@@ -42,30 +42,78 @@ public actor RelatedArtistsClient {
         return data.compactMap { $0["name"] as? String }
     }
 
-    /// The 30-second MP3 preview URL of `artist`'s most popular track on Deezer —
-    /// a sonic probe for an artist we don't own (so we can CLAP-embed it and score
-    /// it against the taste centroid). Name-confirmed like `relatedArtists` (the
-    /// hit's primary artist must normalise-equal the want), so a common prefix
-    /// can't hand back an unrelated star's track. Highest Deezer `rank` (popularity)
-    /// among confirmed hits wins. nil on any lookup failure or no confirmed hit.
-    public func topTrackPreview(forArtist artist: String) async -> URL? {
-        let want = TrackIdentity.normalise(TrackIdentity.primaryArtist(artist))
-        guard !want.isEmpty else { return nil }
-        guard let searchURL = url("/search/track", query: ["q": "artist:\"\(artist)\"", "limit": "10"]),
-              let json = await getJSON(searchURL),
-              let data = json["data"] as? [[String: Any]], !data.isEmpty else { return nil }
+    /// A 30-second fragment to listen to: from `album` when Deezer has it, else the artist's best-known track.
+    public struct Fragment: Sendable, Codable, Equatable {
+        public var url: URL
+        public var title: String
+        public var album: String?
+    }
 
-        var best: (rank: Int, url: URL)?
-        for item in data {
-            let got = TrackIdentity.normalise(
-                TrackIdentity.primaryArtist((item["artist"] as? [String: Any])?["name"] as? String))
-            guard got == want,
-                  let preview = item["preview"] as? String, !preview.isEmpty,
-                  let previewURL = URL(string: preview) else { continue }
-            let rank = item["rank"] as? Int ?? 0
-            if best == nil || rank > best!.rank { best = (rank, previewURL) }
+    /// Deezer signs these addresses for about a quarter of an hour, so ask again instead of keeping one.
+    public func fragment(artist: String, album: String?) async -> Fragment? {
+        let name = artist.replacingOccurrences(of: "\"", with: "")
+        if let album, !album.isEmpty {
+            // Without a subtitle: "Tales of Mystery and Imagination: Edgar Allan Poe" has it in brackets at Deezer.
+            let base = AlbumEdition.baseTitle(album).replacingOccurrences(of: "\"", with: "")
+            let main = String(base.prefix { $0 != ":" }).trimmingCharacters(in: .whitespaces)
+            let title = main.count >= 6 ? main : base
+            if let u = url("/search/track", query: ["q": "artist:\"\(name)\" album:\"\(title)\"", "limit": "25"]),
+               let rows = (await getJSON(u))?["data"] as? [[String: Any]],
+               let hit = Self.bestFragment(rows, artist: artist, album: album) { return hit }
         }
-        return best?.url
+        // The track search misses whole catalogues ("Badfinger" gives nothing), the artist's own page does not.
+        guard let id = await artistID(artist) else { return nil }
+        if let album, !album.isEmpty,
+           let u = url("/artist/\(id)/albums", query: ["limit": "100"]),
+           let albums = (await getJSON(u))?["data"] as? [[String: Any]],
+           let hit = albums.first(where: { Self.sameForListening($0["title"] as? String ?? "", album) }),
+           let albumID = hit["id"] as? Int,
+           let tracksURL = url("/album/\(albumID)/tracks", query: ["limit": "50"]),
+           let tracks = (await getJSON(tracksURL))?["data"] as? [[String: Any]] {
+            let rows = tracks.map { $0.merging(["album": hit]) { old, _ in old } }
+            if let fragment = Self.bestFragment(rows, artist: artist, album: album) { return fragment }
+        }
+        guard let u = url("/artist/\(id)/top", query: ["limit": "10"]),
+              let rows = (await getJSON(u))?["data"] as? [[String: Any]] else { return nil }
+        return Self.bestFragment(rows, artist: artist, album: nil)
+    }
+
+    /// Deezer's id of an artist, only for a hit with the same whole name.
+    private func artistID(_ artist: String) async -> Int? {
+        let want = AlbumEdition.artistKey(artist)
+        guard !want.isEmpty, let u = url("/search/artist", query: ["q": artist, "limit": "5"]),
+              let hits = (await getJSON(u))?["data"] as? [[String: Any]] else { return nil }
+        return hits.first { AlbumEdition.artistKey($0["name"] as? String ?? "") == want }?["id"] as? Int
+    }
+
+    static func sameForListening(_ a: String, _ b: String) -> Bool { AlbumEdition.same(a, b) || startsAlike(a, b) }
+
+    /// The most popular track with a fragment, by this artist and (when given) on this album in any edition.
+    static func bestFragment(_ rows: [[String: Any]], artist: String, album: String?) -> Fragment? {
+        let want = AlbumEdition.artistKey(artist)
+        var best: (rank: Int, hit: Fragment)?
+        for row in rows {
+            guard let name = (row["artist"] as? [String: Any])?["name"] as? String,
+                  !want.isEmpty, want == AlbumEdition.artistKey(name),
+                  let title = row["title"] as? String,
+                  let s = row["preview"] as? String, !s.isEmpty, let u = URL(string: s) else { continue }
+            let on = (row["album"] as? [String: Any])?["title"] as? String
+            if let album, !sameForListening(on ?? "", album) { continue }
+            let rank = row["rank"] as? Int ?? 0
+            if best == nil || rank > best!.rank { best = (rank, Fragment(url: u, title: title, album: on)) }
+        }
+        return best?.hit
+    }
+
+    /// One title is the other plus a subtitle. Good enough to pick a fragment, not to call an album owned.
+    static func startsAlike(_ a: String, _ b: String) -> Bool {
+        func words(_ s: String) -> [String] {
+            s.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+                .split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        }
+        let (x, y) = (words(a), words(b))
+        let n = min(x.count, y.count)
+        return n >= 3 && x.prefix(n) == y.prefix(n)
     }
 
     // MARK: HTTP (shares Deezer's rate limit with DeezerClient through ProviderGate)

@@ -43,6 +43,8 @@ public actor RequestLimiter {
     /// connection rather than a stream of requests.
     public static func budget(forPath path: String) -> Budget? {
         if path.hasPrefix("/health") || path.hasPrefix("/events") { return nil }
+        // Asking how a discovery pass is doing is one database row, not the pass itself.
+        if path.hasPrefix("/discovery/run-status") { return defaultBudget }
         if path.hasPrefix("/generate") || path.hasPrefix("/discovery/run")
             || path.hasPrefix("/library") || path.hasPrefix("/discover-weekly/refresh") {
             return heavyBudget

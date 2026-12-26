@@ -32,7 +32,8 @@ public struct ReleaseRadarProducer: DiscoveryProducer {
             let fresh = Self.newReleasesSinceSeen(sortedByDateDesc: albums, lastSeen: artist.lastSeenReleaseGroup)
             for rg in fresh.prefix(maxPerArtist) {
                 out.append(Candidate(kind: .album, artist: artist.displayName, album: rg.title, year: rg.year,
-                                     similarity: 0.8, producer: id, artistMbid: mbid, releaseGroupMbid: rg.mbid))
+                                     similarity: 0.8, producer: id, artistMbid: mbid, releaseGroupMbid: rg.mbid,
+                                     seeds: [artist.displayName]))
             }
         }
         return Array(out.prefix(context.perProducerLimit))

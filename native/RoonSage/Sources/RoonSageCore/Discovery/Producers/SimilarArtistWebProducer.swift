@@ -22,17 +22,8 @@ public struct SimilarArtistWebProducer: DiscoveryProducer {
     public func discover(seeds: DiscoverySeeds, context: ProducerContext) async -> [Candidate] {
         guard let creds = context.lastfm else { return [] }
 
-        // Liked artists first (strongest taste signal), then top-played. Deduped,
-        // capped. Skip disliked seeds outright.
         let disliked = Set(seeds.dislikedArtists.map { $0.lowercased() })
-        var seedList: [String] = []
-        var seen = Set<String>()
-        for a in seeds.likedArtists + seeds.topArtists {
-            let k = a.lowercased()
-            guard !k.isEmpty, !disliked.contains(k), seen.insert(k).inserted else { continue }
-            seedList.append(a)
-            if seedList.count >= maxSeeds { break }
-        }
+        let seedList = seeds.expansionSeeds(maxSeeds)
         guard !seedList.isEmpty else { return [] }
 
         // Neighbours we should NOT re-suggest: the seeds themselves and anything
@@ -43,10 +34,14 @@ public struct SimilarArtistWebProducer: DiscoveryProducer {
                 artist: seed, apiKey: creds.apiKey, limit: neighboursPerSeed)
             for s in sims {
                 let key = s.name.lowercased().trimmingCharacters(in: .whitespaces)
-                guard !key.isEmpty, !seeds.libraryArtists.contains(key), !disliked.contains(key) else { continue }
-                let cand = Candidate(kind: .artist, artist: s.name,
-                                     similarity: s.match ?? 0.5, producer: id, artistMbid: s.mbid)
-                if let existing = byName[key], (existing.similarity ?? 0) >= (cand.similarity ?? 0) { continue }
+                guard !key.isEmpty, !seeds.libraryArtists.contains(key), !disliked.contains(key),
+                      !seeds.wasShown(kind: .artist, artist: s.name) else { continue }
+                var cand = Candidate(kind: .artist, artist: s.name,
+                                     similarity: s.match ?? 0.5, producer: id, artistMbid: s.mbid, seeds: [seed])
+                if let existing = byName[key] {
+                    cand.seeds = existing.seeds + cand.seeds
+                    cand.similarity = max(existing.similarity ?? 0, cand.similarity ?? 0)
+                }
                 byName[key] = cand
             }
         }

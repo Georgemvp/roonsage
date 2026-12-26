@@ -16,7 +16,7 @@ extension RoonClient {
     /// Daily re-run cadence on the server build.
     nonisolated static let discoveryRefreshInterval: UInt64 = 24 * 60 * 60 * 1_000_000_000
     /// Max recommendations kept per batch.
-    nonisolated static let discoveryMaxItems = 60
+    nonisolated static let discoveryMaxItems = 40
     /// Batches kept after pruning (F12b: the weekly digest draws from every
     /// retained batch, so this must span at least a week of daily runs).
     nonisolated static let discoveryBatchRetention = 14
@@ -27,13 +27,11 @@ extension RoonClient {
     /// Hourly digest tries per ISO week before giving up (watermark → 0), so a
     /// persistently failing Qobuz save doesn't retry — and log — every hour forever.
     nonisolated static let discoveryDigestMaxAttempts = 3
-    /// How many top items of a batch get the CLAP sonic-fit re-rank (fase 1) — each
-    /// costs a Deezer preview fetch + a CLAP embed, so bounded to the batch head.
-    nonisolated static let sonicFitTopK = 15
-    /// Stronger nudge weight for a text-vibe run (fase 2): the query IS the intent,
-    /// so let sonic fit swing the ranking harder (and over the whole batch) than the
-    /// gentle ±`sonicFitWeight` used to break ties on a normal run.
-    nonisolated static let sonicFitTextWeight = 0.30
+    /// How long a tip stays away after it was shown.
+    nonisolated static let discoveryRepeatDays = 21
+    /// Stronger weight for a text-vibe run (fase 2): the query IS the intent, so let the
+    /// sound swing the ranking harder than on a normal run.
+    nonisolated static let sonicFitTextWeight = 0.40
 
     /// The producers that run each pipeline pass. Ships every Last.fm/MusicBrainz/
     /// ListenBrainz/AI producer; the gated Deezer/Spotify/Discogs producers (each
@@ -108,8 +106,8 @@ extension RoonClient {
         set { UserDefaults.standard.set(max(0, newValue), forKey: "discovery_cooldown_days") }
     }
 
-    /// CLAP long-tail (fase 1): re-rank the top of each batch by sonic fit — a
-    /// Deezer preview per top candidate, CLAP-embedded and cosined against the
+    /// CLAP long-tail (fase 1): rank the candidates by sonic fit — a
+    /// Deezer preview per candidate, CLAP-embedded and cosined against the
     /// taste centroid. Default on; degrades to a no-op without CLAP models, a taste
     /// centroid, or a resolvable preview. Server-side, like the other knobs.
     public var discoverySonicFit: Bool {
@@ -192,7 +190,11 @@ extension RoonClient {
     /// Status of the newest batch (for the "Ververs" spinner / empty state).
     public func discoveryRunStatus() async -> DiscoveryRunStatus {
         if isRemote { return await fetchDiscoveryStatusFromServer() }
-        return (try? await database?.latestBatchStatus()) ?? DiscoveryRunStatus(status: "idle", itemCount: 0, createdAt: nil)
+        var status = (try? await database?.latestBatchStatus()) ?? DiscoveryRunStatus(status: "idle", itemCount: 0, createdAt: nil)
+        // A batch is only stored once the pass is done, so the database alone never says "running":
+        // whoever polled this saw the previous batch as "complete" and stopped waiting at once.
+        if discoveryRunning { status.status = "running" }
+        return status
     }
 
     /// Aggregate stats for the "Ontdek-inzichten" dashboard. Server reads its DB;
@@ -316,7 +318,12 @@ extension RoonClient {
             listenLimit: Self.discoveryRecentListenWindow)) ?? []
         let playCounts = Self.mergeRecentFirst(recent: recentCounts, allTime: allTimeCounts, limit: 60)
         var topArtists = playCounts.map { $0.artist }
-        let hints = await feedbackArtistHints()
+        // A thumb on a tip counts from the next round on: a liked artist is searched from,
+        // a new artist you turned down is not, and neither is anybody like them named by the AI.
+        let votes = (try? await db.discoveryVotes()) ?? []
+        var hints = await feedbackArtistHints()
+        hints.liked = votes.filter(\.liked).map(\.artist) + hints.liked
+        hints.disliked += votes.filter { !$0.liked && $0.section != .missing }.map(\.artist)
         let libraryArtists = (try? await db.libraryArtistSet()) ?? []
         let libraryGenres = (try? await db.libraryGenreSet()) ?? []
         let genreVocabulary = (try? await db.genreVocabularySet()) ?? []
@@ -384,10 +391,15 @@ extension RoonClient {
             sonicTarget = textVec   // re-rank the head toward the requested vibe
         }
 
+        let now = Date()
+        let tips = (try? await db.shownTips(since: now.addingTimeInterval(-Double(Self.discoveryRepeatDays) * 86400))) ?? []
+        let shown = Dictionary(tips.flatMap { [($0.dedupKey, $0.shownAt), ($0.nameKey, $0.shownAt)] }, uniquingKeysWith: max)
         let seeds = DiscoverySeeds(
             topArtists: topArtists, likedArtists: hints.liked, dislikedArtists: hints.disliked,
             libraryArtists: libraryArtists, libraryGenres: libraryGenres, libraryAlbumKeys: libraryAlbumKeys,
-            watchlist: watchlist, tasteVector: tasteVector)
+            watchlist: watchlist, tasteVector: tasteVector, shown: Set(shown.keys),
+            shownNames: tips.map(\.artist),
+            rotation: Int(now.timeIntervalSince1970 / 86400))
 
         guard !topArtists.isEmpty || !hints.liked.isEmpty || !watchlist.isEmpty else {
             Log.info("Ontdekkingen: nog geen luistergeschiedenis/feedback om op te seeden — overgeslagen", category: .roon)
@@ -421,9 +433,13 @@ extension RoonClient {
             return LastfmCredentials(apiKey: k, username: u)
         }()
         let listenBrainz: ListenBrainzCredentials? = await {
-            guard let token = KeychainStore.load(key: "listenbrainz_token"), !token.isEmpty else { return nil }
-            guard let username = await ListenBrainzClient.shared.resolveUsername(token: token) else { return nil }
-            return ListenBrainzCredentials(username: username, token: token)
+            if let token = KeychainStore.load(key: "listenbrainz_token"), !token.isEmpty,
+               let username = await ListenBrainzClient.shared.resolveUsername(token: token) {
+                return ListenBrainzCredentials(username: username, token: token)
+            }
+            // The name alone is enough: what is asked for here is public.
+            let name = (UserDefaults.standard.string(forKey: "listenbrainz_user") ?? "").trimmingCharacters(in: .whitespaces)
+            return name.isEmpty ? nil : ListenBrainzCredentials(username: name)
         }()
         let discogsToken = KeychainStore.load(key: "discogs_token").flatMap { $0.isEmpty ? nil : $0 }
         let llmConfig = LLMConfigStore.load()
@@ -453,43 +469,32 @@ extension RoonClient {
             rejections: (try? await db.activeRejections()) ?? [:],
             cooldownDays: discoveryRejectionCooldownDays, scoreThreshold: 0.35, now: Date())
 
-        let rates = await feedbackGenreRates()
+        let rates = Self.genreRates(await feedbackGenreRates(), votes: votes)
 
         // C3: per-producer accept-rate (the same signal the "Ontdek-inzichten"
         // dashboard shows) so the scorer can lightly favour producers you keep and
         // trim ones you keep skipping. Empty on day one → no effect.
-        let producerReliability: [String: Double] = await {
-            guard let inp = try? await db.discoveryStatsInputs() else { return [:] }
-            let stats = DiscoveryStatsBuilder.build(
-                items: inp.facts, lifetimeAccepted: inp.accepted, lifetimeRejected: inp.rejected,
-                latestPending: inp.latestPending, generatedAt: "")
-            return stats.producers.reduce(into: [String: Double]()) { acc, p in
-                if let r = p.acceptRate { acc[p.producer] = r }
-            }
-        }()
+        // From the votes, which outlive the batches; one thumb moves a producer a little, ten move it a lot.
+        let producerReliability = Self.producerRates(votes)
 
-        let pipeline = DiscoveryPipeline(producers: activeDiscoveryProducers,
+        var pipeline = DiscoveryPipeline(producers: activeDiscoveryProducers,
                                          weights: .tuned(adventurousness: discoveryAdventurousness))
+        // CLAP long-tail (fase 1): listen to a fragment of every serious candidate and rank on how it compares with your
+        // taste, or with the vibe that was asked for.
+        if discoverySonicFit, let centroid = sonicTarget, !centroid.isEmpty, let fit = await SonicFit.shared.provider {
+            pipeline.sonicFit = { artist, album in
+                guard let f = await RelatedArtistsClient.shared.fragment(artist: artist, album: album) else { return nil }
+                return await fit.cosineToTaste(previewURL: f.url, centroid: centroid)
+            }
+            if textQuery != nil { pipeline.sonicWeight = Self.sonicFitTextWeight }
+        }
         let outcome = await pipeline.run(
             seeds: seeds, context: context, qobuzCreds: qobuz,
             libraryGenres: libraryGenres, genreVocabulary: genreVocabulary, feedbackGenreRates: rates,
             producerReliability: producerReliability, adventurousness: discoveryAdventurousness,
-            filterContext: filterCtx, maxItems: Self.discoveryMaxItems, now: Date())
-        let ranked = outcome.items
-
-        // CLAP long-tail (fase 1): sonic-fit re-rank of the batch head — score the
-        // top candidates by how their Deezer-preview CLAP embedding cosines with
-        // the taste centroid, so the strongest sonic matches surface first.
-        // A text-vibe run re-ranks the WHOLE batch with a stronger weight so the
-        // requested vibe visibly drives the ordering (not just the top-15 tie-break
-        // of a normal run); a normal run keeps the gentle bounded head re-rank.
-        let stored: [DatabaseManager.StoredRecommendation]
-        if textQuery != nil {
-            stored = await applySonicFitRerank(ranked, centroid: sonicTarget,
-                                               topK: ranked.count, weight: Self.sonicFitTextWeight)
-        } else {
-            stored = await applySonicFitRerank(ranked, centroid: sonicTarget)
-        }
+            filterContext: filterCtx, shown: shown, listening: (try? await db.artistListening()) ?? .init(),
+            maxItems: Self.discoveryMaxItems, now: now)
+        let stored = outcome.items
 
         // Advance each watchlist artist's "newest release seen" watermark, so
         // Release-Radar doesn't keep re-surfacing the same release attempt forever
@@ -522,97 +527,32 @@ extension RoonClient {
         // pick highlights from even right before its own scheduled day.
         try? await db.pruneOldBatches(keeping: Self.discoveryBatchRetention)
         Log.info("Ontdekkingen (\(effectiveTrigger)): \(stored.count) aanbevelingen opgeslagen (batch \(batchID.map(String.init) ?? "?"))", category: .roon)
-        if batchID != nil { await generateExplanations(db: db, llmConfig: llmConfig, count: stored.count) }
         return batchID
     }
 
-    /// CLAP long-tail (fase 1): re-rank the top `sonicFitTopK` of a batch by sonic
-    /// fit. For each, resolve a Deezer preview of the artist's most popular track,
-    /// CLAP-embed it, cosine against the taste centroid, and apply a bounded nudge;
-    /// then re-sort that head. Best-effort throughout — no CLAP model, no centroid,
-    /// or no resolvable/embeddable preview leaves an item's score untouched, so the
-    /// batch simply degrades to its pre-sonic ranking. Per-run memo keyed on the
-    /// (lowercased) artist so a repeated artist costs one preview lookup, not many.
-    private func applySonicFitRerank(_ stored: [DatabaseManager.StoredRecommendation],
-                                     centroid: [Float]?, topK: Int = sonicFitTopK,
-                                     weight: Double = DiscoverySonicFit.sonicFitWeight)
-        async -> [DatabaseManager.StoredRecommendation] {
-        guard discoverySonicFit, let centroid, !centroid.isEmpty,
-              let fit = await SonicFit.shared.provider else { return stored }
-        let k = min(topK, stored.count)
-        guard k > 0 else { return stored }
-
-        var head = Array(stored.prefix(k))
-        let tail = Array(stored.dropFirst(k))
-        var memo: [String: Double] = [:]
-        var applied = 0
-        for i in head.indices {
-            let key = head[i].artist.lowercased().trimmingCharacters(in: .whitespaces)
-            guard !key.isEmpty else { continue }
-            let cosine: Double?
-            if let cached = memo[key] {
-                cosine = cached
-            } else if let url = await RelatedArtistsClient.shared.topTrackPreview(forArtist: head[i].artist),
-                      let c = await fit.cosineToTaste(previewURL: url, centroid: centroid) {
-                memo[key] = c
-                cosine = c
-            } else {
-                cosine = nil
-            }
-            if let cosine {
-                head[i].score = min(max(head[i].score + DiscoverySonicFit.nudge(cosine: cosine, weight: weight), 0), 1)
-                applied += 1
+    /// The thumbs on tips as (likes, all) per key.
+    nonisolated private static func tally(_ votes: [DatabaseManager.DiscoveryVote],
+                                          by keys: (DatabaseManager.DiscoveryVote) -> [String]) -> [String: (likes: Int, all: Int)] {
+        votes.reduce(into: [:]) { acc, v in
+            for k in Set(keys(v)) {
+                let t = acc[k] ?? (0, 0)
+                acc[k] = (t.likes + (v.liked ? 1 : 0), t.all + 1)
             }
         }
-        head.sort { $0.score > $1.score }
-        if applied > 0 {
-            Log.info("Ontdekkingen: sonische-fit re-rank toegepast op \(applied)/\(k) topkandidaten", category: .roon)
-        }
-        return head + tail
     }
 
-    /// Fill in the "waarom past dit"-card for every item of the just-stored batch:
-    /// reuse a cached explanation when this exact recommendation (dedup_key) was
-    /// already explained under the same signature, otherwise ask the LLM once for
-    /// every miss in a single batched call. Never blocks the batch — a fully
-    /// failed call just leaves the templated fallback (the feed already treats
-    /// `explanation` as optional).
-    private func generateExplanations(db: DatabaseManager, llmConfig: LLMConfig, count: Int) async {
-        let rows = (try? await db.latestRecommendationItems(limit: count)) ?? []
-        guard !rows.isEmpty else { return }
+    /// Share of liked tips per producer, held near a half until there are enough of them: one thumb down must not
+    /// silence a producer.
+    nonisolated static func producerRates(_ votes: [DatabaseManager.DiscoveryVote]) -> [String: Double] {
+        tally(votes) { $0.producers }.mapValues { Double($0.likes + 1) / Double($0.all + 2) }
+    }
 
-        // Rows needing a fresh explanation, paired with their signature and the
-        // 1-based prompt index — cached hits are written immediately and excluded.
-        var misses: [(row: DatabaseManager.RecommendationRow, sig: String)] = []
-        for row in rows {
-            let sourceLabels = row.sources.map { $0.producer }
-            let sig = DiscoveryExplanations.signature(artist: row.artist, album: row.album,
-                                                      sourceLabels: sourceLabels, genres: row.genres)
-            if let cached = try? await db.cachedExplanation(dedupKey: row.dedupKey, sig: sig), !cached.isEmpty {
-                try? await db.setRecommendationExplanation(id: row.id, explanation: cached, sig: sig)
-            } else {
-                misses.append((row, sig))
-            }
-        }
-        guard !misses.isEmpty else { return }
-
-        let promptItems = misses.enumerated().map { i, m in
-            DiscoveryExplanations.Item(index: i + 1, artist: m.row.artist, album: m.row.album,
-                                       sourceLabels: m.row.sources.map { $0.producer }, genres: m.row.genres)
-        }
-        let (system, user) = DiscoveryExplanations.buildPrompt(promptItems)
-        let parsed: [Int: String]
-        if let raw = try? await LLMClient.shared.complete(
-            system: system, user: user, config: llmConfig, jsonMode: true, temperature: 0.5, maxTokens: 2048) {
-            parsed = DiscoveryExplanations.parseResponse(raw)
-        } else {
-            parsed = [:]
-        }
-
-        for (i, m) in misses.enumerated() {
-            let sourceCount = m.row.sources.count
-            let text = parsed[i + 1] ?? DiscoveryExplanations.fallback(sourceCount: sourceCount, genres: m.row.genres)
-            try? await db.setRecommendationExplanation(id: m.row.id, explanation: text, sig: m.sig)
+    /// The genre rates of the track thumbs, with the thumbs on tips. A genre with both gets the mean.
+    nonisolated static func genreRates(_ tracks: [String: (approve: Double, strongNeg: Double)],
+                                       votes: [DatabaseManager.DiscoveryVote]) -> [String: (approve: Double, strongNeg: Double)] {
+        tally(votes) { $0.genres.map { $0.lowercased() } }.reduce(into: tracks) { acc, e in
+            let rate = Double(e.value.likes + 1) / Double(e.value.all + 2)
+            acc[e.key] = acc[e.key].map { (($0.approve + rate) / 2, ($0.strongNeg + 1 - rate) / 2) } ?? (rate, 1 - rate)
         }
     }
 
@@ -645,7 +585,8 @@ extension RoonClient {
         }
         // 2. Follow the artist (Release-Radar).
         try? await db.addToWatchlist(artist: row.artist, mbid: row.artistMbid, displayName: row.artist, source: "accept")
-        // 3. Mark accepted.
+        // 3. Mark accepted, and remember it for the next rounds.
+        try? await db.recordDiscoveryVote(row, liked: true)
         try? await db.setRecommendationStatus(id: id, status: "accepted")
         return true
     }
@@ -680,6 +621,13 @@ extension RoonClient {
         guard let db = database, let row = try? await db.recommendationRow(id: id) else { return false }
         try? await db.recordRejection(dedupKey: row.dedupKey, kind: row.kind,
                                       artist: row.artist, album: row.album, permanent: permanent)
+        if row.section == .new, row.kind == .album {
+            // Nobody you know: turning down the album is turning down the artist.
+            try? await db.recordRejection(
+                dedupKey: DiscoveryKey.dedupKey(kind: .artist, artist: row.artist, album: nil, artistMbid: nil, releaseGroupMbid: nil),
+                kind: .artist, artist: row.artist, album: nil, permanent: permanent)
+        }
+        try? await db.recordDiscoveryVote(row, liked: false)
         let iso = ISO8601DateFormatter().string(from: Date())
         try? await db.setRecommendationStatus(id: id, status: "rejected", rejectedAt: iso)
         return true
@@ -693,13 +641,19 @@ extension RoonClient {
     }
 
     public func discoveryRunStatusData() async -> Data {
-        let status = (try? await database?.latestBatchStatus()) ?? DiscoveryRunStatus(status: "idle", itemCount: 0, createdAt: nil)
-        return (try? JSONEncoder().encode(status)) ?? Data("{}".utf8)
+        (try? JSONEncoder().encode(await discoveryRunStatus())) ?? Data("{}".utf8)
     }
 
     public func discoveryStatsData() async -> Data {
         let stats = await localDiscoveryStats()
         return (try? JSONEncoder().encode(stats)) ?? Data("{}".utf8)
+    }
+
+    /// A fragment of one tip to listen to: `{"url", "title", "album"}`, or nil when Deezer has none.
+    public func discoveryFragmentData(itemID: Int64) async -> Data? {
+        guard let db = database, let row = try? await db.recommendationRow(id: itemID),
+              let f = await RelatedArtistsClient.shared.fragment(artist: row.artist, album: row.album) else { return nil }
+        return try? JSONEncoder().encode(f)
     }
 
     public func handleDiscoveryAction(_ path: String, body: Data) async -> Bool {

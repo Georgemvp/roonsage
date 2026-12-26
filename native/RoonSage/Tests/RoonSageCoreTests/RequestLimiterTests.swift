@@ -18,6 +18,7 @@ final class RequestLimiterTests: XCTestCase {
     func testExpensiveRoutesShareTheHeavyBucket() {
         XCTAssertEqual(RequestLimiter.bucketClass(forPath: "/generate"), "heavy")
         XCTAssertEqual(RequestLimiter.bucketClass(forPath: "/discovery/run"), "heavy")
+        XCTAssertEqual(RequestLimiter.bucketClass(forPath: "/discovery/run-status"), "default")
         XCTAssertEqual(RequestLimiter.bucketClass(forPath: "/library"), "heavy")
         XCTAssertEqual(RequestLimiter.bucketClass(forPath: "/discover-weekly/refresh"), "heavy")
         XCTAssertEqual(RequestLimiter.bucketClass(forPath: "/playback"), "default")

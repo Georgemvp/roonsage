@@ -477,6 +477,16 @@ extension DatabaseManager {
         }) ?? [:]
     }
 
+    /// A refresh that failed: note why, and leave the recommendations and their date alone.
+    public func recordListenBrainzRecError(_ error: String) async throws {
+        try await pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO listenbrainz_recs_state (id, fetched_at, error) VALUES (1, 0, ?)
+                ON CONFLICT(id) DO UPDATE SET error = excluded.error
+            """, arguments: [error])
+        }
+    }
+
     public func listenBrainzRecState() async -> [String: Any] {
         (try? await pool.read { db in
             guard let r = try Row.fetchOne(db, sql: "SELECT * FROM listenbrainz_recs_state WHERE id = 1") else {
