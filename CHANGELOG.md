@@ -17,6 +17,10 @@ summarise the major native milestones. RoonSage began as a Docker web app; that
 source and its changelog were removed on 2026-12-25 and are still in the git
 history.
 
+### Analyzer v3.0.2 — covers of scheduled playlists (2026-12-26)
+
+- **Covers:** a scheduled playlist got a black cover with only its name, because the planner looked for the album art under the wrong key. The cover shows up to four albums of the mix again. When no album art can be read, Plex keeps the cover it has instead of getting an empty one.
+
 ### Analyzer v3.0.1 — one server, one web page (2026-12-25)
 
 MediaSage's mixes, planner and web page are part of the Analyzer. This version makes them do what MediaSage did, and tells what goes wrong.

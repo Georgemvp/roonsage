@@ -113,6 +113,13 @@ final class UnifiedCuratorTests: XCTestCase {
         XCTAssertEqual(Array(png!.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
     }
 
+    /// The scheduler hands over image keys, the cover route bare album keys: both have to find the album.
+    func testCoverAlbumsComeFromImageKeysAndAlbumKeys() {
+        XCTAssertEqual(
+            MixScheduler.coverAlbums(["plex::174035|black\u{1f}blue", "plex::158438", "174035", "local::blue|black", "", "plex::9|a|b"]),
+            ["174035", "158438", "9"])
+    }
+
     // MARK: - MixScheduler
 
     func testMixSchedulerNextRunAtDayparts() {

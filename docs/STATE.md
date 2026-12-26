@@ -23,6 +23,10 @@ het streamen en de sonische analyse; de analyzer voegt BPM/Camelot/vectoren toe 
 DJ, Song Paths, Alchemy en Sonic DNA. De server is optioneel, nooit vereist.
 
 ## Now
+**2026-12-26, branch `fix/playlist-cover-art`: analyzer 3.0.2 — hoezen van geplande playlists.**
+- De planner gaf `uploadCover` hoessleutels (`plex::174035|artiest…`) in plaats van albumsleutels; geen enkele hoes werd gevonden en Plex kreeg een zwart vlak met de naam. `MixScheduler.coverAlbums` leest beide vormen; zonder één plaatje wordt er niets geüpload.
+- Een hoes met de hand opnieuw maken: `POST /api/schedules/<id>/cover`.
+
 **2026-12-25: analyzer 3.0.1 — gemerged, uitgerold op de mini en de enige server.**
 - **Stand:** de container `mediasage` is op 25-12 om 18:38 gestopt (niet verwijderd: `docker start mediasage` is de weg terug, maar zet dan eerst de vijf mixen uit). De vijf geplande mixen staan aan in RoonSage; de Dagdeelmix is die avond echt ververst. MacStatus kopieert geen ijking meer naar de analyzer.
 - **Hersteld:** AI-fouten zijn zichtbaar in plaats van stil aangevuld; alleen Plex-nummers in een mix; Plex-import las sinds 17-12 "Audiobooks" (1.391) in plaats van "Music" (76.271); live-herkenning op hele woorden (migratie `v56`, ~2.600 nummers terug); demo's en studiotakes blijven eruit; verzoeklimiet niet meer voor eigen Mac.
