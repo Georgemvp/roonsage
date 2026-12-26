@@ -19,7 +19,7 @@ history.
 
 ### Analyzer v3.1.0 — discoveries that are new, and that you can hear (2026-12-26)
 
-- **Two groups:** *new for you* holds artists you don't have yet, each with an album to start with; *missing from your collection* holds albums by artists you already play. One tip per artist, 40 in all.
+- **Two groups:** *new for you* holds artists you don't have yet, each with an album to start with; *missing from your collection* holds albums by artists you already play. One tip per artist, two at most that hang on the same artist of yours, 40 in all.
 - **Nothing you own:** another edition of an album (remaster, deluxe, "The" or not, a subtitle) counts as owned. A tip that you have seen stays away for three weeks.
 - **More sources take part:** the AI's tips were lost when its reply was cut off, the ListenBrainz sources only worked with a token, and the artists you like were always asked in alphabetical order, so every round started from the same few. Each source now gets a fair share.
 - **Sound:** the 30-second fragment of a tip is compared with your taste for 90 candidates, and weighs by rank.

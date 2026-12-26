@@ -78,6 +78,24 @@ public actor RelatedArtistsClient {
         return Self.bestFragment(rows, artist: artist, album: nil)
     }
 
+    /// The albums of an artist, the ones with most fans first. Every edition has its own fans, so a title can come twice.
+    public func albumTitlesByFans(artist: String) async -> [String] {
+        await albums(artist).filter { $0["record_type"] as? String == "album" }
+            .sorted { ($0["fans"] as? Int ?? 0) > ($1["fans"] as? Int ?? 0) }
+            .compactMap { $0["title"] as? String }
+    }
+
+    /// Deezer's cover of this very album, for when the Cover Art Archive has none.
+    public func albumCover(artist: String, album: String) async -> URL? {
+        let hit = await albums(artist).first { AlbumEdition.same($0["title"] as? String ?? "", album) }
+        return (hit?["cover_big"] as? String).flatMap(URL.init(string:))
+    }
+
+    private func albums(_ artist: String) async -> [[String: Any]] {
+        guard let id = await artistID(artist), let u = url("/artist/\(id)/albums", query: ["limit": "100"]) else { return [] }
+        return (await getJSON(u))?["data"] as? [[String: Any]] ?? []
+    }
+
     /// Deezer's id of an artist, only for a hit with the same whole name.
     private func artistID(_ artist: String) async -> Int? {
         let want = AlbumEdition.artistKey(artist)

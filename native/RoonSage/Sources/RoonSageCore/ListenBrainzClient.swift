@@ -222,14 +222,15 @@ public actor ListenBrainzClient {
     }
 
     /// `GET /1/popularity/top-release-groups-for-artist/{mbid}`: an artist's albums as release-group ids, most played by all
-    /// ListenBrainz users first. Kept for 30 days; [] when it can't be asked.
-    public func topReleaseGroups(artistMbid: String) async -> [String] {
+    /// ListenBrainz users first. Kept for 30 days; [] when it can't be asked. ListenBrainz wants a token for this one.
+    public func topReleaseGroups(artistMbid: String, token: String) async -> [String] {
         guard !artistMbid.isEmpty else { return [] }
         let key = "lb.toprg.\(artistMbid)"
         struct R: Decodable { let release_group_mbid: String? }
         if let data = await DiscoveryHTTPCache.shared.data(forKey: key, ttl: 30 * 24 * 3600),
            let ids = try? JSONDecoder().decode([String].self, from: data) { return ids }
-        guard let data = await get("/1/popularity/top-release-groups-for-artist/\(artistMbid)", token: ""),
+        guard !token.isEmpty,
+              let data = await get("/1/popularity/top-release-groups-for-artist/\(artistMbid)", token: token),
               let rows = try? JSONDecoder().decode([R].self, from: data) else { return [] }
         let ids = rows.compactMap(\.release_group_mbid)
         if !ids.isEmpty, let data = try? JSONEncoder().encode(ids) { await DiscoveryHTTPCache.shared.store(data, forKey: key) }

@@ -34,7 +34,7 @@ public struct GapFillProducer: DiscoveryProducer {
                     && !seeds.wasShown(kind: .album, artist: match.name, album: rg.title, releaseGroupMbid: rg.mbid)
             }
             guard !missing.isEmpty else { continue }
-            let loved = await ListenBrainzClient.shared.topReleaseGroups(artistMbid: match.mbid)
+            let loved = await Self.lovedOrder(missing, artist: match.name, artistMbid: match.mbid, context: context)
             for rg in Self.mostLoved(missing, order: loved).prefix(maxPerArtist) {
                 out.append(Candidate(kind: .album, artist: match.name, album: rg.title, year: rg.year,
                                      similarity: 0.6, producer: id, artistMbid: match.mbid,
@@ -42,6 +42,21 @@ public struct GapFillProducer: DiscoveryProducer {
             }
         }
         return Array(out.prefix(context.perProducerLimit))
+    }
+
+    /// Which of these albums people love most, as release-group ids: by plays at ListenBrainz when there is a token, else by
+    /// fans at Deezer.
+    static func lovedOrder(_ albums: [MusicBrainzDiscoveryClient.MBReleaseGroup], artist: String, artistMbid: String,
+                           context: ProducerContext) async -> [String] {
+        guard albums.count > 1 else { return albums.map(\.mbid) }
+        let played = await ListenBrainzClient.shared.topReleaseGroups(artistMbid: artistMbid,
+                                                                      token: context.listenBrainz?.token ?? "")
+        if !played.isEmpty { return played }
+        return order(albums, byTitles: await RelatedArtistsClient.shared.albumTitlesByFans(artist: artist))
+    }
+
+    static func order(_ albums: [MusicBrainzDiscoveryClient.MBReleaseGroup], byTitles titles: [String]) -> [String] {
+        titles.compactMap { t in albums.first { AlbumEdition.same($0.title, t) }?.mbid }
     }
 
     /// The album most people play first. It used to be the newest, which for an artist with a long career is seldom the

@@ -75,6 +75,7 @@ struct DiscoveryPipeline {
     /// Cap on candidates carried into MB resolution (bounds the 1.1s/req budget).
     var preResolveCap = 120
     /// After this many seconds of looking up names, go on with what is known, if that is enough to choose from.
+    static let maxPerSeed = 2
     static let lookupPatience: TimeInterval = 240
     static let enoughResolved = 60
     /// How a fragment of an artist (or album) sounds against your taste, as a CLAP cosine; nil without a model.
@@ -307,15 +308,15 @@ struct DiscoveryPipeline {
         scored = await listen(to: scored)
 
         // 7. Choose, then look up what only the chosen ones need: an album to start with, and the cover.
-        var selected = Self.select(scored, maxItems: maxItems)
-        await addAlbumToStartWith(&selected, musicBrainz: context.musicBrainz)
+        var selected = await chooseWithAlbums(scored, maxItems: maxItems, context: context)
         // The REAL cover from the Cover Art Archive, by release-group MBID. Never another cover of the same artist: for an
         // album that reads as wrong art. Only fills art, not playability; the qobuzAlbumID stays nil.
         for idx in selected.indices {
-            guard selected[idx].item.imageURL == nil,
-                  let rg = selected[idx].item.releaseGroupMbid, !rg.isEmpty,
-                  let url = await context.musicBrainz.coverArt(releaseGroupMbid: rg) else { continue }
-            selected[idx].item.imageURL = url.absoluteString
+            let it = selected[idx].item
+            guard it.imageURL == nil, let album = it.album, let rg = it.releaseGroupMbid, !rg.isEmpty else { continue }
+            var cover = await context.musicBrainz.coverArt(releaseGroupMbid: rg)
+            if cover == nil { cover = await RelatedArtistsClient.shared.albumCover(artist: it.artist, album: album) }
+            selected[idx].item.imageURL = cover?.absoluteString
         }
 
         outcome.personalisedItems = selected.filter { !Self.isGeneric(sources: $0.item.sources) }.count
@@ -378,16 +379,30 @@ struct DiscoveryPipeline {
             // Taste-seeded candidates are filled first, and generic (chart) ones only top up
             // whatever slots are left. A weight can't guarantee this — a globally huge chart
             // artist scores well on consensus AND popularity.
-            let fresh = unique.filter { $0.lastShown == nil }
+            let (fresh, more) = perSeed(unique.filter { $0.lastShown == nil })
             var out = mmr(fresh.filter { !isGeneric(sources: $0.item.sources) }, limit)
             out += mmr(fresh.filter { isGeneric(sources: $0.item.sources) }, limit - out.count)
             let seen = unique.filter { $0.lastShown != nil }.sorted { ($0.lastShown ?? .now) < ($1.lastShown ?? .now) }
-            return out + seen.prefix(max(0, min(minimum, limit) - out.count))
+            return out + (more + seen).prefix(max(0, min(minimum, limit) - out.count))
         }
         let missing = fill(.missing, Int((Double(maxItems) * missingShare).rounded()))
         let new = fill(.new, maxItems - missing.count)
         // Too few new artists leaves room for more missing albums.
         return new + (new.count + missing.count < maxItems ? fill(.missing, maxItems - new.count) : missing)
+    }
+
+    /// At most `maxPerSeed` tips that hang on one and the same artist: five neighbours of Eric Carmen are one idea, not five.
+    /// Returns what fits, and the rest. Expects the best first.
+    static func perSeed(_ items: [Scored]) -> (within: [Scored], rest: [Scored]) {
+        var used: [String: Int] = [:]
+        var within: [Scored] = [], rest: [Scored] = []
+        for it in items {
+            let seeds = Set(it.item.sources.flatMap { $0.seeds ?? [] }.map { $0.lowercased() })
+            guard seeds.isEmpty || seeds.contains(where: { used[$0, default: 0] < maxPerSeed }) else { rest.append(it); continue }
+            for s in seeds { used[s, default: 0] += 1 }
+            within.append(it)
+        }
+        return (within, rest)
     }
 
     /// Keep `cap` candidates, taking turns between the producers. Sorted on similarity alone, a producer without one (the
@@ -409,18 +424,33 @@ struct DiscoveryPipeline {
         return Array((ordered(items.filter { !seen($0) }) + ordered(items.filter(seen))).prefix(cap))
     }
 
-    /// A new artist needs an album to start with: the studio album most people play.
-    private func addAlbumToStartWith(_ chosen: inout [Scored], musicBrainz: MusicBrainzDiscoveryClient) async {
-        for i in chosen.indices where chosen[i].item.kind == .artist && chosen[i].item.album == nil {
-            guard let mbid = chosen[i].item.artistMbid, !mbid.isEmpty else { continue }
-            let albums = await musicBrainz.studioAlbums(artistMbid: mbid)
-            guard !albums.isEmpty else { continue }
-            let order = await ListenBrainzClient.shared.topReleaseGroups(artistMbid: mbid)
-            guard let album = GapFillProducer.mostLoved(albums, order: order).first else { continue }
-            chosen[i].item.album = album.title
-            chosen[i].item.releaseGroupMbid = album.mbid
-            chosen[i].item.year = album.year
+    /// Choose, and give every new artist an album to start with: the studio album that most people love. An artist without
+    /// one (a studio project, a cover band) makes place for the next.
+    private func chooseWithAlbums(_ scored: [Scored], maxItems: Int, context: ProducerContext) async -> [Scored] {
+        var pool = scored
+        var starters: [String: MusicBrainzDiscoveryClient.MBReleaseGroup] = [:]
+        var asked = Set<String>()
+        var chosen: [Scored] = []
+        for _ in 0..<5 {
+            chosen = Self.select(pool, maxItems: maxItems)
+            for i in chosen.indices where chosen[i].item.kind == .artist && chosen[i].item.album == nil {
+                guard let mbid = chosen[i].item.artistMbid, !mbid.isEmpty else { continue }
+                if asked.insert(mbid).inserted {
+                    let albums = await context.musicBrainz.studioAlbums(artistMbid: mbid)
+                    let order = await GapFillProducer.lovedOrder(albums, artist: chosen[i].item.artist, artistMbid: mbid, context: context)
+                    starters[mbid] = GapFillProducer.mostLoved(albums, order: order).first
+                }
+                guard let album = starters[mbid] else { continue }
+                chosen[i].item.album = album.title
+                chosen[i].item.releaseGroupMbid = album.mbid
+                chosen[i].item.year = album.year
+            }
+            let bare = Set(chosen.filter { $0.item.kind == .artist && $0.item.album == nil }.map(\.dedup))
+            // Half of them without an album is MusicBrainz not answering, not half of them having none.
+            guard !bare.isEmpty, bare.count * 2 < chosen.count else { break }
+            pool.removeAll { bare.contains($0.dedup) }
         }
+        return chosen
     }
 
     // MARK: - Popularity (C2)

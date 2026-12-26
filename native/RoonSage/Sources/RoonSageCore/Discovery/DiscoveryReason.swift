@@ -54,7 +54,7 @@ public enum DiscoveryReason {
         let fans = ["deezer-related", "similar-artist-web", "listenbrainz-radio"].compactMap { by[$0]?.seeds }.flatMap { $0 }
         if let who = phrase(fans, listening) { return "Verwant aan \(who)." }
         if let s = by["ai-picks"] {
-            return phrase(s.seeds ?? [], listening).map { "Tip van de AI, bij \($0)." } ?? "Tip van de AI op basis van wat je draait."
+            return phrase(s.seeds ?? [], listening).map { "Tip van de AI, in de buurt van \($0)." } ?? "Tip van de AI op basis van wat je draait."
         }
         if let s = by["discogs-labels"], let who = phrase(s.seeds ?? [], listening) { return "Zelfde platenlabel als \(who)." }
         if by["listenbrainz-exploration"] != nil || by["listenbrainz-radio"] != nil { return "Luisteraars met jouw smaak draaien dit." }

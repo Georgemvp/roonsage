@@ -352,9 +352,15 @@ extension RoonClient {
                 let ranked = TasteSeeds.diversifiedSeeds(
                     library: lib, tasteVector: tv, playCountByArtist: playByArtist,
                     limit: 60, exploreCount: mood == nil ? 12 : 0, salt: rotationSalt)
-                if !ranked.isEmpty {
-                    var merged = ranked
-                    let seen = Set(ranked.map { $0.lowercased() })
+                // The periphery is chosen on sound alone, so it also names artists nobody here ever played: a cover band on
+                // a sampler sounds exactly like the originals, and led to four more cover bands.
+                let listening = (try? await db.artistListening()) ?? .init()
+                let liked = Set(hints.liked.map { $0.lowercased() })
+                let heard = listening.total.isEmpty ? ranked
+                    : ranked.filter { liked.contains($0.lowercased()) || (listening.total[$0.lowercased()] ?? 0) > 0 }
+                if !heard.isEmpty {
+                    var merged = heard
+                    let seen = Set(heard.map { $0.lowercased() })
                     for a in topArtists where !seen.contains(a.lowercased()) { merged.append(a) }
                     topArtists = merged
                 }

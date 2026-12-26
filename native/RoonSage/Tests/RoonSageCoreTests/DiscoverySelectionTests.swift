@@ -50,6 +50,25 @@ final class DiscoverySelectionTests: XCTestCase {
         XCTAssertEqual(DiscoveryPipeline.select((0..<60).map { scored("n \($0)", 0.9) }, maxItems: 40).count, 40)
     }
 
+    func testNoMoreThanTwoTipsFromOneSeed() {
+        // As it went on 2026-12-26: five of the 24 new artists were neighbours of Eric Carmen.
+        func from(_ seed: String, _ n: Int) -> [DiscoveryPipeline.Scored] {
+            (0..<n).map { var s = scored("\(seed) \($0)", 0.9 - Double($0) / 100); s.item.sources[0].seeds = [seed]; return s }
+        }
+        let out = DiscoveryPipeline.select(from("Eric Carmen", 6) + (0..<10).flatMap { from("seed \($0)", 1) }, maxItems: 40)
+        XCTAssertEqual(out.filter { $0.item.artist.hasPrefix("Eric Carmen") }.map(\.item.artist), ["Eric Carmen 0", "Eric Carmen 1"])
+        XCTAssertEqual(out.count, 12)
+        // A thin section takes them anyway.
+        XCTAssertEqual(DiscoveryPipeline.select(from("Eric Carmen", 6), maxItems: 40).count, 6)
+    }
+
+    func testTheAlbumWithMostFansWhateverTheEdition() {
+        let albums = [("new", "Angels in the Snow (Reimagined)"), ("fav", "Have You Never Been Mellow"), ("old", "Physical")]
+            .map { MusicBrainzDiscoveryClient.MBReleaseGroup(mbid: $0.0, title: $0.1, primaryType: "Album", firstReleaseDate: nil) }
+        let order = GapFillProducer.order(albums, byTitles: ["Greatest Hits", "Physical (Deluxe Edition) (Remastered 2021)", "Have You Never Been Mellow"])
+        XCTAssertEqual(GapFillProducer.mostLoved(albums, order: order).map(\.mbid), ["old", "fav", "new"])
+    }
+
     func testOneTipPerArtist() {
         let out = DiscoveryPipeline.select([scored("Queen", 0.9, .missing, album: "Jazz"), scored("Queen", 0.8, .missing, album: "Hot Space")], maxItems: 40)
         XCTAssertEqual(out.map(\.item.album), ["Jazz"])
