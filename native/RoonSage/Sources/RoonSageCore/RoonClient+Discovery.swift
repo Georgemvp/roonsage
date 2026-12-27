@@ -1,6 +1,8 @@
 import AudioAnalysis
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 // MARK: - Discovery engine (server run + accept/reject + client fetch)
 //
 // The outward-facing recommendation engine. On the always-on server build

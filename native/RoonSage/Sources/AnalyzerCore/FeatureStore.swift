@@ -2,8 +2,9 @@ import AudioAnalysis
 import CLAPEngine
 import Foundation
 import GRDB
+#if canImport(os)
 import os
-
+#endif
 extension Data {
     /// Append a fixed-width unsigned integer in little-endian byte order.
     mutating func appendLE<T: FixedWidthInteger & UnsignedInteger>(_ value: T) {
@@ -211,8 +212,9 @@ public final class FeatureStore {
     }
 
     public static func defaultPath() -> String {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("RoonSageAnalyzer", isDirectory: true)
+        let dir = PlatformPaths.isUsingExplicitDataDir
+            ? PlatformPaths.dataRoot
+            : PlatformPaths.dataRoot.appendingPathComponent("RoonSageAnalyzer", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("analyzer.db").path
     }

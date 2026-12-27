@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 // MARK: - Discogs client for the discovery pipeline (F7 — Discogs Labels producer)
 //
 // A focused, RoonSageCore-local Discogs client for DiscogsLabelsProducer. Auth is

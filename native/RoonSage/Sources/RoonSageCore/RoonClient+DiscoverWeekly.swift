@@ -1,6 +1,8 @@
 import AudioAnalysis
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 // MARK: - "Ontdek Wekelijks" — the library-first weekly discovery playlist
 //
 // A fresh, automatically-generated playlist that refreshes itself weekly (the

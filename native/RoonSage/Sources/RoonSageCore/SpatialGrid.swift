@@ -1,3 +1,4 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
 
 /// Uniform-grid spatial index over the unit square [0,1]×[0,1]. Buckets 2D points
@@ -45,3 +46,4 @@ public struct SpatialGrid: Sendable {
         return out
     }
 }
+#endif

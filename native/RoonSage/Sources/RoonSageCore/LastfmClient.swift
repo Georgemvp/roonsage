@@ -1,6 +1,12 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+#if canImport(CryptoKit)
 import CryptoKit
-
+#else
+import Crypto
+#endif
 /// Last.fm API client: signed scrobbling + the desktop auth flow.
 ///
 /// Signing mirrors the reference pyroon backend: api_sig = md5( concat(key+value

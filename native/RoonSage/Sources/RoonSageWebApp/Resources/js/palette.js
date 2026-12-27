@@ -77,7 +77,10 @@ function baseItems() {
     { group: t('cmd.groupNav'), icon: '↻', label: t('nav.auto'), sub: '#automatisch', run: () => handlers.onNavigate('automatisch') },
     { group: t('cmd.groupNav'), icon: '≈', label: t('nav.search'), sub: '#zoeken', run: () => handlers.onNavigate('zoeken') },
     { group: t('cmd.groupNav'), icon: '♥', label: t('nav.taste'), sub: '#smaak', run: () => handlers.onNavigate('smaak') },
+    { group: t('cmd.groupNav'), icon: '∿', label: t('nav.analyzer'), sub: '#analyzer', run: () => handlers.onNavigate('analyzer') },
     { group: t('cmd.groupNav'), icon: '⚙', label: t('nav.settings'), sub: '#instellingen', run: () => handlers.onNavigate('instellingen') },
+    { group: t('nav.analyzer'), icon: '▶', label: t('an.startPipeline'), sub: 'Analyzer', run: () => apiPost('/api/analyzer/action', { action: 'start_pipeline' }).then(() => handlers.onNavigate('analyzer')).catch(failed) },
+    { group: t('nav.analyzer'), icon: '❚❚', label: t('an.pauseAll'), sub: 'Analyzer', run: () => apiPost('/api/analyzer/action', { action: 'pause_all' }).then(() => handlers.onNavigate('analyzer')).catch(failed) },
   ];
   const roon = canPlay() ? [
     { group: 'Roon', icon: '⏯', label: t('roon.playPause'), sub: zoneName(), run: () => apiPost('/api/roon/control', { action: 'playpause' }).catch(failed) },

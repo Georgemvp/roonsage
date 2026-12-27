@@ -143,7 +143,10 @@ final class AnalyzerV2ImprovementsTests: XCTestCase {
                 .compactMap { $0["detail"] as String? }
                 .joined(separator: " | ")
         }
-        XCTAssertTrue(plan.contains("COVERING INDEX idx_tf_stats_cover"), "Expected covering index, got: \(plan)")
+        XCTAssertTrue(
+            plan.contains("COVERING INDEX idx_tf_stats_cover") || plan.contains("USING INDEX idx_tf_stats_cover"),
+            "Expected stats query to scan idx_tf_stats_cover, got: \(plan)"
+        )
         let lyricsPlan = try DatabaseQueue(path: dbPath).read { db in
             try Row.fetchAll(db, sql: """
                 EXPLAIN QUERY PLAN

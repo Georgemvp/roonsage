@@ -1,7 +1,13 @@
 import AudioAnalysis
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+#if canImport(CryptoKit)
 import CryptoKit
-
+#else
+import Crypto
+#endif
 /// Minimal Qobuz JSON-API client for saving playlists. Ports the Python
 /// qobuz_api flow: log in with one of the known app_ids (no app_secret /
 /// request signing needed), search the catalog to resolve our tracks to Qobuz

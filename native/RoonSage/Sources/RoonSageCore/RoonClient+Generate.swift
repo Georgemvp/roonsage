@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 // MARK: - AI playlist generation (Core)
 
 /// The full "analyse → candidates → curate → name" playlist pipeline, lifted out

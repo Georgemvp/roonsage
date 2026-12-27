@@ -1,4 +1,7 @@
+import AudioAnalysis
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import Foundation
 
 /// Brute-force cosine k-NN over CLAP embeddings (Track E5d).

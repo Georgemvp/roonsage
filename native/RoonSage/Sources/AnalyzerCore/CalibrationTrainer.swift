@@ -1,5 +1,9 @@
 import AudioAnalysis
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 import GRDB
 

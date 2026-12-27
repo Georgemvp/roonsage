@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Observation
 
 /// How a RoonClient talks to Roon.
@@ -295,6 +298,12 @@ extension RoonClient {
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         authorizeShareRequest(&req)
 
+        #if os(Linux)
+        // URLSession.bytes(for:) is unavailable in swift-corelibs-foundation.
+        // Headless Linux servers poll/serve instead of opening client SSE streams.
+        lastPlaybackEventAt = nil
+        return
+        #else
         let serverHost = URL(string: base)?.host
         do {
             let (stream, resp) = try await URLSession.shared.bytes(for: req)
@@ -318,6 +327,7 @@ extension RoonClient {
             Log.debug("eventstream onderbroken: \(error.localizedDescription)", category: .network)
         }
         lastPlaybackEventAt = nil
+        #endif
     }
 
     func stopServerMode() {

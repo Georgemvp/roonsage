@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 /// Finds the newest release of one tag series in the repository.
 ///
 /// The Mac app, the iOS app, the analyzer, the CLAP model and the dataset publish into one list of releases. Paging

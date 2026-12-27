@@ -1,6 +1,8 @@
 import AudioAnalysis
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 /// Daily ListenBrainz CF recommendations + Weekly Exploration fetcher (port of `mediasage-roon/backend/lb_recs.py`).
 public actor ListenBrainzRecs {
 

@@ -1,6 +1,13 @@
+import AudioAnalysis
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 /// On-disk cache of audio the on-device player has already streamed — the
 /// cheapest of the three offline tiers (see `native/docs/JELLYFIN_AUDIT.md` J1).
 /// Without it, stepping back a track, repeating an album or replaying anything
@@ -61,17 +68,17 @@ public enum LocalAudioCache {
     nonisolated(unsafe) static var pinnedDirectoryOverride: URL?
 
     private static let defaultPinnedDir: URL? = {
-        let fm = FileManager.default
-        guard let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-        else { return nil }
-        let d = base.appendingPathComponent("RoonSageDownloads", isDirectory: true)
-        try? fm.createDirectory(at: d, withIntermediateDirectories: true)
+        let d = PlatformPaths.isUsingExplicitDataDir
+            ? PlatformPaths.directory("downloads")
+            : PlatformPaths.directory("RoonSageDownloads")
         // Downloads are the user's copy of their own music: never hand them to
         // iCloud backup, and never let the OS purge them to reclaim space.
+        #if os(macOS) || os(iOS)
         var url = d
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? url.setResourceValues(values)
+        #endif
         return d
     }()
 

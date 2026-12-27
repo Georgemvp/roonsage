@@ -15,6 +15,8 @@ public struct AnalyzerBridge: Sendable {
     public var setAnalyzerPaused: (@Sendable (Bool) async -> Bool)?
     public var analyzerDiagnostics: (@Sendable () -> Data)?
     public var runCalibration: (@Sendable () async -> [String: Any])?
+    public var analyzerOverview: (@Sendable () async -> [String: Any])?
+    public var analyzerAction: (@Sendable (String, [String: Any]) async -> [String: Any])?
     public var webAppRootURL: URL?
 
     public init(
@@ -29,6 +31,8 @@ public struct AnalyzerBridge: Sendable {
         setAnalyzerPaused: (@Sendable (Bool) async -> Bool)? = nil,
         analyzerDiagnostics: (@Sendable () -> Data)? = nil,
         runCalibration: (@Sendable () async -> [String: Any])? = nil,
+        analyzerOverview: (@Sendable () async -> [String: Any])? = nil,
+        analyzerAction: (@Sendable (String, [String: Any]) async -> [String: Any])? = nil,
         webAppRootURL: URL? = nil
     ) {
         self.textEmbed = textEmbed
@@ -42,6 +46,8 @@ public struct AnalyzerBridge: Sendable {
         self.setAnalyzerPaused = setAnalyzerPaused
         self.analyzerDiagnostics = analyzerDiagnostics
         self.runCalibration = runCalibration
+        self.analyzerOverview = analyzerOverview
+        self.analyzerAction = analyzerAction
         self.webAppRootURL = webAppRootURL
     }
 

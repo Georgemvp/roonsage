@@ -1,7 +1,14 @@
+import AudioAnalysis
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+#if canImport(os)
 import os
-
+#endif
 // MARK: - AI Artist Radios → Qobuz
 //
 // Builds ~6 artist-seeded stations (the same seeds as `dailyRadios()`), caps

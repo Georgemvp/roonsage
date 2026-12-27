@@ -510,9 +510,11 @@ public final class RoonClient {
     /// wired once per process, not once per download.
     @ObservationIgnored var offlineDownloadsStarted = false
 
+    #if canImport(Darwin)
     /// Watches for system memory pressure so the sonic caches can be dropped.
     /// See `startMemoryPressureRelief()`.
     @ObservationIgnored var memoryPressureSource: (any DispatchSourceMemoryPressure)?
+    #endif
     /// HTTP server other devices import the library from (Settings toggle).
     var shareServer: LibraryShareServer?
     /// Cached signature of the analyzer's feature/embedding state (set by the
@@ -529,6 +531,10 @@ public final class RoonClient {
     /// When true (set by `RoonSageAnalyzerApp`), disables all Qobuz server syncs
     /// (AI radio mirrors, Qobuz catalog discovery, LB/Last.fm → Qobuz pushes).
     public static var disableQobuzServerSync = false
+
+    /// Port of the library-share server. `roonsage-server` sets this from `ROONSAGE_PORT`
+    /// before the first use of `shared`, because `init()` can already start the server.
+    public static var librarySharePort: UInt16 = LibraryShareServer.defaultPort
 
     // MARK: - ListenBrainz playlist sync (server only)
 
@@ -759,7 +765,7 @@ public final class RoonClient {
         UserDefaults.standard.set(enabled, forKey: "library_share_enabled")
         if enabled {
             guard shareServer == nil, let db = database else { return }
-            let server = LibraryShareServer(database: db, bridge: analyzerBridge)
+            let server = LibraryShareServer(port: Self.librarySharePort, database: db, bridge: analyzerBridge)
             Task { await LLMClient.shared.logUsage(to: .shared) }
             try? server.start()
             shareServer = server
@@ -859,9 +865,9 @@ public final class RoonClient {
     public static var databaseFileOverride: String?
 
     static var databaseURL: URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        let dir = appSupport.appendingPathComponent("RoonSage", isDirectory: true)
+        let dir = PlatformPaths.isUsingExplicitDataDir
+            ? PlatformPaths.dataRoot
+            : PlatformPaths.dataRoot.appendingPathComponent("RoonSage", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent(databaseFileOverride ?? "library.db")
     }

@@ -2,25 +2,25 @@
 
 # 🎵 RoonSage
 
-**AI Muziekcurator & lokale CLAP neurale audio-engine voor Roon — AI Studio, AI-ontdekking, automatische AI-playlists, Klank-AI & 2D-klankkaart, Taste Model v2 en een vernieuwde NL + EN-webapp met 6 thema's & `⌘K`-opdrachtenpalet.**
+**AI Muziekcurator & lokale CLAP neurale audio-engine voor Roon — AI Studio, AI-ontdekking, automatische AI-playlists, Klank-AI & 2D-klankkaart, Taste Model v2, volledige Library Analyzer in de browser en een vernieuwde NL + EN-webapp met 6 thema's & `⌘K`-opdrachtenpalet. Draait native op macOS (Apple-chip) en in multi-arch Linux Docker (`amd64` / `arm64`).**
 
 [![Native Tests](https://github.com/Georgemvp/roonsage/actions/workflows/native-tests.yml/badge.svg?branch=main)](https://github.com/Georgemvp/roonsage/actions/workflows/native-tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Swift 5.9+](https://img.shields.io/badge/Swift-5.9+-F05138.svg)](https://swift.org)
-[![Platforms](https://img.shields.io/badge/Platforms-macOS%2014%20%C2%B7%20Apple%20silicon-007AFF.svg)](#systeemvereisten)
+[![Platforms](https://img.shields.io/badge/Platforms-macOS%2014%20%C2%B7%20Linux%20Docker-007AFF.svg)](#systeemvereisten)
 [![Analyzer](https://img.shields.io/github/v/tag/Georgemvp/roonsage?filter=analyzer-v*&label=Release&color=e5a00d)](https://github.com/Georgemvp/roonsage/releases)
 [![ListenBrainz](https://img.shields.io/badge/ListenBrainz-integrated-eb743b.svg)](https://listenbrainz.org)
 [![Last.fm](https://img.shields.io/badge/Last.fm-integrated-d51007.svg)](https://www.last.fm)
 
-_Eén native Swift-app voor **alleen Roon** of **Plex + Roon**. Geen Docker, geen Python-backend, geen Plex vereist._
+_Eén gedeelde Swift-codebase voor **alleen Roon** of **Plex + Roon** — native macOS-app of headless Linux Docker-container (`roonsage-server`). Geen Python-backend, geen Plex vereist._
 
-[English README](README.md) · [Installatiegids](SETUP.md) · [Overzicht](#wat-is-roonsage) · [Systeemvereisten](#systeemvereisten) · [Screenshots](#screenshots) · [Functies](#functies) · [Architectuur](#architectuur) · [Bouwen & draaien](#bouwen--draaien) · [Claude Desktop](#claude-desktop-mcp) · [API](docs/API.md)
+[English README](README.md) · [Installatiegids](SETUP.md) · [Docker-gids](docs/DOCKER.md) · [Overzicht](#wat-is-roonsage) · [Systeemvereisten](#systeemvereisten) · [Screenshots](#screenshots) · [Functies](#functies) · [Architectuur](#architectuur) · [Bouwen & draaien](#bouwen--draaien) · [Claude Desktop](#claude-desktop-mcp) · [API](docs/API.md)
 
 </div>
 
 ---
 
-**RoonSage v3.5** (`RoonSage Analyzer.app` + CLI) maakt van je lokale muziekbibliotheek een **AI-gedreven luisterstudio** voor **Roon**. De app combineert je eigen LLM (**Mistral**, **Anthropic**, **OpenAI**, **Google Gemini** of gratis lokaal **Ollama**) met lokale **512-dim Core ML CLAP-audio-embeddings**, **Taste Model v2** en een verfijnde **NL + EN-webapp met 6 thema's** (`:5767`, optioneel `:5765`) met glazen navigatie, AI Studio-composer, `⌘K`-opdrachtenpalet en live kostenoverzicht.
+**RoonSage v3.6** (`RoonSage Analyzer.app`, CLI & headless Linux Docker-image `roonsage-server`) maakt van je lokale muziekbibliotheek een **AI-gedreven luisterstudio** voor **Roon**. De app combineert je eigen LLM (**Mistral**, **Anthropic**, **OpenAI**, **Google Gemini** of gratis lokaal **Ollama**) met lokale **512-dim CLAP-audio-embeddings** (Core ML op macOS, optioneel ONNX Runtime op Linux), **Taste Model v2**, een volledige **Library Analyzer** direct in de browser en een verfijnde **NL + EN-webapp met 6 thema's** (`:5767`, optioneel `:5765`) met glazen navigatie, AI Studio-composer, `⌘K`-opdrachtenpalet en live kostenoverzicht.
 
 - **AI Studio & bijsturen in gewone taal:** Beschrijf een sfeer, tijdperk of moment — de AI schrijft een toelichting, kiest alleen echte tracks uit je bibliotheek met reden per nummer, balanceert bekende favorieten met nieuwe ontdekkingen en laat je de mix direct bijsturen (*vasthouden* / *weglaten* / *verfijnen*).
 - **AI Muziekontdekking (`#ontdekken`):** Vindt nieuwe artiesten die je nog niet hebt en missende albums van artiesten die je graag draait — gescoord op je klankembeddings en luistergedrag, met 30-seconden luisterfragment en duimen om volgende rondes te sturen.
@@ -28,7 +28,8 @@ _Eén native Swift-app voor **alleen Roon** of **Plex + Roon**. Geen Docker, gee
 - **Klank-AI & 2D-klankkaart:** Vrije-tekst CLAP-zoeken (*"dromerige ambient piano"*, *"funk met blazers"*), Vector Alchemy, harmonische DJ-overgangen (BPM + Camelot) en een themagevoelige 2D PCA-klankkaart.
 - **Alleen Roon of Plex + Roon:** Kies je **bibliotheekmodus** in Onboarding, macOS Instellingen of Webapp Instellingen. **Alleen Roon** vereist geen Plex — playlists gaan atomair als `.m3u8` naar je Roon watched folder met lokale hoezen. **Plex + Roon** voegt Plex-sync, stemmingen en collages toe.
 - **Transparante AI-kosten & 6 thema's:** Interactief 30-dagen **AI-verbruik & kosten**-overzicht (`GET /api/usage`) per dag, onderdeel en model (gratis via Ollama). Schakel direct tussen **Middernacht**, **Zonsondergang**, **Noorderlicht**, **OLED Zwart**, **Daglicht** en **macOS Zilver**.
-- **Snel, lokaal & betrouwbaar:** Single-pass 48 kHz-decode, WAL-backed SQLite `DatabasePool`, FSEvents-bewaking, automatische **Diagnostiek** (`GET /diagnostics`, `roonsage-analyzer diagnostics`), SHA-256-geverifieerde auto-updater en live SSE (`/api/events`).
+- **Snel, lokaal & betrouwbaar:** Single-pass 48 kHz-decode (Apple Accelerate op macOS; `ffmpeg`/`ffprobe` + pure-Swift DSP op Linux), WAL-backed SQLite `DatabasePool`, FSEvents-/polling-bewaking, automatische **Diagnostiek** (`GET /diagnostics`, `roonsage-analyzer diagnostics`), SHA-256-geverifieerde auto-updater en live SSE (`/api/events`).
+- **Webapp Library Analyzer (`#analyzer`) & Linux Docker:** Volg en bedien alle 11 analysestages, bekijk probleembestanden, keur apparaten goed/af en draai back-ups, vacuum en diagnostiek direct vanuit de browser. Draait native op macOS of als multi-arch Docker-container (`linux/amd64` + `linux/arm64`) — zie [`docs/DOCKER.md`](docs/DOCKER.md).
 
 Zie [`SECURITY.md`](SECURITY.md) voor toegangscontrole en privacy, en [`docs/API.md`](docs/API.md) voor de volledige HTTP API-documentatie.
 
@@ -36,8 +37,9 @@ Zie [`SECURITY.md`](SECURITY.md) voor toegangscontrole en privacy, en [`docs/API
 
 ## Systeemvereisten
 
-- **macOS 14 (Sonoma) of nieuwer op Apple-chip (M1 of nieuwer)** — RoonSage gebruikt Core ML en Accelerate voor snelle lokale audio-analyse.
-- **Roon Core in hetzelfde netwerk** — werkt met **elk** Roon Core-platform (**ROCK, Nucleus, Linux, Windows of macOS**). RoonSage draait als standaard Roon-extensie op je Mac naast je Core.
+- **macOS 14 (Sonoma) of nieuwer op Apple-chip (M1 of nieuwer)** — native `RoonSage Analyzer.app` gebruikt Core ML en Accelerate voor snelle lokale audio-analyse.
+- **OF Linux Docker (`linux/amd64` / `linux/arm64`)** — headless `roonsage-server` container met `ffmpeg`/`ffprobe`, SQLite FTS5 + snapshots en optioneel **ONNX Runtime** CLAP-embeddings voor NAS, Unraid, Proxmox en Linux-servers. Zie [`docs/DOCKER.md`](docs/DOCKER.md).
+- **Roon Core in hetzelfde netwerk** — werkt met **elk** Roon Core-platform (**ROCK, Nucleus, Linux, Windows of macOS**). RoonSage draait als standaard Roon-extensie naast je Core.
 - **Lokale muziekmap (alleen-lezen)** — FLAC, ALAC, M4A, AAC, MP3, WAV, AIFF (optioneel als je alleen Roon-bediening/scrobbelen wilt). Ogg, Opus, WMA, APE en DSD worden overgeslagen.
 - **Plex (optioneel)** — alleen nodig als je kiest voor de modus **Plex + Roon**.
 
@@ -92,7 +94,7 @@ Ontwerpprincipes:
 ## Functies
 
 ### Gebundelde webapp & Roon-/Plex-bediening
-- **Zero-build ES6-webapp (`:5767` / `:5765`)** — 5 responsieve tabs (*Maken*, *Automatisch*, *Zoeken*, *Smaak*, *Instellingen*) voor desktop en telefoon, met PWA-manifest/iconen, albumhoezen (Plex of lokaal embedded/sidecar), live zoeken, bijsturen van mixen en een vaste Roon-spelerbalk.
+- **Zero-build ES6-webapp (`:5767` / `:5765`)** — 7 responsieve tabs (*Studio / Maken*, *Ontdekken*, *Automatisch*, *Zoeken*, *Smaak*, *Analyzer*, *Instellingen*) voor desktop en telefoon, met PWA-manifest/iconen, albumhoezen (Plex of lokaal embedded/sidecar), live zoeken, bijsturen van mixen, volledige analyzer-/apparaat-/diagnostiekbediening en een vaste Roon-spelerbalk.
 - **Roon-transport & zonebediening** — zones, live afspeelpositie (`/api/roon/now` & SSE `/api/events`), pauze/volgende/vorige, volume, shuffle/herhalen, zone-overdracht en groeperen via één Roon-extensie.
 - **M3U8-playlistexport voor Roon** — schrijft mixen en geplande playlists atomair weg in je Roon watched folder (`_Playlists`) met relatieve POSIX-paden.
 - **Optionele Plex-koppeling** — in modus **Plex + Roon** synchroniseert RoonSage je Plex-muziekbibliotheek (kiest automatisch de grootste muzieksectie), proxyet hoezen, haalt stemmingen op, maakt/vernieuwt Plex-playlists met 4-album hoezencollages en synchroniseert waarderingen.
@@ -136,11 +138,13 @@ native/
 │       │                         #   LibraryMode, scheduler, LibraryShareServer + UnifiedAPIRouter (:5767 / :5765)
 │       ├── RoonSageUI/           #   gedeelde SwiftUI-views, Theme, EN/NL-lokalisatie
 │       ├── RoonSageWebApp/       #   gebundelde zero-build EN/NL ES6-webapp (alleen AnalyzerApp)
-│       ├── AudioAnalysis/        #   BPM, toonsoort→Camelot, FFT, metadata, fuzzy matching (zonder Core ML)
-│       ├── CLAPEngine/           #   CLAP Core ML-modellen + single-pass decoder (alleen Analyzer)
+│       ├── AudioAnalysis/        #   BPM, toonsoort→Camelot, FFT, metadata, fuzzy matching, Linux-shims (zonder Core ML)
+│       ├── COnnxRuntime/         #   optionele ONNX Runtime C API-bridge (alleen Linux)
+│       ├── CLAPEngine/           #   CLAP-modellen (Core ML / ONNX Runtime) + single-pass decoder (alleen Analyzer)
 │       ├── AnalyzerCore/         #   library-walk, WAL FeatureStore, HTTP v2 (:5766), diagnostiek, kalibratie
 │       ├── RoonSageAnalyzer/     #   CLI roonsage-analyzer (analyze / serve / stats / diagnostics / ...)
 │       ├── RoonSageAnalyzerApp/  #   enige macOS-daemon-app (Analyzer + Unified Server + Webapp)
+│       ├── RoonSageServer/       #   roonsage-server headless Linux/Docker-binary (SwiftNIO + Webapp)
 │       └── RoonSageMCP/          #   roonsage-mcp — MCP-server voor Claude Desktop (stdio)
 └── iosapp/                       # Legacy losse iOS-client (xcodegen)
 ```
@@ -159,8 +163,13 @@ native/
 Vereist Xcode 15+ (macOS 14-SDK) en Swift 5.9+.
 
 ```bash
+# Linux Docker-image bouwen & starten (zie docs/DOCKER.md voor Compose & optionele ONNX CLAP)
+docker compose up -d
+# Optioneel: exporteer ONNX CLAP-modellen voor Klank-AI op Linux
+python3 native/scripts/convert_clap_to_onnx.py --out ./data/clap
+
 # Analyzer- / Unified Server-app-DMG (ondertekent/notariseert als de signing-env is gezet — zie native/SIGNING.md)
-cd native && ./scripts/build-analyzer-release.sh 3.4.0
+cd native && ./scripts/build-analyzer-release.sh 3.6.0
 
 # Draai de Swift-testsuites
 cd native/RoonProtocol && swift test

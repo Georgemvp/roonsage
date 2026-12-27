@@ -8,7 +8,7 @@ RoonSage is now a unified native Swift/SwiftUI product. Per-release notes are pu
 on **[GitHub Releases](https://github.com/Georgemvp/roonsage/releases)** (the
 in-app updater consumes the same feed):
 
-- **Analyzer (Unified Server + Webapp)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.5.1`)
+- **Analyzer (Unified Server + Webapp + Linux Docker)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.6.0`)
 - **iOS (legacy standalone)** — `ios-vX.Y.Z` (latest: `ios-v1.8.0`; the responsive webapp works on iPhone/iPad as a PWA)
 - **macOS desktop client** — `vX.Y.Z` (retired after `v1.10.301` and removed in v3.4.0)
 
@@ -16,6 +16,14 @@ The per-tag notes on GitHub are authoritative; the themed highlights below
 summarise the major native milestones. RoonSage began as a Docker web app; that
 source and its changelog were removed on 2026-12-25 and are still in the git
 history.
+
+### Analyzer v3.6.0 — WebApp Library Analyzer & Multi-Arch Linux Docker (2026-12-27)
+
+- **Library Analyzer inside the WebApp (`#analyzer`):** Added a dedicated browser dashboard with 11-stage pipeline progress bars, animated ring gauges, start/pause/resume/re-analyze controls, per-stage run/cancel & auto-stage toggles, problem files viewer with retry action, device/network pairing controls (`token_hash` masking so raw tokens never leave the server), diagnostics summary, and database backup/vacuum/reset actions. Backed by new `GET /api/analyzer/overview`, `POST /api/analyzer/action`, `GET /api/analyzer/devices`, and `POST /api/analyzer/devices/{approve,reject,revoke,security}` routes (`Routes+Analyzer.swift`, `UnifiedAPIRouter.fallbackVersion = "3.6.0"`) with full EN + NL `i18n.js` parity and `UnifiedAPITests` coverage.
+- **Cross-platform Swift-on-Linux server (`roonsage-server`):** Single shared Swift codebase now compiles and runs on Linux using `#if canImport(...)` guards, `PlatformPaths` (`ROONSAGE_DATA_DIR`), `OSAllocatedUnfairLock` and pure-Swift `vDSP_*` / Cooley-Tukey FFT shims, `ffmpeg`/`ffprobe` decoding & metadata extraction, polling folder watcher, SwiftNIO HTTP (`:5766` / `:5767`) & WebSocket (`MOO/1`) transports, and `dispatchMain()` graceful `SIGTERM`/`SIGINT` shutdown.
+- **Optional ONNX Runtime CLAP backend:** Added `COnnxRuntime` C shim and `CLAPModel` Linux ONNX Runtime inference path plus `native/scripts/convert_clap_to_onnx.py` to export `CLAPAudio.onnx` / `CLAPText.onnx` and sidecars.
+- **Multi-arch Docker (`linux/amd64` + `linux/arm64`):** Added multi-stage `Dockerfile` (building SQLite 3.48.0 with `FTS5` + `SNAPSHOT` for GRDB alongside ONNX Runtime `1.20.1` and `ffmpeg`), `docker-compose.yml` (`host` + documented bridge mode), `.dockerignore`, `.github/workflows/docker.yml` (GHCR multi-arch publish on tags), and [`docs/DOCKER.md`](docs/DOCKER.md). The Docker image is a **beta**; CI starts and tests it on both architectures (`native/scripts/smoke-docker.sh`).
+- **Fixed before release:** `ROONSAGE_PORT` now really moves the web app; closed browser tabs no longer leave an event stream behind on Linux; the **Attributes** stage works on Linux and is part of the pipeline; the tuning form and text fields in the Library Analyzer keep what you are typing while the page refreshes.
 
 ### Analyzer v3.5.1 — Static theme & font routing fix (2026-12-27)
 

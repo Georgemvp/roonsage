@@ -1,4 +1,7 @@
+import AudioAnalysis
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import Foundation
 
 /// "Vergelijkbare artiesten in je bibliotheek" — LMS's medoid + Chamfer

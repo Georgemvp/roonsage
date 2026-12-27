@@ -1,4 +1,6 @@
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
 import Foundation
 
 public enum AudioDecodeError: Error {
@@ -12,6 +14,8 @@ public struct DecodedAudio: Sendable {
     public var fullDurationSec: Double = 0   // duration of the WHOLE track
     public var duration: Double { sampleRate > 0 ? Double(samples.count) / sampleRate : 0 }
 }
+
+#if canImport(AVFoundation)
 
 /// Decodes any AVFoundation-supported file (FLAC/ALAC/AAC/MP3/WAV/AIFF on
 /// modern macOS) to mono Float32 at a target analysis sample rate.
@@ -319,3 +323,200 @@ public struct AudioDecoder {
         return Double(totalFrames) / inFormat.sampleRate
     }
 }
+#else
+/// Linux audio decoder powered by `ffmpeg` / `ffprobe` streaming mono Float32 PCM over a pipe.
+public struct AudioDecoder {
+    private static func findExecutable(_ name: String) -> String? {
+        for dir in ["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"] {
+            let p = "\(dir)/\(name)"
+            if FileManager.default.isExecutableFile(atPath: p) { return p }
+        }
+        return nil
+    }
+
+    public static func probeDuration(url: URL) -> Double {
+        guard let ffprobe = findExecutable("ffprobe") else { return 0 }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: ffprobe)
+        proc.arguments = ["-v", "error", "-show_entries", "format=duration",
+                          "-of", "default=noprint_wrappers=1:nokey=1", url.path]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        do { try proc.run() } catch { return 0 }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 else { return 0 }
+        return Double(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+    }
+
+    public static func decode(
+        url: URL,
+        targetSampleRate: Double = 22050,
+        maxSeconds: Double = 0,
+        startFraction: Double = 0
+    ) throws -> DecodedAudio {
+        var samples = [Float]()
+        let fullDuration = try streamConvert(
+            url: url, targetSampleRate: targetSampleRate,
+            maxSeconds: maxSeconds, startFraction: startFraction,
+            onChunk: { samples.append(contentsOf: $0) }
+        )
+        return DecodedAudio(samples: samples, sampleRate: targetSampleRate, fullDurationSec: fullDuration)
+    }
+
+    public static func decodeWindows(
+        url: URL,
+        targetSampleRate: Double,
+        windowSamples: Int,
+        hopSamples: Int,
+        maxSeconds: Double = 0,
+        _ emit: (_ window: [Float]) throws -> Void
+    ) throws {
+        precondition(windowSamples > 0 && hopSamples > 0, "window/hop must be positive")
+        let w = windowSamples, hop = hopSamples
+        var buf = [Float]()
+        var bufStart = 0, total = 0, nextStart = 0, lastEmitted = -1
+
+        _ = try streamConvert(
+            url: url, targetSampleRate: targetSampleRate,
+            maxSeconds: maxSeconds, startFraction: 0
+        ) { chunk in
+            buf.append(contentsOf: chunk)
+            total += chunk.count
+            while nextStart + w <= total {
+                let lo = nextStart - bufStart
+                try emit(Array(buf[lo..<lo + w]))
+                lastEmitted = nextStart
+                nextStart += hop
+                let keepFrom = min(nextStart, max(0, total - w))
+                if keepFrom > bufStart {
+                    buf.removeFirst(keepFrom - bufStart)
+                    bufStart = keepFrom
+                }
+            }
+        }
+        if lastEmitted < 0 {
+            if !buf.isEmpty { try emit(Array(buf)) }
+            return
+        }
+        let tail = total - w
+        if tail > lastEmitted && tail >= bufStart {
+            let lo = tail - bufStart
+            try emit(Array(buf[lo..<lo + w]))
+        }
+    }
+
+    public static func decodeSinglePass(
+        url: URL,
+        analysisSampleRate: Double = 22050,
+        analysisMaxSeconds: Double = 0,
+        clapSampleRate: Double = 48000,
+        clapWindowSamples: Int = 480_000,
+        clapHopSamples: Int = 240_000,
+        clapMaxSeconds: Double = 1800,
+        onClapWindow: (_ window: [Float]) throws -> Void
+    ) throws -> DecodedAudio {
+        let w = clapWindowSamples, hop = clapHopSamples
+        var clapBuf = [Float]()
+        var bufStart = 0, totalClap = 0, nextStart = 0, lastEmitted = -1
+        var analysisSamples = [Float]()
+        let maxAnalysisSamples = analysisMaxSeconds > 0 ? Int(analysisMaxSeconds * analysisSampleRate) : Int.max
+        let step = clapSampleRate / max(1.0, analysisSampleRate)
+        var nextPos = 0.0
+        var globalInIdx = 0
+
+        let fullDuration = try streamConvert(
+            url: url, targetSampleRate: clapSampleRate,
+            maxSeconds: clapMaxSeconds, startFraction: 0
+        ) { chunk in
+            // Streaming linear resampler from clapSampleRate -> analysisSampleRate
+            if analysisSamples.count < maxAnalysisSamples {
+                let chunkStart = Double(globalInIdx)
+                let chunkEnd = chunkStart + Double(chunk.count)
+                while nextPos < chunkEnd - 1.0 && analysisSamples.count < maxAnalysisSamples {
+                    let local = nextPos - chunkStart
+                    let i0 = max(0, min(chunk.count - 1, Int(local)))
+                    let i1 = min(chunk.count - 1, i0 + 1)
+                    let frac = Float(max(0.0, local - Double(i0)))
+                    analysisSamples.append(chunk[i0] * (1.0 - frac) + chunk[i1] * frac)
+                    nextPos += step
+                }
+            }
+            globalInIdx += chunk.count
+            clapBuf.append(contentsOf: chunk)
+            totalClap += chunk.count
+            while nextStart + w <= totalClap {
+                let lo = nextStart - bufStart
+                try onClapWindow(Array(clapBuf[lo..<lo + w]))
+                lastEmitted = nextStart
+                nextStart += hop
+                let keepFrom = min(nextStart, max(0, totalClap - w))
+                if keepFrom > bufStart {
+                    clapBuf.removeFirst(keepFrom - bufStart)
+                    bufStart = keepFrom
+                }
+            }
+        }
+
+        if lastEmitted < 0 {
+            if !clapBuf.isEmpty { try onClapWindow(Array(clapBuf)) }
+        } else {
+            let tail = totalClap - w
+            if tail > lastEmitted && tail >= bufStart {
+                let lo = tail - bufStart
+                try onClapWindow(Array(clapBuf[lo..<lo + w]))
+            }
+        }
+        return DecodedAudio(samples: analysisSamples, sampleRate: analysisSampleRate, fullDurationSec: fullDuration)
+    }
+
+    @discardableResult
+    private static func streamConvert(
+        url: URL,
+        targetSampleRate: Double,
+        maxSeconds: Double,
+        startFraction: Double,
+        onChunk: (_ chunk: UnsafeBufferPointer<Float>) throws -> Void
+    ) throws -> Double {
+        guard let ffmpeg = findExecutable("ffmpeg") else { throw AudioDecodeError.converterFailed }
+        let fullDuration = probeDuration(url: url)
+        var args = ["-v", "error", "-nostdin"]
+        if maxSeconds > 0, fullDuration > maxSeconds {
+            let start = max(0, min(fullDuration - maxSeconds, fullDuration * max(0, min(1, startFraction))))
+            if start > 0.05 { args += ["-ss", String(format: "%.3f", start)] }
+            args += ["-t", String(format: "%.3f", maxSeconds)]
+        }
+        args += ["-i", url.path, "-vn", "-ac", "1", "-ar", "\(Int(targetSampleRate.rounded()))", "-f", "f32le", "pipe:1"]
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: ffmpeg)
+        proc.arguments = args
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        try proc.run()
+
+        let fh = pipe.fileHandleForReading
+        var carry = Data()
+        let byteChunk = 256 * 1024
+        while true {
+            let data = fh.readData(ofLength: byteChunk)
+            if data.isEmpty { break }
+            carry.append(data)
+            let aligned = (carry.count / 4) * 4
+            if aligned > 0 {
+                try carry.withUnsafeBytes { raw in
+                    let base = raw.baseAddress!.assumingMemoryBound(to: Float.self)
+                    try onChunk(UnsafeBufferPointer(start: base, count: aligned / 4))
+                }
+                if aligned == carry.count { carry.removeAll(keepingCapacity: true) }
+                else { carry = carry.subdata(in: aligned..<carry.count) }
+            }
+        }
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 else { throw AudioDecodeError.formatFailed }
+        return fullDuration
+    }
+}
+#endif

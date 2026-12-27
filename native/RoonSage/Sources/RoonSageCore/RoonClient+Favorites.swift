@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 // MARK: - Favorites (starred albums / artists)
 //
 // LMS-style starring, wired exactly like track feedback: content-derived keys

@@ -1,4 +1,7 @@
+import AudioAnalysis
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import Foundation
 
 /// 2D PCA projection of CLAP embeddings for the Music Map (Track E5d).

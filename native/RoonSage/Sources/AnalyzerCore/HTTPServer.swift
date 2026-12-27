@@ -1,9 +1,16 @@
 import AudioAnalysis
 import CLAPEngine
 import Foundation
+#if canImport(Network)
 import Network
+#elseif os(Linux)
+import NIOCore
+import NIOHTTP1
+import NIOPosix
+#endif
+#if canImport(os)
 import os
-
+#endif
 /// Single-flight, signature-keyed response cache with idle TTL eviction so
 /// concurrent `/features` or `/embeddings` requests never duplicate 100-200 MB
 /// buffers and idle memory is automatically returned to the OS.
@@ -83,18 +90,23 @@ public final class HTTPServer: @unchecked Sendable {
     static let streamChunkBytes = 512 * 1024
     static let idleTimeoutSeconds: TimeInterval = 30
 
-    private let port: UInt16
-    private let store: FeatureStore
-    private let token: String?
-    private let isApprovedToken: @Sendable (String) -> Bool
-    private let isTrustedPeer: @Sendable (String) -> Bool
+    let port: UInt16
+    let store: FeatureStore
+    let token: String?
+    let isApprovedToken: @Sendable (String) -> Bool
+    let isTrustedPeer: @Sendable (String) -> Bool
     private let clapLock = NSLock()
     private var _clap: CLAPModel?
-    private var clap: CLAPModel? {
+    var clap: CLAPModel? {
         clapLock.lock(); defer { clapLock.unlock() }; return _clap
     }
+    #if canImport(Network)
     private var listener: NWListener?
     private var memoryPressureSource: (any DispatchSourceMemoryPressure)?
+    #elseif os(Linux)
+    var nioGroup: EventLoopGroup?
+    var nioChannel: (any Channel)?
+    #endif
     private let responseCache = ResponseCache()
     private let authThrottler = AuthThrottler()
 
@@ -127,6 +139,7 @@ public final class HTTPServer: @unchecked Sendable {
         if token == nil {
             FileHandle.standardError.write(Data("⚠︎ analyzer HTTP server on \(port) is UNAUTHENTICATED (no token) — anyone on the network can read features/embeddings. Set ROONSAGE_SHARE_TOKEN.\n".utf8))
         }
+        #if canImport(Network)
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         let listener = try NWListener(using: params, on: NWEndpoint.Port(rawValue: port)!)
@@ -171,16 +184,27 @@ public final class HTTPServer: @unchecked Sendable {
         }
         self.listener = listener
         installMemoryPressureHandler()
+        #elseif os(Linux)
+        try startLinuxNIO()
+        #endif
     }
 
     public func stop() {
+        #if canImport(Network)
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
         listener?.cancel()
         listener = nil
+        #elseif os(Linux)
+        try? nioChannel?.close().wait()
+        nioChannel = nil
+        try? nioGroup?.syncShutdownGracefully()
+        nioGroup = nil
+        #endif
         clearCaches()
     }
 
+    #if canImport(Network)
     private func installMemoryPressureHandler() {
         memoryPressureSource?.cancel()
         let src = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
@@ -836,6 +860,8 @@ public final class HTTPServer: @unchecked Sendable {
         }
     }
 
+    #endif // canImport(Network)
+
     // MARK: - Helpers
 
     /// `issues` holds counts per kind since launch, never paths: `/health` is public.
@@ -878,6 +904,7 @@ public final class HTTPServer: @unchecked Sendable {
         return diff == 0
     }
 
+    #if canImport(Network)
     static func endpointIsLoopback(_ endpoint: NWEndpoint) -> Bool {
         guard case let .hostPort(host, _) = endpoint else { return false }
         switch host {
@@ -898,6 +925,7 @@ public final class HTTPServer: @unchecked Sendable {
         let raw = "\(host)"
         return raw.split(separator: "%").first.map(String.init) ?? raw
     }
+    #endif
 
     static func queryValue(_ name: String, in path: String) -> String? {
         guard let q = path.split(separator: "?", maxSplits: 1).dropFirst().first else { return nil }

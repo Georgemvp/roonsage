@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 // MARK: - AI radio management (server-of-record over HTTP)
 //
 // The auto-generated AI radios (artist/genre/mood/activity/decade) are mirrored to

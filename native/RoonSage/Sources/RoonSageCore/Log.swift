@@ -1,5 +1,11 @@
+import AudioAnalysis
 import Foundation
+#if canImport(os)
 import os
+#endif
+#if canImport(Glibc)
+import Glibc
+#endif
 
 // Gedeelde logger voor de macOS- én iOS-app. Twee doelen tegelijk:
 //
@@ -37,6 +43,7 @@ public enum LogLevel: Int, Comparable, Sendable {
         }
     }
 
+    #if canImport(os)
     var osType: OSLogType {
         switch self {
         case .debug:   return .debug
@@ -46,6 +53,7 @@ public enum LogLevel: Int, Comparable, Sendable {
         case .error:   return .error
         }
     }
+    #endif
 }
 
 /// Vaste categorieën zodat het bestand consistent gefilterd kan worden.
@@ -108,9 +116,13 @@ public enum Log {
                             _ file: String,
                             _ line: Int) {
         guard level >= minimumLevel else { return }
+        #if canImport(os)
         // os.log: zichtbaar in Console.app / Xcode, privacy: .public zodat de
         // boodschap niet als <private> wordt geredacteerd in de eigen app.
         LogStore.shared.osLogger(category).log(level: level.osType, "\(message, privacy: .public)")
+        #else
+        FileHandle.standardError.write(Data("[\(level.label)] [\(category.rawValue)] \(message)\n".utf8))
+        #endif
         // Bestand-sink (asynchroon).
         LogStore.shared.append(level: level, category: category, message: message, file: file, line: line)
     }
@@ -148,8 +160,10 @@ final class LogStore: @unchecked Sendable {
     private let maxBytes: Int
 
     private var handle: FileHandle?
+    #if canImport(os)
     /// Vooraf gemaakt: er wordt vanaf elke thread gelogd, en een dictionary die onderweg groeit kan dan crashen.
     private let loggers: [LogCategory: Logger]
+    #endif
 
     let directory: URL
     let currentFileURL: URL
@@ -165,30 +179,37 @@ final class LogStore: @unchecked Sendable {
     /// Zelfde conventie als RoonClient.databaseURL: Application Support/RoonSage/. Tests krijgen een eigen map: hun
     /// opzettelijke fouten stonden anders als "disk I/O error" in het echte logboek (2026-12-22).
     static var defaultDirectory: URL {
+        #if os(macOS) || os(iOS)
         if NSClassFromString("XCTestCase") != nil {
             return FileManager.default.temporaryDirectory.appendingPathComponent("RoonSage-testlogs", isDirectory: true)
         }
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        return appSupport.appendingPathComponent("RoonSage/logs", isDirectory: true)
+        #endif
+        if PlatformPaths.isUsingExplicitDataDir {
+            return PlatformPaths.directory("logs")
+        }
+        return PlatformPaths.dataRoot.appendingPathComponent("RoonSage/logs", isDirectory: true)
     }
 
     init(directory: URL = LogStore.defaultDirectory, maxBytes: Int = 5 * 1024 * 1024) {     // roteer bij ~5 MB
         self.directory = directory
         self.maxBytes = maxBytes
+        #if canImport(os)
         let subsystem = Bundle.main.bundleIdentifier ?? "com.roonsage"
         loggers = Dictionary(uniqueKeysWithValues: LogCategory.allCases.map {
             ($0, Logger(subsystem: subsystem, category: $0.rawValue))
         })
+        #endif
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         currentFileURL = directory.appendingPathComponent("roonsage.log")
         rotatedFileURL = directory.appendingPathComponent("roonsage.log.1")
         writeHeader()
     }
 
+    #if canImport(os)
     func osLogger(_ category: LogCategory) -> Logger {
         loggers[category] ?? Logger()
     }
+    #endif
 
     func append(level: LogLevel, category: LogCategory, message: String, file: String, line: Int) {
         queue.async {
@@ -242,8 +263,10 @@ final class LogStore: @unchecked Sendable {
         let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
         #if os(macOS)
         let platform = "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"
-        #else
+        #elseif os(iOS)
         let platform = "iOS \(ProcessInfo.processInfo.operatingSystemVersionString)"
+        #else
+        let platform = "Linux \(ProcessInfo.processInfo.operatingSystemVersionString)"
         #endif
         queue.async {
             let header = """

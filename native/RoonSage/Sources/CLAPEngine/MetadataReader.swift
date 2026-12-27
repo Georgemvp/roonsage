@@ -1,4 +1,6 @@
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
 import AudioAnalysis
 import Foundation
 
@@ -140,6 +142,7 @@ public struct MetadataReader {
     }
 
     public static func read(url: URL) -> TrackMetadata {
+        #if canImport(AVFoundation)
         let asset = AVURLAsset(url: url)
         var m = TrackMetadata()
         var tags: [(name: String, value: String)] = []
@@ -173,7 +176,56 @@ public struct MetadataReader {
         apply(asset.metadata)
         for tag in tags { applyLooseName(tag.name, tag.value, into: &m) }
         return m
+        #else
+        var m = TrackMetadata()
+        let rawTags = ffprobeTags(url: url)
+        var tags: [(name: String, value: String)] = []
+        for (k, v) in rawTags {
+            let up = k.uppercased()
+            tags.append((up, v))
+            applyRawTag(up, v, into: &m)
+        }
+        for tag in tags { applyLooseName(tag.name, tag.value, into: &m) }
+        return m
+        #endif
     }
+
+    #if !canImport(AVFoundation)
+    private static func findExecutable(_ name: String) -> String? {
+        for dir in ["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"] {
+            let p = "\(dir)/\(name)"
+            if FileManager.default.isExecutableFile(atPath: p) { return p }
+        }
+        return nil
+    }
+
+    private static func ffprobeTags(url: URL) -> [String: String] {
+        guard let ffprobe = findExecutable("ffprobe") else { return [:] }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: ffprobe)
+        proc.arguments = ["-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", url.path]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        do { try proc.run() } catch { return [:] }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        var out: [String: String] = [:]
+        if let fmt = root["format"] as? [String: Any], let tags = fmt["tags"] as? [String: Any] {
+            for (k, v) in tags { out[k] = "\(v)" }
+        }
+        if let streams = root["streams"] as? [[String: Any]] {
+            for s in streams where (s["codec_type"] as? String) == "audio" {
+                if let tags = s["tags"] as? [String: Any] {
+                    for (k, v) in tags where out[k] == nil { out[k] = "\(v)" }
+                }
+            }
+        }
+        return out
+    }
+    #endif
 
     /// Lyrics carried inside the audio file itself.
     ///
@@ -205,6 +257,7 @@ public struct MetadataReader {
     /// `EmbeddedLyrics`, which never happens here) so the caller can record a
     /// negative and stop re-reading the file.
     public static func lyrics(url: URL) -> EmbeddedLyrics? {
+        #if canImport(AVFoundation)
         let asset = AVURLAsset(url: url)
         var syncedFromSYLT: [LRCParser.Line]?
         var rawText: String?
@@ -254,20 +307,31 @@ public struct MetadataReader {
 
         let result = EmbeddedLyrics(plain: plain, synced: synced, source: source)
         return result.isEmpty ? nil : result
+        #else
+        let tags = ffprobeTags(url: url)
+        var rawText: String?
+        var source = "uslt"
+        for (k, value) in tags {
+            let squashed = k.uppercased().filter { $0.isLetter || $0.isNumber }
+            guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !squashed.contains("LYRICIST") else { continue }
+            if squashed.contains("USLT") { rawText = value; source = "uslt"; break }
+            if squashed.contains("SYNCEDLYRICS") { rawText = value; source = "lrc-tag"; break }
+            if squashed.contains("LYRIC") { rawText = value; source = "lrc-tag" }
+        }
+        guard let rawText else { return nil }
+        let parsed = LRCParser.parse(rawText)
+        let result = EmbeddedLyrics(
+            plain: parsed.isEmpty ? rawText : LRCParser.plainText(rawText),
+            synced: parsed.isEmpty ? nil : parsed,
+            source: parsed.isEmpty ? source : "lrc-tag"
+        )
+        return result.isEmpty ? nil : result
+        #endif
     }
 
-    /// Embedded cover art, if the file carries any.
-    ///
-    /// Roon-sourced library rows get their artwork from the Roon Core's image
-    /// API by `image_key`. Analyser-sourced rows have no such key — Roon never
-    /// saw them — so their artwork has to come out of the file itself (or a
-    /// sidecar next to it; see `ArtworkProvider`).
-    ///
-    /// Same two-pass shape as `read`: `commonMetadata` covers ID3/iTunes, while
-    /// FLAC's `METADATA_BLOCK_PICTURE` surfaces only in `metadata` under a raw
-    /// key. Returns the first non-empty payload — files with both a front and a
-    /// back cover list the front first.
     public static func artwork(url: URL) -> Data? {
+        #if canImport(AVFoundation)
         let asset = AVURLAsset(url: url)
         func pick(_ items: [AVMetadataItem]) -> Data? {
             for item in items {
@@ -279,5 +343,18 @@ public struct MetadataReader {
             return nil
         }
         return pick(asset.commonMetadata) ?? pick(asset.metadata)
+        #else
+        guard let ffmpeg = findExecutable("ffmpeg") else { return nil }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: ffmpeg)
+        proc.arguments = ["-v", "error", "-nostdin", "-i", url.path, "-an", "-map", "0:v:0", "-c", "copy", "-f", "image2pipe", "-"]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        do { try proc.run() } catch { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        return (proc.terminationStatus == 0 && !data.isEmpty) ? data : nil
+        #endif
     }
 }

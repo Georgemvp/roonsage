@@ -1384,6 +1384,18 @@ final class AnalyzerModel {
                 if let err = report.error { out["error"] = err }
                 return out
             },
+            analyzerOverview: { [weak self] in
+                await MainActor.run {
+                    guard let self else { return ["available": false] }
+                    return self.webOverviewSnapshot()
+                }
+            },
+            analyzerAction: { [weak self] action, payload in
+                await MainActor.run {
+                    guard let self else { return ["ok": false, "error": "Analyzer unavailable"] }
+                    return self.performWebAction(action, payload: payload)
+                }
+            },
             webAppRootURL: WebAppBundle.rootURL
         )
         RoonClient.shared.configureUnifiedServer(bridge: bridge)
@@ -1769,6 +1781,273 @@ final class AnalyzerModel {
             }
         }
         return addrs.sorted()
+    }
+
+    // MARK: - Unified WebApp Analyzer Overview & Actions
+
+    func webOverviewSnapshot() -> [String: Any] {
+        let clapInfo: [String: Any] = {
+            switch clapLoadState {
+            case .idle:
+                return ["state": "idle", "ready": false, "can_embed_text": false]
+            case .loading:
+                return ["state": "loading", "ready": false, "can_embed_text": false]
+            case .downloading(let progress):
+                return ["state": "downloading", "ready": false, "can_embed_text": false, "download_progress": progress]
+            case .ready(let version, let canText):
+                return ["state": "ready", "ready": true, "version": version, "can_embed_text": canText]
+            case .missing:
+                return ["state": "missing", "ready": false, "can_embed_text": false]
+            case .failed(let message):
+                return ["state": "failed", "ready": false, "can_embed_text": false, "error": message]
+            }
+        }()
+
+        let walkDone = isAnalyzing ? (analyze.map { $0.done + $0.failed } ?? 0) : stats.total
+        let walkTotal = isAnalyzing ? (analyze?.total ?? stats.total) : stats.total
+        let walkSubtitle: String = {
+            if isAnalyzing, let p = analyze { return AnalyzerFormatters.walk(p) }
+            return ""
+        }()
+
+        let attrsTotal = stats.embedded
+        let attrsDone = max(0, stats.embedded - stats.missingAttributes)
+
+        let stages: [[String: Any]] = [
+            [
+                "id": "audio", "done": walkDone, "total": walkTotal,
+                "active": isAnalyzing, "runnable": true,
+                "disabled": musicPath.isEmpty, "detail": walkSubtitle,
+                "rate": isAnalyzing ? (analyze?.rate ?? 0) : 0,
+                "eta_seconds": isAnalyzing ? (analyze?.etaSeconds ?? 0) : 0,
+                "failed": isAnalyzing ? (analyze?.failed ?? 0) : 0,
+            ],
+            [
+                "id": "embeddings", "done": stats.clapV3, "total": stats.total,
+                "active": isAnalyzing && clapReady, "runnable": false, "disabled": !clapReady,
+            ],
+            [
+                "id": "loudness", "done": stats.loudness, "total": stats.total,
+                "active": isLoudnessBackfilling, "runnable": true,
+                "disabled": stats.total == 0, "auto_key": "auto_loudness", "auto_enabled": autoLoudness,
+            ],
+            [
+                "id": "keys", "done": stats.currentKey, "total": stats.total,
+                "active": isKeyBackfilling, "runnable": false, "disabled": stats.total == 0,
+            ],
+            [
+                "id": "attributes", "done": attrsDone, "total": attrsTotal,
+                "active": isBackfilling, "runnable": true,
+                "disabled": !clapReady || isBackfilling || stats.missingAttributes == 0,
+            ],
+            [
+                "id": "tags", "done": stats.clapTagged, "total": stats.embedded,
+                "active": isTagging, "runnable": true,
+                "disabled": !clapReady || stats.embedded == 0,
+            ],
+            [
+                "id": "identity", "done": stats.hardIdentity, "total": stats.total,
+                "active": isIdentityBackfilling, "runnable": true,
+                "disabled": stats.total == 0, "auto_key": "auto_identity", "auto_enabled": autoIdentity,
+            ],
+            [
+                "id": "lyrics", "done": stats.lyricsChecked, "total": stats.total,
+                "found": stats.lyricsFound,
+                "active": isLyricsBackfilling, "runnable": true,
+                "disabled": stats.total == 0, "auto_key": "auto_lyrics", "auto_enabled": autoLyrics,
+            ],
+            [
+                "id": "mb_genres", "done": stats.mbGenres, "total": stats.total,
+                "active": isEnriching, "runnable": true,
+                "disabled": stats.total == 0, "auto_key": "auto_enrich", "auto_enabled": autoEnrich,
+            ],
+            [
+                "id": "deezer_genres", "done": stats.deezerGenres, "total": stats.total,
+                "active": isDeezerGenreEnriching, "runnable": true,
+                "disabled": stats.total == 0, "auto_key": "auto_deezer_genre", "auto_enabled": autoDeezerGenre,
+            ],
+            [
+                "id": "popularity", "done": stats.popularity, "total": stats.total,
+                "active": isPopularityEnriching, "runnable": true,
+                "disabled": stats.total == 0, "auto_key": "auto_popularity", "auto_enabled": autoPopularity,
+            ],
+        ]
+
+        return [
+            "available": true,
+            "stats": [
+                "total": stats.total,
+                "embedded": stats.embedded,
+                "clap_v3": stats.clapV3,
+                "tagged": stats.tagged,
+                "clap_tagged": stats.clapTagged,
+                "loudness": stats.loudness,
+                "current_key": stats.currentKey,
+                "missing_attributes": stats.missingAttributes,
+                "hard_identity": stats.hardIdentity,
+                "isrc": stats.isrc,
+                "lyrics_found": stats.lyricsFound,
+                "lyrics_checked": stats.lyricsChecked,
+                "mb_genres": stats.mbGenres,
+                "deezer_genres": stats.deezerGenres,
+                "popularity": stats.popularity,
+                "unreadable_count": stats.unreadableCount,
+                "database_size_bytes": stats.databaseSizeBytes,
+            ] as [String: Any],
+            "music_path": musicPath,
+            "volume_missing": volumeMissing,
+            "is_watching_folder": isWatchingFolder,
+            "is_serving": isServing,
+            "feature_port": Int(port) ?? 5766,
+            "share_port": Int(LibraryShareServer.defaultPort),
+            "local_addresses": localAddresses,
+            "is_paused": isPausedAll,
+            "is_any_worker_active": isAnyWorkerActive,
+            "active_stages": activeStageNames(),
+            "status": status,
+            "maintenance_status": maintenanceStatus as Any? ?? NSNull(),
+            "memory_mb": memoryUsageMB,
+            "issues": issues,
+            "clap": clapInfo,
+            "stages": stages,
+            "settings": [
+                "watch_music_folder": watchMusicFolder,
+                "auto_start": autoStart,
+                "auto_loudness": autoLoudness,
+                "auto_identity": autoIdentity,
+                "auto_lyrics": autoLyrics,
+                "auto_enrich": autoEnrich,
+                "auto_deezer_genre": autoDeezerGenre,
+                "auto_popularity": autoPopularity,
+                "walker_concurrency": walkerConcurrency,
+                "excerpt_seconds": excerptSeconds,
+                "analysis_sample_rate": analysisSampleRate,
+                "bpm_min": bpmMin,
+                "bpm_max": bpmMax,
+                "bpm_prior": bpmPrior,
+            ] as [String: Any],
+        ]
+    }
+
+    func performWebAction(_ action: String, payload: [String: Any]) -> [String: Any] {
+        switch action {
+        case "start_pipeline":
+            autoPausedForMemory = false
+            runFullPipeline()
+            return ["ok": true, "action": action, "is_paused": isPausedAll]
+        case "pause_all":
+            autoPausedForMemory = false
+            pauseAll()
+            return ["ok": true, "action": action, "is_paused": isPausedAll]
+        case "resume_all":
+            autoPausedForMemory = false
+            resumeAll()
+            return ["ok": true, "action": action, "is_paused": isPausedAll]
+        case "reanalyze_all":
+            guard !musicPath.isEmpty else {
+                return ["ok": false, "error": "Music folder is not configured"]
+            }
+            autoPausedForMemory = false
+            reanalyzeAll()
+            return ["ok": true, "action": action]
+        case "stage_run":
+            guard let stage = payload["stage"] as? String else {
+                return ["ok": false, "error": "Missing stage"]
+            }
+            autoPausedForMemory = false
+            switch stage {
+            case "audio":         startAnalyze()
+            case "loudness":      startLoudness()
+            case "attributes":    startAttributeBackfill()
+            case "tags":          startTag()
+            case "identity":      startIdentity()
+            case "lyrics":        startLyrics()
+            case "mb_genres":     startEnrich()
+            case "deezer_genres": startDeezerGenre()
+            case "popularity":    startPopularity()
+            default:
+                return ["ok": false, "error": "Unknown stage: \(stage)"]
+            }
+            return ["ok": true, "action": action, "stage": stage]
+        case "stage_cancel":
+            guard let stage = payload["stage"] as? String else {
+                return ["ok": false, "error": "Missing stage"]
+            }
+            switch stage {
+            case "audio":         cancelAnalyze()
+            case "loudness":      cancelLoudness()
+            case "tags":          cancelTag()
+            case "identity":      cancelIdentity()
+            case "lyrics":        cancelLyrics()
+            case "mb_genres":     cancelEnrich()
+            case "deezer_genres": cancelDeezerGenre()
+            case "popularity":    cancelPopularity()
+            default:
+                return ["ok": false, "error": "Stage cannot be cancelled: \(stage)"]
+            }
+            return ["ok": true, "action": action, "stage": stage]
+        case "retry_unreadable":
+            if let path = payload["path"] as? String, !path.isEmpty {
+                retryUnreadable(path: path)
+            } else {
+                retryAllUnreadable()
+            }
+            return ["ok": true, "action": action]
+        case "download_clap":
+            downloadCLAPModel()
+            return ["ok": true, "action": action]
+        case "reload_clap":
+            loadCLAPIfNeeded(forceReload: true)
+            return ["ok": true, "action": action]
+        case "backup_db":
+            backupDatabase()
+            return ["ok": true, "action": action]
+        case "vacuum_db":
+            vacuumDatabase()
+            return ["ok": true, "action": action]
+        case "reset_diagnostics":
+            resetDiagnosticsSession()
+            return ["ok": true, "action": action]
+        case "refresh":
+            refresh()
+            refreshUnreadableFiles()
+            refreshDiagnostics()
+            return ["ok": true, "action": action]
+        case "update_settings":
+            if let p = payload["music_path"] as? String {
+                let trimmed = p.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed != musicPath { musicPath = trimmed }
+            }
+            if let v = payload["watch_music_folder"] as? Bool { watchMusicFolder = v }
+            if let v = payload["auto_start"] as? Bool { autoStart = v }
+            if let v = payload["auto_loudness"] as? Bool { autoLoudness = v }
+            if let v = payload["auto_identity"] as? Bool { autoIdentity = v }
+            if let v = payload["auto_lyrics"] as? Bool { autoLyrics = v }
+            if let v = payload["auto_enrich"] as? Bool { autoEnrich = v }
+            if let v = payload["auto_deezer_genre"] as? Bool { autoDeezerGenre = v }
+            if let v = payload["auto_popularity"] as? Bool { autoPopularity = v }
+            if let n = (payload["walker_concurrency"] as? Int) ?? (payload["walker_concurrency"] as? Double).map(Int.init) {
+                walkerConcurrency = max(1, min(12, n))
+            }
+            if let d = (payload["excerpt_seconds"] as? Double) ?? (payload["excerpt_seconds"] as? Int).map(Double.init) {
+                if [0.0, 30.0, 60.0, 120.0].contains(d) { excerptSeconds = d }
+            }
+            if let d = (payload["analysis_sample_rate"] as? Double) ?? (payload["analysis_sample_rate"] as? Int).map(Double.init) {
+                if [22050.0, 44100.0].contains(d) { analysisSampleRate = d }
+            }
+            if let d = (payload["bpm_min"] as? Double) ?? (payload["bpm_min"] as? Int).map(Double.init) {
+                bpmMin = max(20, min(300, d))
+            }
+            if let d = (payload["bpm_max"] as? Double) ?? (payload["bpm_max"] as? Int).map(Double.init) {
+                bpmMax = max(40, min(400, d))
+            }
+            if let d = (payload["bpm_prior"] as? Double) ?? (payload["bpm_prior"] as? Int).map(Double.init) {
+                bpmPrior = max(40, min(220, d))
+            }
+            return ["ok": true, "action": action]
+        default:
+            return ["ok": false, "error": "Unknown action: \(action)"]
+        }
     }
 }
 

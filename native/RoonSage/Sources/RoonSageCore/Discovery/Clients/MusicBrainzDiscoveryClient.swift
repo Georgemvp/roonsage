@@ -1,6 +1,8 @@
 import AudioAnalysis
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 // MARK: - MusicBrainz client for the discovery pipeline
 //
 // A focused, RoonSageCore-local MusicBrainz client for the Resolve stage and the

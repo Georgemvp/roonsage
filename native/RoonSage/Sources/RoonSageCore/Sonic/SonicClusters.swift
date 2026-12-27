@@ -1,4 +1,7 @@
+import AudioAnalysis
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import Foundation
 
 /// Sonic neighborhoods — k-means over the CLAP embeddings to discover the

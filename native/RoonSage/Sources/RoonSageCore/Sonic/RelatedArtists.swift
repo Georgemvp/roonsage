@@ -1,6 +1,8 @@
 import AudioAnalysis
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 /// Deezer "fans also like" — the global *collaborative* signal the content-based
 /// radios lacked: CLAP hears that two tracks sound alike, this knows that people
 /// who play the seed artist also play these others. Keyless public API (like the

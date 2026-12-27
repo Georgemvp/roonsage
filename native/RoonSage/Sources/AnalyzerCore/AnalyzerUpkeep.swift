@@ -1,12 +1,15 @@
 import Foundation
+#if canImport(os)
 import os
-
+#endif
 /// Failures the passes used to swallow (`try?`): counted for `/health`, written to the log. `onIssue` lets the app
 /// add its own log file — AnalyzerCore cannot import RoonSageCore, where that lives.
 public final class AnalyzerIssues: @unchecked Sendable {
     public static let shared = AnalyzerIssues()
     private let lock = NSLock()
+    #if canImport(os)
     private let logger = Logger(subsystem: "com.roonsage.analyzer", category: "issues")
+    #endif
     private var counts: [String: Int] = [:]
     private var handler: (@Sendable (String) -> Void)?
 
@@ -20,7 +23,11 @@ public final class AnalyzerIssues: @unchecked Sendable {
     /// `kind` is a short fixed word (it appears in `/health`, which is public); `detail` goes to the log only.
     public func record(_ kind: String, _ detail: String) {
         let handler = lock.withLock { counts[kind, default: 0] += 1; return self.handler }
+        #if canImport(os)
         logger.error("\(kind, privacy: .public): \(detail, privacy: .public)")
+        #else
+        FileHandle.standardError.write(Data("[\(kind)] \(detail)\n".utf8))
+        #endif
         AnalyzerDiagnostics.shared.recordError(category: kind, kind: kind, message: detail)
         handler?("\(kind): \(detail)")
     }
@@ -38,6 +45,7 @@ public enum MusicVolume {
     /// True when `path` lives on an external volume that is not mounted right now. A pass must stop then, and not
     /// stamp its rows as attempted: they would never be tried again.
     public static func isMissing(for path: String) -> Bool {
+        #if canImport(Darwin)
         let parts = path.split(separator: "/", omittingEmptySubsequences: true)
         guard parts.count >= 2, parts[0] == "Volumes" else { return false }
         var fs = statfs()
@@ -45,6 +53,9 @@ public enum MusicVolume {
         // An empty folder left behind in /Volumes belongs to the startup disk.
         let mount = withUnsafeBytes(of: &fs.f_mntonname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         return !mount.hasPrefix("/Volumes/")
+        #else
+        return !path.isEmpty && !FileManager.default.fileExists(atPath: path)
+        #endif
     }
 }
 

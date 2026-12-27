@@ -10,6 +10,7 @@ import { initDiscover, loadDiscover } from './discover.js';
 import { initSchedules, loadSchedules } from './schedules.js';
 import { initSearch, loadSearch, withTrack, albumOf, searchSound } from './search.js';
 import { initTaste, loadTaste } from './taste.js';
+import { initAnalyzer, loadAnalyzer, stopAnalyzerPoll } from './analyzer.js';
 import { initSettings, loadSettings } from './settings.js';
 
 const pages = {
@@ -18,6 +19,7 @@ const pages = {
   automatisch: loadSchedules,
   zoeken: loadSearch,
   smaak: loadTaste,
+  analyzer: loadAnalyzer,
   instellingen: loadSettings,
 };
 
@@ -27,11 +29,13 @@ const TITLES = {
   automatisch: 'nav.auto',
   zoeken: 'nav.search',
   smaak: 'nav.taste',
+  analyzer: 'nav.analyzer',
   instellingen: 'nav.settings',
 };
 
 function goTo() {
   const name = location.hash.slice(1) in pages ? location.hash.slice(1) : 'maken';
+  if (name !== 'analyzer') stopAnalyzerPoll();
   $$('.tab').forEach((a) => {
     if (a.dataset.tab === name) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
@@ -102,6 +106,7 @@ initDiscover();
 initSchedules();
 initSearch();
 initTaste();
+initAnalyzer();
 initSettings({ onConfigChanged: refreshChromeStatus });
 initRoon(mixLike);
 initPalette({

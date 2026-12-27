@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 // MARK: - Bookmarks ("Bewaar voor later")
 //
 // A lightweight listen-later list across tracks/albums/artists — distinct from

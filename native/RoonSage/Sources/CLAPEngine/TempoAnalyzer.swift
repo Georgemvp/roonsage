@@ -1,4 +1,7 @@
+import AudioAnalysis
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import Foundation
 
 /// Tempo (BPM) estimation: spectral-flux onset envelope → autocorrelation peak.

@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 /// Fetches the listener's own scrobbles from ListenBrainz into `listening_history`, so what they play outside Roon
 /// (Plexamp on the phone, say) teaches the mixes too. Only reads, and needs just the username.
 public actor ListenBrainzListens {

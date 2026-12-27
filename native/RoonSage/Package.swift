@@ -14,11 +14,14 @@ let package = Package(
         .library(name: "RoonSageWebApp", targets: ["RoonSageWebApp"]),
         .executable(name: "roonsage-mcp", targets: ["RoonSageMCP"]),
         .executable(name: "roonsage-analyzer", targets: ["RoonSageAnalyzer"]),
+        .executable(name: "roonsage-server", targets: ["RoonSageServer"]),
         .executable(name: "RoonSageAnalyzerApp", targets: ["RoonSageAnalyzerApp"]),
     ],
     dependencies: [
         .package(path: "../RoonProtocol"),
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "6.0.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0"),
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.65.0"),
     ],
     targets: [
         .target(
@@ -27,6 +30,11 @@ let package = Package(
                 "AudioAnalysis",
                 .product(name: "RoonProtocol", package: "RoonProtocol"),
                 .product(name: "GRDB", package: "GRDB.swift"),
+                .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
+                .product(name: "NIOCore", package: "swift-nio", condition: .when(platforms: [.linux])),
+                .product(name: "NIOPosix", package: "swift-nio", condition: .when(platforms: [.linux])),
+                .product(name: "NIOHTTP1", package: "swift-nio", condition: .when(platforms: [.linux])),
+                .product(name: "NIOWebSocket", package: "swift-nio", condition: .when(platforms: [.linux])),
             ]
         ),
         .target(
@@ -39,6 +47,15 @@ let package = Package(
             name: "RoonSageMCP",
             dependencies: ["RoonSageCore"],
             path: "Sources/RoonSageMCP"
+        ),
+        .target(
+            name: "COnnxRuntime",
+            path: "Sources/COnnxRuntime",
+            exclude: ["module.modulemap"],
+            publicHeadersPath: "include",
+            linkerSettings: [
+                .linkedLibrary("onnxruntime", .when(platforms: [.linux]))
+            ]
         ),
         // Light, resource-free half: identity, Camelot, tempo, FFT, LRC, the
         // provider gates. Everything a *client* needs. Depended on by
@@ -59,7 +76,10 @@ let package = Package(
         // RoonSageUI silently re-inflates every client by ~746 MB.
         .target(
             name: "CLAPEngine",
-            dependencies: ["AudioAnalysis"],
+            dependencies: [
+                "AudioAnalysis",
+                .target(name: "COnnxRuntime", condition: .when(platforms: [.linux])),
+            ],
             path: "Sources/CLAPEngine",
             resources: [.copy("Resources")]
         ),
@@ -69,6 +89,10 @@ let package = Package(
                 "AudioAnalysis",
                 "CLAPEngine",
                 .product(name: "GRDB", package: "GRDB.swift"),
+                .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
+                .product(name: "NIOCore", package: "swift-nio", condition: .when(platforms: [.linux])),
+                .product(name: "NIOPosix", package: "swift-nio", condition: .when(platforms: [.linux])),
+                .product(name: "NIOHTTP1", package: "swift-nio", condition: .when(platforms: [.linux])),
             ],
             path: "Sources/AnalyzerCore"
         ),
@@ -77,12 +101,17 @@ let package = Package(
             dependencies: ["AnalyzerCore", "AudioAnalysis", "CLAPEngine"],
             path: "Sources/RoonSageAnalyzer"
         ),
-        // Bundled zero-build ES6 Webapp — ONLY linked by RoonSageAnalyzerApp so
-        // iOS and core libraries never carry web assets.
+        // Bundled zero-build ES6 Webapp — ONLY linked by RoonSageAnalyzerApp /
+        // RoonSageServer so iOS and core libraries never carry web assets.
         .target(
             name: "RoonSageWebApp",
             path: "Sources/RoonSageWebApp",
             resources: [.copy("Resources")]
+        ),
+        .executableTarget(
+            name: "RoonSageServer",
+            dependencies: ["AnalyzerCore", "AudioAnalysis", "CLAPEngine", "RoonSageCore", "RoonSageWebApp"],
+            path: "Sources/RoonSageServer"
         ),
         .executableTarget(
             name: "RoonSageAnalyzerApp",

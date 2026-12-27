@@ -1,7 +1,13 @@
 import CLAPEngine
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 /// Downloads and installs the pre-converted CLAP Core ML model bundle directly
 /// inside the app so new users never need Python, PyTorch, or Terminal scripts.
 public enum CLAPModelDownloader {

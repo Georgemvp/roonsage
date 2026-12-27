@@ -125,7 +125,15 @@ public enum HealthChecks {
 
     /// Free bytes on the volume holding `url`. nil when the volume can't be read.
     public static func freeBytes(at url: URL) -> Int64? {
+        #if canImport(Darwin)
         let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         return values?.volumeAvailableCapacityForImportantUsage
+        #else
+        let attrs = try? FileManager.default.attributesOfFileSystem(forPath: url.path)
+        if let n = attrs?[.systemFreeSize] as? Int64 { return n }
+        if let n = attrs?[.systemFreeSize] as? UInt64 { return Int64(clamping: n) }
+        if let n = attrs?[.systemFreeSize] as? NSNumber { return n.int64Value }
+        return nil
+        #endif
     }
 }

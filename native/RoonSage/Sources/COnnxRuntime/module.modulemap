@@ -1,0 +1,5 @@
+module COnnxRuntime {
+    header "include/roonsage_ort.h"
+    link "onnxruntime"
+    export *
+}

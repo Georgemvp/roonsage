@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 // MARK: - Custom (user-composed) sonic radios
 //
 // A `RadioConfig` is a named bundle of seed facets the user assembles: any mix of

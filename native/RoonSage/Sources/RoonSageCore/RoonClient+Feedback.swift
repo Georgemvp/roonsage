@@ -1,6 +1,8 @@
 import AudioAnalysis
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 // MARK: - Track feedback (like / dislike)
 //
 // A thumb on Now Playing records a verdict on the *content* track (by

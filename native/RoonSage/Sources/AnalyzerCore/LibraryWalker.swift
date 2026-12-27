@@ -1,6 +1,10 @@
 import AudioAnalysis
 import CLAPEngine
+#if canImport(Darwin)
 import Darwin   // malloc_zone_pressure_relief
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 
 public struct AnalyzeProgress: Sendable {
@@ -255,9 +259,14 @@ public final class LibraryWalker {
         // to the OS until real memory pressure hits. The server is idle once a walk
         // ends, so hand them back now — stops idle RSS from ratcheting up to each
         // walk's allocation peak. goal 0 = release as much as possible.
+        #if canImport(Darwin)
         let freedMB = malloc_zone_pressure_relief(nil, 0) / 1_048_576
         if relinked > 0 { NSLog("[walker] \(relinked) moved files relinked to their new path") }
         NSLog("[walker] walk done — pressure relief returned \(freedMB) MB to the OS")
+        #else
+        if relinked > 0 { NSLog("[walker] \(relinked) moved files relinked to their new path") }
+        NSLog("[walker] walk done")
+        #endif
         return (done, failed)
     }
 

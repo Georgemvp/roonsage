@@ -1,4 +1,6 @@
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import Foundation
 
 /// Deterministic SplitMix64 PRNG (no external dependencies, reproducible across runs).
@@ -482,21 +484,27 @@ public enum ReducedEmbeddingSpace {
         guard !cols.isEmpty else { return }
         let d = cols[0].count
         for j in 0..<cols.count {
+            var col = cols[j]
             for prev in 0..<j {
                 var dot: Float = 0
-                vDSP_dotpr(cols[j], 1, cols[prev], 1, &dot, vDSP_Length(d))
+                vDSP_dotpr(col, 1, cols[prev], 1, &dot, vDSP_Length(d))
                 var negDot = -dot
-                vDSP_vsma(cols[prev], 1, &negDot, cols[j], 1, &cols[j], 1, vDSP_Length(d))
+                var tmp = [Float](repeating: 0, count: d)
+                vDSP_vsma(cols[prev], 1, &negDot, col, 1, &tmp, 1, vDSP_Length(d))
+                col = tmp
             }
             var normSq: Float = 0
-            vDSP_svesq(cols[j], 1, &normSq, vDSP_Length(d))
+            vDSP_svesq(col, 1, &normSq, vDSP_Length(d))
             let len = normSq.squareRoot()
             if len > 1e-8 {
                 var inv = 1.0 / len
-                vDSP_vsmul(cols[j], 1, &inv, &cols[j], 1, vDSP_Length(d))
+                var scaled = [Float](repeating: 0, count: d)
+                vDSP_vsmul(col, 1, &inv, &scaled, 1, vDSP_Length(d))
+                cols[j] = scaled
             } else {
-                cols[j] = [Float](repeating: 0, count: d)
-                cols[j][j % d] = 1
+                var unit = [Float](repeating: 0, count: d)
+                unit[j % d] = 1
+                cols[j] = unit
             }
         }
     }

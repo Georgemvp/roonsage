@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 /// Reads a whole file into the system's file cache, one file at a time across the process, before it is decoded.
 ///
@@ -41,7 +46,11 @@ public enum FilePrefetch {
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 16_384)
         defer { buffer.deallocate() }
         var total = 0
+        #if canImport(Darwin)
         while case let n = Darwin.read(fd, buffer, size), n > 0 { total += n }
+        #elseif canImport(Glibc)
+        while case let n = Glibc.read(fd, buffer, size), n > 0 { total += n }
+        #endif
         return total
     }
 }
