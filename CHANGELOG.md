@@ -27,6 +27,7 @@ Inspired by [SUB/WAVE](https://github.com/perminder-klair/subwave) (MIT).
 - **Better order in mixes:** tempo and key weigh more, and the order is improved as a whole after the first pick. Measured on 55 existing mixes: the average fit between songs went from 1.5 to 2.2 out of 5, with energy as close to its curve as before or closer. The fit is shown between the songs.
 - **Real years:** the original release year from Deezer and MusicBrainz replaces the year of a reissue or compilation, in the background.
 - **Endings:** the analyzer listens to the last seconds of each file to tell a fade from a cold stop; the DJ tools take it into account.
+- **Fixed:** a background task started by hand just before it was due kept a whole processor core busy and held up the other tasks until it ended.
 - Migration `v59`. English visitors see the part of the day in English.
 
 ### Analyzer v3.6.0 — WebApp Library Analyzer & Multi-Arch Linux Docker (2026-12-27)

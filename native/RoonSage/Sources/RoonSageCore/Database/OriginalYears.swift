@@ -188,6 +188,7 @@ public enum ListeningRoomJobs {
         return true
     }
 
+    /// A job keeps the last interval it was given, so the long one has to be named again when the work is done.
     public static func register() {
         Task {
             await TaskScheduler.shared.register(name: "sound-map", title: "Klankkaart bijwerken", interval: 6 * 3600, initialDelay: 600) {
@@ -198,11 +199,11 @@ public enum ListeningRoomJobs {
             }
             await TaskScheduler.shared.register(name: "original-years", title: "Echte jaartallen zoeken", interval: 24 * 3600, initialDelay: 900) {
                 guard let (db, _) = await current() else { return .skipped }
-                return await OriginalYears.update(db) > 0 ? .retry(after: 1800) : .completed
+                return await OriginalYears.update(db) > 0 ? .retry(after: 1800) : .retry(after: 24 * 3600)
             }
             await TaskScheduler.shared.register(name: "track-endings", title: "Eindes van nummers beluisteren", interval: 6 * 3600, initialDelay: 1200) {
                 guard let (db, router) = await current(), let measure = router.bridge.measureEnding else { return .skipped }
-                return await listenToEndings(db, measure: measure) ? .retry(after: 600) : .completed
+                return await listenToEndings(db, measure: measure) ? .retry(after: 600) : .retry(after: 6 * 3600)
             }
         }
     }

@@ -208,4 +208,26 @@ final class TaskSchedulerTests: XCTestCase {
         XCTAssertEqual(info?.runCount, 0)
         XCTAssertFalse(info?.isRunning ?? true)
     }
+
+    /// Started by hand just before it was due: the driver then asked without a pause whether it could run, and used a
+    /// whole core until the run ended.
+    func testDriverWaitsWhileAManualRunIsBusy() async throws {
+        let scheduler = TaskScheduler()
+        let counter = Counter()
+        await scheduler.register(name: "busy", title: "Busy", interval: 3600, initialDelay: 0.2) {
+            _ = await counter.bump()
+            try? await Task.sleep(for: .seconds(1.5))
+            return .completed
+        }
+        defer { Task { await scheduler.stopAll() } }
+        let started = await scheduler.runNow("busy")
+        XCTAssertTrue(started)
+        try await Task.sleep(for: .seconds(0.4))
+        let before = clock()
+        try await Task.sleep(for: .seconds(0.9))
+        XCTAssertLessThan(Double(clock() - before) / Double(CLOCKS_PER_SEC), 0.3, "processor time while waiting")
+        try await Task.sleep(for: .seconds(1.6))
+        let runs = await scheduler.info().first?.runCount
+        XCTAssertEqual(runs, 1, "the manual run counts as the run that was due")
+    }
 }

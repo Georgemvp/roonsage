@@ -194,6 +194,12 @@ public actor TaskScheduler {
             // Re-check after waking: a manual `runNow` during the sleep moves the
             // due date out, and a capped sleep only covered part of the wait.
             guard let stillDue = nextDue(name), stillDue <= Date() else { continue }
+            // Started by hand and still busy: `execute` would return at once and this loop would spin, keeping the
+            // actor (and with it every other job) from getting a turn until that run ends.
+            if running.contains(name) {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                continue
+            }
             await execute(name)
         }
     }
