@@ -118,7 +118,7 @@ public actor PlaybackEventHub {
             if subscribers.values.contains(where: { $0.zoneKey.isEmpty }) {
                 let nowRows = await Self.currentRoonNowPayload()
                 if let nowData = try? JSONSerialization.data(withJSONObject: nowRows, options: [.sortedKeys]) {
-                    let digest = HTTPPayload.etag(for: nowData)
+                    let digest = Self.roonNowDigest(nowRows)
                     if lastRoonNowDigest != digest {
                         lastRoonNowDigest = digest
                         let frame = Self.frame(event: "roon_now", data: nowData)
@@ -138,8 +138,16 @@ public actor PlaybackEventHub {
         }
     }
 
+    /// What makes a `roon_now` worth sending: everything except the position, which
+    /// moves every second while clients count along themselves.
+    static func roonNowDigest(_ payload: [String: Any]) -> String {
+        let rows = (payload["zones"] as? [[String: Any]] ?? []).map { $0.filter { $0.key != "position" } }
+        let data = (try? JSONSerialization.data(withJSONObject: rows, options: [.sortedKeys])) ?? Data()
+        return HTTPPayload.etag(for: data)
+    }
+
     private static func currentRoonNowPayload() async -> [String: Any] {
-        let zones = await MainActor.run { RoonClient.shared.zones }
+        let zones = await MainActor.run { RoonClient.shared.zonesWithLiveSeek }
         let sorted = zones.sorted { ($0.state == .playing ? 0 : 1, $0.displayName) < ($1.state == .playing ? 0 : 1, $1.displayName) }
         var rows: [[String: Any]] = []
         for z in sorted {

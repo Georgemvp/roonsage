@@ -53,6 +53,20 @@ extension RoonClient {
 
     // MARK: - Server side (the analyzer/server build, .direct mode)
 
+    /// `zones` with the live per-second seek laid over it. Everything that hands a
+    /// position to a client has to read this one: `zones` itself keeps the value of
+    /// the last track change or play/pause.
+    var zonesWithLiveSeek: [Zone] { Self.overlaying(zones, liveSeek: liveSeek) }
+
+    static func overlaying(_ zones: [Zone], liveSeek: [String: Double]) -> [Zone] {
+        zones.map { zone -> Zone in
+            guard let live = liveSeek[zone.id], zone.nowPlaying != nil else { return zone }
+            var z = zone
+            z.seekPosition = live
+            return z
+        }
+    }
+
     /// Snapshot of the server's live Roon state for a client poll. When `zoneID`
     /// is given, (idempotently) subscribes to that zone's queue so the client
     /// sees the right queue.
@@ -71,14 +85,8 @@ extension RoonClient {
         // Overlay the live per-second seek (kept out of the observable `zones`)
         // so remote clients see an accurate, advancing position instead of the
         // last structural value frozen until the next track change.
-        let freshZones = zones.map { zone -> Zone in
-            guard let live = liveSeek[zone.id], zone.nowPlaying != nil else { return zone }
-            var z = zone
-            z.seekPosition = live
-            return z
-        }
         return PlaybackSnapshot(
-            zones: freshZones,
+            zones: zonesWithLiveSeek,
             queueItems: queueItems,
             roonConnected: connectionState.isConnected,
             coreName: coreName,

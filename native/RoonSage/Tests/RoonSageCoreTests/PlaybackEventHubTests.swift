@@ -26,6 +26,25 @@ final class PlaybackEventHubTests: XCTestCase {
         XCTAssertFalse(text.contains("data:"), "een keepalive draagt geen payload")
     }
 
+    // MARK: - Playback position
+
+    func testLiveSeekReplacesTheStructuralPosition() async {
+        let zone = Zone(from: ["zone_id": "z", "state": "playing",
+                               "now_playing": ["seek_position": 13.0, "length": 302]])
+        let zones = await RoonClient.overlaying([zone], liveSeek: ["z": 95])
+        XCTAssertEqual(zones.first?.seekPosition, 95)
+    }
+
+    func testRoonNowDigestIgnoresOnlyThePosition() {
+        func payload(_ position: Int, _ title: String) -> [String: Any] {
+            ["zones": [["zone_id": "z", "title": title, "position": position]]]
+        }
+        XCTAssertEqual(PlaybackEventHub.roonNowDigest(payload(13, "So Long")),
+                       PlaybackEventHub.roonNowDigest(payload(14, "So Long")))
+        XCTAssertNotEqual(PlaybackEventHub.roonNowDigest(payload(13, "So Long")),
+                          PlaybackEventHub.roonNowDigest(payload(13, "Marliese")))
+    }
+
     // MARK: - Subscription bookkeeping
 
     func testSubscribeAndUnsubscribeTrackCount() async {

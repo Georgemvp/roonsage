@@ -23,6 +23,8 @@ naast het companion-dashboard en de iPhone-app in MacStatus
 (`https://github.com/Georgemvp/MacStatus`).
 
 ## Now
+**2026-12-27: analyzer 3.3.1 (draait op de mini; lokaal gecommit, niet gepusht/getagd).** `/api/roon/now` en SSE `roon_now` gaven de positie van de laatste nummerwissel; nu via `zonesWithLiveSeek`, en `roonNowDigest` negeert `position`. 1358 tests (9 skipped, 0 fouten), live positie loopt op.
+
 **2026-12-27: analyzer 3.3.0 — live SSE, audio-streaming, covering indexes, AppKit menubar & geheugenbescherming (draait op de mini; lokaal gecommit).**
 - **API & MacStatus-koppeling:** `GET/HEAD /api/audio/*` (512 KB chunked streaming, HTTP Range `200`/`206`/`416`, optionele `?format=aac|opus&bitrate=` transcoding), `GET /api/events` alias naast `/events` met live `event: roon_now` / `mix` / `discovery` / `analyzer`, `GET/PUT /api/wish` (migratie `v58_wish_state`), `album_key` + `art_url` in `GET /api/results`, `GET /api/analyzer/progress`, `GET /api/analyzer/unreadable`, `POST /api/analyzer/pause|resume`, en `GET/HEAD`-forward voor `/api/discovery/recommendations|run-status|fragment` en `/api/system/tasks`.
 - **Prestaties & geheugen:** Covering expression indexes `idx_tf_stats_cover` (integer `CASE WHEN`-expressies → 0 tabelreads; warm `~30 ms` i.p.v. `4.205 ms`), `idx_tf_key_progress` (0 tabelreads voor `/api/analyzer/progress`, live `50 ms`) en `idx_tl_found` op `track_lyrics(found)` (0 tabelreads; `1,4 ms` i.p.v. `83–1.396 ms`), dynamische `stats(maxAge:)` (5 s actief / 30 s rust), `MainThreadWatchdog` 5 s opstartmarge (0 valse bootstrap-hitches), incrementele `local_feature_sync_at`-cursor, en `DispatchSource` memory-pressure monitor (soft cache evict bij 1.500 MB, hard auto-pause bij 2.500 MB, resume onder 1.200 MB).

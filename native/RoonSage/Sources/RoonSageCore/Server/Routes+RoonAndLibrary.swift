@@ -155,7 +155,7 @@ extension UnifiedAPIRouter {
 
         if method == "GET", path == "/api/roon" || path == "/api/roon/now" {
             let (zones, connected) = await MainActor.run {
-                (RoonClient.shared.zones, RoonClient.shared.connectionState.isConnected)
+                (RoonClient.shared.zonesWithLiveSeek, RoonClient.shared.connectionState.isConnected)
             }
             if path == "/api/roon" {
                 return Self.jsonResponse([
