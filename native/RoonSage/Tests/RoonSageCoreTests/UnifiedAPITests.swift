@@ -299,6 +299,7 @@ final class UnifiedAPITests: XCTestCase {
             ("/fonts/Jost-80724b.woff2", "font/woff2"),
             ("/fonts/SplineSansMono-850940.woff2", "font/woff2"),
             ("/js/discover.js", "application/javascript"),
+            ("/js/analyzer.js", "application/javascript"),
         ]
         for (assetPath, mimePrefix) in expectedAssets {
             var req = URLRequest(url: URL(string: "http://127.0.0.1:57692\(assetPath)")!)
@@ -310,5 +311,73 @@ final class UnifiedAPITests: XCTestCase {
                           "Expected \(mimePrefix) for \(assetPath), got \(assetHTTP.value(forHTTPHeaderField: "Content-Type") ?? "nil")")
             XCTAssertTrue(data.isEmpty)
         }
+    }
+
+    func testAnalyzerOverviewActionAndDevicesRoutes() async throws {
+        // Empty bridge returns available: false and 503 on action
+        let emptyRouter = UnifiedAPIRouter(database: db, bridge: .empty, runLog: logStore)
+        let ovEmpty = await emptyRouter.handle(method: "GET", path: "/api/analyzer/overview", target: "/api/analyzer/overview", body: Data())
+        XCTAssertEqual(ovEmpty?.0, "200 OK")
+        let emptyObj = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(ovEmpty?.1)) as? [String: Any])
+        XCTAssertEqual(emptyObj["available"] as? Bool, false)
+
+        let actUnavailable = await emptyRouter.handle(
+            method: "POST", path: "/api/analyzer/action", target: "/api/analyzer/action",
+            body: Data(#"{"action":"start_pipeline"}"#.utf8)
+        )
+        XCTAssertEqual(actUnavailable?.0, "503 Service Unavailable")
+
+        // Injected bridge handles overview + action validation
+        final class Capture: @unchecked Sendable {
+            var lastAction: String?
+        }
+        let cap = Capture()
+        let richBridge = AnalyzerBridge(
+            analyzerOverview: {
+                ["available": true, "feature_port": 5766, "share_port": 5767, "is_serving": true, "local_addresses": ["192.168.1.10"]]
+            },
+            analyzerAction: { action, _ in
+                cap.lastAction = action
+                return ["ok": true, "action": action]
+            }
+        )
+        let richRouter = UnifiedAPIRouter(database: db, bridge: richBridge, runLog: logStore)
+
+        let ov = await richRouter.handle(method: "GET", path: "/api/analyzer/overview", target: "/api/analyzer/overview", body: Data())
+        XCTAssertEqual(ov?.0, "200 OK")
+        let ovObj = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(ov?.1)) as? [String: Any])
+        XCTAssertEqual(ovObj["available"] as? Bool, true)
+        XCTAssertEqual(ovObj["feature_port"] as? Int, 5766)
+
+        let badAct = await richRouter.handle(method: "POST", path: "/api/analyzer/action", target: "/api/analyzer/action", body: Data("{}".utf8))
+        XCTAssertEqual(badAct?.0, "400 Bad Request")
+
+        let goodAct = await richRouter.handle(
+            method: "POST", path: "/api/analyzer/action", target: "/api/analyzer/action",
+            body: Data(#"{"action":"pause_all"}"#.utf8)
+        )
+        XCTAssertEqual(goodAct?.0, "200 OK")
+        XCTAssertEqual(cap.lastAction, "pause_all")
+
+        let prevTrust = TrustedNetwork.enabled
+        let prevEnforce = LibraryShareServer.enforceToken
+        defer {
+            TrustedNetwork.enabled = prevTrust
+            LibraryShareServer.enforceToken = prevEnforce
+        }
+        let secResp = await richRouter.handle(
+            method: "POST", path: "/api/analyzer/devices/security", target: "/api/analyzer/devices/security",
+            body: Data(#"{"trust_home_network":false,"enforce_token":true}"#.utf8)
+        )
+        XCTAssertEqual(secResp?.0, "200 OK")
+        XCTAssertFalse(TrustedNetwork.enabled)
+        XCTAssertTrue(LibraryShareServer.enforceToken)
+
+        let devResp = await richRouter.handle(method: "GET", path: "/api/analyzer/devices", target: "/api/analyzer/devices", body: Data())
+        XCTAssertEqual(devResp?.0, "200 OK")
+        let devObj = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(devResp?.1)) as? [String: Any])
+        XCTAssertEqual(devObj["feature_port"] as? Int, 5766)
+        XCTAssertNil(devObj["master_token"])
+        XCTAssertNil(devObj["token"])
     }
 }

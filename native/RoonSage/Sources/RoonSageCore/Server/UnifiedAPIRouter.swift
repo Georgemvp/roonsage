@@ -63,7 +63,14 @@ public final class UnifiedAPIRouter: Sendable {
         return obj
     }
 
-    static var appVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev" }
+    public static let fallbackVersion = "3.6.0"
+
+    static var appVersion: String {
+        if let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, !v.isEmpty {
+            return v
+        }
+        return fallbackVersion
+    }
 
     /// Resolves the active Plex client from `RoonClient.shared` (or local prefs token on macOS).
     public static func currentPlexClient() async -> PlexClient? {
@@ -191,6 +198,7 @@ public final class UnifiedAPIRouter: Sendable {
         if let res = await handleScheduleRoutes(method: method, path: path, query: query, body: body) { return res }
         if let res = await handleTasteInsightsRoutes(method: method, path: path, query: query, body: body) { return res }
         if let res = await handleRoonAndLibraryRoutes(method: method, path: path, query: query, body: body) { return res }
+        if let res = await handleAnalyzerRoutes(method: method, path: path, query: query, body: body) { return res }
         if let res = await handleSonicAndDJRoutes(method: method, path: path, query: query, body: body) { return res }
 
         return Self.errorResponse("404 Not Found", "Unknown API route: \(method) \(path)")
