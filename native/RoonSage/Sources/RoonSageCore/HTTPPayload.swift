@@ -1,5 +1,11 @@
+#if canImport(Compression)
 import Compression
+#endif
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 
 /// Bandwidth helpers for the share server: conditional GET and gzip.
@@ -58,6 +64,7 @@ enum HTTPPayload {
     }
 
     private static func rawDeflate(_ body: Data) -> Data? {
+        #if canImport(Compression)
         // Worst case DEFLATE expands slightly; the extra 64 KB covers that and the
         // per-block overhead on incompressible input.
         let capacity = body.count + 65_536
@@ -71,6 +78,9 @@ enum HTTPPayload {
         // 0 means "could not compress into the destination buffer".
         guard written > 0 else { return nil }
         return Data(destination.prefix(written))
+        #else
+        return nil
+        #endif
     }
 
     /// CRC-32 (IEEE 802.3, the polynomial gzip uses). Table built once.

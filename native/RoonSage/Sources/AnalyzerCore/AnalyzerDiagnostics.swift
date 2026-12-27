@@ -1,6 +1,8 @@
+import AudioAnalysis
 import Foundation
+#if canImport(os)
 import os
-
+#endif
 // MARK: - Public Telemetry & Diagnostics Models
 
 public enum DiagnosticSeverity: String, Codable, Sendable, Comparable, CaseIterable {
@@ -259,13 +261,16 @@ public final class AnalyzerDiagnostics: @unchecked Sendable {
     private var writeHandle: FileHandle?
 
     private static func defaultDirectory() -> URL {
+        #if os(macOS) || os(iOS)
         if NSClassFromString("XCTestCase") != nil {
             return FileManager.default.temporaryDirectory
                 .appendingPathComponent("roonsage-diag-tests-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
         }
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        return appSupport.appendingPathComponent("RoonSageAnalyzer/diagnostics", isDirectory: true)
+        #endif
+        if PlatformPaths.isUsingExplicitDataDir {
+            return PlatformPaths.directory("diagnostics")
+        }
+        return PlatformPaths.dataRoot.appendingPathComponent("RoonSageAnalyzer/diagnostics", isDirectory: true)
     }
 
     public init(directory: URL? = nil, maxFileBytes: Int = 4 * 1024 * 1024) {

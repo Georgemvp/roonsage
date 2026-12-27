@@ -1,9 +1,11 @@
 import AudioAnalysis
 import CLAPEngine
-import CoreGraphics
 import Foundation
+#if canImport(CoreGraphics) && canImport(ImageIO) && canImport(UniformTypeIdentifiers)
+import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
+#endif
 
 /// Album art for analyser-sourced library rows — the second half of the library's
 /// second source.
@@ -111,6 +113,7 @@ public enum ArtworkProvider {
     /// and over a megabyte; a library grid asks for 200 pt tiles, and the uplink
     /// here is the real bottleneck (39 Mbps). `nil` when ImageIO can't read it.
     static func downscale(_ data: Data, maxPixel: Int) -> Data? {
+        #if canImport(CoreGraphics) && canImport(ImageIO) && canImport(UniformTypeIdentifiers)
         guard maxPixel > 0, let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -125,6 +128,9 @@ public enum ArtworkProvider {
         CGImageDestinationAddImage(dest, thumb, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { return nil }
         return out as Data
+        #else
+        return nil
+        #endif
     }
 
     /// Content type from the magic bytes. Only needed on the fallback path where

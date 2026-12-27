@@ -1,6 +1,8 @@
+import AudioAnalysis
 import Foundation
+#if canImport(os)
 import os
-
+#endif
 /// Central router for the unified `/api/*` HTTP + SSE contract (MediaSage + MacStatus + Sonic/DJ + Analyzer).
 public final class UnifiedAPIRouter: Sendable {
 
@@ -75,7 +77,9 @@ public final class UnifiedAPIRouter: Sendable {
     /// Resolves the active Plex client from `RoonClient.shared` (or local prefs token on macOS).
     public static func currentPlexClient() async -> PlexClient? {
         // The unit tests run on the same Mac as the real Plex.
+        #if os(macOS) || os(iOS)
         guard NSClassFromString("XCTestCase") == nil else { return nil }
+        #endif
         guard LibraryMode.current.usesPlex else { return nil }
         let baseStr = await MainActor.run { RoonClient.shared.plexBaseURL }
         guard let url = URL(string: baseStr),

@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 /// What the AI calls of this server used. Providers only show this on their own website (Mistral's usage API is for
 /// Enterprise plans), so every answer is counted here. No prompts or answers are kept, only numbers.
 public enum LLMUsage {

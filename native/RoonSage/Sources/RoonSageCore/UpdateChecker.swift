@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 public struct UpdateInfo: Sendable {
     public let version: String
     public let downloadURL: String

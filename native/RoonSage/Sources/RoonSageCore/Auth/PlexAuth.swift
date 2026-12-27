@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 // MARK: - Plex sign-in (plex.tv PIN flow)
 //
 // Fase 4 of PLEX_MIGRATION starts here, and only here.

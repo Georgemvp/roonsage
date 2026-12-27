@@ -16,12 +16,16 @@ enum Gzip {
 
     /// Nil when compression fails; the caller then sends the plain body.
     static func compress(_ data: Data) -> Data? {
+        #if !os(Linux)
         guard let deflated = try? (data as NSData).compressed(using: .zlib) as Data else { return nil }
         var out = Data([0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 0xFF])
         out.append(deflated)
         withUnsafeBytes(of: crc32(data).littleEndian) { out.append(contentsOf: $0) }
         withUnsafeBytes(of: UInt32(truncatingIfNeeded: data.count).littleEndian) { out.append(contentsOf: $0) }
         return out
+        #else
+        return nil
+        #endif
     }
 
     static func isAccepted(_ header: String?) -> Bool {

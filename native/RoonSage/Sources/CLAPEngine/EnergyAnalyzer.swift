@@ -1,4 +1,7 @@
+import AudioAnalysis
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import Foundation
 
 /// Perceptual energy, the way AudioMuse-AI computes it since v3.4.0 (2026-08-21,

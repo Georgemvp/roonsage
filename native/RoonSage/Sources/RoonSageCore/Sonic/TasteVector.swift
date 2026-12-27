@@ -1,4 +1,7 @@
+import AudioAnalysis
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import Foundation
 
 /// The user's "musical centre of gravity" in CLAP embedding space — a single

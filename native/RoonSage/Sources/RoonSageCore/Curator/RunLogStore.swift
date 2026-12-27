@@ -1,8 +1,9 @@
+import AudioAnalysis
 import Foundation
 
 /// Append-only JSONL run logs for playlist generation, refreshes, feedback, votes, Roon plays.
 /// Port of `mediasage-roon/backend/runlog.py`.
-/// Files live in `~/Library/Application Support/RoonSage/logs/runs/` (or custom dir for tests).
+/// Files live in `~/Library/Application Support/RoonSage/logs/runs/` (or `$ROONSAGE_DATA_DIR/logs/runs`).
 public final class RunLogStore: Sendable {
 
     public static let shared = RunLogStore()
@@ -15,10 +16,10 @@ public final class RunLogStore: Sendable {
     public init(directoryURL: URL? = nil) {
         if let directoryURL {
             self.directoryURL = directoryURL
+        } else if PlatformPaths.isUsingExplicitDataDir {
+            self.directoryURL = PlatformPaths.directory("logs/runs")
         } else {
-            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-            self.directoryURL = appSupport.appendingPathComponent("RoonSage/logs/runs", isDirectory: true)
+            self.directoryURL = PlatformPaths.dataRoot.appendingPathComponent("RoonSage/logs/runs", isDirectory: true)
         }
     }
 

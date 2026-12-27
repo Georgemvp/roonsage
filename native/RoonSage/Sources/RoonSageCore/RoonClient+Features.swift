@@ -1,5 +1,8 @@
 import AudioAnalysis
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Observation
 import RoonProtocol
 
@@ -1129,6 +1132,7 @@ extension RoonClient {
     /// `DispatchSource` rather than `UIApplication.didReceiveMemoryWarning`: it
     /// works on both platforms and keeps Core free of UIKit. Idempotent.
     func startMemoryPressureRelief() {
+        #if canImport(Darwin)
         guard memoryPressureSource == nil else { return }
         let source = DispatchSource.makeMemoryPressureSource(
             eventMask: [.warning, .critical], queue: .main)
@@ -1143,6 +1147,7 @@ extension RoonClient {
         }
         source.activate()
         memoryPressureSource = source
+        #endif
     }
 
 }

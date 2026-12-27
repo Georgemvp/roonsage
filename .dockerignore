@@ -1,0 +1,12 @@
+.git
+.github
+.DS_Store
+docs/images
+native/build
+native/RoonSage/.build
+native/RoonProtocol/.build
+native/RoonSage/Sources/CLAPEngine/Resources/CLAP
+native/.venv
+data
+*.dmg
+*.sha256

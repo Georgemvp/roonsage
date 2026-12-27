@@ -1,6 +1,7 @@
+import Foundation
+#if canImport(CoreGraphics) && canImport(CoreText) && canImport(ImageIO) && canImport(UniformTypeIdentifiers)
 import CoreGraphics
 import CoreText
-import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -102,3 +103,9 @@ public enum PlaylistCoverRenderer {
         return CTLineCreateWithAttributedString(attrStr)
     }
 }
+#else
+public enum PlaylistCoverRenderer {
+    public static let size = 600
+    public static func render(images: [Data], title: String, subtitle: String = "") -> Data? { nil }
+}
+#endif

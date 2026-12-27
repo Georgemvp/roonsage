@@ -1,3 +1,4 @@
+#if !os(Linux)
 import Foundation
 
 /// URLSession delegate that surfaces WebSocket lifecycle events to RoonTransport.
@@ -58,3 +59,4 @@ final class TransportDelegate: NSObject, URLSessionWebSocketDelegate, @unchecked
         fireClose(.abnormalClosure, nil)
     }
 }
+#endif

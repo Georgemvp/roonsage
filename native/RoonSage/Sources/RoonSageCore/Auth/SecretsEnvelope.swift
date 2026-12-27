@@ -1,4 +1,8 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 
 /// Vertrouwelijkheid voor de credential-helft van `SyncableSettings`.

@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 /// Outbound notifications.
 ///
 /// The server knows things the user would want to hear about — a weekly playlist

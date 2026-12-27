@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 // MARK: - Plex CRUD, moods, ratings, artwork & playback clients (Unified backend)
 
 extension PlexClient {

@@ -1,6 +1,8 @@
 import AudioAnalysis
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @MainActor
 extension RoonClient {
 

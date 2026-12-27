@@ -1,6 +1,8 @@
 import AudioAnalysis
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 /// MusicBrainz web-service client used by the analyzer to enrich tracks with a
 /// rich, hierarchical genre vocabulary (far beyond Roon's ~20 top-level genres).
 ///

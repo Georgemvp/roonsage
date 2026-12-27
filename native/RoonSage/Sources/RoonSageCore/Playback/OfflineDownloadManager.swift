@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 /// The transfer engine behind "Neem dit mee".
 ///
 /// Split out of `RoonClient+Downloads` for one concrete reason: downloads used
@@ -94,11 +96,17 @@ public final class OfflineDownloadManager: NSObject, @unchecked Sendable {
     private var statuses: [String: Status] = [:]
 
     private lazy var session: URLSession = {
+        #if os(Linux)
+        let config = URLSessionConfiguration.default
+        #else
         let config = URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
+        #endif
         // The user asked for this transfer; it should not wait for the system to
         // decide the moment is opportune.
         config.isDiscretionary = false
+        #if !os(Linux)
         config.sessionSendsLaunchEvents = true
+        #endif
         // Cellular is gated in `RoonClient.downloadForOffline` by the user's own
         // setting, which is a policy decision the session must not second-guess.
         config.allowsCellularAccess = true

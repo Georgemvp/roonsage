@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import RoonProtocol
 
 enum RoonTransportError: LocalizedError {
@@ -31,8 +34,12 @@ actor RoonTransport {
 
     // MARK: - State
 
+    #if os(Linux)
+    private var linuxWS: LinuxWebSocketClient?
+    #else
     private var wsTask: URLSessionWebSocketTask?
     private var delegate: TransportDelegate?
+    #endif
     private(set) var isConnected = false
 
     // Request-Id counter — starts at 10 to avoid confusion with server's
@@ -56,7 +63,9 @@ actor RoonTransport {
     // invalidated on close/reconnect. URLSession strongly retains its delegate +
     // delegate queue until invalidated — not doing so leaks one per reconnect,
     // which adds up on a flaky link that reconnects every ~30s.
+    #if !os(Linux)
     private var session: URLSession?
+    #endif
 
     // Run the close path at most once per connection: the delegate close, a
     // receive failure, the connect watchdog and the idle watchdog can all race.
@@ -103,6 +112,26 @@ actor RoonTransport {
         // caller (RoonClient.connect) already validates, but guard here too so
         // a malformed host can never trap the process.
         let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        #if os(Linux)
+        let client = LinuxWebSocketClient()
+        linuxWS = client
+        client.onOpen = { [weak self] in
+            guard let self else { return }
+            Task { [self] in await self.handleOpen() }
+        }
+        client.onBinary = { [weak self] data in
+            guard let self else { return }
+            Task { [self] in
+                await self.handleLinuxBinary(data, from: client)
+            }
+        }
+        client.onClose = { [weak self] in
+            guard let self else { return }
+            Task { [self] in await self.handleClose() }
+        }
+        client.connect(host: cleanHost, port: port, path: "/api")
+        startConnectWatchdog()
+        #else
         guard let url = URL(string: "ws://\(cleanHost):\(port)/api") else {
             Task { await self.handleClose() }
             return
@@ -119,14 +148,6 @@ actor RoonTransport {
             Task { [self] in await self.handleClose() }
         }
 
-        // Fail fast: a connect that can't reach the Core reports the error (via the
-        // delegate's didCompleteWithError) instead of parking on the 60s default;
-        // waitsForConnectivity=false so we don't block on "no route". Only the
-        // per-read timeout is set — it RESETS on each frame, so Roon's ~10s pings
-        // keep a healthy socket alive (it mirrors the existing 20s idle watchdog).
-        // NOT timeoutIntervalForResource: that's a hard total-time cap that would
-        // kill a long-lived WebSocket. The explicit connect watchdog below bounds
-        // the handshake phase instead.
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 20
         config.waitsForConnectivity = false
@@ -137,6 +158,7 @@ actor RoonTransport {
         task.resume()
         startReceiving(task)
         startConnectWatchdog()
+        #endif
     }
 
     private func startConnectWatchdog() {
@@ -161,11 +183,16 @@ actor RoonTransport {
         connectWatchdogTask = nil
         watchdogTask?.cancel()
         watchdogTask = nil
+        #if os(Linux)
+        linuxWS?.close()
+        linuxWS = nil
+        #else
         wsTask?.cancel(with: .normalClosure, reason: nil)
         wsTask = nil
         session?.invalidateAndCancel()
         session = nil
         delegate = nil
+        #endif
         isConnected = false
         failAllPending(with: URLError(.networkConnectionLost))
     }
@@ -173,8 +200,13 @@ actor RoonTransport {
     // MARK: - Sending
 
     func send(_ frame: MOOFrame) async throws {
+        #if os(Linux)
+        guard let linuxWS else { throw URLError(.notConnectedToInternet) }
+        try await linuxWS.sendBinary(frame.encode())
+        #else
         guard let wsTask else { throw URLError(.notConnectedToInternet) }
         try await wsTask.send(.data(frame.encode()))
+        #endif
     }
 
     // MARK: - Registration (special-cased: response matched by name, not by ID)
@@ -288,6 +320,15 @@ actor RoonTransport {
 
     // MARK: - Receive loop
 
+    #if os(Linux)
+    private func handleLinuxBinary(_ data: Data, from client: LinuxWebSocketClient) async {
+        guard self.linuxWS === client else { return }
+        lastReceivedAt = Date()
+        if let frame = try? MOOFrame.decode(data) {
+            routeFrame(frame)
+        }
+    }
+    #else
     private func startReceiving(_ wsTask: URLSessionWebSocketTask) {
         wsTask.receive { result in
             Task { await self.processReceived(result, from: wsTask) }
@@ -327,6 +368,7 @@ actor RoonTransport {
             await handleClose()
         }
     }
+    #endif
 
     private func routeFrame(_ frame: MOOFrame) {
         guard let id = frame.requestID else { return }
@@ -393,8 +435,13 @@ actor RoonTransport {
         isConnected = false
         // Invalidate the dead session so its delegate + queue are released before
         // the next attempt's connect() spins up a new one.
+        #if os(Linux)
+        linuxWS?.close()
+        linuxWS = nil
+        #else
         session?.finishTasksAndInvalidate()
         session = nil
+        #endif
         failAllPending(with: URLError(.networkConnectionLost))
         await onClose?()
     }

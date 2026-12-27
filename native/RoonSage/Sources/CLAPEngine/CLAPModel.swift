@@ -1,5 +1,13 @@
+import AudioAnalysis
+#if canImport(Accelerate)
 import Accelerate
+#endif
+#if canImport(CoreML)
 import CoreML
+#endif
+#if os(Linux)
+import COnnxRuntime
+#endif
 import Foundation
 
 /// Native CLAP inference. Wraps the two Core ML packages produced by
@@ -13,8 +21,13 @@ public final class CLAPModel: @unchecked Sendable {
     public static let embeddingDim = 512
     public let modelVersion: String
 
+    #if canImport(CoreML)
     private let audioModel: MLModel
     private let textModel: MLModel
+    #elseif os(Linux)
+    private let audioSession: OpaquePointer?
+    private let textSession: OpaquePointer?
+    #endif
     private let mel: CLAPMel
     private let moodLabels: [String]
     // [label][512], L2-normalized. Loaded from the baked `clap_mood_embeds.f32`
@@ -33,6 +46,9 @@ public final class CLAPModel: @unchecked Sendable {
     /// dev path next to this source file. A model marker (`clap_mel.json`) must
     /// be present.
     public static func defaultInstallDir() -> URL {
+        if PlatformPaths.isUsingExplicitDataDir {
+            return PlatformPaths.directory("clap")
+        }
         let fm = FileManager.default
         let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
@@ -42,9 +58,14 @@ public final class CLAPModel: @unchecked Sendable {
     public static func resourceDir(customDir: URL? = nil) -> URL? {
         let fm = FileManager.default
         func valid(_ u: URL) -> Bool {
-            fm.fileExists(atPath: u.appendingPathComponent("clap_mel.json").path)
-                && fm.fileExists(atPath: u.appendingPathComponent("CLAPAudio.mlpackage").path)
+            guard fm.fileExists(atPath: u.appendingPathComponent("clap_mel.json").path) else { return false }
+            #if canImport(CoreML)
+            return fm.fileExists(atPath: u.appendingPathComponent("CLAPAudio.mlpackage").path)
                 && fm.fileExists(atPath: u.appendingPathComponent("CLAPText.mlpackage").path)
+            #else
+            return fm.fileExists(atPath: u.appendingPathComponent("CLAPAudio.onnx").path)
+                && fm.fileExists(atPath: u.appendingPathComponent("CLAPText.onnx").path)
+            #endif
         }
 
         if let customDir, valid(customDir) { return customDir }
@@ -91,6 +112,7 @@ public final class CLAPModel: @unchecked Sendable {
         let filters = try Self.loadF32(dir.appendingPathComponent("clap_mel_filters.f32"))
         self.mel = CLAPMel(melFilters: filters)
 
+        #if canImport(CoreML)
         let audioURL = dir.appendingPathComponent("CLAPAudio.mlpackage")
         let textURL = dir.appendingPathComponent("CLAPText.mlpackage")
         let cfgML = MLModelConfiguration()
@@ -115,6 +137,23 @@ public final class CLAPModel: @unchecked Sendable {
         let textCompiled = try Self.compiledModel(name: "CLAPText", source: textURL, version: self.modelVersion)
         self.audioModel = try MLModel(contentsOf: audioCompiled, configuration: cfgML)
         self.textModel = try MLModel(contentsOf: textCompiled, configuration: cfgML)
+        #elseif os(Linux)
+        let threads = Int32(max(1, min(4, ProcessInfo.processInfo.activeProcessorCount)))
+        var errBuf = [CChar](repeating: 0, count: 256)
+        let audioPath = dir.appendingPathComponent("CLAPAudio.onnx").path
+        let textPath = dir.appendingPathComponent("CLAPText.onnx").path
+        guard let aSess = roonsage_ort_create(audioPath, threads, &errBuf, errBuf.count) else {
+            let msg = String(cString: errBuf)
+            throw NSError(domain: "com.roonsage.clap", code: -1, userInfo: [NSLocalizedDescriptionKey: "ONNX audio load failed: \(msg)"])
+        }
+        guard let tSess = roonsage_ort_create(textPath, threads, &errBuf, errBuf.count) else {
+            roonsage_ort_destroy(aSess)
+            let msg = String(cString: errBuf)
+            throw NSError(domain: "com.roonsage.clap", code: -2, userInfo: [NSLocalizedDescriptionKey: "ONNX text load failed: \(msg)"])
+        }
+        self.audioSession = aSess
+        self.textSession = tSess
+        #endif
 
         self.tokenizer = RobertaBPETokenizer(dir: dir)   // best-effort (text search)
         self.moodLabels = cfg.moodLabels
@@ -124,7 +163,16 @@ public final class CLAPModel: @unchecked Sendable {
         self.moodEmbeds = (0..<cfg.moodLabels.count).map { Array(moodFlat[$0 * d..<($0 + 1) * d]) }
     }
 
+    #if os(Linux)
+    deinit {
+        if let audioSession { roonsage_ort_destroy(audioSession) }
+        if let textSession { roonsage_ort_destroy(textSession) }
+    }
+    #endif
+
     // MARK: - Compiled-model cache
+
+    #if canImport(CoreML)
 
     /// Compile a `.mlpackage` once into a stable, version-keyed cache directory
     /// and reuse it thereafter.
@@ -177,22 +225,16 @@ public final class CLAPModel: @unchecked Sendable {
             try? fm.removeItem(at: u)
         }
     }
+    #else
+    static func sweepStaleTempBundles() {}
+    #endif
 
     // MARK: - Audio embedding
 
-    /// 512-dim L2-normalized embedding for mono samples at 48 kHz.
-    ///
-    /// The whole body runs inside an `autoreleasepool`: `MLMultiArray`,
-    /// `MLDictionaryFeatureProvider`, the prediction output and the MPSGraph/Metal
-    /// command-buffer temporaries CoreML spawns are all autoreleased ObjC objects.
-    /// This method is called once PER WINDOW (up to ~360 times for a 30-min track)
-    /// on a Swift-concurrency worker thread that has NO run loop — so without an
-    /// explicit pool those temporaries accumulate for the whole track (and across
-    /// the whole walk), which is the analyzer's RAM-spike source. Draining per call
-    /// keeps peak footprint at one window's worth.
     public func embed(samples: [Float]) throws -> [Float] {
-        try autoreleasepool {
-            let logMel = mel.logMel(samples)   // [frames * nMels], row-major
+        let logMel = mel.logMel(samples)   // [frames * nMels], row-major
+        #if canImport(CoreML)
+        return try autoreleasepool {
             let arr = try MLMultiArray(
                 shape: [1, 1, NSNumber(value: CLAPMel.frames), NSNumber(value: CLAPMel.nMels)],
                 dataType: .float32)
@@ -208,6 +250,29 @@ public final class CLAPModel: @unchecked Sendable {
             }
             return Self.l2(Self.toFloats(emb))
         }
+        #elseif os(Linux)
+        guard let audioSession else { throw CLAPError.missingOutput }
+        var out = [Float](repeating: 0, count: Self.embeddingDim)
+        var errBuf = [CChar](repeating: 0, count: 256)
+        let rc = logMel.withUnsafeBufferPointer { src in
+            out.withUnsafeMutableBufferPointer { dst in
+                roonsage_ort_run_audio(
+                    audioSession,
+                    src.baseAddress,
+                    Int64(CLAPMel.frames),
+                    Int64(CLAPMel.nMels),
+                    dst.baseAddress,
+                    Int64(Self.embeddingDim),
+                    &errBuf,
+                    errBuf.count
+                )
+            }
+        }
+        guard rc == 0 else { throw CLAPError.missingOutput }
+        return Self.l2(out)
+        #else
+        throw CLAPError.missingOutput
+        #endif
     }
 
     /// Full-track windowing (AudioMuse-parity): 10 s segments every 5 s (2×
@@ -442,7 +507,8 @@ public final class CLAPModel: @unchecked Sendable {
 
     /// 512-dim L2-normalized text embedding from pre-tokenized ids + mask.
     public func textEmbedding(tokenIds: [Int32], attentionMask: [Int32]) throws -> [Float] {
-        try autoreleasepool {   // drain CoreML temporaries per call (see embed(samples:))
+        #if canImport(CoreML)
+        return try autoreleasepool {   // drain CoreML temporaries per call (see embed(samples:))
             let len = tokenIds.count
             let ids = try MLMultiArray(shape: [1, NSNumber(value: len)], dataType: .int32)
             let mask = try MLMultiArray(shape: [1, NSNumber(value: len)], dataType: .int32)
@@ -460,6 +526,33 @@ public final class CLAPModel: @unchecked Sendable {
             }
             return Self.l2(Self.toFloats(emb))
         }
+        #elseif os(Linux)
+        guard let textSession else { throw CLAPError.missingOutput }
+        let ids64 = tokenIds.map { Int64($0) }
+        let mask64 = attentionMask.map { Int64($0) }
+        var out = [Float](repeating: 0, count: Self.embeddingDim)
+        var errBuf = [CChar](repeating: 0, count: 256)
+        let rc = ids64.withUnsafeBufferPointer { ip in
+            mask64.withUnsafeBufferPointer { mp in
+                out.withUnsafeMutableBufferPointer { dst in
+                    roonsage_ort_run_text(
+                        textSession,
+                        ip.baseAddress,
+                        mp.baseAddress,
+                        Int64(tokenIds.count),
+                        dst.baseAddress,
+                        Int64(Self.embeddingDim),
+                        &errBuf,
+                        errBuf.count
+                    )
+                }
+            }
+        }
+        guard rc == 0 else { throw CLAPError.missingOutput }
+        return Self.l2(out)
+        #else
+        throw CLAPError.missingOutput
+        #endif
     }
 
     // MARK: - Helpers
@@ -473,6 +566,7 @@ public final class CLAPModel: @unchecked Sendable {
         }
     }
 
+    #if canImport(CoreML)
     private static func toFloats(_ m: MLMultiArray) -> [Float] {
         let n = m.count
         var out = [Float](repeating: 0, count: n)
@@ -484,6 +578,7 @@ public final class CLAPModel: @unchecked Sendable {
         }
         return out
     }
+    #endif
 
     static func l2(_ v: [Float]) -> [Float] {
         var norm: Float = 0

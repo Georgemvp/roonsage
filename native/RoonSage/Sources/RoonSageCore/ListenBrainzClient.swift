@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 /// Submits listens to ListenBrainz. Token is stored in Keychain.
 public actor ListenBrainzClient {
 

@@ -1,4 +1,5 @@
 import Foundation
+#if canImport(Network)
 import Network
 
 /// Finds RoonSage share servers advertised on the local network via Bonjour
@@ -133,3 +134,9 @@ private final class ResultsBox: @unchecked Sendable {
     func set(_ v: [NWEndpoint]) { lock.lock(); value = v; lock.unlock() }
     func get() -> [NWEndpoint] { lock.lock(); defer { lock.unlock() }; return value }
 }
+#else
+public enum BonjourDiscovery {
+    public static let serviceType = LibraryShareServer.bonjourType
+    public static func discover(timeout: TimeInterval = 3.0) async -> [(host: String, port: UInt16)] { [] }
+}
+#endif

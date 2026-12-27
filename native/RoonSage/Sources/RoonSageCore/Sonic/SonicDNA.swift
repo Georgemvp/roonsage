@@ -1,4 +1,7 @@
+import AudioAnalysis
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import Foundation
 
 /// The engine behind **Sonic DNA** — a recency-weighted portrait of the user's

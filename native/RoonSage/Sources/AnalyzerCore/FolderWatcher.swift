@@ -118,10 +118,82 @@ public final class FolderWatcher: @unchecked Sendable {
     }
 }
 #else
+/// Lightweight polling folder watcher for Linux / Docker (scans directory mtimes every 60s).
 public final class FolderWatcher: @unchecked Sendable {
-    public init(debounceSeconds: TimeInterval = 10, onChange: @escaping @Sendable () -> Void) {}
-    public var isRunning: Bool { false }
-    public func start(path: String) {}
-    public func stop() {}
+    private let queue = DispatchQueue(label: "com.roonsage.analyzer.pollwatch", qos: .utility)
+    private let debounceSeconds: TimeInterval
+    private let pollIntervalSeconds: TimeInterval
+    private let onChange: @Sendable () -> Void
+    private var timer: (any DispatchSourceTimer)?
+    private var watchedPath: String?
+    private var lastSignature: String?
+
+    public init(debounceSeconds: TimeInterval = 10, pollIntervalSeconds: TimeInterval = 60, onChange: @escaping @Sendable () -> Void) {
+        self.debounceSeconds = max(1, debounceSeconds)
+        self.pollIntervalSeconds = max(10, pollIntervalSeconds)
+        self.onChange = onChange
+    }
+
+    deinit { stop() }
+
+    public var isRunning: Bool {
+        queue.sync { timer != nil }
+    }
+
+    public func start(path: String) {
+        queue.sync {
+            stopLocked()
+            guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return }
+            watchedPath = path
+            lastSignature = Self.directorySignature(at: path)
+            let t = DispatchSource.makeTimerSource(queue: queue)
+            t.schedule(deadline: .now() + pollIntervalSeconds, repeating: pollIntervalSeconds)
+            t.setEventHandler { [weak self] in
+                guard let self, let p = self.watchedPath else { return }
+                let sig = Self.directorySignature(at: p)
+                if let prev = self.lastSignature, prev != sig {
+                    self.lastSignature = sig
+                    self.queue.asyncAfter(deadline: .now() + self.debounceSeconds) { [weak self] in
+                        self?.onChange()
+                    }
+                } else {
+                    self.lastSignature = sig
+                }
+            }
+            timer = t
+            t.resume()
+        }
+    }
+
+    public func stop() {
+        queue.sync { stopLocked() }
+    }
+
+    private func stopLocked() {
+        timer?.cancel()
+        timer = nil
+        watchedPath = nil
+        lastSignature = nil
+    }
+
+    private static func directorySignature(at root: String) -> String {
+        let fm = FileManager.default
+        guard let en = fm.enumerator(
+            at: URL(fileURLWithPath: root),
+            includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return "" }
+        var count = 0
+        var maxMtime: TimeInterval = 0
+        for case let url as URL in en {
+            if let vals = try? url.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey]),
+               vals.isDirectory == true {
+                count += 1
+                let m = vals.contentModificationDate?.timeIntervalSince1970 ?? 0
+                if m > maxMtime { maxMtime = m }
+            }
+        }
+        return "\(count):\(Int(maxMtime))"
+    }
 }
 #endif

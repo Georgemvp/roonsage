@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 public enum UnifiedServerError: Error, LocalizedError, Sendable {
     case notConfigured
     case badStatus(Int, String)
@@ -293,6 +295,36 @@ public final class UnifiedServerClient: Sendable {
         ]
         let body = try JSONSerialization.data(withJSONObject: payload)
         let req = try makeRequest(path: "/api/generate/stream", method: "POST", body: body, accept: "text/event-stream")
+        #if os(Linux)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw UnifiedServerError.invalidResponse }
+        guard (200...299).contains(http.statusCode) else {
+            throw UnifiedServerError.badStatus(http.statusCode, "")
+        }
+
+        var currentEvent = "message"
+        var dataLines: [String] = []
+        let text = String(decoding: data, as: UTF8.self)
+        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = rawLine.hasSuffix("\r") ? String(rawLine.dropLast()) : String(rawLine)
+            if line.isEmpty {
+                if !dataLines.isEmpty {
+                    let joined = dataLines.joined(separator: "\n")
+                    await onEvent(SSEEvent(event: currentEvent, json: Data(joined.utf8)))
+                }
+                currentEvent = "message"
+                dataLines.removeAll(keepingCapacity: true)
+            } else if line.hasPrefix("event:") {
+                currentEvent = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+            } else if line.hasPrefix("data:") {
+                dataLines.append(line.dropFirst(5).trimmingCharacters(in: .whitespaces))
+            }
+        }
+        if !dataLines.isEmpty {
+            let joined = dataLines.joined(separator: "\n")
+            await onEvent(SSEEvent(event: currentEvent, json: Data(joined.utf8)))
+        }
+        #else
         let (bytes, response) = try await session.bytes(for: req)
         guard let http = response as? HTTPURLResponse else { throw UnifiedServerError.invalidResponse }
         guard (200...299).contains(http.statusCode) else {
@@ -319,5 +351,6 @@ public final class UnifiedServerClient: Sendable {
             let joined = dataLines.joined(separator: "\n")
             await onEvent(SSEEvent(event: currentEvent, json: Data(joined.utf8)))
         }
+        #endif
     }
 }

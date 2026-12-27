@@ -1,4 +1,7 @@
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
+import CLAPEngine
 import Foundation
 
 /// On-the-fly transcoding for the `/audio` endpoint (LMS-audit §1.2):
@@ -48,10 +51,14 @@ public actor AudioTranscoder {
         let ext = (sourcePath as NSString).pathExtension.lowercased()
         guard lossyExtensions.contains(ext) else { return true }   // lossless → yes
         guard let size = try? FileManager.default.attributesOfItem(atPath: sourcePath)[.size] as? Int64,
-              size > 0,
-              let file = try? AVAudioFile(forReading: URL(fileURLWithPath: sourcePath)),
+              size > 0 else { return false }
+        #if canImport(AVFoundation)
+        guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: sourcePath)),
               file.processingFormat.sampleRate > 0 else { return false }
         let seconds = Double(file.length) / file.processingFormat.sampleRate
+        #else
+        let seconds = AudioDecoder.probeDuration(url: URL(fileURLWithPath: sourcePath))
+        #endif
         guard seconds.isFinite, seconds > 1 else { return false }  // unknown → serve original
         let estKbps = Double(size) * 8 / seconds / 1000
         return estKbps > Double(requestedKbps) * 1.15
@@ -243,6 +250,7 @@ public actor AudioTranscoder {
     /// replication) stays usable down to ~64. Opus would be better still, but
     /// `AVPlayer` cannot decode it — so the codec is fixed and the flavour is
     /// the only lever we actually have.
+    #if canImport(AVFoundation)
     static func aacFormat(forKbps kbps: Int) -> AudioFormatID {
         kbps < heAACCeiling ? kAudioFormatMPEG4AAC_HE : kAudioFormatMPEG4AAC
     }
@@ -315,4 +323,37 @@ public actor AudioTranscoder {
             return false
         }
     }
+    #else
+    static func encode(source: URL, dest: URL, kbps: Int) async -> Bool {
+        guard let ffmpeg = ffmpegPath() else { return false }
+        let tmp = dest.appendingPathExtension("part")
+        try? FileManager.default.removeItem(at: tmp)
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: ffmpeg)
+        proc.arguments = [
+            "-nostdin", "-v", "error", "-i", source.path,
+            "-vn", "-map", "0:a:0", "-c:a", "aac",
+            "-b:a", "\(max(32, min(320, kbps)))k",
+            "-ar", "44100", "-movflags", "+faststart",
+            "-f", "ipod", "-y", tmp.path,
+        ]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do { try proc.run() } catch { try? FileManager.default.removeItem(at: tmp); return false }
+        proc.waitUntilExit()
+        let size = (try? tmp.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        guard proc.terminationStatus == 0, size > 0 else {
+            try? FileManager.default.removeItem(at: tmp)
+            return false
+        }
+        try? FileManager.default.removeItem(at: dest)
+        do {
+            try FileManager.default.moveItem(at: tmp, to: dest)
+            return true
+        } catch {
+            try? FileManager.default.removeItem(at: tmp)
+            return false
+        }
+    }
+    #endif
 }

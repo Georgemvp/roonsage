@@ -1,6 +1,8 @@
 import AudioAnalysis
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 /// Deezer web-service client used by the analyzer to attach a global *popularity*
 /// signal to each track — Deezer exposes a `rank` per track (its internal
 /// popularity score, higher = more played worldwide), which the smart radios use

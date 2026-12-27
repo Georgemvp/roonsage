@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 /// How to sit out a "currently busy" answer (HTTP 503) of MusicBrainz.
 ///
 /// That answer is usually not about us: MusicBrainz has one limit for all its users together, and once it is used up

@@ -1,6 +1,8 @@
 import AudioAnalysis
 import Foundation
+#if canImport(os)
 import os.log
+#endif
 
 /// Walks the Roon Browse hierarchy (Root→Library→Albums→tracks) and
 /// upserts every discovered track into the local GRDB database.
@@ -24,7 +26,9 @@ actor LibrarySyncService {
     private let browse: BrowseService
     private let database: DatabaseManager
     private var isCancelled = false
+    #if canImport(os)
     private let logger = Logger(subsystem: "RoonSage", category: "sync")
+    #endif
 
     init(browse: BrowseService, database: DatabaseManager) {
         self.browse = browse
@@ -208,7 +212,11 @@ actor LibrarySyncService {
                     onProgress(Progress(phase: phase, albumsCompleted: totalAlbums, albumsTotal: totalAlbums, tracksFound: finalTrackCount))
                 }
             } catch {
+                #if canImport(os)
                 logger.error("Genre sync mislukt: \(error)")
+                #else
+                Log.error("Genre sync mislukt: \(error)", category: .sync)
+                #endif
             }
         }
 

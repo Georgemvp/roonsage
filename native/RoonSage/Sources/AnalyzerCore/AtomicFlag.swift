@@ -1,5 +1,8 @@
+import AudioAnalysis
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// Thread-safe boolean flag for worker cancellation across Swift concurrency tasks.
 /// Replaces unsynchronized `private var cancelled = false` properties that race

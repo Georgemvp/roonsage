@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import RoonProtocol
 
@@ -32,17 +36,27 @@ public enum SoodDiscovery {
     // MARK: - Sync (runs on a background thread)
 
     private static func sync(coreID: String?, timeout: TimeInterval) -> [Core] {
+        #if canImport(Glibc)
+        let sock = socket(AF_INET, Int32(SOCK_DGRAM.rawValue), Int32(IPPROTO_UDP))
+        #else
         let sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        #endif
         guard sock >= 0 else { return [] }
-        defer { Darwin.close(sock) }
+        defer { close(sock) }
 
         var broadcastOn: Int32 = 1
         setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &broadcastOn,
                    socklen_t(MemoryLayout<Int32>.size))
 
+        #if os(Linux)
+        var ttl: Int32 = 32
+        setsockopt(sock, Int32(IPPROTO_IP), Int32(IP_MULTICAST_TTL), &ttl,
+                   socklen_t(MemoryLayout<Int32>.size))
+        #else
         var ttl: UInt8 = 32
         setsockopt(sock, IPPROTO_IP, IP_MULTICAST_TTL, &ttl,
                    socklen_t(MemoryLayout<UInt8>.size))
+        #endif
 
         let query = SOODMessage.makeQuery()
         send(sock: sock, data: query, host: RoonProtocolConstants.soodMulticastIP,
@@ -93,14 +107,16 @@ public enum SoodDiscovery {
         var addr = sockaddr_in()
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = port.bigEndian
+        #if canImport(Darwin)
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        #endif
         inet_aton(host, &addr.sin_addr)
 
         data.withUnsafeBytes { bytes in
             withUnsafePointer(to: addr) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { addrPtr in
-                    _ = Darwin.sendto(sock, bytes.baseAddress, data.count, 0,
-                                      addrPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    _ = sendto(sock, bytes.baseAddress, data.count, 0,
+                               addrPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
                 }
             }
         }

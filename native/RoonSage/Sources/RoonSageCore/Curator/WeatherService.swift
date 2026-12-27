@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 /// Open-Meteo weather forecast client (no API key, 30-min cache).
 /// Port of `mediasage-roon/backend/weather.py`.
 public actor WeatherService {

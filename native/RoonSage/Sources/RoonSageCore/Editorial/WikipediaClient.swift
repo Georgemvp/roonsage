@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 /// Fetches short editorial extracts from Wikipedia's REST summary endpoint
 /// (`/api/rest_v1/page/summary/<title>`) — no auth, returns a plain-text lead
 /// paragraph. Best-effort: any failure returns nil so the detail page just omits

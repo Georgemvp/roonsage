@@ -1,6 +1,10 @@
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
 import Foundation
+#if canImport(Network)
 import Network
+#endif
 
 /// Client-side policy for requesting transcoding on the `/audio` stream
 /// (LMS-audit §1.2): full-quality FLAC on the home network, a bandwidth-
@@ -76,8 +80,13 @@ public enum LocalTranscode {
     /// nothing the first time the user leaves the house.
     ///
     /// Computed once: the answer cannot change while the process runs.
-    public static let opusSupported: Bool =
+    public static let opusSupported: Bool = {
+        #if canImport(AVFoundation)
         AVURLAsset.isPlayableExtendedMIMEType("audio/ogg; codecs=\"opus\"")
+        #else
+        true
+        #endif
+    }()
 
     /// The requested codec. An explicit choice is honoured; a stored `opus` on
     /// an OS that cannot decode it degrades to AAC rather than to silence —
@@ -108,6 +117,7 @@ public enum LocalTranscode {
 
 /// Tiny always-on NWPathMonitor wrapper — `isExpensive` mirrors whether the
 /// current default path is cellular / a personal hotspot.
+#if canImport(Network)
 public final class NetworkPathMonitor: @unchecked Sendable {
     public static let shared = NetworkPathMonitor()
     private let monitor = NWPathMonitor()
@@ -127,3 +137,10 @@ public final class NetworkPathMonitor: @unchecked Sendable {
         return _isExpensive
     }
 }
+#else
+public final class NetworkPathMonitor: @unchecked Sendable {
+    public static let shared = NetworkPathMonitor()
+    private init() {}
+    public var isExpensive: Bool { false }
+}
+#endif

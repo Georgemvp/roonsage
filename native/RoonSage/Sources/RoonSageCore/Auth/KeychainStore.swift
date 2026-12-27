@@ -1,5 +1,8 @@
+import AudioAnalysis
 import Foundation
+#if canImport(Security)
 import Security
+#endif
 
 public enum KeychainStore {
     /// Per-process keychain service namespace. The always-on server build sets
@@ -11,6 +14,7 @@ public enum KeychainStore {
     public static var serviceOverride: String?
     private static var service: String { serviceOverride ?? "com.roonsage.native" }
 
+    #if canImport(Security)
     /// Stores `value` under `key`. Returns false if the Keychain write failed
     /// (e.g. permission/disk error) so callers can surface lost-credential state
     /// instead of silently "succeeding".
@@ -58,4 +62,67 @@ public enum KeychainStore {
         let status = SecItemDelete(query as CFDictionary)
         return status == errSecSuccess || status == errSecItemNotFound
     }
+    #else
+    private static let fileLock = NSLock()
+
+    private static var secretsURL: URL {
+        PlatformPaths.directory("config").appendingPathComponent("secrets.json")
+    }
+
+    private static func envOverride(for key: String) -> String? {
+        let env = ProcessInfo.processInfo.environment
+        switch key {
+        case "share_token":
+            return env["ROONSAGE_SHARE_TOKEN"].flatMap { $0.isEmpty ? nil : $0 }
+        case "plex_token":
+            return env["ROONSAGE_PLEX_TOKEN"].flatMap { $0.isEmpty ? nil : $0 }
+        case "llm_api_key":
+            return env["ROONSAGE_LLM_API_KEY"].flatMap { $0.isEmpty ? nil : $0 }
+        default:
+            return nil
+        }
+    }
+
+    private static func loadStoreLocked() -> [String: String] {
+        guard let data = try? Data(contentsOf: secretsURL),
+              let dict = try? JSONDecoder().decode([String: String].self, from: data)
+        else { return [:] }
+        return dict
+    }
+
+    private static func saveStoreLocked(_ dict: [String: String]) -> Bool {
+        guard let data = try? JSONEncoder().encode(dict) else { return false }
+        let url = secretsURL
+        do {
+            try data.write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    @discardableResult
+    public static func save(key: String, value: String) -> Bool {
+        fileLock.lock(); defer { fileLock.unlock() }
+        var dict = loadStoreLocked()
+        dict["\(service)::\(key)"] = value
+        return saveStoreLocked(dict)
+    }
+
+    public static func load(key: String) -> String? {
+        if let env = envOverride(for: key) { return env }
+        fileLock.lock(); defer { fileLock.unlock() }
+        let dict = loadStoreLocked()
+        return dict["\(service)::\(key)"]
+    }
+
+    @discardableResult
+    public static func delete(key: String) -> Bool {
+        fileLock.lock(); defer { fileLock.unlock() }
+        var dict = loadStoreLocked()
+        dict.removeValue(forKey: "\(service)::\(key)")
+        return saveStoreLocked(dict)
+    }
+    #endif
 }
