@@ -317,7 +317,8 @@ extension UnifiedAPIRouter {
         return out
     }
 
-    /// Creates or refills a Plex playlist and writes the file for Roon. `success` is about Plex.
+    /// Creates or refills a Plex playlist (when configured) and writes the M3U8 file for Roon.
+    /// When Plex is not connected, saving succeeds as long as the Roon M3U8 export succeeds.
     private func savePlaylist(id: String?, title givenTitle: String?, _ d: [String: Any]) async -> (String, Data, String) {
         let keys = ((d["track_keys"] as? [String]) ?? (d["rating_keys"] as? [String]) ?? []).map(TrackKey.internalID)
         guard !keys.isEmpty else { return Self.errorResponse("400 Bad Request", "track_keys required") }
@@ -325,41 +326,62 @@ extension UnifiedAPIRouter {
         var answer: [String: Any] = ["success": false, "error": NSNull()]
         var plexResult: [String: Any] = ["saved": false]
         var title = givenTitle
-        do {
-            let plexKeys = keys.compactMap(TrackKey.plexRatingKey)
-            guard !plexKeys.isEmpty else { throw MixError.nothingPlayableInPlex }
-            guard let plex = await plexClient() else { throw PlexClient.PlexError.noToken }
-            let playlistID: String
-            if let id {
-                try await plex.updatePlaylist(playlistID: id, ratingKeys: plexKeys, summary: summary)
-                let old = try await plex.playlists().first { $0.id == id }?.title
-                if let new = title, let old, new != old {
-                    try await plex.renamePlaylist(playlistID: id, title: new)
-                    RoonM3U8Exporter.renamePlaylist(old: old, new: new)
-                    for var schedule in await database.listScheduledMixes() where schedule.playlistID == id {
-                        schedule.playlistTitle = new
-                        try await database.upsertScheduledMix(schedule)
+        let plex = await plexClient()
+        if let plex {
+            do {
+                let plexKeys = keys.compactMap(TrackKey.plexRatingKey)
+                guard !plexKeys.isEmpty else { throw MixError.nothingPlayableInPlex }
+                let playlistID: String
+                if let id {
+                    try await plex.updatePlaylist(playlistID: id, ratingKeys: plexKeys, summary: summary)
+                    let old = try await plex.playlists().first { $0.id == id }?.title
+                    if let new = title, let old, new != old {
+                        try await plex.renamePlaylist(playlistID: id, title: new)
+                        RoonM3U8Exporter.renamePlaylist(old: old, new: new)
+                        for var schedule in await database.listScheduledMixes() where schedule.playlistID == id {
+                            schedule.playlistTitle = new
+                            try await database.upsertScheduledMix(schedule)
+                        }
                     }
+                    title = title ?? old
+                    playlistID = id
+                } else {
+                    playlistID = try await plex.createPlaylist(title: title ?? "RoonSage Mix", ratingKeys: plexKeys, summary: summary).id
                 }
-                title = title ?? old
-                playlistID = id
-            } else {
-                playlistID = try await plex.createPlaylist(title: title ?? "RoonSage Mix", ratingKeys: plexKeys, summary: summary).id
+                plexResult = ["saved": true, "playlist_id": playlistID, "title": title ?? "", "track_count": plexKeys.count]
+                answer["success"] = true
+                answer["playlist_id"] = playlistID
+                answer["tracks_added"] = plexKeys.count
+            } catch {
+                plexResult["error"] = error.localizedDescription
+                answer["error"] = error.localizedDescription
             }
-            plexResult = ["saved": true, "playlist_id": playlistID, "title": title ?? "", "track_count": plexKeys.count]
-            answer["success"] = true
-            answer["playlist_id"] = playlistID
-            answer["tracks_added"] = plexKeys.count
-        } catch {
-            plexResult["error"] = error.localizedDescription
-            answer["error"] = error.localizedDescription
-        }
-        answer["plex"] = plexResult
-        if RoonM3U8Exporter.isEnabled, let title {
-            let res = await RoonM3U8Exporter.write(name: title, trackIDs: keys, database: database)
-            answer["roon"] = ["written": res.written, "path": Self.orNull(res.path), "tracks": res.tracks, "error": Self.orNull(res.error)]
+            answer["plex"] = plexResult
+            if RoonM3U8Exporter.isEnabled, let title {
+                let res = await RoonM3U8Exporter.write(name: title, trackIDs: keys, database: database)
+                answer["roon"] = ["written": res.written, "path": Self.orNull(res.path), "tracks": res.tracks, "error": Self.orNull(res.error)]
+            } else {
+                answer["roon"] = NSNull()
+            }
         } else {
-            answer["roon"] = NSNull()
+            plexResult = ["saved": false, "skipped": true]
+            answer["plex"] = plexResult
+            let destTitle = (title?.isEmpty == false ? title : nil) ?? "RoonSage Mix"
+            if RoonM3U8Exporter.isEnabled {
+                let res = await RoonM3U8Exporter.write(name: destTitle, trackIDs: keys, database: database)
+                answer["roon"] = ["written": res.written, "path": Self.orNull(res.path), "tracks": res.tracks, "error": Self.orNull(res.error)]
+                if res.written {
+                    answer["success"] = true
+                    answer["tracks_added"] = res.tracks
+                    answer["title"] = destTitle
+                    answer["error"] = NSNull()
+                } else {
+                    answer["error"] = res.error ?? "Could not write Roon M3U8 playlist."
+                }
+            } else {
+                answer["roon"] = NSNull()
+                answer["error"] = MixError.noPlaylistDestination.localizedDescription
+            }
         }
         return Self.jsonResponse(answer)
     }

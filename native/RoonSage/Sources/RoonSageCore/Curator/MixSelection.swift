@@ -14,25 +14,48 @@ public enum MixError: LocalizedError, Equatable {
     case noDiscoveryCorner
     case plexUnavailable(String)
     case nothingPlayableInPlex
+    case noPlaylistDestination
 
     public var errorDescription: String? {
+        let dutch = SmartMixGenerator.playlistLanguage.lowercased() == "dutch"
         switch self {
         case .aiNotConfigured:
-            "Er is geen AI ingesteld. Kies een aanbieder en vul de sleutel in bij Instellingen."
+            return dutch
+                ? "Er is geen AI ingesteld. Kies een aanbieder en vul de sleutel in bij Instellingen."
+                : "No AI provider configured. Choose a provider and enter your API key in Settings."
         case .aiFailed(let why):
-            "De AI kon geen mix maken. \(why)"
+            return dutch
+                ? "De AI kon geen mix maken. \(why)"
+                : "The AI could not build a mix. \(why)"
         case .noUsablePicks(let received, let matched):
-            received == 0
-                ? "De AI koos geen nummers. Probeer het nog eens of omschrijf je mix anders."
-                : "Van de \(received) nummers die de AI noemde, staan er maar \(matched) in je bibliotheek. Probeer het nog eens."
+            if dutch {
+                return received == 0
+                    ? "De AI koos geen nummers. Probeer het nog eens of omschrijf je mix anders."
+                    : "Van de \(received) nummers die de AI noemde, staan er maar \(matched) in je bibliotheek. Probeer het nog eens."
+            }
+            return received == 0
+                ? "The AI did not pick any tracks. Try again or rephrase your prompt."
+                : "Only \(matched) of the \(received) tracks picked by the AI matched your library. Try again."
         case .emptyPool:
-            "Geen nummers gevonden die aan je keuzes voldoen. Maak je keuzes wat ruimer."
+            return dutch
+                ? "Geen nummers gevonden die aan je keuzes voldoen. Maak je keuzes wat ruimer."
+                : "No tracks matched your filters. Try broadening your request."
         case .noDiscoveryCorner:
-            "Er is nu geen onderbelichte klankhoek met genoeg nummers. Analyseer meer nummers of probeer het later."
+            return dutch
+                ? "Er is nu geen onderbelichte klankhoek met genoeg nummers. Analyseer meer nummers of probeer het later."
+                : "No underplayed sonic corner with enough tracks yet. Analyze more tracks or try again later."
         case .plexUnavailable(let why):
-            "De playlist in Plex is niet bijgewerkt. \(why)"
+            return dutch
+                ? "De playlist in Plex is niet bijgewerkt. \(why)"
+                : "Could not update the Plex playlist. \(why)"
         case .nothingPlayableInPlex:
-            "Geen van de gekozen nummers staat in Plex."
+            return dutch
+                ? "Geen van de gekozen nummers staat in Plex."
+                : "None of the selected tracks are in Plex."
+        case .noPlaylistDestination:
+            return dutch
+                ? "Geen bestemming ingesteld. Kies een Roon-playlistmap bij Instellingen of koppel Plex."
+                : "No playlist destination configured. Set a Roon playlist folder in Settings or connect Plex."
         }
     }
 }
@@ -55,6 +78,36 @@ public enum TrackKey {
         let raw = isPlex(id) ? String(id.dropFirst(plexPrefix.count)) : id
         return !raw.isEmpty && raw.allSatisfy(\.isNumber) ? raw : nil
     }
+}
+
+/// Explicit user choice between Roon-only (local folder + M3U8 playlists) and Plex + Roon.
+public enum LibraryMode: String, Sendable, CaseIterable {
+    case roonOnly = "roon"
+    case plexAndRoon = "plex_roon"
+
+    public static let defaultsKey = "library_mode"
+
+    /// Non-nil only when the user explicitly saved a choice in UserDefaults.
+    public static var explicit: LibraryMode? {
+        UserDefaults.standard.string(forKey: defaultsKey).flatMap(LibraryMode.init(rawValue:))
+    }
+
+    /// Respects an explicit choice; otherwise existing Plex setups stay `plex_roon`
+    /// and fresh installs default to `roon`.
+    public static var current: LibraryMode {
+        get {
+            if let explicit { return explicit }
+            let hasPlex = UserDefaults.standard.bool(forKey: "plex_sync_enabled")
+                || !(UserDefaults.standard.string(forKey: "plex_base_url") ?? "")
+                    .trimmingCharacters(in: .whitespaces).isEmpty
+            return hasPlex ? .plexAndRoon : .roonOnly
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: defaultsKey)
+        }
+    }
+
+    public var usesPlex: Bool { self == .plexAndRoon }
 }
 
 // MARK: - Understanding the request
@@ -376,6 +429,10 @@ public enum MixSelection {
     /// The rows a playlist can hold. With a Plex library that is Plex's own rows: the same recording also
     /// exists as an analyser or Roon row, and those have no rating key to put in a Plex playlist.
     public static func playable(_ rows: [UnifiedTrackMeta]) -> [UnifiedTrackMeta] {
+        if LibraryMode.explicit == .roonOnly {
+            let nonPlex = rows.filter { !TrackKey.isPlex($0.id) }
+            return nonPlex.isEmpty ? rows : nonPlex
+        }
         let plex = rows.filter { TrackKey.isPlex($0.id) }
         return plex.isEmpty ? rows : plex
     }

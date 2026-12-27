@@ -1179,39 +1179,6 @@
 "nowPlaying.volume"    = "Volume";
 
 /* B3 — macOS-app-shell: menubalk, menubar-extra en updater */
-"menu.controls"              = "Bediening";
-"menu.playPause"             = "Speel / pauzeer";
-"menu.volumeUp"              = "Volume omhoog";
-"menu.volumeDown"            = "Volume omlaag";
-"menu.checkForUpdates"       = "Zoek naar updates…";
-"menu.checkingForUpdates"    = "Zoeken naar updates…";
-"menu.upToDateTitle"         = "Je bent up-to-date";
-"menu.upToDateBody"          = "RoonSage %@ is de nieuwste versie.";
-"menu.ok"                    = "OK";
-"menuBar.nothingPlaying"     = "Er speelt niets";
-"menuBar.notConnected"       = "Niet verbonden";
-"menuBar.softer"             = "Zachter";
-"menuBar.louder"             = "Harder";
-"menuBar.zones"              = "Zones";
-"update.available"           = "Update beschikbaar";
-"update.downloading"         = "Downloaden…";
-"update.readyToInstall"      = "Klaar om te installeren";
-"update.installing"          = "Installeren…";
-"update.failed"              = "Update mislukt";
-"update.availableBody"       = "RoonSage %@ is beschikbaar.";
-"update.downloadingBody"     = "RoonSage %@ wordt gedownload…";
-"update.readyBody"           = "De update is gedownload. Klik op Installeer om hem toe te passen en RoonSage automatisch te herstarten.";
-"update.doNotQuit"           = "Sluit de app niet af.";
-"update.failedBody"          = "Er ging iets mis. Je kunt de update ook handmatig installeren.";
-"update.replacingBundle"     = "App-bundel vervangen…";
-"update.later"               = "Later";
-"update.releaseNotes"        = "Releasenotities";
-"update.download"            = "Download update";
-"update.viewRelease"         = "Bekijk release";
-"update.cancel"              = "Annuleer";
-"update.installAndRestart"   = "Installeer & herstart";
-"update.installManually"     = "Installeer handmatig";
-"update.retry"               = "Probeer opnieuw";
 
 /* B2 — geïnterpoleerde sleutels vervangen door String(format:) */
 "a11y.playTrack"                        = "Speel %@ af";
@@ -1554,8 +1521,14 @@
 "analyzer.onboarding.folderBody" = "RoonSage Analyzer leest je muziekbestanden alleen-lezen en slaat BPM, toonsoort, loudness en CLAP-vectoren lokaal op.";
 "analyzer.onboarding.clapTitle" = "CLAP Sonic Engine";
 "analyzer.onboarding.clapBody" = "Download het optionele Core ML-model voor klankgelijkenis, radio's en zoeken op tekst. Je kunt deze stap ook overslaan.";
+"analyzer.mode.title" = "Bibliotheekmodus";
+"analyzer.mode.roonOnly" = "Alleen Roon";
+"analyzer.mode.plexAndRoon" = "Plex + Roon";
+"analyzer.mode.roonHelp" = "Gebruikt je lokale muziekmap en Roon Core rechtstreeks en exporteert playlists als M3U8. Geen Plex nodig.";
+"analyzer.mode.plexHelp" = "Combineert je Plex-bibliotheek, playlists, hoezen en stemmingen met Roon-bediening en M3U8-export.";
 "analyzer.onboarding.readyTitle" = "Klaar om te starten";
-"analyzer.onboarding.readyBody" = "De server draait op deze Mac. Verbind je RoonSage Mac- of iOS-app met onderstaande adressen.";
+"analyzer.onboarding.readyBody" = "De server draait op deze Mac. Open de ingebouwde webapp op onderstaand adres en sta RoonSage toe in Roon → Instellingen → Extensies.";
+"analyzer.onboarding.openWebapp" = "Webapp openen";
 "analyzer.onboarding.hint" = "Je kunt alle instellingen later aanpassen onder Instellingen.";
 "analyzer.onboarding.back" = "Vorige";
 "analyzer.onboarding.skip" = "Overslaan";

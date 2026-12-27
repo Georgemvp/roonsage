@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 const TOKEN_KEY = 'roonsage_token';
 
 (function captureTokenFromHash() {
@@ -23,7 +25,7 @@ let asked = null;
 /// Several requests start at once; only one of them may ask.
 export function askForToken() {
   asked ??= Promise.resolve().then(() => {
-    const typed = (window.prompt('Toegangscode van RoonSage (in de app op de Mac: Instellingen, Server):') || '').trim();
+    const typed = (window.prompt(t('api.tokenPrompt')) || '').trim();
     if (typed) { try { localStorage.setItem(TOKEN_KEY, typed); } catch (_) { return false; } }
     return Boolean(typed);
   }).finally(() => setTimeout(() => { asked = null; }, 1500));
@@ -37,14 +39,14 @@ export async function errorText(res) {
     const d = JSON.parse(text);
     if (d.detail || d.error) return String(d.detail || d.error);
   } catch (_) { /* not JSON */ }
-  if (res.status === 401) return 'Geen toegang. Controleer de toegangscode.';
-  if (res.status === 429) return 'Even te veel tegelijk. Probeer het zo nog eens.';
-  return `RoonSage gaf een fout (${res.status}).`;
+  if (res.status === 401) return t('api.unauthorized');
+  if (res.status === 429) return t('api.rateLimited');
+  return t('api.error', { status: res.status });
 }
 
 export async function send(path, options) {
   const attempt = () => fetch(path, { ...options, headers: authHeaders(options.headers) }).catch(() => {
-    throw new Error('RoonSage is niet bereikbaar.');
+    throw new Error(t('api.unreachable'));
   });
   let res = await attempt();
   if (res.status === 401 && await askForToken()) res = await attempt();

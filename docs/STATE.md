@@ -1,9 +1,8 @@
 <!-- ═══ START HIER (kopieer dit als prompt voor een nieuwe sessie) ═══
 Lees docs/STATE.md, docs/UNIFIED_ARCHITECTURE.md en docs/API.md. Doel: RoonSage
-v3.0+ is de unified native Swift-muziekserver, audio-analyzer en gebundelde
-ES6-webapp (`RoonSage Analyzer.app`), gekoppeld aan MacStatus
-(https://github.com/Georgemvp/MacStatus). De losse macOS-client `RoonSage.app`
-is uitgefaseerd en zit niet meer in Package.swift.
+v3.4+ is de unified native Swift-muziekserver, audio-analyzer en gebundelde
+EN/NL ES6-webapp (`RoonSage Analyzer.app`) met expliciete keuze tussen
+`Roon only` en `Plex + Roon`.
 
 Werk incrementeel: bewerken →
 cd native/RoonSage && swift build -Xswiftc -strict-concurrency=complete &&
@@ -17,12 +16,17 @@ terwijl het lokaal bouwde.
 
 ## Goal
 Eén snelle, stabiele native Swift-muziekserver en audio-analyzer (`RoonSage
-Analyzer.app` op `:5766`/`:5767`/`:5765`) met Plex-bibliotheek, Roon-bediening,
-CLAP-embeddings, Taste v2, geplande mixen en een gebundelde ES6-webapp —
-naast het companion-dashboard en de iPhone-app in MacStatus
-(`https://github.com/Georgemvp/MacStatus`).
+Analyzer.app` op `:5766`/`:5767`/`:5765`) met Roon-only én optionele
+Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
+en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-27, branch `feat/roon-community-readiness`: analyzer 3.4.0 — Roon-only modus, EN+NL webapp, community cleanup.**
+- **LibraryMode (`roon` / `plex_roon`):** Expliciete keuze in onboarding, macOS Instellingen → Koppelingen en Webapp Instellingen (`/api/config` `library_mode`). Bestaande Plex-installaties (zoals de mini) blijven automatisch op `plex_roon`; verse installs starten op `roon` (M3U8-playlists + lokale albumhoezen via `AnalyzerBridge.artworkData`, geen Plex nodig).
+- **Webapp EN + NL:** `RoonSageWebApp` volledig vertaald (`js/i18n.js`, browsertaal-detectie, schakelaar in Instellingen), lokale artwork-ondersteuning zonder `plex::`-prefix.
+- **Neutrale defaults:** `TimeZone.current`, weer uit tot coördinaten zijn ingevuld (geen De Bilt/`Europe/Amsterdam` meer), `playlistLanguage` volgt systeemtaal, `MixError` tweetalig + `.noPlaylistDestination`.
+- **Publieke afwerking:** 4 geanonimiseerde Engelse webapp-screenshots (`docs/images/webapp/`), dode `RoonSage.app`-bestanden verwijderd (`Sources/RoonSage/`, `build-release.sh`, `release-macos.yml`), dode privé-links naar `MacStatus` uit publieke docs gehaald, release-notes in `release-analyzer.yml` bijgewerkt en **Open Webapp** knop in onboarding.
+
 **2026-12-27: analyzer 3.3.1 (draait op de mini; gepusht en getagd als `analyzer-v3.3.1`).** `/api/roon/now` en SSE `roon_now` gaven de positie van de laatste nummerwissel; nu via `zonesWithLiveSeek`, en `roonNowDigest` negeert `position`. 1358 tests (9 skipped, 0 fouten), live positie loopt op.
 
 **2026-12-27: analyzer 3.3.0 — live SSE, audio-streaming, covering indexes, AppKit menubar & geheugenbescherming (draait op de mini; lokaal gecommit).**

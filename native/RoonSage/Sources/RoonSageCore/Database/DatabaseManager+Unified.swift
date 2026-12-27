@@ -211,10 +211,17 @@ extension DatabaseManager {
 
     /// Counts over the tracks a mix can use.
     public func libraryNumbers() async -> LibraryNumbers {
-        (try? await pool.read { db in
+        let roonOnly = LibraryMode.explicit == .roonOnly
+        return (try? await pool.read { db in
             var n = LibraryNumbers()
-            let plex = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tracks WHERE id LIKE 'plex::%'") ?? 0
-            let filter = plex > 0 ? "WHERE t.id LIKE 'plex::%'" : ""
+            let filter: String
+            if roonOnly {
+                let nonPlex = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tracks WHERE id NOT LIKE 'plex::%'") ?? 0
+                filter = nonPlex > 0 ? "WHERE t.id NOT LIKE 'plex::%'" : ""
+            } else {
+                let plex = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tracks WHERE id LIKE 'plex::%'") ?? 0
+                filter = plex > 0 ? "WHERE t.id LIKE 'plex::%'" : ""
+            }
             if let r = try Row.fetchOne(db, sql: """
                 SELECT COUNT(*) AS n, COUNT(af.match_key) AS sound, COUNT(af.embedding) AS vec
                 FROM tracks t LEFT JOIN track_audio_features af ON af.match_key = t.match_key \(filter)

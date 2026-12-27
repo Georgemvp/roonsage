@@ -8,14 +8,29 @@ RoonSage is now a unified native Swift/SwiftUI product. Per-release notes are pu
 on **[GitHub Releases](https://github.com/Georgemvp/roonsage/releases)** (the
 in-app updater consumes the same feed):
 
-- **Analyzer (Unified Server + Webapp)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.2.0`)
-- **iOS (legacy standalone)** — `ios-vX.Y.Z` (latest: `ios-v1.8.0`; on iPhone superseded by **[MacStatus](https://github.com/Georgemvp/MacStatus)** `com.roonsage.ios`)
-- **macOS desktop client** — `vX.Y.Z` (retired after `v1.10.301`; replaced by the bundled Webapp and [MacStatus](https://github.com/Georgemvp/MacStatus))
+- **Analyzer (Unified Server + Webapp)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.4.0`)
+- **iOS (legacy standalone)** — `ios-vX.Y.Z` (latest: `ios-v1.8.0`; the responsive webapp works on iPhone/iPad as a PWA)
+- **macOS desktop client** — `vX.Y.Z` (retired after `v1.10.301` and removed in v3.4.0)
 
 The per-tag notes on GitHub are authoritative; the themed highlights below
 summarise the major native milestones. RoonSage began as a Docker web app; that
 source and its changelog were removed on 2026-12-25 and are still in the git
 history.
+
+### Analyzer v3.4.0 — Roon-only mode & EN/NL webapp (2026-12-27)
+
+- **Library mode option (`Roon only` / `Plex + Roon`):** Choose your mode explicitly in onboarding, macOS Settings → Integrations, or Webapp Settings (`POST /api/config` `library_mode`). **Roon only** runs mixes, scheduled playlists, and local artwork without Plex, exporting playlists atomically as `.m3u8` files to your Roon watched folder. Existing Plex setups automatically stay on **Plex + Roon**.
+- **Full EN + NL webapp localization:** All 5 tabs, Roon bar, dialogs, and taste insights now support English and Dutch (auto-detecting browser language, with an explicit switcher in Settings).
+- **Neutral locale & weather defaults:** Timezone uses `TimeZone.current` instead of `Europe/Amsterdam`, weather is off by default until coordinates are entered (no hardcoded De Bilt default), and mix titles/errors follow the chosen language.
+- **Onboarding & cleanup:** Added an **Open Webapp** button and Roon Extension guidance to onboarding, updated release notes, added anonymized English webapp screenshots, removed dead retired `RoonSage.app` files (`Sources/RoonSage/`, `build-release.sh`, `release-macos.yml`), and removed private-repo links from public docs.
+
+### Analyzer v3.3.1 — live playback position (2026-12-27)
+
+- `/api/roon/now` and SSE `roon_now` report live interpolated playback position (`zonesWithLiveSeek`), while digest comparison ignores ticks to avoid needless pushes.
+
+### Analyzer v3.3.0 — live SSE, audio streaming & covering indexes (2026-12-27)
+
+- Added `GET/HEAD /api/audio/*` (512 KB chunked Range streaming + optional transcoding), `/api/events` SSE alias, `GET/PUT /api/wish`, `/api/analyzer/progress|unreadable|pause|resume`, covering SQLite indexes (`idx_tf_stats_cover`, `idx_tf_key_progress`, `idx_tl_found`), memory-pressure auto-pause/resume, and an AppKit `NSStatusItem` menubar controller.
 
 ### Analyzer v3.2.0 — what the AI costs (2026-12-26)
 

@@ -1,4 +1,5 @@
 import { apiGet, apiPost } from './api.js';
+import { t } from './i18n.js';
 import { playAlbum } from './roon.js';
 import { show } from './mixes.js';
 import { $, $$, esc, toast, busy, loading, empty, problem, plural, cover, trackList, trackPicker, segments } from './ui.js';
@@ -7,29 +8,29 @@ let root, setMode, plus, minus, start, timer, turn = 0, points = [], recentLoade
 
 export function initSearch() {
   root = $('#tab-zoeken');
-  root.innerHTML = `<h1>Zoeken</h1><div id="z-mode"></div>
-    <div data-mode="name"><label class="sr" for="z-q">Titel, artiest of album</label>
-      <input id="z-q" class="searchbox" type="search" placeholder="Titel, artiest of album"><div id="z-recent"></div></div>
-    <form data-mode="sound" class="card" hidden><p class="muted">Beschrijf hoe het moet klinken. RoonSage luistert naar de muziek zelf, niet naar titels.</p>
-      <label class="sr" for="z-sound">Omschrijving van de klank</label>
-      <div class="change"><input id="z-sound" type="text" placeholder="Bijvoorbeeld: dromerige piano, of funk met blazers"><button class="btn primary">Zoek</button></div></form>
-    <form data-mode="mix" class="card" hidden><p class="muted">Zoek muziek die klinkt als het ene, en juist niet als het andere.</p>
-      <div class="fields"><div id="z-plus"></div><div id="z-minus"></div></div><button class="btn primary">Zoek</button></form>
-    <form data-mode="dj" class="card" hidden><p class="muted">Nummers die in tempo en toonsoort soepel in elkaar overlopen.</p>
-      <div class="fields"><div id="z-start"></div><label class="field">Aantal nummers<input id="z-count" type="number" inputmode="numeric" min="5" max="50" value="18"></label></div>
-      <div class="row"><button class="btn primary">Bouw een set</button><button type="button" class="btn" id="z-next">Wat past hierna?</button></div></form>
-    <div data-mode="map" class="card" hidden><p class="muted">Elk punt is een nummer. Wat op elkaar lijkt, ligt dicht bij elkaar; hoe lichter, hoe energieker.</p>
-      <canvas id="z-map" aria-label="Kaart van je muziek"></canvas><div id="z-point" class="muted">Tik op een punt.</div></div>
+  root.innerHTML = `<h1>${esc(t('search.heading'))}</h1><div id="z-mode"></div>
+    <div data-mode="name"><label class="sr" for="z-q">${esc(t('search.label'))}</label>
+      <input id="z-q" class="searchbox" type="search" placeholder="${esc(t('search.placeholder'))}"><div id="z-recent"></div></div>
+    <form data-mode="sound" class="card" hidden><p class="muted">${esc(t('search.soundDesc'))}</p>
+      <label class="sr" for="z-sound">${esc(t('search.soundLabel'))}</label>
+      <div class="change"><input id="z-sound" type="text" placeholder="${esc(t('search.soundPlaceholder'))}"><button class="btn primary">${esc(t('search.btn'))}</button></div></form>
+    <form data-mode="mix" class="card" hidden><p class="muted">${esc(t('search.mixDesc'))}</p>
+      <div class="fields"><div id="z-plus"></div><div id="z-minus"></div></div><button class="btn primary">${esc(t('search.btn'))}</button></form>
+    <form data-mode="dj" class="card" hidden><p class="muted">${esc(t('search.djDesc'))}</p>
+      <div class="fields"><div id="z-start"></div><label class="field">${esc(t('mix.trackCount'))}<input id="z-count" type="number" inputmode="numeric" min="5" max="50" value="18"></label></div>
+      <div class="row"><button class="btn primary">${esc(t('search.djBuild'))}</button><button type="button" class="btn" id="z-next">${esc(t('search.djNext'))}</button></div></form>
+    <div data-mode="map" class="card" hidden><p class="muted">${esc(t('search.mapDesc'))}</p>
+      <canvas id="z-map" aria-label="${esc(t('search.mapAria'))}"></canvas><div id="z-point" class="muted">${esc(t('search.mapTap'))}</div></div>
     <div id="z-status"></div><ol id="z-list"></ol>`;
-  setMode = segments($('#z-mode'), [['name', 'Op naam'], ['sound', 'Op klank'], ['mix', 'Klinkt als'], ['dj', 'DJ-set'], ['map', 'Kaart']], 'name', (m) => {
+  setMode = segments($('#z-mode'), [['name', t('search.mode.name')], ['sound', t('search.mode.sound')], ['mix', t('search.mode.mix')], ['dj', t('search.mode.dj')], ['map', t('search.mode.map')]], 'name', (m) => {
     $$('[data-mode]', root).forEach((el) => { el.hidden = el.dataset.mode !== m; });
     clear();
     if (m === 'name') byName();
     if (m === 'map') loadMap();
   });
-  plus = trackPicker($('#z-plus'), { label: 'Klinkt als', max: 4 });
-  minus = trackPicker($('#z-minus'), { label: 'Maar niet als', max: 4 });
-  start = trackPicker($('#z-start'), { label: 'Begin met' });
+  plus = trackPicker($('#z-plus'), { label: t('search.plus'), max: 4 });
+  minus = trackPicker($('#z-minus'), { label: t('search.minus'), max: 4 });
+  start = trackPicker($('#z-start'), { label: t('search.djStart') });
 
   $('#z-q').oninput = () => { clearTimeout(timer); timer = setTimeout(byName, 250); };
   $('[data-mode=sound]').onsubmit = (e) => {
@@ -39,20 +40,20 @@ export function initSearch() {
   };
   $('[data-mode=mix]').onsubmit = (e) => {
     e.preventDefault();
-    if (!plus.keys().length) { toast('Kies minstens één nummer bij “Klinkt als”.', { bad: true }); return; }
+    if (!plus.keys().length) { toast(t('search.needPlus'), { bad: true }); return; }
     find($('[data-mode=mix] .primary'), () => apiPost('/api/sonic/alchemy', { plus: plus.keys(), minus: minus.keys(), limit: 30 }).then(d => d.tracks));
   };
   $('[data-mode=dj]').onsubmit = (e) => {
     e.preventDefault();
     busy($('[data-mode=dj] .primary'), async () => {
       const { tracks } = await apiPost('/api/dj/set', { seed_key: start.keys()[0] || null, track_count: Number($('#z-count').value) || 18 });
-      if (!tracks?.length) throw new Error('Er zijn nog geen nummers met een bekend tempo en toonsoort.');
+      if (!tracks?.length) throw new Error(t('search.noDJData'));
       location.hash = '#maken';
-      show({ title: `DJ-set vanaf ${tracks[0].title}`, story: 'Op volgorde van tempo en toonsoort.', tracks });
+      show({ title: t('search.djTitle', { title: tracks[0].title }), story: t('search.djStory'), tracks });
     });
   };
   $('#z-next').onclick = () => {
-    if (!start.keys().length) { toast('Kies eerst het nummer dat nu speelt.', { bad: true }); return; }
+    if (!start.keys().length) { toast(t('search.needSeed'), { bad: true }); return; }
     find($('#z-next'), () => apiGet(`/api/dj/live?key=${encodeURIComponent(start.keys()[0])}`).then(d => d.suggestions));
   };
   $('#z-map').onclick = tapMap;
@@ -63,14 +64,14 @@ function clear() { turn += 1; $('#z-status').innerHTML = ''; $('#z-list').innerH
 
 function results(tracks) {
   const n = tracks?.length || 0;
-  $('#z-status').innerHTML = n ? `<p class="muted">${plural(n, 'nummer', 'nummers')}</p>` : empty('Niets gevonden.');
+  $('#z-status').innerHTML = n ? `<p class="muted">${plural(n, t('mix.trackOne'), t('mix.trackMany'))}</p>` : empty(t('common.nothingFound'));
   trackList($('#z-list'), tracks || []);
 }
 
 function find(button, work) {
   clear();
   const mine = turn;
-  $('#z-status').innerHTML = loading('Zoeken…');
+  $('#z-status').innerHTML = loading(t('search.searching'));
   busy(button, async () => {
     try { const tracks = await work(); if (mine === turn) results(tracks); } catch (e) { if (mine === turn) $('#z-status').innerHTML = problem(e); }
   });
@@ -96,7 +97,7 @@ async function loadRecent() {
   el.innerHTML = loading();
   try {
     const d = await apiGet('/api/listening/recent?limit=24');
-    el.innerHTML = `<h2>Veel gedraaid deze maand</h2><div class="covers small">${(d.artists || []).slice(0, 18).map(a => `<button class="open album" data-q="${esc(a.artist)}">${cover(a.album_key, 'big')}<b>${esc(a.artist)}</b><small>${plural(a.plays, 'keer', 'keer')}</small></button>`).join('')}</div>`;
+    el.innerHTML = `<h2>${esc(t('search.recentHeading'))}</h2><div class="covers small">${(d.artists || []).slice(0, 18).map(a => `<button class="open album" data-q="${esc(a.artist)}">${cover(a.album_key, 'big')}<b>${esc(a.artist)}</b><small>${plural(a.plays, t('search.playOne'), t('search.playMany'))}</small></button>`).join('')}</div>`;
     el.onclick = (e) => { const b = e.target.closest('[data-q]'); if (b) lookUp(b.dataset.q); };
   } catch (e) { recentLoaded = false; el.innerHTML = problem(e); }
 }
@@ -108,7 +109,6 @@ export function lookUp(q) {
   byName();
 }
 
-/// Opens a tool with this track filled in.
 export function withTrack(mode, track) {
   location.hash = '#zoeken';
   setMode(mode);
@@ -116,16 +116,14 @@ export function withTrack(mode, track) {
   $(mode === 'dj' ? '#z-next' : '[data-mode=mix] .primary').click();
 }
 
-export const albumOf = (t) => playAlbum(t.artist, t.album);
-
-// MARK: map
+export const albumOf = (tr) => playAlbum(tr.artist, tr.album);
 
 async function loadMap() {
   if (points.length) { drawMap(); return; }
-  $('#z-point').innerHTML = loading('Kaart tekenen…');
+  $('#z-point').innerHTML = loading(t('search.drawingMap'));
   try {
     points = (await apiGet('/api/sonic/music-map?limit=1000')).points || [];
-    $('#z-point').textContent = points.length ? 'Tik op een punt.' : 'Er is nog geen muziek op klank geanalyseerd.';
+    $('#z-point').textContent = points.length ? t('search.mapTap') : t('search.noMapData');
     drawMap();
   } catch (e) { $('#z-point').innerHTML = problem(e); }
 }
@@ -139,7 +137,7 @@ function drawMap(chosen) {
   for (const p of points) {
     const e = typeof p.energy === 'number' ? p.energy : 0.4;
     g.fillStyle = `hsl(41 ${50 + e * 45}% ${26 + e * 42}%)`;
-    g.beginPath(); g.arc(12 + p.x * (w - 24), 12 + (1 - p.y) * (h - 24), p === chosen ? 8 : 3.500, 0, 7); g.fill();
+    g.beginPath(); g.arc(12 + p.x * (w - 24), 12 + (1 - p.y) * (h - 24), p === chosen ? 8 : 3.5, 0, 7); g.fill();
     if (p === chosen) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); }
   }
 }
