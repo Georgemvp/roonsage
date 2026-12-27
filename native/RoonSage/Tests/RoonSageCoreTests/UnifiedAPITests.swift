@@ -291,5 +291,24 @@ final class UnifiedAPITests: XCTestCase {
         XCTAssertEqual(http.statusCode, 200)
         XCTAssertTrue((http.value(forHTTPHeaderField: "Content-Type") ?? "").hasPrefix("text/html"))
         XCTAssertTrue(headData.isEmpty)
+
+        // Ensure themes, bundled OFL fonts, and new ES6 modules are actually routed (not just present in bundle).
+        let expectedAssets: [(String, String)] = [
+            ("/themes.css", "text/css"),
+            ("/fonts/InstrumentSans-11aa49.woff2", "font/woff2"),
+            ("/fonts/Jost-80724b.woff2", "font/woff2"),
+            ("/fonts/SplineSansMono-850940.woff2", "font/woff2"),
+            ("/js/discover.js", "application/javascript"),
+        ]
+        for (assetPath, mimePrefix) in expectedAssets {
+            var req = URLRequest(url: URL(string: "http://127.0.0.1:57692\(assetPath)")!)
+            req.httpMethod = "HEAD"
+            let (data, resp) = try await session.data(for: req)
+            let assetHTTP = try XCTUnwrap(resp as? HTTPURLResponse)
+            XCTAssertEqual(assetHTTP.statusCode, 200, "Expected 200 for \(assetPath)")
+            XCTAssertTrue((assetHTTP.value(forHTTPHeaderField: "Content-Type") ?? "").hasPrefix(mimePrefix),
+                          "Expected \(mimePrefix) for \(assetPath), got \(assetHTTP.value(forHTTPHeaderField: "Content-Type") ?? "nil")")
+            XCTAssertTrue(data.isEmpty)
+        }
     }
 }

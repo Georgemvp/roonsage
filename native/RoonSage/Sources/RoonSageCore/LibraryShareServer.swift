@@ -1122,9 +1122,9 @@ public final class LibraryShareServer: @unchecked Sendable {
             return apiResp
         }
 
-        // Static bundled Webapp (/, /style.css, /js/*, /icons/*) — HEAD supported (`send()` omits body).
+        // Static bundled Webapp (/, /style.css, /themes.css, /js/*, /icons/*, /fonts/*) — HEAD supported (`send()` omits body).
         if (method == "GET" || method == "HEAD"), let webRoot = unifiedRouter.bridge.webAppRootURL,
-           path == "/" || path == "/style.css" || path.hasPrefix("/js/") || path.hasPrefix("/icons/") || path == "/favicon.ico" {
+           path == "/" || path == "/style.css" || path == "/themes.css" || path.hasPrefix("/js/") || path.hasPrefix("/icons/") || path.hasPrefix("/fonts/") || path == "/favicon.ico" {
             if let asset = StaticFileServer.serve(requestPath: path, rootURL: webRoot) {
                 return (asset.status, asset.data, asset.contentType)
             }

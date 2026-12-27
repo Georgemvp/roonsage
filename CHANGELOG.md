@@ -8,7 +8,7 @@ RoonSage is now a unified native Swift/SwiftUI product. Per-release notes are pu
 on **[GitHub Releases](https://github.com/Georgemvp/roonsage/releases)** (the
 in-app updater consumes the same feed):
 
-- **Analyzer (Unified Server + Webapp)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.5.0`)
+- **Analyzer (Unified Server + Webapp)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.5.1`)
 - **iOS (legacy standalone)** — `ios-vX.Y.Z` (latest: `ios-v1.8.0`; the responsive webapp works on iPhone/iPad as a PWA)
 - **macOS desktop client** — `vX.Y.Z` (retired after `v1.10.301` and removed in v3.4.0)
 
@@ -16,6 +16,10 @@ The per-tag notes on GitHub are authoritative; the themed highlights below
 summarise the major native milestones. RoonSage began as a Docker web app; that
 source and its changelog were removed on 2026-12-25 and are still in the git
 history.
+
+### Analyzer v3.5.1 — Static theme & font routing fix (2026-12-27)
+
+- Added `/themes.css` and `/fonts/*` to `LibraryShareServer`'s static bundled webapp allowlist so all 6 themes and the 3 self-hosted OFL variable fonts serve with `200 OK` (and `font/woff2`) live on `:5767` / `:5765`, backed by live HTTP `HEAD` regression checks in `UnifiedAPITests`.
 
 ### Analyzer v3.5.0 — Flagship redesign & AI-first webapp (2026-12-27)
 
