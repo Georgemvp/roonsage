@@ -265,44 +265,58 @@ struct AnalyzerSettingsView: View {
 
     @ViewBuilder
     private var integrationsTab: some View {
-        Section("Plex") {
-            if client.plexLinked {
-                LabeledContent(LS("analyzer.settings.status"), value: LS("settings.plexLinked"))
-                Button(LS("settings.plexUnlink"), role: .destructive) {
-                    PlexAuth.signOut()
-                    plexPinCode = nil
-                    plexStatus = nil
-                    client.refreshPlexLinkState()
-                }
-            } else if let code = plexPinCode {
-                LabeledContent(LS("settings.plexCode"), value: code)
-                Text(LS("settings.plexCodeHelp")).font(.caption).foregroundStyle(.secondary)
-                ProgressView().controlSize(.small)
-            } else {
-                Button(LS("onboarding.plexLink")) {
-                    plexSigningIn = true
-                    plexStatus = nil
-                    Task {
-                        defer { plexSigningIn = false; plexPinCode = nil }
-                        do {
-                            _ = try await PlexAuth.signIn { pin in
-                                Task { @MainActor in plexPinCode = pin.code }
+        @Bindable var model = model
+        Section(LS("analyzer.mode.title")) {
+            Picker(LS("analyzer.mode.title"), selection: $model.libraryMode) {
+                Text(LS("analyzer.mode.roonOnly")).tag(LibraryMode.roonOnly)
+                Text(LS("analyzer.mode.plexAndRoon")).tag(LibraryMode.plexAndRoon)
+            }
+            .pickerStyle(.segmented)
+            Text(model.libraryMode == .roonOnly ? LS("analyzer.mode.roonHelp") : LS("analyzer.mode.plexHelp"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+
+        if model.libraryMode == .plexAndRoon {
+            Section("Plex") {
+                if client.plexLinked {
+                    LabeledContent(LS("analyzer.settings.status"), value: LS("settings.plexLinked"))
+                    Button(LS("settings.plexUnlink"), role: .destructive) {
+                        PlexAuth.signOut()
+                        plexPinCode = nil
+                        plexStatus = nil
+                        client.refreshPlexLinkState()
+                    }
+                } else if let code = plexPinCode {
+                    LabeledContent(LS("settings.plexCode"), value: code)
+                    Text(LS("settings.plexCodeHelp")).font(.caption).foregroundStyle(.secondary)
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button(LS("onboarding.plexLink")) {
+                        plexSigningIn = true
+                        plexStatus = nil
+                        Task {
+                            defer { plexSigningIn = false; plexPinCode = nil }
+                            do {
+                                _ = try await PlexAuth.signIn { pin in
+                                    Task { @MainActor in plexPinCode = pin.code }
+                                }
+                                client.refreshPlexLinkState()
+                            } catch {
+                                plexStatus = error.localizedDescription
                             }
-                            client.refreshPlexLinkState()
-                        } catch {
-                            plexStatus = error.localizedDescription
                         }
                     }
+                    .disabled(plexSigningIn)
                 }
-                .disabled(plexSigningIn)
+                if let plexStatus {
+                    Text(plexStatus).font(.caption).foregroundStyle(.secondary)
+                }
+                Toggle(LS("settings.plexImport"), isOn: Binding(
+                    get: { client.plexSyncEnabled },
+                    set: { client.plexSyncEnabled = $0 }
+                ))
             }
-            if let plexStatus {
-                Text(plexStatus).font(.caption).foregroundStyle(.secondary)
-            }
-            Toggle(LS("settings.plexImport"), isOn: Binding(
-                get: { client.plexSyncEnabled },
-                set: { client.plexSyncEnabled = $0 }
-            ))
         }
 
         Section(LS("analyzer.settings.roonSection")) {

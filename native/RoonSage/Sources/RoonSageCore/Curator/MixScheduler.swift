@@ -133,20 +133,23 @@ public actor MixScheduler {
         var spent = 0.0
 
         do {
-            // Before asking the AI: without Plex the answer could not be used anyway.
-            guard let plexClient else { throw MixError.plexUnavailable("Plex is niet ingesteld.") }
+            // Before asking the AI: without Plex OR a Roon M3U8 folder, the answer could not be saved anywhere.
             var previous: [String] = []
-            do {
-                if let pid = sched.playlistID, !pid.isEmpty {
-                    previous = try await plexClient.playlistTrackKeys(playlistID: pid).map(TrackKey.internalID)
-                } else {
-                    _ = try await plexClient.machineIdentifier()
+            if let plexClient {
+                do {
+                    if let pid = sched.playlistID, !pid.isEmpty {
+                        previous = try await plexClient.playlistTrackKeys(playlistID: pid).map(TrackKey.internalID)
+                    } else {
+                        _ = try await plexClient.machineIdentifier()
+                    }
+                } catch PlexClient.PlexError.http(404) {
+                    // Thrown away in Plex: this run makes a new one.
+                    sched.playlistID = nil
+                } catch {
+                    throw MixError.plexUnavailable(error.localizedDescription)
                 }
-            } catch PlexClient.PlexError.http(404) {
-                // Thrown away in Plex: this run makes a new one.
-                sched.playlistID = nil
-            } catch {
-                throw MixError.plexUnavailable(error.localizedDescription)
+            } else if !RoonM3U8Exporter.isEnabled {
+                throw MixError.noPlaylistDestination
             }
 
             // Log feedback report for previous run before replacing it
@@ -167,38 +170,49 @@ public actor MixScheduler {
             )
             spent = output.estimatedCost
 
-            let plexKeys = output.tracks.compactMap { TrackKey.plexRatingKey($0.ratingKey) }
-            guard !plexKeys.isEmpty else { throw MixError.nothingPlayableInPlex }
             let oldTitle = sched.playlistTitle
             let title = req.momentAuto == true && req.momentTitle != false && output.momentLabel != nil
                 ? Self.momentTitle(oldTitle, label: output.momentLabel) : oldTitle
             let summary = [output.momentLabel, output.narrative].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-            do {
-                if let pid = sched.playlistID, !pid.isEmpty {
-                    try await plexClient.updatePlaylist(playlistID: pid, ratingKeys: plexKeys, summary: summary)
-                    if title != oldTitle { try await plexClient.renamePlaylist(playlistID: pid, title: title) }
-                } else {
-                    sched.playlistID = try await plexClient.createPlaylist(
-                        title: title, ratingKeys: plexKeys, summary: summary).id
-                }
-            } catch {
-                throw MixError.plexUnavailable(error.localizedDescription)
-            }
-            sched.playlistTitle = title
 
-            if let pid = sched.playlistID {
-                let base = Self.baseTitle(title)
-                let label = output.momentLabel.map { $0.prefix(1).uppercased() + $0.dropFirst() }
-                await Self.uploadCover(plexClient: plexClient, playlistID: pid, albumKeys: output.tracks.compactMap(\.imageKey),
-                                  title: label ?? base, subtitle: label == nil ? "" : base)
-            }
-
-            // Export atomic M3U8 to Roon watched folder
             var roonError: String?
-            if RoonM3U8Exporter.isEnabled {
+            if let plexClient {
+                let plexKeys = output.tracks.compactMap { TrackKey.plexRatingKey($0.ratingKey) }
+                guard !plexKeys.isEmpty else { throw MixError.nothingPlayableInPlex }
+                do {
+                    if let pid = sched.playlistID, !pid.isEmpty {
+                        try await plexClient.updatePlaylist(playlistID: pid, ratingKeys: plexKeys, summary: summary)
+                        if title != oldTitle { try await plexClient.renamePlaylist(playlistID: pid, title: title) }
+                    } else {
+                        sched.playlistID = try await plexClient.createPlaylist(
+                            title: title, ratingKeys: plexKeys, summary: summary).id
+                    }
+                } catch {
+                    throw MixError.plexUnavailable(error.localizedDescription)
+                }
+                sched.playlistTitle = title
+
+                if let pid = sched.playlistID {
+                    let base = Self.baseTitle(title)
+                    let label = output.momentLabel.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+                    await Self.uploadCover(plexClient: plexClient, playlistID: pid, albumKeys: output.tracks.compactMap(\.imageKey),
+                                      title: label ?? base, subtitle: label == nil ? "" : base)
+                }
+
+                // Export atomic M3U8 to Roon watched folder
+                if RoonM3U8Exporter.isEnabled {
+                    if title != oldTitle { RoonM3U8Exporter.renamePlaylist(old: oldTitle, new: title) }
+                    let written = await RoonM3U8Exporter.write(name: title, trackIDs: output.tracks.map(\.ratingKey), database: database)
+                    if !written.written { roonError = "Plex is bijgewerkt, maar het bestand voor Roon lukte niet: \(written.error ?? "onbekende fout")" }
+                }
+            } else {
+                // Roon-only mode: write the M3U8 playlist as the primary output.
                 if title != oldTitle { RoonM3U8Exporter.renamePlaylist(old: oldTitle, new: title) }
                 let written = await RoonM3U8Exporter.write(name: title, trackIDs: output.tracks.map(\.ratingKey), database: database)
-                if !written.written { roonError = "Plex is bijgewerkt, maar het bestand voor Roon lukte niet: \(written.error ?? "onbekende fout")" }
+                guard written.written else {
+                    throw MixError.noPlaylistDestination
+                }
+                sched.playlistTitle = title
             }
 
             let dur = Date().timeIntervalSince(started)

@@ -1,3 +1,5 @@
+import AppKit
+import RoonSageCore
 import RoonSageUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -56,6 +58,24 @@ struct OnboardingWizardView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
 
+                @Bindable var model = model
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(LS("analyzer.mode.title"))
+                        .font(.subheadline.weight(.semibold))
+                    Picker(LS("analyzer.mode.title"), selection: $model.libraryMode) {
+                        Text(LS("analyzer.mode.roonOnly")).tag(LibraryMode.roonOnly)
+                        Text(LS("analyzer.mode.plexAndRoon")).tag(LibraryMode.plexAndRoon)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    Text(model.libraryMode == .roonOnly ? LS("analyzer.mode.roonHelp") : LS("analyzer.mode.plexHelp"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(12)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
                 HStack(spacing: 10) {
                     Image(systemName: "folder.fill")
                         .foregroundStyle(model.musicPath.isEmpty ? Color.secondary : Color.accentColor)
@@ -112,6 +132,15 @@ struct OnboardingWizardView: View {
                 }
                 .padding(12)
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                Button {
+                    if let url = URL(string: "http://127.0.0.1:5767") {
+                        NSWorkspace.shared.open(url)
+                    }
+                } label: {
+                    Label(LS("analyzer.onboarding.openWebapp"), systemImage: "safari")
+                }
+                .buttonStyle(.bordered)
 
                 Text(LS("analyzer.onboarding.hint"))
                     .font(.caption)

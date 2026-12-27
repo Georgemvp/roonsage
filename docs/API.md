@@ -102,7 +102,7 @@ Returns `.lrc` sidecar or embedded `SYLT`/`USLT`/Vorbis lyrics as JSON, or `null
 
 Served by `LibraryShareServer` + `UnifiedAPIRouter` inside `RoonSage Analyzer.app`. All `/api/*` routes share the same auth gate (loopback, trusted LAN/tailnet peer, or `X-RoonSage-Token`), except `GET /api/livez` (public). All `POST` endpoints (including SSE streams) require `Content-Type: application/json`.
 
-**[MacStatus](https://github.com/Georgemvp/MacStatus)** is a primary local dashboard client of `/api/*` (exposing all eight RoonSage sections plus live Roon playback controls in its web dashboard and iPhone app). Since v3.0.2, loopback access without a token is allowed for `/api/*` dashboard routes including `POST /api/discovery/accept|reject|run` and `POST /api/system/tasks/{name}/run`, while legacy non-`/api` routes such as `/discovery/play`, `/command`, and `/settings` still require a token.
+**[RoonSage Webapp & local dashboards]** — the bundled ES6 webapp (`RoonSageWebApp`) and any local dashboard or script can consume `/api/*`. Since v3.0.2, loopback access without a token is allowed for `/api/*` dashboard routes including `POST /api/discovery/accept|reject|run` and `POST /api/system/tasks/{name}/run`, while legacy non-`/api` routes such as `/discovery/play`, `/command`, and `/settings` still require a token.
 
 | Method | Path | Purpose |
 |--------|------|---------|
@@ -117,15 +117,15 @@ Served by `LibraryShareServer` + `UnifiedAPIRouter` inside `RoonSage Analyzer.ap
 | `GET`/`POST`/`PATCH`/`DELETE` | `/api/schedules`, `/api/schedules/{id}`, `/api/schedules/{id}/run` | Scheduled mixes CRUD & manual trigger |
 | `POST` | `/api/schedules/{id}/cover` | Rebuild and upload a scheduled playlist's 4-album cover art |
 | `GET`/`POST` | `/api/dayparts`, `/api/dayparts/playlist`, `/api/discovery`, `/api/discovery/playlist`, `/api/seasons/now` | Dagdeelmix, Ontdekkingsmix, Dutch seasons & weather |
-| `POST` | `/api/discovery/accept`, `/api/discovery/reject`, `/api/discovery/run` | Judge discoveries or start a discovery round from a local dashboard (e.g. MacStatus) |
+| `POST` | `/api/discovery/accept`, `/api/discovery/reject`, `/api/discovery/run` | Judge discoveries or start a discovery round from a local dashboard |
 | `GET` | `/discovery/recommendations?kind=&limit=` | The tips of the latest round. `section` is `new` (artists you don't have, with an album to start with) or `missing` (albums by artists you play) |
 | `GET` | `/discovery/fragment?id=` | `{url, title, album}`: a 30-second fragment of a tip. The address works for about 15 minutes; 404 when there is none |
 | `GET` | `/discovery/run-status` | `running` during a round, else the state of the latest one |
-| `POST` | `/api/system/tasks/{name}/run` | Trigger a scheduled background task from a local dashboard (e.g. MacStatus) |
+| `POST` | `/api/system/tasks/{name}/run` | Trigger a scheduled background task from a local dashboard |
 | `GET`/`POST`/`DELETE` | `/api/presets`, `/api/results`, `/api/genres/groups` | Presets, mix result history & genre groups |
 | `POST` | `/api/feedback` | Up / down / allow vote (`mix_votes` + Plex rating) |
 | `GET` | `/api/taste/profile`, `/api/tracks/taste`, `/api/tracks/sound`, `/api/insights`, `/api/listening/*`, `/api/logs/*` | Taste v2, listener balance, insights & JSONL logs |
-| `GET`/`POST` | `/api/library/*`, `/api/art/{id}`, `/api/audio/{id}` | Library search/stats, Plex artwork proxy & Range-aware audio preview |
+| `GET`/`POST` | `/api/library/*`, `/api/art/{id}`, `/api/audio/{id}` | Library search/stats, Plex/local artwork proxy & Range-aware audio streaming |
 | `GET`/`POST` | `/api/roon`, `/api/roon/now`, `/api/roon/play`, `/api/roon/control`, `/api/roon/volume`, `/api/roon/play-album` | Roon zone status & playback control |
 | `POST`/`GET` | `/api/sonic/search`, `/api/sonic/listen`, `/api/sonic/alchemy`, `/api/sonic/music-map`, `/api/dj/set`, `/api/dj/live` | CLAP Sonic Search, Luister mee, Alchemy, PCA Music Map & DJ tools |
 | `GET`/`POST` | `/api/analyzer/status`, `/api/analyzer/diagnostics`, `/api/analyzer/calibrate`, `/api/moods/sync` | In-process Analyzer status, diagnostics, calibration & Plex mood sync |

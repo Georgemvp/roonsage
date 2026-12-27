@@ -1,4 +1,5 @@
 import { apiGet, apiPost } from './api.js';
+import { t, locale, lang } from './i18n.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -37,7 +38,7 @@ export async function busy(button, work) {
   }
 }
 
-export const loading = (text = 'Laden…') => `<p class="empty"><span class="spin"></span>${esc(text)}</p>`;
+export const loading = (text = t('common.loading')) => `<p class="empty"><span class="spin"></span>${esc(text)}</p>`;
 export const empty = (text) => `<p class="empty">${esc(text)}</p>`;
 export const problem = (e) => `<p class="empty bad">${esc(e.message || e)}</p>`;
 
@@ -56,7 +57,7 @@ export const closeSheet = () => $('#sheet').close();
 export function ask(question, yes, detail = '') {
   return new Promise((resolve) => {
     const d = openSheet(`<h3>${esc(question)}</h3>${detail ? `<p class="muted">${esc(detail)}</p>` : ''}
-      <div class="row end"><button class="btn" data-close>Annuleren</button><button class="btn danger" data-yes>${esc(yes)}</button></div>`);
+      <div class="row end"><button class="btn" data-close>${esc(t('common.cancel'))}</button><button class="btn danger" data-yes>${esc(yes)}</button></div>`);
     let answer = false;
     $('[data-yes]', d).onclick = () => { answer = true; d.close(); };
     d.addEventListener('close', () => resolve(answer), { once: true });
@@ -65,8 +66,7 @@ export function ask(question, yes, detail = '') {
 
 // MARK: words
 
-const DAYS = ['maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag', 'zondag'];
-export const dayNames = DAYS;
+export const dayNames = () => [0, 1, 2, 3, 4, 5, 6].map(i => t(`day.${i}`));
 
 /// Dates come as ISO, as SQLite text (UTC) or as seconds.
 export function toDate(v) {
@@ -81,32 +81,37 @@ export function toDate(v) {
 export function when(v) {
   const d = toDate(v);
   if (!d) return '';
-  const time = d.toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' });
+  const loc = locale();
+  const time = d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
   const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const days = Math.round((start(d) - start(new Date())) / 86400000);
-  if (days === 0) return `vandaag ${time}`;
-  if (days === 1) return `morgen ${time}`;
-  if (days === -1) return `gisteren ${time}`;
-  if (days > 1 && days < 7) return `${d.toLocaleDateString('nl-NL', { weekday: 'long' })} ${time}`;
+  if (days === 0) return t('day.today', { time });
+  if (days === 1) return t('day.tomorrow', { time });
+  if (days === -1) return t('day.yesterday', { time });
+  if (days > 1 && days < 7) return `${d.toLocaleDateString(loc, { weekday: 'long' })} ${time}`;
   const year = d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' };
-  return d.toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', ...year });
+  return d.toLocaleDateString(loc, { day: 'numeric', month: 'long', ...year });
 }
 
 export function howOften(s) {
   const time = `${String(s.hour ?? 0).padStart(2, '0')}:00`;
-  if (s.frequency === 'dayparts') return 'Voor elk dagdeel';
-  if (s.frequency === 'weekly') return `Elke ${DAYS[s.weekday] || 'week'} om ${time}`;
-  return `Elke dag om ${time}`;
+  if (s.frequency === 'dayparts') return t('freq.dayparts');
+  if (s.frequency === 'weekly') return t('freq.weekly', { day: dayNames()[s.weekday] || '', time });
+  return t('freq.daily', { time });
 }
 
-export const num = (n) => Number(n || 0).toLocaleString('nl-NL');
+export const num = (n) => Number(n || 0).toLocaleString(locale());
 export const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
-export const money = (v) => (v < 0.01 ? 'minder dan 1 cent' : `$${v.toFixed(2)}`.replace('.', ','));
+export const money = (v) => {
+  if (v < 0.01) return t('common.lessThanCent');
+  const s = `$${v.toFixed(2)}`;
+  return lang() === 'nl' ? s.replace('.', ',') : s;
+};
 
 export function duration(tracks) {
   const min = Math.round(tracks.reduce((s, t) => s + (t.duration_ms || 0), 0) / 60000);
   if (!min) return '';
-  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} u ${min % 60} min`;
+  return min < 60 ? t('common.min', { m: min }) : t('common.hoursMin', { h: Math.floor(min / 60), m: min % 60 });
 }
 
 // MARK: covers
@@ -114,12 +119,12 @@ export function duration(tracks) {
 export const albumKey = (t) => t?.album_key || String(t?.image_key || '').split('|')[0] || '';
 
 export function cover(key, cls = '') {
-  const known = key && String(key).startsWith('plex::');
+  const known = Boolean(key);
   return `<span class="cover ${cls}">${known ? `<img loading="lazy" alt="" src="/api/art/${encodeURIComponent(key)}">` : ''}</span>`;
 }
 
 export function mosaic(tracks, cls = '') {
-  const keys = [...new Set(tracks.map(albumKey).filter(k => k.startsWith('plex::')))].slice(0, 4);
+  const keys = [...new Set(tracks.map(albumKey).filter(Boolean))].slice(0, 4);
   if (keys.length < 4) return cover(keys[0], cls);
   return `<span class="mosaic ${cls}">${keys.map(k => cover(k)).join('')}</span>`;
 }
@@ -131,65 +136,66 @@ document.addEventListener('error', (e) => {
 
 // MARK: tracks
 
-const GROUPS = { new: ['Nieuw voor je', 'new'], artist: ['Bekende artiest', ''], heard: ['Al eerder gehoord', ''] };
+const GROUP_TONES = { new: 'new', artist: '', heard: '' };
 let trackActions = () => [];
 export function setTrackActions(fn) { trackActions = fn; }
 
 /// `extra(track)` adds actions of the page the list is on; `mark(track)` a word behind the title.
 export function trackList(el, tracks, { numbered = false, extra = () => [], mark = () => '', schedule = null } = {}) {
-  el.innerHTML = tracks.map((t, i) => {
-    const [group, tone] = GROUPS[t.group] || [];
-    const sound = [t.bpm ? `${Math.round(t.bpm)} bpm` : '', t.camelot || ''].filter(Boolean).join(' · ');
-    const word = mark(t);
+  el.innerHTML = tracks.map((tr, i) => {
+    const tone = GROUP_TONES[tr.group];
+    const group = tone !== undefined ? t(`group.${tr.group}`) : '';
+    const sound = [tr.bpm ? `${Math.round(tr.bpm)} bpm` : '', tr.camelot || ''].filter(Boolean).join(' · ');
+    const word = mark(tr);
     return `<li class="track" data-i="${i}">
-      ${numbered ? `<span class="nr">${i + 1}</span>` : ''}${cover(albumKey(t))}
+      ${numbered ? `<span class="nr">${i + 1}</span>` : ''}${cover(albumKey(tr))}
       <div class="track-main">
-        <div class="track-title">${esc(t.title)}${word ? ` <em>${esc(word)}</em>` : ''}</div>
-        <div class="track-sub">${esc(t.artist)}${t.album ? ` · ${esc(t.album)}` : ''}</div>
-        ${t.reason ? `<div class="track-why">${esc(t.reason)}</div>` : ''}
+        <div class="track-title">${esc(tr.title)}${word ? ` <em>${esc(word)}</em>` : ''}</div>
+        <div class="track-sub">${esc(tr.artist)}${tr.album ? ` · ${esc(tr.album)}` : ''}</div>
+        ${tr.reason ? `<div class="track-why">${esc(tr.reason)}</div>` : ''}
       </div>
-      <div class="track-meta">${group ? `<span class="pill ${tone}">${group}</span>` : ''}${sound ? `<span>${esc(sound)}</span>` : ''}</div>
-      <button class="icon heart ${t.favourite ? 'on' : ''}" data-act="heart" aria-pressed="${Boolean(t.favourite)}" aria-label="Favoriet: ${esc(t.title)}"><svg viewBox="0 0 24 24"><path d="M12 20S4 15 4 9.300A4.300 4.300 0 0112 7a4.300 4.300 0 018 2.300C20 15 12 20 12 20z"/></svg></button>
-      <button class="icon" data-act="more" aria-label="Meer bij ${esc(t.title)}"><svg viewBox="0 0 24 24"><path d="M5 10a2 2 0 100 4 2 2 0 000-4zm7 0a2 2 0 100 4 2 2 0 000-4zm7 0a2 2 0 100 4 2 2 0 000-4z"/></svg></button>
+      <div class="track-meta">${group ? `<span class="pill ${tone}">${esc(group)}</span>` : ''}${sound ? `<span>${esc(sound)}</span>` : ''}</div>
+      <button class="icon heart ${tr.favourite ? 'on' : ''}" data-act="heart" aria-pressed="${Boolean(tr.favourite)}" aria-label="${esc(t('common.favFor', { title: tr.title }))}"><svg viewBox="0 0 24 24"><path d="M12 20S4 15 4 9.300A4.300 4.300 0 0112 7a4.300 4.300 0 018 2.300C20 15 12 20 12 20z"/></svg></button>
+      <button class="icon" data-act="more" aria-label="${esc(t('common.moreFor', { title: tr.title }))}"><svg viewBox="0 0 24 24"><path d="M5 10a2 2 0 100 4 2 2 0 000-4zm7 0a2 2 0 100 4 2 2 0 000-4zm7 0a2 2 0 100 4 2 2 0 000-4z"/></svg></button>
     </li>`;
   }).join('');
   el.classList.add('tracks');
   el.onclick = (e) => {
     const button = e.target.closest('[data-act]');
     if (!button) return;
-    const t = tracks[Number(button.closest('.track').dataset.i)];
+    const tr = tracks[Number(button.closest('.track').dataset.i)];
     if (button.dataset.act === 'heart') {
       busy(button, async () => {
-        const on = !t.favourite;
-        await vote(t, on ? 'up' : 'clear', schedule);
-        t.favourite = on;
+        const on = !tr.favourite;
+        await vote(tr, on ? 'up' : 'clear', schedule);
+        tr.favourite = on;
         button.classList.toggle('on', on);
         button.setAttribute('aria-pressed', String(on));
       });
       return;
     }
-    const actions = [...extra(t), ...trackActions(t), {
-      label: 'Niet meer in mixen', bad: true,
+    const actions = [...extra(tr), ...trackActions(tr), {
+      label: t('track.ban'), bad: true,
       run: async () => {
-        await vote(t, 'down', schedule);
-        toast(`${t.title} komt niet meer in je mixen.`, {
-          action: 'Ongedaan maken', onAction: () => vote(t, 'clear', schedule).then(() => toast('Teruggezet.'), failed),
+        await vote(tr, 'down', schedule);
+        toast(t('track.banned', { title: tr.title }), {
+          action: t('common.undo'), onAction: () => vote(tr, 'clear', schedule).then(() => toast(t('common.restored')), failed),
         });
       },
     }];
-    const d = openSheet(`<div class="sheet-head">${cover(albumKey(t), 'big')}<div><h3>${esc(t.title)}</h3>
-      <p class="muted">${esc(t.artist)}<br>${esc(t.album || '')}${t.year ? ` (${t.year})` : ''}</p></div></div>
+    const d = openSheet(`<div class="sheet-head">${cover(albumKey(tr), 'big')}<div><h3>${esc(tr.title)}</h3>
+      <p class="muted">${esc(tr.artist)}<br>${esc(tr.album || '')}${tr.year ? ` (${tr.year})` : ''}</p></div></div>
       <div class="menu">${actions.map((a, i) => `<button data-n="${i}" class="${a.bad ? 'bad' : ''}">${esc(a.label)}</button>`).join('')}
-      <button data-close>Sluiten</button></div>`);
+      <button data-close>${esc(t('common.close'))}</button></div>`);
     $$('[data-n]', d).forEach((b) => {
       b.onclick = async () => { closeSheet(); try { await actions[Number(b.dataset.n)].run(); } catch (err) { failed(err); } };
     });
   };
 }
 
-async function vote(t, value, schedule) {
-  const r = await apiPost('/api/feedback', { rating_key: t.rating_key, vote: value, ...(schedule ? { schedule_id: schedule } : {}) });
-  if (r.plex_error) toast(`Onthouden, maar Plex deed niet mee: ${r.plex_error}`, { bad: true });
+async function vote(tr, value, schedule) {
+  const r = await apiPost('/api/feedback', { rating_key: tr.rating_key, vote: value, ...(schedule ? { schedule_id: schedule } : {}) });
+  if (r.plex_error) toast(t('track.plexVoteFailed', { error: r.plex_error }), { bad: true });
   return r;
 }
 
@@ -201,11 +207,11 @@ export function trackPicker(el, { label, max = 1 }) {
   const id = `p${Math.random().toString(36).slice(2, 8)}`;
   el.className = 'picker';
   el.innerHTML = `<label for="${id}">${esc(label)}</label><div class="chosen"></div>
-    <input id="${id}" type="search" autocomplete="off" placeholder="Titel of artiest"><ul class="found" hidden></ul>`;
+    <input id="${id}" type="search" autocomplete="off" placeholder="${esc(t('common.titleOrArtist'))}"><ul class="found" hidden></ul>`;
   const input = $('input', el), list = $('.found', el);
   const draw = () => {
-    $('.chosen', el).innerHTML = chosen.map((t, i) => `<span class="pick">${cover(albumKey(t))}<span><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></span>
-      <button data-i="${i}" aria-label="${esc(t.title)} weghalen">×</button></span>`).join('');
+    $('.chosen', el).innerHTML = chosen.map((tr, i) => `<span class="pick">${cover(albumKey(tr))}<span><b>${esc(tr.title)}</b><small>${esc(tr.artist)}</small></span>
+      <button data-i="${i}" aria-label="${esc(t('common.removeTitle', { title: tr.title }))}">×</button></span>`).join('');
     input.hidden = chosen.length >= max;
   };
   $('.chosen', el).onclick = (e) => {
@@ -220,9 +226,9 @@ export function trackPicker(el, { label, max = 1 }) {
       try {
         const rows = await apiGet(`/api/library/search?q=${encodeURIComponent(q)}&limit=8`);
         if (mine !== turn) return;
-        found = rows.filter(t => !chosen.some(c => c.rating_key === t.rating_key));
-        list.innerHTML = found.map((t, i) => `<li><button type="button" data-i="${i}">${cover(albumKey(t))}<span><b>${esc(t.title)}</b><small>${esc(t.artist)} · ${esc(t.album)}</small></span></button></li>`).join('')
-          || '<li class="empty">Niets gevonden.</li>';
+        found = rows.filter(tr => !chosen.some(c => c.rating_key === tr.rating_key));
+        list.innerHTML = found.map((tr, i) => `<li><button type="button" data-i="${i}">${cover(albumKey(tr))}<span><b>${esc(tr.title)}</b><small>${esc(tr.artist)} · ${esc(tr.album)}</small></span></button></li>`).join('')
+          || `<li class="empty">${esc(t('common.nothingFound'))}</li>`;
         list.hidden = false;
       } catch (e) { failed(e); }
     }, 220);
@@ -234,7 +240,7 @@ export function trackPicker(el, { label, max = 1 }) {
     input.value = ''; list.hidden = true; turn += 1;
     draw();
   };
-  return { keys: () => chosen.map(t => t.rating_key), tracks: () => chosen, set: (tracks) => { chosen = [...tracks]; draw(); } };
+  return { keys: () => chosen.map(tr => tr.rating_key), tracks: () => chosen, set: (tracks) => { chosen = [...tracks]; draw(); } };
 }
 
 /// Buttons of which one is on. Calls `change(value)`.
@@ -248,11 +254,11 @@ export function segments(el, items, value, change) {
 
 /// The course of the energy through a mix, as a small filled line.
 export function energyLine(tracks) {
-  const v = tracks.map(t => t.energy).filter(e => typeof e === 'number');
+  const v = tracks.map(tr => tr.energy).filter(e => typeof e === 'number');
   if (v.length < 4) return '';
   const x = (i) => (i / (v.length - 1)) * 600, y = (e) => 58 - e * 52;
   const line = v.map((e, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(e).toFixed(1)}`).join('');
-  return `<figure class="energy"><figcaption>Energie, van het eerste tot het laatste nummer</figcaption>
-    <svg viewBox="0 0 600 60" preserveAspectRatio="none" role="img" aria-label="Verloop van de energie">
+  return `<figure class="energy"><figcaption>${esc(t('common.energyCaption'))}</figcaption>
+    <svg viewBox="0 0 600 60" preserveAspectRatio="none" role="img" aria-label="${esc(t('common.energyAria'))}">
     <path class="fill" d="${line}L600 60L0 60Z"/><path class="line" d="${line}" vector-effect="non-scaling-stroke"/></svg></figure>`;
 }

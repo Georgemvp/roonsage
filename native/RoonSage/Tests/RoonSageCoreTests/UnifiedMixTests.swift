@@ -663,6 +663,144 @@ final class UnifiedMixTests: XCTestCase {
         let read = try await sync.sync(username: "me", database: db, now: now)
         XCTAssertEqual(read, 6_550)
     }
+
+    // MARK: - Roon-only & LibraryMode (3.4.0)
+
+    func testLibraryModeExplicitRoonOnlyVsPlexAndRoon() async throws {
+        let defaults = UserDefaults.standard
+        let oldMode = defaults.object(forKey: LibraryMode.defaultsKey)
+        let oldSync = defaults.object(forKey: "plex_sync_enabled")
+        defer {
+            if let oldMode { defaults.set(oldMode, forKey: LibraryMode.defaultsKey) }
+            else { defaults.removeObject(forKey: LibraryMode.defaultsKey) }
+            if let oldSync { defaults.set(oldSync, forKey: "plex_sync_enabled") }
+            else { defaults.removeObject(forKey: "plex_sync_enabled") }
+        }
+
+        try await seed(4)
+        let allRows = await db.unifiedTrackRows()
+
+        LibraryMode.current = .roonOnly
+        XCTAssertEqual(LibraryMode.explicit, .roonOnly)
+        XCTAssertFalse(LibraryMode.current.usesPlex)
+        let roonPlayable = MixSelection.playable(allRows)
+        XCTAssertEqual(roonPlayable.count, 4)
+        XCTAssertTrue(roonPlayable.allSatisfy { !TrackKey.isPlex($0.id) })
+
+        let r = router()
+        let getCfg = try await call(r, "GET", "/api/config")
+        XCTAssertEqual(getCfg.json["library_mode"] as? String, "roon")
+
+        let setRes = try await call(r, "POST", "/api/config", ["library_mode": "plex_roon"])
+        XCTAssertEqual(setRes.status, "200 OK")
+        XCTAssertEqual(LibraryMode.current, .plexAndRoon)
+        let plexPlayable = MixSelection.playable(allRows)
+        XCTAssertEqual(plexPlayable.count, 4)
+        XCTAssertTrue(plexPlayable.allSatisfy { TrackKey.isPlex($0.id) })
+    }
+
+    func testSavePlaylistWorksWithoutPlexWhenRoonM3U8Enabled() async throws {
+        let defaults = UserDefaults.standard
+        let oldDir = defaults.object(forKey: "roon_playlist_dir")
+        let playlistDir = tempDir.appendingPathComponent("roon-playlists", isDirectory: true)
+        defer {
+            if let oldDir { defaults.set(oldDir, forKey: "roon_playlist_dir") }
+            else { defaults.removeObject(forKey: "roon_playlist_dir") }
+        }
+        RoonM3U8Exporter.playlistDirectory = playlistDir.path
+
+        let soWhatPath = tempDir.appendingPathComponent("so-what.flac").path
+        try await db.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO tracks (id, title, artist, album, file_path, year, is_live, match_key, source)
+                VALUES ('local::1', 'So What', 'Miles Davis', 'Kind of Blue', ?, 1959, 0, 'miles davis|so what', 'local')
+                """, arguments: [soWhatPath])
+        }
+
+        let noPlexRouter = UnifiedAPIRouter(database: db, runLog: log, plexClient: { nil })
+        let res = try await call(noPlexRouter, "POST", "/api/playlist",
+                                 ["title": "Jazz Night", "track_keys": ["local::1"]])
+        XCTAssertEqual(res.json["success"] as? Bool, true)
+        let plex = res.json["plex"] as? [String: Any]
+        XCTAssertEqual(plex?["skipped"] as? Bool, true)
+        let roon = res.json["roon"] as? [String: Any]
+        XCTAssertEqual(roon?["written"] as? Bool, true)
+        XCTAssertEqual(roon?["tracks"] as? Int, 1)
+    }
+
+    func testScheduledMixWorksWithoutPlexWhenRoonM3U8Enabled() async throws {
+        let defaults = UserDefaults.standard
+        let oldDir = defaults.object(forKey: "roon_playlist_dir")
+        let oldMode = defaults.object(forKey: LibraryMode.defaultsKey)
+        let playlistDir = tempDir.appendingPathComponent("roon-sched", isDirectory: true)
+        defer {
+            if let oldDir { defaults.set(oldDir, forKey: "roon_playlist_dir") }
+            else { defaults.removeObject(forKey: "roon_playlist_dir") }
+            if let oldMode { defaults.set(oldMode, forKey: LibraryMode.defaultsKey) }
+            else { defaults.removeObject(forKey: LibraryMode.defaultsKey) }
+        }
+        RoonM3U8Exporter.playlistDirectory = playlistDir.path
+        LibraryMode.current = .roonOnly
+
+        let rootDir = try XCTUnwrap(tempDir)
+        try await seed(60)
+        try await db.pool.write { db in
+            for i in 1...60 {
+                try db.execute(sql: "UPDATE tracks SET file_path = ? WHERE id = ?",
+                               arguments: [rootDir.appendingPathComponent("t\(i).flac").path, "local::\(i)"])
+            }
+        }
+        _ = try await schedule(playlist: nil, title: "Morning Mix", moment: false)
+        let out = try await run(plex: nil)
+        XCTAssertNotNil(out)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: playlistDir.appendingPathComponent("Morning Mix.m3u8").path))
+        let after = await db.getScheduledMix(id: "s1")
+        XCTAssertEqual(after?.failureCount, 0)
+        XCTAssertNil(after?.lastError)
+    }
+
+    func testScheduledMixWithoutPlexOrRoonFolderFailsBeforeCallingAI() async throws {
+        let defaults = UserDefaults.standard
+        let oldDir = defaults.object(forKey: "roon_playlist_dir")
+        defer {
+            if let oldDir { defaults.set(oldDir, forKey: "roon_playlist_dir") }
+            else { defaults.removeObject(forKey: "roon_playlist_dir") }
+        }
+        defaults.removeObject(forKey: "roon_playlist_dir")
+
+        try await seed(10)
+        _ = try await schedule(playlist: nil, title: "No Dest", moment: false)
+        let asked = Locked(0)
+        do {
+            _ = try await run(ask: { _, _, _ in asked.set(1); return Self.reply("{}") }, plex: nil)
+            XCTFail("expected MixError.noPlaylistDestination")
+        } catch let err as MixError {
+            XCTAssertEqual(err, .noPlaylistDestination)
+        }
+        XCTAssertEqual(asked.get(), 0)
+    }
+
+    func testWeatherDisabledByDefaultWithoutCoordinates() {
+        let defaults = UserDefaults.standard
+        let oldOn = defaults.object(forKey: "weather_enabled")
+        let oldLat = defaults.object(forKey: "weather_lat")
+        let oldLon = defaults.object(forKey: "weather_lon")
+        defer {
+            if let oldOn { defaults.set(oldOn, forKey: "weather_enabled") }
+            else { defaults.removeObject(forKey: "weather_enabled") }
+            if let oldLat { defaults.set(oldLat, forKey: "weather_lat") }
+            else { defaults.removeObject(forKey: "weather_lat") }
+            if let oldLon { defaults.set(oldLon, forKey: "weather_lon") }
+            else { defaults.removeObject(forKey: "weather_lon") }
+        }
+        defaults.removeObject(forKey: "weather_enabled")
+        defaults.removeObject(forKey: "weather_lat")
+        defaults.removeObject(forKey: "weather_lon")
+
+        XCTAssertFalse(WeatherService.isEnabled)
+        XCTAssertEqual(WeatherService.latitude, 0)
+        XCTAssertEqual(WeatherService.longitude, 0)
+    }
 }
 
 /// ListenBrainz with one listen every 1,000 seconds.

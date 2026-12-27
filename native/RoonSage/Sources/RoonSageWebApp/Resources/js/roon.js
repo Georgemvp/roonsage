@@ -1,4 +1,5 @@
 import { apiGet, apiPost } from './api.js';
+import { t } from './i18n.js';
 import { $, esc, cover, toast, failed, openSheet, closeSheet } from './ui.js';
 
 const KEY = 'roonsage_zone';
@@ -38,28 +39,28 @@ function draw() {
   if (state === drawn || bar.contains(document.activeElement) && document.activeElement.matches('input, select')) return;
   drawn = state;
   if (!connected || !z) {
-    bar.innerHTML = '<div class="np"><span class="cover"></span><div><b>Roon is niet verbonden</b><small>Mixen maken en bewaren werkt gewoon.</small></div></div>';
+    bar.innerHTML = `<div class="np"><span class="cover"></span><div><b>${esc(t('roon.notConnected'))}</b><small>${esc(t('roon.stillWorks'))}</small></div></div>`;
     return;
   }
   bar.innerHTML = `
-    <button class="np" data-open aria-label="Zone en volume">${cover(np?.album_key)}<div><b>${esc(np?.title || 'Er speelt niets')}</b>
+    <button class="np" data-open aria-label="${esc(t('roon.zoneAndVolume'))}">${cover(np?.album_key)}<div><b>${esc(np?.title || t('roon.nothingPlaying'))}</b>
       <small>${esc([np?.artist, z.name].filter(Boolean).join(' · '))}</small></div></button>
     <div class="np-buttons">
-      <button class="icon wide" data-do="previous" aria-label="Vorige">${icon('previous')}</button>
-      <button class="icon main" data-do="playpause" aria-label="${on ? 'Pauze' : 'Afspelen'}">${icon(on ? 'pause' : 'play')}</button>
-      <button class="icon wide" data-do="next" aria-label="Volgende">${icon('next')}</button>
+      <button class="icon wide" data-do="previous" aria-label="${esc(t('roon.prev'))}">${icon('previous')}</button>
+      <button class="icon main" data-do="playpause" aria-label="${esc(on ? t('roon.pause') : t('roon.play'))}">${icon(on ? 'pause' : 'play')}</button>
+      <button class="icon wide" data-do="next" aria-label="${esc(t('roon.next'))}">${icon('next')}</button>
     </div>
     <div class="np-extra">${volume(v)}
-      <select aria-label="Zone">${zones.map(x => `<option value="${esc(x.id)}" ${x.id === zoneID ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+      <select aria-label="${esc(t('roon.zone'))}">${zones.map(x => `<option value="${esc(x.id)}" ${x.id === zoneID ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
     </div>`;
 }
 
 function volume(v) {
   if (!v) return '';
   if (typeof v.value !== 'number') {
-    return '<span class="steps"><button class="icon" data-step="-1" aria-label="Zachter">−</button><button class="icon" data-step="1" aria-label="Harder">+</button></span>';
+    return `<span class="steps"><button class="icon" data-step="-1" aria-label="${esc(t('roon.quieter'))}">−</button><button class="icon" data-step="1" aria-label="${esc(t('roon.louder'))}">+</button></span>`;
   }
-  return `<label class="volume"><span>Volume</span><input type="range" min="${v.min}" max="${v.max}" step="${v.step || 1}" value="${v.value}"></label>`;
+  return `<label class="volume"><span>${esc(t('roon.volume'))}</span><input type="range" min="${v.min}" max="${v.max}" step="${v.step || 1}" value="${v.value}"></label>`;
 }
 
 async function command(path, body) {
@@ -87,27 +88,27 @@ function wire(root) {
 function sheet() {
   const z = zone(), np = playing.get(zoneID);
   if (!z) return;
-  const d = openSheet(`<div class="sheet-head">${cover(np?.album_key, 'big')}<div><h3>${esc(np?.title || 'Er speelt niets')}</h3>
+  const d = openSheet(`<div class="sheet-head">${cover(np?.album_key, 'big')}<div><h3>${esc(np?.title || t('roon.nothingPlaying'))}</h3>
     <p class="muted">${esc(np?.artist || '')}${np?.album ? `<br>${esc(np.album)}` : ''}</p></div></div>
-    <label class="field">Zone<select>${zones.map(x => `<option value="${esc(x.id)}" ${x.id === zoneID ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+    <label class="field">${esc(t('roon.zone'))}<select>${zones.map(x => `<option value="${esc(x.id)}" ${x.id === zoneID ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
     ${volume(z.volume)}
-    <div class="row"><button class="btn" data-do="previous">Vorige</button><button class="btn" data-do="playpause">Afspelen of pauze</button><button class="btn" data-do="next">Volgende</button></div>
-    ${np?.rating_key ? '<button class="btn primary" data-like>Maak een mix zoals dit nummer</button>' : ''}<button class="btn" data-close>Sluiten</button>`);
+    <div class="row"><button class="btn" data-do="previous">${esc(t('roon.prev'))}</button><button class="btn" data-do="playpause">${esc(t('roon.playPause'))}</button><button class="btn" data-do="next">${esc(t('roon.next'))}</button></div>
+    ${np?.rating_key ? `<button class="btn primary" data-like>${esc(t('track.mixLike'))}</button>` : ''}<button class="btn" data-close>${esc(t('common.close'))}</button>`);
   wire($('.sheet-body', d));
 }
 
 /// Plays a saved playlist by its title, or loose tracks, in the zone that is chosen.
 export async function play(what) {
-  if (!canPlay()) throw new Error(connected ? 'Kies eerst een zone.' : 'Roon is niet verbonden.');
+  if (!canPlay()) throw new Error(connected ? t('roon.pickZone') : `${t('roon.notConnected')}.`);
   await apiPost('/api/roon/play', { zone_id: zoneID, ...what });
-  toast(`Speelt in ${zoneName()}: ${what.title}`);
+  toast(t('roon.playingIn', { zone: zoneName(), title: what.title }));
   setTimeout(refreshRoon, 1200);
 }
 
 export async function playAlbum(artist, album) {
-  if (!canPlay()) throw new Error(connected ? 'Kies eerst een zone.' : 'Roon is niet verbonden.');
+  if (!canPlay()) throw new Error(connected ? t('roon.pickZone') : `${t('roon.notConnected')}.`);
   await apiPost('/api/roon/play-album', { zone_id: zoneID, artist, album });
-  toast(`Speelt in ${zoneName()}: ${album}`);
+  toast(t('roon.playingIn', { zone: zoneName(), title: album }));
   setTimeout(refreshRoon, 1200);
 }
 

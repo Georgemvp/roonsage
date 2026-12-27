@@ -164,7 +164,10 @@ public enum SmartMixGenerator {
     }
 
     public static var playlistLanguage: String {
-        get { UserDefaults.standard.string(forKey: "playlist_language") ?? "Dutch" }
+        get {
+            UserDefaults.standard.string(forKey: "playlist_language")
+                ?? ((Locale.preferredLanguages.first?.lowercased().hasPrefix("nl") == true) ? "Dutch" : "English")
+        }
         set { UserDefaults.standard.set(newValue, forKey: "playlist_language") }
     }
 
@@ -298,7 +301,7 @@ public enum SmartMixGenerator {
         }
 
         // Moment, season & weather context
-        let tz = TimeZone(identifier: "Europe/Amsterdam") ?? .current
+        let tz = TimeZone.current
         let resolvedMoment: (weekday: Int?, daypart: String?)
         if request.momentAuto == true {
             let c = Dayparts.coming(now: started, timeZone: tz)
@@ -308,7 +311,7 @@ public enum SmartMixGenerator {
         }
         let momentLabel: String? = {
             if let wd = resolvedMoment.weekday, let dp = resolvedMoment.daypart {
-                return Dayparts.labelNL(weekday: wd, daypart: dp)
+                return isDutch ? Dayparts.labelNL(weekday: wd, daypart: dp) : Dayparts.labelEN(weekday: wd, daypart: dp)
             }
             return nil
         }()

@@ -75,6 +75,15 @@ final class AnalyzerModel {
         get { isDemoMode ? false : TrustedNetwork.enabled }
         set { guard !isDemoMode else { return }; TrustedNetwork.enabled = newValue }
     }
+    /// User choice between Roon-only (local folder + M3U8) and Plex + Roon.
+    var libraryMode: LibraryMode {
+        get { isDemoMode ? .roonOnly : LibraryMode.current }
+        set {
+            guard !isDemoMode else { return }
+            LibraryMode.current = newValue
+            RoonClient.shared.plexSyncEnabled = newValue.usesPlex
+        }
+    }
     var datasetSidecarPath: String {
         get { RoonClient.shared.datasetSidecarPath }
         set { RoonClient.shared.datasetSidecarPath = newValue }
@@ -1288,6 +1297,9 @@ final class AnalyzerModel {
             },
             audioFilePath: { matchKey in
                 storeRef.filePath(forMatchKey: matchKey)
+            },
+            artworkData: { matchKey, size in
+                ArtworkProvider.artwork(matchKey: matchKey, maxPixel: size, store: storeRef).map { ($0.data, $0.contentType) }
             },
             transcodeAudio: { sourcePath, format, bitrate in
                 guard let codec = AudioTranscoder.Codec(rawValue: format),

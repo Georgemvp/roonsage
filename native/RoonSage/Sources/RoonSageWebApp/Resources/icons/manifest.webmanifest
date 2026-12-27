@@ -1,8 +1,8 @@
 {
   "name": "RoonSage",
   "short_name": "RoonSage",
-  "description": "Mixen uit je eigen muziekbibliotheek",
-  "lang": "nl",
+  "description": "Smart mixes and sonic search from your own music library",
+  "lang": "en",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

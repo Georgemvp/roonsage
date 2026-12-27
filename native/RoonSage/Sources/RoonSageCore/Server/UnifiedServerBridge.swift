@@ -7,6 +7,7 @@ public struct AnalyzerBridge: Sendable {
     public var textEmbed: (@Sendable (String) -> [Float]?)?
     public var audioEmbed: (@Sendable (Data, String) -> [Float]?)?
     public var audioFilePath: (@Sendable (String) -> String?)?
+    public var artworkData: (@Sendable (String, Int) -> (data: Data, contentType: String)?)?
     public var transcodeAudio: (@Sendable (String, String, Int) async -> (url: URL, contentType: String)?)?
     public var analyzerHealth: (@Sendable () -> [String: Any])?
     public var analyzerProgress: (@Sendable () -> [String: Any])?
@@ -20,6 +21,7 @@ public struct AnalyzerBridge: Sendable {
         textEmbed: (@Sendable (String) -> [Float]?)? = nil,
         audioEmbed: (@Sendable (Data, String) -> [Float]?)? = nil,
         audioFilePath: (@Sendable (String) -> String?)? = nil,
+        artworkData: (@Sendable (String, Int) -> (data: Data, contentType: String)?)? = nil,
         transcodeAudio: (@Sendable (String, String, Int) async -> (url: URL, contentType: String)?)? = nil,
         analyzerHealth: (@Sendable () -> [String: Any])? = nil,
         analyzerProgress: (@Sendable () -> [String: Any])? = nil,
@@ -32,6 +34,7 @@ public struct AnalyzerBridge: Sendable {
         self.textEmbed = textEmbed
         self.audioEmbed = audioEmbed
         self.audioFilePath = audioFilePath
+        self.artworkData = artworkData
         self.transcodeAudio = transcodeAudio
         self.analyzerHealth = analyzerHealth
         self.analyzerProgress = analyzerProgress

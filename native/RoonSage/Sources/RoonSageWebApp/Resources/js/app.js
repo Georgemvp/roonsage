@@ -1,3 +1,4 @@
+import { t, applyStatic } from './i18n.js';
 import { $, $$, setTrackActions } from './ui.js';
 import { initRoon, play, canPlay, zoneName } from './roon.js';
 import { initMixes, startFrom } from './mixes.js';
@@ -19,16 +20,17 @@ function goTo() {
 
 const mixLike = (t) => { location.hash = '#maken'; startFrom(t); };
 
-setTrackActions(t => [
+setTrackActions(tr => [
   ...(canPlay() ? [
-    { label: `Speel in ${zoneName()}`, run: () => play({ title: t.title, track_keys: [t.rating_key] }) },
-    ...(t.album ? [{ label: 'Speel het hele album', run: () => albumOf(t) }] : []),
+    { label: t('track.playIn', { zone: zoneName() }), run: () => play({ title: tr.title, track_keys: [tr.rating_key] }) },
+    ...(tr.album ? [{ label: t('track.playAlbum'), run: () => albumOf(tr) }] : []),
   ] : []),
-  { label: 'Maak een mix zoals dit', run: () => mixLike(t) },
-  { label: 'Zoek wat zo klinkt', run: () => withTrack('mix', t) },
-  { label: 'Wat past hierna?', run: () => withTrack('dj', t) },
+  { label: t('track.mixLike'), run: () => mixLike(tr) },
+  { label: t('track.soundLike'), run: () => withTrack('mix', tr) },
+  { label: t('track.whatNext'), run: () => withTrack('dj', tr) },
 ]);
 
+applyStatic();
 initMixes();
 initSchedules();
 initSearch();

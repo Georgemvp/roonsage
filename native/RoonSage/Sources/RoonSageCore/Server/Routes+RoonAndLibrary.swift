@@ -87,7 +87,7 @@ extension UnifiedAPIRouter {
             await MainActor.run {
                 let c = RoonClient.shared
                 // The server reads Plex's own key on this Mac, so "linked" (a sign-in on a phone) is not the question here.
-                if c.plexSyncEnabled || c.plexLinked { Task { await c.runPlexSync() } }
+                if LibraryMode.current.usesPlex && (c.plexSyncEnabled || c.plexLinked) { Task { await c.runPlexSync() } }
                 else { c.startSync() }
             }
             return Self.jsonResponse(["started": true])
@@ -115,15 +115,21 @@ extension UnifiedAPIRouter {
             return ("200 OK", data, Self.audioMimeType(for: filePath))
         }
 
-        // Artwork proxy (avoids exposing Plex token to browser)
+        // Artwork proxy (avoids exposing Plex token to browser; falls back to local embedded/sidecar art)
         if method == "GET", path.hasPrefix("/api/art/") {
             let rawID = String(path.dropFirst("/api/art/".count)).removingPercentEncoding ?? ""
+            let size = Int(query["size"] ?? "300") ?? 300
             // A track's own picture is often empty; its album has the cover.
             let id = TrackKey.internalID(rawID)
-            let album = await database.unifiedTracks(ids: [id])[id]?.albumKey
+            let track = await database.unifiedTracks(ids: [id])[id]
+            let album = track?.albumKey
             if let key = TrackKey.plexRatingKey(album ?? id), let plex = await plexClient(),
-               let data = try? await plex.albumArtData(albumRatingKey: key, size: Int(query["size"] ?? "300") ?? 300) {
+               let data = try? await plex.albumArtData(albumRatingKey: key, size: size) {
                 return ("200 OK", data, "image/jpeg")
+            }
+            let artKey = track?.matchKey.flatMap { $0.isEmpty ? nil : $0 } ?? rawID
+            if !artKey.isEmpty, let art = bridge.artworkData?(artKey, size) {
+                return ("200 OK", art.data, art.contentType)
             }
             return ("404 Not Found", Data(), "text/plain")
         }

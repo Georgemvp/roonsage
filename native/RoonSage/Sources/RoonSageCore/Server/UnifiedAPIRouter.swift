@@ -69,6 +69,7 @@ public final class UnifiedAPIRouter: Sendable {
     public static func currentPlexClient() async -> PlexClient? {
         // The unit tests run on the same Mac as the real Plex.
         guard NSClassFromString("XCTestCase") == nil else { return nil }
+        guard LibraryMode.current.usesPlex else { return nil }
         let baseStr = await MainActor.run { RoonClient.shared.plexBaseURL }
         guard let url = URL(string: baseStr),
               let token = PlexClient.availableToken(), !token.isEmpty else { return nil }
@@ -93,13 +94,15 @@ public final class UnifiedAPIRouter: Sendable {
             let llm = LLMConfigStore.load()
             let folder = RoonM3U8Exporter.playlistDirectory
             let files = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+            let plexOK = await plexConnected()
             return Self.jsonResponse([
                 "status": "ok",
                 "backend": "roonsage-unified-swift",
                 "version": Self.appVersion,
                 "library_tracks": numbers.plexTracks,
-                "plex_connected": await plexConnected(),
-                "media_server": "plex",
+                "plex_connected": plexOK,
+                "library_mode": LibraryMode.current.rawValue,
+                "media_server": plexOK ? "plex" : "roon",
                 "llm_configured": llm.provider == .ollama || !llm.apiKey.isEmpty,
                 "roon": [
                     "enabled": RoonM3U8Exporter.isEnabled, "folder": folder,
@@ -135,13 +138,15 @@ public final class UnifiedAPIRouter: Sendable {
         if path == "/api/config" {
             if method == "GET" {
                 let llm = LLMConfigStore.load()
+                let plexOK = await plexConnected()
                 return Self.jsonResponse([
                     "version": Self.appVersion,
                     "llm_provider": llm.provider.rawValue,
                     "llm_providers": LLMConfig.Provider.allCases.map(\.rawValue),
                     "llm_configured": llm.provider == .ollama || !llm.apiKey.isEmpty,
-                    "plex_connected": await plexConnected(),
-                    "media_server": "plex",
+                    "plex_connected": plexOK,
+                    "library_mode": LibraryMode.current.rawValue,
+                    "media_server": plexOK ? "plex" : "roon",
                     "llm_model": llm.effectiveModel,
                     "llm_base_url": llm.baseURL,
                     "has_api_key": !llm.apiKey.isEmpty,
@@ -156,6 +161,12 @@ public final class UnifiedAPIRouter: Sendable {
             if method == "POST" {
                 let d = Self.parseJSONBody(body)
                 if let lang = d["playlist_language"] as? String, !lang.isEmpty { SmartMixGenerator.playlistLanguage = lang }
+                if let modeRaw = d["library_mode"] as? String, let mode = LibraryMode(rawValue: modeRaw) {
+                    LibraryMode.current = mode
+                    await MainActor.run { RoonClient.shared.plexSyncEnabled = mode.usesPlex }
+                    await cache.forget("plex")
+                    await cache.forget("numbers")
+                }
                 if let dir = d["roon_playlist_dir"] as? String { RoonM3U8Exporter.playlistDirectory = dir }
                 if let we = d["weather_enabled"] as? Bool { UserDefaults.standard.set(we, forKey: "weather_enabled") }
                 if let lat = d["weather_lat"] as? Double { UserDefaults.standard.set(lat, forKey: "weather_lat") }

@@ -44,7 +44,7 @@ public enum Dayparts {
     ]
 
     /// Converts Foundation weekday (1 = Sun ... 7 = Sat) to ISO 0 = Mon ... 6 = Sun.
-    public static func mondayZeroWeekday(_ date: Date, timeZone: TimeZone = TimeZone(identifier: "Europe/Amsterdam") ?? .current) -> Int {
+    public static func mondayZeroWeekday(_ date: Date, timeZone: TimeZone = .current) -> Int {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = timeZone
         let wd = cal.component(.weekday, from: date)
@@ -70,6 +70,12 @@ public enum Dayparts {
         return "\(dayNamesNL[clamped])\(daypart)"
     }
 
+    public static func labelEN(weekday: Int, daypart: String) -> String {
+        let clamped = ((weekday % 7) + 7) % 7
+        let dp = definitions[daypart]?.englishLabel ?? daypart
+        return "\(dayNamesEN[clamped]) \(dp)"
+    }
+
     public static func context(weekday: Int?, daypart: String?) -> String {
         guard let weekday, let daypart, let def = definitions[daypart] else { return "" }
         let clamped = ((weekday % 7) + 7) % 7
@@ -82,7 +88,7 @@ public enum Dayparts {
     /// `(weekday, daypart)` for a timestamp. Night hours (`00:00–05:59`) belong to the evening before.
     public static func at(
         _ date: Date,
-        timeZone: TimeZone = TimeZone(identifier: "Europe/Amsterdam") ?? .current
+        timeZone: TimeZone = .current
     ) -> (weekday: Int, daypart: String) {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = timeZone
@@ -105,7 +111,7 @@ public enum Dayparts {
     /// Coming daypart (the one starting within the next 90 minutes, else the current one).
     public static func coming(
         now: Date = Date(),
-        timeZone: TimeZone = TimeZone(identifier: "Europe/Amsterdam") ?? .current
+        timeZone: TimeZone = .current
     ) -> (weekday: Int, daypart: String) {
         at(now.addingTimeInterval(90 * 60), timeZone: timeZone)
     }
@@ -119,7 +125,7 @@ public enum Dayparts {
     public static func nextDate(
         matchingWeekday weekday: Int,
         from today: Date = Date(),
-        timeZone: TimeZone = TimeZone(identifier: "Europe/Amsterdam") ?? .current
+        timeZone: TimeZone = .current
     ) -> Date {
         let currentWD = mondayZeroWeekday(today, timeZone: timeZone)
         let delta = ((weekday - currentWD) % 7 + 7) % 7

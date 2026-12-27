@@ -36,18 +36,19 @@ public actor WeatherService {
     public init() {}
 
     public static var isEnabled: Bool {
-        if UserDefaults.standard.object(forKey: "weather_enabled") == nil { return true }
+        if UserDefaults.standard.object(forKey: "weather_enabled") == nil {
+            return UserDefaults.standard.object(forKey: "weather_lat") != nil
+                && UserDefaults.standard.object(forKey: "weather_lon") != nil
+        }
         return UserDefaults.standard.bool(forKey: "weather_enabled")
     }
 
     public static var latitude: Double {
-        let v = UserDefaults.standard.double(forKey: "weather_lat")
-        return v == 0 ? 52.10 : v // De Bilt default
+        UserDefaults.standard.double(forKey: "weather_lat")
     }
 
     public static var longitude: Double {
-        let v = UserDefaults.standard.double(forKey: "weather_lon")
-        return v == 0 ? 5.18 : v
+        UserDefaults.standard.double(forKey: "weather_lon")
     }
 
     public static func describeCode(_ code: Int) -> (en: String, nl: String) {
@@ -67,7 +68,7 @@ public actor WeatherService {
     }
 
     public func forNow() async -> (promptLine: String, summary: Summary?) {
-        let tz = TimeZone(identifier: "Europe/Amsterdam") ?? .current
+        let tz = TimeZone.current
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = tz
         let now = Date()
@@ -96,11 +97,12 @@ public actor WeatherService {
     private func fetchHourly() async -> HourlyPayload? {
         let lat = Self.latitude
         let lon = Self.longitude
+        guard !(lat == 0 && lon == 0) else { return nil }
         let key = "\(lat)|\(lon)"
         if let cached, cached.key == key, Date().timeIntervalSince(cached.at) < Self.cacheTTL {
             return cached.payload
         }
-        let tzID = "Europe%2FAmsterdam"
+        let tzID = TimeZone.current.identifier.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "auto"
         guard let url = URL(string:
             "https://api.open-meteo.com/v1/forecast?latitude=\(lat)&longitude=\(lon)" +
             "&hourly=temperature_2m,precipitation,weather_code,cloud_cover,wind_speed_10m" +

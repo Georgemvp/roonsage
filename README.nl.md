@@ -2,148 +2,59 @@
 
 # 🎵 RoonSage
 
-**Unified native macOS-muziekserver, audio-analyzer & webapp voor Plex en Roon — CLAP-klankintelligentie, Taste v2, AI-mixen, geplande playlists en Roon-bediening.**
+**Native macOS-muziekserver, audio-analyzer & webapp voor Roon — Core ML CLAP-embeddings, Sonic Search, Taste v2, AI-mixen, geplande playlists, DJ-tools en Roon-bediening.**
 
 [![Native Tests](https://github.com/Georgemvp/roonsage/actions/workflows/native-tests.yml/badge.svg?branch=main)](https://github.com/Georgemvp/roonsage/actions/workflows/native-tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Swift 5.9+](https://img.shields.io/badge/Swift-5.9+-F05138.svg)](https://swift.org)
-[![Platforms](https://img.shields.io/badge/Platforms-macOS%2014%20%C2%B7%20Apple%20silicon-007AFF.svg)](#platforms)
-[![Analyzer](https://img.shields.io/github/v/tag/Georgemvp/roonsage?filter=analyzer-v*&label=Analyzer&color=e5a00d)](https://github.com/Georgemvp/roonsage/releases)
-[![iOS (legacy)](https://img.shields.io/github/v/tag/Georgemvp/roonsage?filter=ios-v*&label=iOS%20(legacy)&color=888888)](https://github.com/Georgemvp/roonsage/releases)
-[![MacStatus](https://img.shields.io/badge/Companion-MacStatus-2ea44f.svg)](https://github.com/Georgemvp/MacStatus)
+[![Platforms](https://img.shields.io/badge/Platforms-macOS%2014%20%C2%B7%20Apple%20silicon-007AFF.svg)](#systeemvereisten)
+[![Analyzer](https://img.shields.io/github/v/tag/Georgemvp/roonsage?filter=analyzer-v*&label=Release&color=e5a00d)](https://github.com/Georgemvp/roonsage/releases)
 [![ListenBrainz](https://img.shields.io/badge/ListenBrainz-integrated-eb743b.svg)](https://listenbrainz.org)
 [![Last.fm](https://img.shields.io/badge/Last.fm-integrated-d51007.svg)](https://www.last.fm)
 
-_Eén native Swift-app op Apple-chip. Geen Docker, geen Python-backend nodig. Werkt samen met [MacStatus](https://github.com/Georgemvp/MacStatus) voor één web- en iPhone-overzicht._
+_Eén native Swift-app voor **alleen Roon** of **Plex + Roon**. Geen Docker, geen Python-backend, geen Plex vereist._
 
-[Engelse README](README.md) · [Installatiegids](SETUP.md) · [Overzicht](#wat-is-roonsage) · [Platforms](#platforms) · [MacStatus](#koppeling-met-macstatus) · [Functies](#functies) · [Architectuur](#architectuur) · [Audio Analyzer & Server](#audio-analyzer--unified-server-v30) · [Bouwen & draaien](#bouwen--draaien) · [Claude Desktop](#claude-desktop-mcp)
+[English README](README.md) · [Installatiegids](SETUP.md) · [Overzicht](#wat-is-roonsage) · [Systeemvereisten](#systeemvereisten) · [Screenshots](#screenshots) · [Functies](#functies) · [Architectuur](#architectuur) · [Bouwen & draaien](#bouwen--draaien) · [Claude Desktop](#claude-desktop-mcp) · [API](docs/API.md)
 
 </div>
 
 ---
 
-**RoonSage v3.0 (Unified Server + Audio Analyzer + Webapp)** — één native macOS-app (`RoonSage Analyzer.app`) & CLI die je lokale muziekbibliotheek analyseert (BPM, geleerde HPCP Camelot-toonsoort, BS.1770-loudness, 512-dim CLAP-embeddings, zero-shot audiotags) en features, hoezen, songteksten, diagnostiek en Range-aware audiostreams serveert via HTTP (`:5766`), naast de geïntegreerde `/api/*`-server en gebundelde ES6-webapp (`:5767`, optionele alias `:5765`).
+**RoonSage v3.4** (`RoonSage Analyzer.app` + CLI) analyseert je lokale muziekbibliotheek (BPM, geleerde HPCP Camelot-toonsoort, BS.1770-loudness, 512-dim Core ML CLAP-embeddings, zero-shot audiotags), bedient je **Roon Core**-zones en serveert een ingebouwde **NL + EN-webapp** (`:5767`, optionele alias `:5765`) naast de Analyzer HTTP v2-API (`:5766`).
 
-Zie [`SECURITY.md`](SECURITY.md) voor wie de servers mag benaderen en wat er naar onlinediensten gaat, en [`docs/API.md`](docs/API.md) voor de endpoint-documentatie.
+- **Alleen Roon of Plex + Roon:** Kies je **bibliotheekmodus** direct in de onboarding-wizard of Instellingen. **Alleen Roon** gebruikt je lokale muziekmap en Roon Core rechtstreeks (playlists als atomaire `.m3u8`-bestanden in je Roon watched folder) — **geen Plex nodig**. **Plex + Roon** voegt Plex-bibliotheeksync, playlists, hoezencollages en stemmingen toe naast Roon-bediening.
+- **Gratis & lokale kern:** Audio-analyse, BPM/Camelot/LUFS, het optionele 1-klik CLAP Core ML-model (~720 MB), Sonic Search, Music Map, Alchemy, DJ-tools, live Roon-bediening en ListenBrainz/Last.fm-scrobbelen draaien lokaal zonder abonnement of API-sleutel.
+- **Optionele AI-curatie:** Gebruik je eigen API-sleutel (**Mistral**, **Anthropic**, **OpenAI**, **Google Gemini**, of een OpenAI-compatibel adres) of gratis lokaal via **Ollama**. De ingebouwde kostenteller (`GET /api/usage`) houdt verbruik en prijzen inzichtelijk.
+- **Snel & betrouwbaar:** Single-pass 48 kHz-decode + in-memory downsampling, WAL-backed SQLite `DatabasePool` met covering indexes, FSEvents live mapbewaking, automatische **Diagnostiek**-tab (`GET /diagnostics`, `roonsage-analyzer diagnostics`, geroteerde JSONL-logs), SHA-256-geverifieerde auto-updater en live SSE (`/api/events`).
 
----
-
-## Wat is RoonSage?
-
-RoonSage is een **unified native Swift/SwiftUI-muziekserver, audio-analyzer en webapp** (`RoonSage Analyzer.app`) voor **macOS 14+ op Apple-chip**. De app spiegelt je **Plex**- en/of **Roon**-bibliotheek naar een lokale **GRDB**-database (SQLite), analyseert je audiobestanden met Core ML CLAP-embeddings en levert AI-mixen, Taste v2-analyse, geplande playlists, harmonische DJ-tools en Roon-afspeelbediening via HTTP — ter vervanging van zowel de vroegere Docker/MediaSage-stack als de uitgefaseerde losse macOS-client `RoonSage.app`.
-
-Ontwerpprincipes:
-
-- **Bibliotheek-eerst** — elke voorgestelde track bestaat in je Plex-/lokale bibliotheek; er wordt niets gehallucineerd.
-- **Lokaal-eerst** — de bibliotheek, luistergeschiedenis, Taste v2-model en audio-features staan in lokale SQLite-databases; query's blijven snel.
-- **Eén daemon, meerdere schermen** — gebruik de ingebouwde ES6-webapp rechtstreeks (`:5767` / `:5765`), bedien alles vanuit **[MacStatus](https://github.com/Georgemvp/MacStatus)** (webdashboard + iPhone-/iPad-app), of gebruik Claude Desktop MCP (`roonsage-mcp`).
-- **AI helpt, jij beslist** — de LLM stelt voor met toelichting en meldt fouten expliciet in plaats van stil aan te vullen; afspelen gaat altijd via je echte Roon-zones of Plex.
-- **Nederlands & Engels** — RoonSage Analyzer biedt volledige NL + EN-lokalisatie (kiezen in Instellingen → Onderhoud); de gebundelde webapp is Nederlands. Code, protocollen en API's blijven Engels (repo-conventie).
+Zie [`SECURITY.md`](SECURITY.md) voor toegangscontrole en privacy, en [`docs/API.md`](docs/API.md) voor de volledige HTTP API-documentatie.
 
 ---
 
-## Platforms
+## Systeemvereisten
 
-| Platform | Bron / Link | Hoe het uitkomt |
-|----------|-------------|-----------------|
-| **Unified Server, Audio Analyzer & Webapp** (`RoonSage Analyzer.app` + `roonsage-analyzer` CLI) | [`native/RoonSage`](native/RoonSage) — `RoonSageAnalyzerApp` / `roonsage-analyzer` + gebundelde `RoonSageWebApp` | DMG via de `analyzer-v*`-tag → workflow `Release Analyzer App` |
-| **Companion-dashboard & iPhone-app** | **[Georgemvp/MacStatus](https://github.com/Georgemvp/MacStatus)** — webdashboard, menubalk-app en iPhone-/iPad-app (`com.roonsage.ios`) | Gebouwd en uitgerold vanuit de MacStatus-repo (praat met `/api/*`) |
-| **Claude Desktop MCP** (`roonsage-mcp`) | [`native/RoonSage`](native/RoonSage) — stdio JSON-RPC-bridge | Gebouwd met `swift build -c release --product roonsage-mcp` |
+- **macOS 14 (Sonoma) of nieuwer op Apple-chip (M1 of nieuwer)** — RoonSage gebruikt Core ML en Accelerate voor snelle lokale audio-analyse.
+- **Roon Core in hetzelfde netwerk** — werkt met **elk** Roon Core-platform (**ROCK, Nucleus, Linux, Windows of macOS**). RoonSage draait als standaard Roon-extensie op je Mac naast je Core.
+- **Lokale muziekmap (alleen-lezen)** — FLAC, ALAC, M4A, AAC, MP3, WAV, AIFF (optioneel als je alleen Roon-bediening/scrobbelen wilt). Ogg, Opus, WMA, APE en DSD worden overgeslagen.
+- **Plex (optioneel)** — alleen nodig als je kiest voor de modus **Plex + Roon**.
 
-> **Uitgefaseerde & legacy-clients:** De losse macOS-desktopclient `RoonSage.app` is uitgefaseerd na `v1.10.301` en uit `Package.swift` gehaald. Het losse iOS-project in [`native/iosapp`](native/iosapp) (`ios-v*`, laatste `ios-v1.8.0`) blijft als legacy in de repo staan, terwijl de iOS-app van **[MacStatus](https://github.com/Georgemvp/MacStatus)** (`com.roonsage.ios`) deze op de setup van de auteur vervangt. Zie [`docs/UNIFIED_ARCHITECTURE.md`](docs/UNIFIED_ARCHITECTURE.md).
-
----
-
-## Koppeling met MacStatus
-
-RoonSage werkt nauw samen met **[Georgemvp/MacStatus](https://github.com/Georgemvp/MacStatus)** — het companion-dashboard, de macOS-menubalk-app en de iPhone-/iPad-app (`com.roonsage.ios`):
-
-- **Volledige bediening in één app:** MacStatus biedt alle acht RoonSage-onderdelen (*Maken*, *Automatisch*, *Zoeken*, *Ontdekken*, *Smaak*, *Geluisterd*, *Bibliotheek*, *Beheer*) plus live Roon-bediening en volume per kamer.
-- **Directe `/api/*`-koppeling:** MacStatus praat met RoonSage over loopback of Tailscale (`:5767` / `:5765`), inclusief de lokale dashboard-routes uit v3.0.2 (`POST /api/discovery/accept|reject|run` en `POST /api/system/tasks/{name}/run`). Oudere routes zonder `/api` (zoals `/discovery/play`, `/command` en `/settings`) vragen bewust een token.
-- **Bewaking & veiligheid:** MacStatus bewaakt de gezondheid van RoonSage Analyzer, geheugen-/swapgrenzen en mislukte geplande mix-runs (met pushmeldingen).
+> Download `RoonSage-Analyzer-<versie>.dmg` (plus `SHA256SUMS.txt` en `roonsage-analyzer-cli-<versie>.zip`) via [Releases](https://github.com/Georgemvp/roonsage/releases). Sleep naar `/Applications`, start de app, doorloop de wizard en open `http://localhost:5767`; sta de extensie daarna toe in **Roon → Instellingen → Extensies**.
 
 ---
 
-## Functies
+## Screenshots
 
-### Gebundelde webapp & Roon-/Plex-bediening
-- **Zero-build ES6-webapp** (`:5767` / `:5765`) — 5 responsieve tabs (*Maken*, *Automatisch*, *Zoeken*, *Smaak*, *Instellingen*) voor desktop en telefoon, met PWA-manifest/iconen, albumhoezen, live zoeken, bijsturen van mixen en een vaste Roon-spelerbalk.
-- **Roon-transport & zonebediening** — zones, now-playing, pauze/volgende/vorige, volume, shuffle/herhalen, zone-overdracht en groeperen via de enige Roon-extensie in `RoonSage Analyzer.app`.
-- **Plex-bibliotheek & hoezen** — Plex-first bibliotheekimport (kiest automatisch de muziekbibliotheek met de meeste tracks), hoezen-proxy, Range-aware audiopreviews en playlistsync met 4-album hoezencollages.
+### Webapp (`http://localhost:5767` — EN + NL, desktop & telefoon)
 
-### AI-samenstelling, geplande mixen & smaak
-- **Smart Mix Generator (SSE)** — beschrijf een sfeer/genre/tijdperk; de LLM kiest echte tracks uit je Plex-bibliotheek met een reden per track, artiest-variatiegrenzen, live-filter op hele woorden en demo-/studiotake-filtering. Fouten worden expliciet gemeld in plaats van stil aan te vullen.
-- **Geplande mixen & momenten** — *Dagdeelmix*, *Ontdekkingsmix*, eigen dagelijkse/wekelijkse schema's met Nederlandse seizoenen & weer, automatische Plex-playlists, Roon M3U8-export (`_Playlists`) en 4-album hoezen.
-- **Taste v2 & inzichten** — geleerd voorkeur- en balansmodel uit Roon play/skip-events, ListenBrainz-historie en Plex-moods/stemmen, met AUC-controle en run-inzichten.
-- **Journey SLERP & albumaanbeveler** — vloeiende klankreizen tussen tracks/sferen en albumsuggesties uit je eigen bibliotheek.
-- LLM-providers: **Mistral**, **Anthropic**, **OpenAI**, **Google Gemini**, **Ollama** (lokaal) en elk **OpenAI-compatibel** custom endpoint.
+| Mixen & AI-prompt | Automatisch gepland |
+| :---: | :---: |
+| ![Mixen](docs/images/webapp/mixes.png) | ![Automatisch](docs/images/webapp/schedules.png) |
+| **Zoeken & CLAP Music Map** | **Smaakprofiel & inzichten** |
+| ![Zoeken](docs/images/webapp/search.png) | ![Smaak](docs/images/webapp/taste.png) |
 
-### Sonische intelligentie (CLAP-embeddings)
-De sonische functies draaien over **CLAP-embeddings** (512-dim vectoren die de analyzer per track berekent via Core ML), met een rule-based fallback op BPM/Camelot/energie/tags zolang een track nog niet is geanalyseerd.
-- **Sonic Fingerprint** — je muzikale DNA als radardiagram (energie, tempo, aandeel majeur, tempo-spreiding, tag-rijkdom) berekend uit je meest gespeelde tracks; aanbevelingen worden gerangschikt op cosine-gelijkenis in de embeddingruimte.
-- **Sonic Search** — vrije-tekstquery ("dromerige ambient piano", "energieke funk met blazers") → CLAP-tekstencoder → cosine-match tegen de embeddings van je bibliotheek.
-- **Music Map** — een 2D-scatter van elke geanalyseerde track: X/Y zijn een **PCA-2D-projectie van de CLAP-embeddings** (valt terug op tempo × energie vóór analyse), kleur = Camelot-toonsoort.
-- **Song Paths & Sonic Adventure** — vloeiende nearest-neighbour-bruggen en klankreizen door de embeddingruimte.
-- **Song Alchemy** — optellen/aftrekken met vectorrekenen over de embeddingruimte om een selectie te mengen of te sturen.
-- **Ontdekken** — vindt artiesten en nummers die je nog niet hebt, met accepteren/afwijzen (ook direct in [MacStatus](https://github.com/Georgemvp/MacStatus)).
+*Gerenderd vanuit de gebundelde `RoonSageWebApp` met geanonimiseerde demodata in alleen-Roon-modus.*
 
-### DJ-tools
-- **DJ Set** — beatgematchte, Camelot-compatibele sets met een BPM-curve, een energie-boog op vaste schaal en een harmonische-overgangenstrip (harmonisch / zelfde toonsoort / alleen tempo), plus een "X/Y harmonische overgangen"-samenvatting.
-- **Live DJ** — voor de nu spelende track suggereert het harmonisch-compatibele volgende tracks (Camelot + BPM) met één tik afspelen/in wachtrij.
-- **Exporteren** van een set als leesbare tracklijst of **M3U8** (met BPM/Camelot).
-
-### Scrobbelen & historie
-- Per-zone luistermonitor met een gegate scrobble-coördinator → **ListenBrainz** + **Last.fm** (now-playing + listen-inzending), lokale `listening_history` en een 90-dagen ListenBrainz-backfill.
-- **Automatische Last.fm-sync** — haalt elke 15 minuten nieuwe scrobbles op en vangt zo plays op van ARC en andere bronnen die de Roon Extension-API niet kan waarnemen.
-
----
-
-## Architectuur
-
-```
-native/
-├── RoonProtocol/                 # Roon-discovery + transport, pure Swift
-│   └── Sources/RoonProtocol/     #   SOOD (UDP-discovery), MOO-framecodec, RoonServices
-├── RoonSage/                     # Unified SPM-pakket (macOS 14 / iOS 17)
-│   └── Sources/
-│       ├── RoonSageCore/         #   RoonClient, Plex, GRDB (v52–v56), Taste v2, mixen, scheduler,
-│       │                         #   LibraryShareServer + UnifiedAPIRouter (:5767 / :5765)
-│       ├── RoonSageUI/           #   gedeelde SwiftUI-views, Theme, Appearance
-│       ├── RoonSageWebApp/       #   gebundelde zero-build ES6-webapp (alleen AnalyzerApp)
-│       ├── AudioAnalysis/        #   BPM, toonsoort→Camelot, FFT, metadata, fuzzy matching (zonder Core ML)
-│       ├── CLAPEngine/           #   CLAP Core ML-modellen + single-pass decoder (alleen Analyzer)
-│       ├── AnalyzerCore/         #   library-walk, WAL FeatureStore, HTTP v2 (:5766), diagnostiek, kalibratie
-│       ├── RoonSageAnalyzer/     #   CLI roonsage-analyzer (analyze / serve / stats / diagnostics / ...)
-│       ├── RoonSageAnalyzerApp/  #   enige macOS-daemon-app (Analyzer + Unified Server + Webapp)
-│       └── RoonSageMCP/          #   roonsage-mcp — MCP-server voor Claude Desktop (stdio)
-└── iosapp/                       # Legacy losse iOS-client (xcodegen; vervangen door MacStatus iOS)
-```
-
-`RoonSageCore`, `RoonSageUI`, `AudioAnalysis`, `AnalyzerCore` en `RoonProtocol` zijn **platform-schoon** (geen AppKit). `CLAPEngine` (~746 MB Core ML-modellen) blijft strikt geïsoleerd van `RoonSageCore`/`RoonSageUI`, en `RoonSageWebApp` wordt alleen door `RoonSageAnalyzerApp` gelinkt.
-
-### Unified daemon & companion-clients
-
-`RoonSage Analyzer.app` draait beide HTTP-servers in één macOS-proces (zie [`docs/UNIFIED_ARCHITECTURE.md`](docs/UNIFIED_ARCHITECTURE.md)):
-
-- **Analyzer HTTP-API (`:5766`)** — `AnalyzerCore`: `/features`, `/embeddings`, `/text-embed`, `/audio-embed`, `/audio`, `/artwork`, `/lyrics`, `/genres`, `/diagnostics` en `/health`.
-- **Unified Server & Webapp (`:5767`, optionele alias `:5765`)** — `LibraryShareServer` + `UnifiedAPIRouter`: serveert de gebundelde ES6-webapp op `/`, unified `/api/*`- en SSE-routes voor mixen, schema's, Taste v2, ontdekkingen, Roon-bediening, Sonic Lab, DJ-tools en Analyzer-diagnostiek, plus legacy RoonSage-routes (`/library`, `/playback`, `/command`, `/playlists`, `/history`, `/settings`).
-- **Companion-frontends** — open de ingebouwde webapp rechtstreeks, of gebruik **[MacStatus](https://github.com/Georgemvp/MacStatus)** (webdashboard, macOS-menubalk-app en iPhone-/iPad-app `com.roonsage.ios`) als centraal overzicht.
-
----
-
-## Audio Analyzer & Unified Server (v3.0)
-
-`RoonSageAnalyzerApp` (+ CLI `roonsage-analyzer`) scant je muziekbestanden in één leesronde, berekent **BPM**, **geleerde HPCP-toonsoort → Camelot**, **BS.1770 LUFS-loudness**, **zero-shot CLAP-tags** en **512-dim CLAP-vectoren**, en bedient zowel de Analyzer HTTP v2-API (`:5766`) als de unified `/api/*`-server + ES6-webapp (`:5767`, optionele alias `:5765`). Volledig native Swift + Core ML — geen Docker, geen Python tijdens gebruik, geen Ollama-tagger en geen Qobuz-afhankelijkheid in de analyzer.
-
-- **Snel & stabiel:** WAL-backed `DatabasePool` (automatische passieve checkpoint bij ≥ 64 MB), één-query stats, off-main CLAP-laden, live FSEvents-bewaking, `known_twins`-padcache, `unreadable_files.last_error`-foutredenen, directe in-process sync zonder localhost HTTP-omweg, gzip-cache met `ETag`/`304` + `?since=` en 512 KB chunked `/audio`-streaming.
-- **Automatische diagnostiek:** meet per bewerking `avg`/`p50`/`p95`/`max`-latentie, clustert terugkerende fouten met genormaliseerde fingerprints en 5-min burst-meldingen, bewaakt geheugen/idle-groei/WAL/cache-hitrate, detecteert main-thread UI-haperingen (`MainThreadWatchdog` ≥ 150 ms) en vastgelopen stages, schrijft geroteerde JSONL-logs en biedt `"alerts"` in `/health` plus auth-beveiligd `GET /diagnostics` (en `GET /api/analyzer/diagnostics`).
-- **UI & UX (NL + EN):** 5-tab macOS 14+ app (Overzicht, Analyse-pijplijn + Probleembestanden met foutreden, Apparaten & Netwerk met QR-code, automatische **Diagnostiek** met JSON-export, Instellingen), onboarding-wizard, 1-klik CLAP-modeldownloader en opgeschoonde menubar.
-- **CLI-commando's:** `analyze`, `tag`, `enrich`, `import-dataset`, `serve`, `stats`, `diagnostics [--url u] [--db path] [--export f] [--tail N]`, `unreadable [--clear]`, `backup <dest>`, `vacuum`, `matchcheck`, `validate`, `key`.
-- **Vereist:** macOS 14 of nieuwer op een Mac met Apple-chip.
-- **Privacy:** je audiobestanden blijven op je Mac. MusicBrainz en Deezer krijgen artiest, titel en album om genres en populariteit op te zoeken; dat kun je uitzetten. Zie [`SECURITY.md`](SECURITY.md).
-- **Documentatie:** [`docs/API.md`](docs/API.md) · [`SECURITY.md`](SECURITY.md) · Download `RoonSage-Analyzer-<versie>.dmg` via [Releases](https://github.com/Georgemvp/roonsage/releases).
-
-### Screenshots (RoonSage Analyzer)
+### macOS-app (`RoonSage Analyzer.app` — EN + NL)
 
 | Overzicht | Analyse-pijplijn |
 | :---: | :---: |
@@ -157,13 +68,92 @@ native/
 
 ---
 
+## Wat is RoonSage?
+
+RoonSage is een **unified native Swift/SwiftUI-muziekserver, audio-analyzer en webapp** (`RoonSage Analyzer.app`) voor **macOS 14+ op Apple-chip**. De app analyseert je lokale muziekbestanden met Core ML CLAP-embeddings, spiegelt je **Roon**- (en optionele **Plex**-)bibliotheek naar een lokale **GRDB**-database (SQLite) en levert AI-mixen, Taste v2-analyse, geplande playlists, harmonische DJ-tools en Roon-afspeelbediening via HTTP.
+
+Ontwerpprincipes:
+
+- **Bibliotheek-eerst** — elke voorgestelde track bestaat in je eigen bibliotheek; er wordt niets gehallucineerd.
+- **Roon-eerst, Plex optioneel** — kies expliciet tussen **Alleen Roon** en **Plex + Roon** in de onboarding-wizard, macOS-instellingen of webapp-instellingen.
+- **Lokaal-eerst** — bibliotheekmetadata, luistergeschiedenis, Taste v2-model en audio-features staan in lokale SQLite-databases op je Mac.
+- **AI helpt, jij beslist** — de LLM stelt voor met toelichting per track en meldt fouten expliciet in plaats van stil aan te vullen; afspelen gaat altijd via je echte Roon-zones.
+- **Engels & Nederlands** — zowel de macOS-app als de webapp bieden volledige EN + NL-lokalisatie (kiest automatisch je systeem-/browsetaal, altijd aanpasbaar).
+
+---
+
+## Functies
+
+### Gebundelde webapp & Roon-/Plex-bediening
+- **Zero-build ES6-webapp (`:5767` / `:5765`)** — 5 responsieve tabs (*Maken*, *Automatisch*, *Zoeken*, *Smaak*, *Instellingen*) voor desktop en telefoon, met PWA-manifest/iconen, albumhoezen (Plex of lokaal embedded/sidecar), live zoeken, bijsturen van mixen en een vaste Roon-spelerbalk.
+- **Roon-transport & zonebediening** — zones, live afspeelpositie (`/api/roon/now` & SSE `/api/events`), pauze/volgende/vorige, volume, shuffle/herhalen, zone-overdracht en groeperen via één Roon-extensie.
+- **M3U8-playlistexport voor Roon** — schrijft mixen en geplande playlists atomair weg in je Roon watched folder (`_Playlists`) met relatieve POSIX-paden.
+- **Optionele Plex-koppeling** — in modus **Plex + Roon** synchroniseert RoonSage je Plex-muziekbibliotheek (kiest automatisch de grootste muzieksectie), proxyet hoezen, haalt stemmingen op, maakt/vernieuwt Plex-playlists met 4-album hoezencollages en synchroniseert waarderingen.
+
+### AI-samenstelling, geplande mixen & smaak
+- **Smart Mix Generator (SSE)** — beschrijf een sfeer/genre/tijdperk; de LLM kiest echte tracks uit je bibliotheek met reden per track, artiest-variatiegrenzen, live-filter op hele woorden en demo-/studiotake-filtering. Fouten worden expliciet gemeld.
+- **Geplande mixen & momenten** — *Dagdeelmix*, *Ontdekkingsmix* en eigen dagelijkse/wekelijkse schema's met seizoenen & optioneel weer (standaard uit tot je coördinaten invult; gebruikt je lokale tijdzone).
+- **Taste v2 & inzichten** — geleerd voorkeur- en balansmodel uit Roon play/skip-events, ListenBrainz-historie en optionele Plex-stemmingen/stemmen, met AUC-controle en run-inzichten.
+- **Journey SLERP & albumaanbeveler** — vloeiende klankreizen tussen tracks/sferen en albumsuggesties uit je eigen bibliotheek.
+- **Verbruik & kosten** — `GET /api/usage` telt tokens, gecachte input en geschatte kosten in USD per dag, model en doel (prompts en antwoorden worden niet bewaard).
+- LLM-providers: **Ollama** (lokaal, gratis), **Mistral**, **Anthropic**, **OpenAI**, **Google Gemini** en elk **OpenAI-compatibel** custom endpoint.
+
+### Sonische intelligentie (CLAP-embeddings)
+De sonische functies draaien over **CLAP-embeddings** (512-dim vectoren per track via Core ML), met een rule-based fallback op BPM/Camelot/energie/tags zolang een track nog niet is geanalyseerd.
+- **Sonic Search** — vrije-tekstquery ("dromerige ambient piano", "energieke funk met blazers") → CLAP-tekstencoder → cosine-match tegen je bibliotheek.
+- **Music Map** — 2D-scatter van geanalyseerde tracks via PCA over CLAP-embeddings, gekleurd op energie; tik op een punt om te inspecteren of af te spelen.
+- **Song Paths & Sonic Journey** — vloeiende nearest-neighbour-bruggen tussen twee tracks.
+- **Song Alchemy** — optellen/aftrekken van trackvectoren om een selectie te mengen of te sturen.
+- **Ontdekken** — vindt nieuwe artiesten die je nog niet hebt en ontbrekende albums van artiesten die je draait, met 30-seconden luisterfragment (`GET /discovery/fragment?id=`), feitelijke redenen en duimen om de volgende ronde te sturen.
+
+### DJ-tools
+- **DJ Set** — beatgematchte, Camelot-compatibele sets met BPM-curve, energieboog en harmonische overgangen.
+- **Live DJ** — suggereert harmonisch-compatibele volgende tracks (Camelot + BPM).
+- **Exporteren** als leesbare tracklijst of **M3U8** (met BPM/Camelot).
+
+### Scrobbelen & historie
+- Per-zone luistermonitor met gegate scrobble-coördinator → **ListenBrainz** + **Last.fm**, lokale `listening_history` en een 90-dagen ListenBrainz-backfill.
+- **Automatische Last.fm-sync** — haalt elke 15 minuten nieuwe scrobbles op (ook uit Roon ARC).
+
+---
+
+## Architectuur
+
+```
+native/
+├── RoonProtocol/                 # Roon-discovery + transport, pure Swift
+│   └── Sources/RoonProtocol/     #   SOOD (UDP-discovery), MOO-framecodec, RoonServices
+├── RoonSage/                     # Unified SPM-pakket (macOS 14 / iOS 17)
+│   └── Sources/
+│       ├── RoonSageCore/         #   RoonClient, optionele Plex, GRDB (v52–v58), Taste v2, mixen,
+│       │                         #   LibraryMode, scheduler, LibraryShareServer + UnifiedAPIRouter (:5767 / :5765)
+│       ├── RoonSageUI/           #   gedeelde SwiftUI-views, Theme, EN/NL-lokalisatie
+│       ├── RoonSageWebApp/       #   gebundelde zero-build EN/NL ES6-webapp (alleen AnalyzerApp)
+│       ├── AudioAnalysis/        #   BPM, toonsoort→Camelot, FFT, metadata, fuzzy matching (zonder Core ML)
+│       ├── CLAPEngine/           #   CLAP Core ML-modellen + single-pass decoder (alleen Analyzer)
+│       ├── AnalyzerCore/         #   library-walk, WAL FeatureStore, HTTP v2 (:5766), diagnostiek, kalibratie
+│       ├── RoonSageAnalyzer/     #   CLI roonsage-analyzer (analyze / serve / stats / diagnostics / ...)
+│       ├── RoonSageAnalyzerApp/  #   enige macOS-daemon-app (Analyzer + Unified Server + Webapp)
+│       └── RoonSageMCP/          #   roonsage-mcp — MCP-server voor Claude Desktop (stdio)
+└── iosapp/                       # Legacy losse iOS-client (xcodegen)
+```
+
+`RoonSageAnalyzerApp` draait beide HTTP-servers in één macOS-proces (zie [`docs/UNIFIED_ARCHITECTURE.md`](docs/UNIFIED_ARCHITECTURE.md)):
+
+- **Analyzer HTTP-API (`:5766`)** — `AnalyzerCore`: `/features`, `/embeddings`, `/text-embed`, `/audio-embed`, `/audio`, `/artwork`, `/lyrics`, `/genres`, `/diagnostics` en `/health`.
+- **Unified Server & Webapp (`:5767`, optionele alias `:5765`)** — `LibraryShareServer` + `UnifiedAPIRouter`: serveert de gebundelde ES6-webapp op `/`, unified `/api/*`- en SSE-routes (`/api/events`) voor mixen, schema's, Taste v2, ontdekkingen, Roon-bediening, Sonic Lab, DJ-tools, audio Range-streaming en Analyzer-diagnostiek.
+
+> **Uitgefaseerde & legacy-clients:** De losse macOS-desktopclient `RoonSage.app` is uitgefaseerd na `v1.10.301` en in v3.4.0 verwijderd. Het losse iOS-project in [`native/iosapp`](native/iosapp) (`ios-v*`, laatste `ios-v1.8.0`) blijft als legacy staan; de responsieve webapp op `:5767` werkt direct op iPhone en iPad (en als PWA op het beginscherm).
+
+---
+
 ## Bouwen & draaien
 
 Vereist Xcode 15+ (macOS 14-SDK) en Swift 5.9+.
 
 ```bash
 # Analyzer- / Unified Server-app-DMG (ondertekent/notariseert als de signing-env is gezet — zie native/SIGNING.md)
-cd native && ./scripts/build-analyzer-release.sh 3.0.2
+cd native && ./scripts/build-analyzer-release.sh 3.4.0
 
 # Draai de Swift-testsuites
 cd native/RoonProtocol && swift test
@@ -177,20 +167,27 @@ cd native/RoonSage     && ROONSAGE_CLAP_CPU_ONLY=1 swift test
 cd native/RoonSage && swift build -c release -Xswiftc -strict-concurrency=complete
 ```
 
-Build-/signing-details en de GitHub-release-secrets: [`native/SIGNING.md`](native/SIGNING.md).
-Unified architectuur: [`docs/UNIFIED_ARCHITECTURE.md`](docs/UNIFIED_ARCHITECTURE.md).
-Roadmap: [`native/ROADMAP.md`](native/ROADMAP.md).
-Architectuur-audit: [`docs/NATIVE_APP_AUDIT.md`](docs/NATIVE_APP_AUDIT.md).
+Build-/signing-details: [`native/SIGNING.md`](native/SIGNING.md) · Unified architectuur: [`docs/UNIFIED_ARCHITECTURE.md`](docs/UNIFIED_ARCHITECTURE.md) · API-referentie: [`docs/API.md`](docs/API.md) · Roadmap: [`native/ROADMAP.md`](native/ROADMAP.md).
 
 ---
 
 ## Claude Desktop (MCP)
 
-Het `roonsage-mcp`-executable is een kleine **MCP-server** (stdio JSON-RPC) waarmee Claude Desktop RoonSage kan bedienen. Het praat met de RoonSage-serverbuild en biedt tools zoals:
+Het `roonsage-mcp`-executable is een kleine **MCP-server** (stdio JSON-RPC) waarmee Claude Desktop RoonSage kan bedienen:
 
-`roon_zones` · `roon_play_pause` · `roon_next` / `roon_previous` · `roon_set_volume` · `roon_adjust_volume` · `roon_mute` · `roon_set_shuffle` · `roon_set_repeat` · `roon_transfer_zone` · `roon_search_library` · `search_qobuz` · `get_library_stats` · `get_albums` · `filter_tracks` → `curate_and_play` · `validate_playlist` · `play_album` · `save_playlist` / `list_playlists` / `play_playlist` / `delete_playlist` · `get_listening_history` · `get_top_artists` · `get_taste_profile` · `sync_library`
+`roon_zones` · `roon_play_pause` · `roon_next` / `roon_previous` · `roon_set_volume` · `roon_adjust_volume` · `roon_mute` · `roon_set_shuffle` · `roon_set_repeat` · `roon_transfer_zone` · `roon_search_library` · `get_library_stats` · `get_albums` · `filter_tracks` → `curate_and_play` · `validate_playlist` · `play_album` · `save_playlist` / `list_playlists` / `play_playlist` / `delete_playlist` · `get_listening_history` · `get_top_artists` · `get_taste_profile` · `sync_library`
 
-Bouw het met `swift build` (target `roonsage-mcp`) en wijs je `claude_desktop_config.json` naar het resulterende binary.
+Bouw het met `swift build -c release --product roonsage-mcp` en wijs je `claude_desktop_config.json` naar het binary.
+
+---
+
+## Audio Analyzer & CLI
+
+`roonsage-analyzer` deelt dezelfde Core ML + SQLite-engine als de macOS-app:
+
+`analyze` · `tag` · `enrich` · `import-dataset` · `serve` · `stats` · `diagnostics [--url u] [--db path] [--export f] [--tail N]` · `unreadable [--clear]` · `backup <dest>` · `vacuum` · `matchcheck` · `validate` · `key`
+
+Zie [`docs/API.md`](docs/API.md) voor alle `:5766`- en `:5767`-endpoints.
 
 ---
 
@@ -201,7 +198,7 @@ Bouw het met `swift build` (target `roonsage-mcp`) en wijs je `claude_desktop_co
 | [`native/`](native/) | **Primaire product** — unified Swift-server, Audio Analyzer, gebundelde ES6-webapp, gedeelde pakketten, scripts en docs |
 | [`docs/`](docs/) | Architectuur (`UNIFIED_ARCHITECTURE.md`), API-referentie (`API.md`), audit (`NATIVE_APP_AUDIT.md`) en screenshots |
 
-CI: `.github/workflows/native-tests.yml` (primair) draait de Swift-suites; `release-analyzer.yml` bouwt en publiceert `RoonSage-Analyzer-<versie>.dmg` bij `analyzer-v*`-tags. (`release-macos.yml` en `release-ios.yml` blijven over voor de uitgefaseerde/legacy-clients.)
+CI: `.github/workflows/native-tests.yml` (primair) draait de Swift-suites; `release-analyzer.yml` bouwt, ondertekent, notariseert en publiceert `RoonSage-Analyzer-<versie>.dmg` + CLI-zip bij `analyzer-v*`-tags.
 
 ---
 
@@ -214,5 +211,4 @@ MIT — zie [LICENSE](LICENSE). Licenties van meegeleverde software: [THIRD_PART
 - [ListenBrainz](https://listenbrainz.org) voor open luisterdata
 - [Last.fm](https://www.last.fm) voor muziekintelligentie en community-tags
 - [MusicBrainz](https://musicbrainz.org) voor open muziekmetadata
-- [Qobuz](https://www.qobuz.com) voor de lossless streamingcatalogus
-- [Anthropic](https://www.anthropic.com), [OpenAI](https://openai.com), [Google Gemini](https://ai.google.dev) en [Ollama](https://ollama.com) voor de LLM-backends
+- [Anthropic](https://www.anthropic.com), [OpenAI](https://openai.com), [Google Gemini](https://ai.google.dev), [Mistral](https://mistral.ai) en [Ollama](https://ollama.com) voor de LLM-backends

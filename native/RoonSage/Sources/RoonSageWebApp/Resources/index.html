@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="nl">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -13,13 +13,13 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <nav class="nav" aria-label="Hoofdmenu">
+  <nav class="nav" data-i18n-aria="nav.label" aria-label="Main menu">
     <div class="brand"><img src="/icons/icon-192.png" alt="" width="30" height="30"><span>RoonSage</span></div>
-    <a class="tab" href="#maken" data-tab="maken"><svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span>Maken</span></a>
-    <a class="tab" href="#automatisch" data-tab="automatisch"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 109 9h-2a7 7 0 11-2-4.9L14 10h7V3l-2.6 2.6A9 9 0 0012 3zm-1 4v6l4.5 2.6 1-1.7-3.5-2V7z"/></svg><span>Automatisch</span></a>
-    <a class="tab" href="#zoeken" data-tab="zoeken"><svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 105.2 11.7l5 5 1.5-1.4-5-5A7 7 0 0010 3zm0 2a5 5 0 110 10 5 5 0 010-10z"/></svg><span>Zoeken</span></a>
-    <a class="tab" href="#smaak" data-tab="smaak"><svg viewBox="0 0 24 24"><path d="M12 21S3 15.5 3 9.2A4.8 4.8 0 0112 6.900a4.800 4.800 0 019 2.300C21 15.500 12 21 12 21z"/></svg><span>Smaak</span></a>
-    <a class="tab" href="#instellingen" data-tab="instellingen"><svg viewBox="0 0 24 24"><path d="M4 6h9v2H4zm13 0h3v2h-3zM14 4h2v6h-2zM4 16h3v2H4zm7 0h9v2h-9zM8 14h2v6H8zM4 11h16v2H4z"/></svg><span>Instellingen</span></a>
+    <a class="tab" href="#maken" data-tab="maken"><svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span data-i18n="nav.make">Mixes</span></a>
+    <a class="tab" href="#automatisch" data-tab="automatisch"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 109 9h-2a7 7 0 11-2-4.9L14 10h7V3l-2.6 2.6A9 9 0 0012 3zm-1 4v6l4.5 2.6 1-1.7-3.5-2V7z"/></svg><span data-i18n="nav.auto">Scheduled</span></a>
+    <a class="tab" href="#zoeken" data-tab="zoeken"><svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 105.2 11.7l5 5 1.5-1.4-5-5A7 7 0 0010 3zm0 2a5 5 0 110 10 5 5 0 010-10z"/></svg><span data-i18n="nav.search">Search</span></a>
+    <a class="tab" href="#smaak" data-tab="smaak"><svg viewBox="0 0 24 24"><path d="M12 21S3 15.5 3 9.2A4.8 4.8 0 0112 6.900a4.800 4.800 0 019 2.300C21 15.500 12 21 12 21z"/></svg><span data-i18n="nav.taste">Taste</span></a>
+    <a class="tab" href="#instellingen" data-tab="instellingen"><svg viewBox="0 0 24 24"><path d="M4 6h9v2H4zm13 0h3v2h-3zM14 4h2v6h-2zM4 16h3v2H4zm7 0h9v2h-9zM8 14h2v6H8zM4 11h16v2H4z"/></svg><span data-i18n="nav.settings">Settings</span></a>
   </nav>
 
   <main id="main">
@@ -30,10 +30,10 @@
     <section id="tab-instellingen" class="panel"></section>
   </main>
 
-  <aside id="roon-bar" class="roon-bar" aria-label="Speelt nu op Roon"></aside>
+  <aside id="roon-bar" class="roon-bar" data-i18n-aria="roon.barLabel" aria-label="Now playing on Roon"></aside>
   <dialog id="sheet" class="sheet"></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-  <noscript>RoonSage heeft JavaScript nodig.</noscript>
+  <noscript data-i18n="chrome.noscript">RoonSage requires JavaScript.</noscript>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>

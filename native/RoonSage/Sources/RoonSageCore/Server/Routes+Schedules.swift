@@ -246,7 +246,7 @@ extension UnifiedAPIRouter {
         guard ["daily", "weekly", "dayparts"].contains(freq), (0...23).contains(hour), (0...6).contains(wd) else {
             return Self.errorResponse("400 Bad Request", "Dit tijdstip kan niet.")
         }
-        let tz = Self.timezone(d) ?? "Europe/Amsterdam"
+        let tz = Self.timezone(d) ?? TimeZone.current.identifier
         let iso = ISO8601DateFormatter()
         // A playlist has one schedule: planning it again replaces the earlier plan.
         let existing = playlistID == nil ? nil : await database.listScheduledMixes().first { $0.playlistID == playlistID }
