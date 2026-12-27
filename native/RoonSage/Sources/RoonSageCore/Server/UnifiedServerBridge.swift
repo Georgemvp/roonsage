@@ -7,7 +7,11 @@ public struct AnalyzerBridge: Sendable {
     public var textEmbed: (@Sendable (String) -> [Float]?)?
     public var audioEmbed: (@Sendable (Data, String) -> [Float]?)?
     public var audioFilePath: (@Sendable (String) -> String?)?
+    public var transcodeAudio: (@Sendable (String, String, Int) async -> (url: URL, contentType: String)?)?
     public var analyzerHealth: (@Sendable () -> [String: Any])?
+    public var analyzerProgress: (@Sendable () -> [String: Any])?
+    public var analyzerUnreadable: (@Sendable () -> [[String: Any]])?
+    public var setAnalyzerPaused: (@Sendable (Bool) async -> Bool)?
     public var analyzerDiagnostics: (@Sendable () -> Data)?
     public var runCalibration: (@Sendable () async -> [String: Any])?
     public var webAppRootURL: URL?
@@ -16,7 +20,11 @@ public struct AnalyzerBridge: Sendable {
         textEmbed: (@Sendable (String) -> [Float]?)? = nil,
         audioEmbed: (@Sendable (Data, String) -> [Float]?)? = nil,
         audioFilePath: (@Sendable (String) -> String?)? = nil,
+        transcodeAudio: (@Sendable (String, String, Int) async -> (url: URL, contentType: String)?)? = nil,
         analyzerHealth: (@Sendable () -> [String: Any])? = nil,
+        analyzerProgress: (@Sendable () -> [String: Any])? = nil,
+        analyzerUnreadable: (@Sendable () -> [[String: Any]])? = nil,
+        setAnalyzerPaused: (@Sendable (Bool) async -> Bool)? = nil,
         analyzerDiagnostics: (@Sendable () -> Data)? = nil,
         runCalibration: (@Sendable () async -> [String: Any])? = nil,
         webAppRootURL: URL? = nil
@@ -24,7 +32,11 @@ public struct AnalyzerBridge: Sendable {
         self.textEmbed = textEmbed
         self.audioEmbed = audioEmbed
         self.audioFilePath = audioFilePath
+        self.transcodeAudio = transcodeAudio
         self.analyzerHealth = analyzerHealth
+        self.analyzerProgress = analyzerProgress
+        self.analyzerUnreadable = analyzerUnreadable
+        self.setAnalyzerPaused = setAnalyzerPaused
         self.analyzerDiagnostics = analyzerDiagnostics
         self.runCalibration = runCalibration
         self.webAppRootURL = webAppRootURL

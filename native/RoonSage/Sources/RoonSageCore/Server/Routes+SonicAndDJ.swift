@@ -149,11 +149,32 @@ extension UnifiedAPIRouter {
             return Self.jsonResponse(["started": false, "ok": true, "detail": "Analyses staan al in dezelfde bibliotheek."])
         }
 
-        // Analyzer status, diagnostics, calibration & Plex mood sync
+        // Analyzer status, diagnostics, progress, unreadable, pause/resume, calibration & Plex mood sync
         if method == "GET", path == "/api/analyzer/status" {
             let health = bridge.analyzerHealth?() ?? ["status": "unavailable"]
             let cal = await database.loadCalibrationState()
             return Self.jsonResponse(["analyzer": health, "calibration": cal])
+        }
+        if method == "GET", path == "/api/analyzer/progress" {
+            guard let progress = bridge.analyzerProgress?() else {
+                return Self.jsonResponse(["available": false])
+            }
+            return Self.jsonResponse(progress)
+        }
+        if method == "GET", path == "/api/analyzer/unreadable" {
+            guard let files = bridge.analyzerUnreadable?() else {
+                return Self.jsonResponse(["available": false, "count": 0, "files": [Any]()])
+            }
+            return Self.jsonResponse(["available": true, "count": files.count, "files": files])
+        }
+        if method == "POST", path == "/api/analyzer/pause" || path == "/api/analyzer/resume" {
+            let shouldPause = path == "/api/analyzer/pause"
+            guard let setter = bridge.setAnalyzerPaused else {
+                return Self.errorResponse("503 Service Unavailable", "Analyzer control unavailable")
+            }
+            let paused = await setter(shouldPause)
+            await PlaybackEventHub.shared.publish(event: "analyzer", payload: ["paused": paused])
+            return Self.jsonResponse(["ok": true, "paused": paused])
         }
         if method == "GET", path == "/api/analyzer/diagnostics" {
             guard let data = bridge.analyzerDiagnostics?() else {

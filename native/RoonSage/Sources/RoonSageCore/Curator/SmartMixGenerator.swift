@@ -712,6 +712,12 @@ public enum SmartMixGenerator {
             "moment_label": momentLabel as Any? ?? NSNull(),
             "track_reasons": reasons,
         ])
+        await PlaybackEventHub.shared.publish(event: "mix", payload: [
+            "kind": isScheduled ? "schedule" : "mix",
+            "schedule_id": request.scheduleID as Any? ?? NSNull(),
+            "title": baseTitle,
+            "outcome": "ok",
+        ])
 
         return MixOutput(
             runID: runID, resultID: resultID, playlistTitle: baseTitle, narrative: narrative,

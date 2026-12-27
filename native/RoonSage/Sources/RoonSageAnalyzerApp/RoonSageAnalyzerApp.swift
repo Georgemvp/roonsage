@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RoonSageCore
 import RoonSageUI
@@ -14,6 +15,86 @@ enum AnalyzerEntry {
             return
         }
         RoonSageAnalyzerApp.main()
+    }
+}
+
+/// Manages the menu bar status item via AppKit instead of SwiftUI `MenuBarExtra(isInserted:)`,
+/// which triggers an infinite main-menu update recursion on macOS 27.
+@MainActor
+final class AnalyzerMenuBarController: NSObject {
+    static let shared = AnalyzerMenuBarController()
+
+    private var statusItem: NSStatusItem?
+    private var popover: NSPopover?
+    private var model: AnalyzerModel?
+    private var updater: AnalyzerUpdater?
+    private var client: RoonClient?
+    var openMainWindow: (() -> Void)?
+
+    func configure(model: AnalyzerModel, updater: AnalyzerUpdater, client: RoonClient) {
+        self.model = model
+        self.updater = updater
+        self.client = client
+        let visible = UserDefaults.standard.object(forKey: "analyzer.showMenuBarIcon") as? Bool ?? true
+        setVisible(visible)
+    }
+
+    func setVisible(_ visible: Bool) {
+        if visible {
+            guard statusItem == nil else { return }
+            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            item.button?.image = NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: "RoonSage Analyzer")
+            item.button?.imagePosition = .imageOnly
+            item.button?.target = self
+            item.button?.action = #selector(togglePopover(_:))
+            statusItem = item
+        } else {
+            popover?.performClose(nil)
+            popover = nil
+            if let item = statusItem {
+                NSStatusBar.system.removeStatusItem(item)
+                statusItem = nil
+            }
+        }
+    }
+
+    @objc private func togglePopover(_ sender: Any?) {
+        guard let button = statusItem?.button else { return }
+        if let popover, popover.isShown {
+            popover.performClose(sender)
+            return
+        }
+        guard let model, let updater, let client else { return }
+        let pop = popover ?? {
+            let p = NSPopover()
+            p.behavior = .transient
+            p.animates = true
+            let content = AnalyzerMenuBarContent(onOpenMain: { [weak self] in
+                self?.popover?.performClose(nil)
+                self?.openMainWindow?()
+            })
+            .environment(model)
+            .environment(updater)
+            .environment(client)
+            .appLanguage()
+            p.contentViewController = NSHostingController(rootView: content)
+            popover = p
+            return p
+        }()
+        pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        pop.contentViewController?.view.window?.makeKey()
+    }
+}
+
+private struct WindowOpenerRegistrar: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onAppear {
+                AnalyzerMenuBarController.shared.openMainWindow = { openWindow(id: "main") }
+            }
     }
 }
 
@@ -49,12 +130,16 @@ struct RoonSageAnalyzerApp: App {
         // Start all headless server work from init() (Window scenes may never
         // activate when the host Mac's display is asleep).
         Task { await updater.checkDaily() }
+        Task { @MainActor in
+            AnalyzerMenuBarController.shared.configure(model: model, updater: updater, client: client)
+        }
         model.startAutomaticWork()
     }
 
     var body: some Scene {
         Window("RoonSage Analyzer", id: "main") {
             AnalyzerRootView(section: $section)
+                .background(WindowOpenerRegistrar())
                 .environment(model)
                 .environment(updater)
                 .environment(client)
@@ -62,14 +147,5 @@ struct RoonSageAnalyzerApp: App {
                 .frame(minWidth: 820, minHeight: 580)
         }
         .defaultSize(width: 980, height: 680)
-
-        MenuBarExtra("RoonSage Analyzer", systemImage: "waveform.path.ecg") {
-            AnalyzerMenuBarContent()
-                .environment(model)
-                .environment(updater)
-                .environment(client)
-                .appLanguage()
-        }
-        .menuBarExtraStyle(.window)
     }
 }

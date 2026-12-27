@@ -303,7 +303,11 @@ extension RoonClient {
     func runDiscoveryPipeline(trigger: String, mood: String? = nil, textQuery: String? = nil) async -> Int64? {
         guard controlMode == .direct, !discoveryRunning, let db = database else { return nil }
         discoveryRunning = true
-        defer { discoveryRunning = false }
+        Task { await PlaybackEventHub.shared.publish(event: "discovery", payload: ["status": "running", "trigger": trigger]) }
+        defer {
+            discoveryRunning = false
+            Task { await PlaybackEventHub.shared.publish(event: "discovery", payload: ["status": "idle", "trigger": trigger]) }
+        }
 
         await ensureFeedbackLoaded()
 

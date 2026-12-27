@@ -488,6 +488,33 @@ public final class FeatureStore {
                     checked_at TEXT NOT NULL
                 )
             """)
+
+            // Compact covering expression index so `stats()` never scans 493 MB of inline embedding BLOBs.
+            // Integer CASE WHEN expressions ensure SQLite matches AST verbatim with 0 main-table reads.
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_tf_stats_cover ON track_features (
+                    embedding_model,
+                    tags_model,
+                    (CASE WHEN tags IS NOT NULL THEN 1 ELSE 0 END),
+                    (CASE WHEN attributes IS NOT NULL THEN 1 ELSE 0 END),
+                    (CASE WHEN attributes LIKE '%"arousal"%' THEN 1 ELSE 0 END),
+                    (CASE WHEN mb_genres IS NOT NULL THEN 1 ELSE 0 END),
+                    (CASE WHEN deezer_genres IS NOT NULL THEN 1 ELSE 0 END),
+                    (CASE WHEN popularity IS NOT NULL THEN 1 ELSE 0 END),
+                    (CASE WHEN loudness IS NOT NULL THEN 1 ELSE 0 END),
+                    (CASE WHEN native_camelot IS NOT NULL THEN native_key_model ELSE key_model END),
+                    (CASE WHEN (isrc IS NOT NULL AND isrc != '') OR (recording_mbid IS NOT NULL AND recording_mbid != '') OR (release_track_mbid IS NOT NULL AND release_track_mbid != '') THEN 1 ELSE 0 END),
+                    (CASE WHEN isrc IS NOT NULL AND isrc != '' THEN 1 ELSE 0 END)
+                )
+            """)
+            // Covering index for `keyProgressCounts()` so `/api/analyzer/progress` skips the 493 MB table.
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_tf_key_progress ON track_features (
+                    (CASE WHEN file_path NOT LIKE 'preview://%' THEN 1 ELSE 0 END),
+                    (CASE WHEN native_camelot IS NOT NULL THEN native_key_model ELSE key_model END),
+                    key_checked_at
+                )
+            """)
         }
     }
 
@@ -826,16 +853,16 @@ public final class FeatureStore {
             if let r = try Row.fetchOne(db, sql: """
                 SELECT
                     COUNT(*) AS total,
-                    COUNT(embedding) AS embedded,
+                    COUNT(embedding_model) AS embedded,
                     SUM(CASE WHEN embedding_model LIKE '%-v3' THEN 1 ELSE 0 END) AS clap_v3,
-                    COUNT(tags) AS tagged,
+                    SUM(CASE WHEN tags IS NOT NULL THEN 1 ELSE 0 END) AS tagged,
                     SUM(CASE WHEN tags_model = ? THEN 1 ELSE 0 END) AS clap_tagged,
-                    SUM(CASE WHEN embedding IS NOT NULL AND attributes IS NULL THEN 1 ELSE 0 END) AS missing_attrs,
-                    SUM(CASE WHEN embedding IS NOT NULL AND attributes IS NOT NULL AND attributes NOT LIKE '%"arousal"%' THEN 1 ELSE 0 END) AS missing_arousal,
-                    COUNT(mb_genres) AS mb_genres,
-                    COUNT(deezer_genres) AS deezer_genres,
-                    COUNT(popularity) AS popularity,
-                    COUNT(loudness) AS loudness,
+                    SUM(CASE WHEN embedding_model IS NOT NULL AND (CASE WHEN attributes IS NOT NULL THEN 1 ELSE 0 END) = 0 THEN 1 ELSE 0 END) AS missing_attrs,
+                    SUM(CASE WHEN embedding_model IS NOT NULL AND (CASE WHEN attributes IS NOT NULL THEN 1 ELSE 0 END) = 1 AND (CASE WHEN attributes LIKE '%"arousal"%' THEN 1 ELSE 0 END) = 0 THEN 1 ELSE 0 END) AS missing_arousal,
+                    SUM(CASE WHEN mb_genres IS NOT NULL THEN 1 ELSE 0 END) AS mb_genres,
+                    SUM(CASE WHEN deezer_genres IS NOT NULL THEN 1 ELSE 0 END) AS deezer_genres,
+                    SUM(CASE WHEN popularity IS NOT NULL THEN 1 ELSE 0 END) AS popularity,
+                    SUM(CASE WHEN loudness IS NOT NULL THEN 1 ELSE 0 END) AS loudness,
                     SUM(CASE WHEN (CASE WHEN native_camelot IS NOT NULL THEN native_key_model ELSE key_model END) = ? THEN 1 ELSE 0 END) AS current_key,
                     SUM(CASE WHEN (isrc IS NOT NULL AND isrc != '') OR (recording_mbid IS NOT NULL AND recording_mbid != '') OR (release_track_mbid IS NOT NULL AND release_track_mbid != '') THEN 1 ELSE 0 END) AS hard_id,
                     SUM(CASE WHEN isrc IS NOT NULL AND isrc != '' THEN 1 ELSE 0 END) AS isrc_count
@@ -869,8 +896,9 @@ public final class FeatureStore {
         }
         s.databaseSizeBytes = databaseSizeBytes()
         let totalCount = s.total
+        let snapshot = s
         cachedCount.withLock { $0 = totalCount }
-        cachedStats.withLock { $0 = (s, ContinuousClock.now) }
+        cachedStats.withLock { $0 = (snapshot, ContinuousClock.now) }
         AnalyzerDiagnostics.shared.recordDuration(category: "db", operation: "stats", durationMs: Self.elapsedMs(since: t0), slowThresholdMs: 500)
         return s
     }
@@ -2387,10 +2415,34 @@ public final class FeatureStore {
         public var deezerGenres: [String]
     }
 
+    /// Progress counts for the key backfill pass (used by `/api/analyzer/progress` so external dashboards never open `analyzer.db`).
+    public func keyProgressCounts() -> (total: Int, done: Int, open: Int, notFound: Int, perHour: Int, lastAt: String?) {
+        (try? dbWriter.read { db -> (Int, Int, Int, Int, Int, String?) in
+            let r = try Row.fetchOne(db, sql: """
+                SELECT
+                    COUNT(*) AS total,
+                    SUM(CASE WHEN (CASE WHEN native_camelot IS NOT NULL THEN native_key_model ELSE key_model END) IS ? THEN 1 ELSE 0 END) AS done,
+                    SUM(CASE WHEN NOT ((CASE WHEN native_camelot IS NOT NULL THEN native_key_model ELSE key_model END) IS ?) AND key_checked_at IS NULL THEN 1 ELSE 0 END) AS open_count,
+                    SUM(CASE WHEN key_checked_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hour') THEN 1 ELSE 0 END) AS per_hour,
+                    MAX(key_checked_at) AS last_at
+                FROM track_features
+                WHERE (CASE WHEN file_path NOT LIKE 'preview://%' THEN 1 ELSE 0 END) = 1
+                """, arguments: [KeyAnalyzer.model, KeyAnalyzer.model])
+            let total = r?["total"] as Int? ?? 0
+            let done = r?["done"] as Int? ?? 0
+            let open = r?["open_count"] as Int? ?? 0
+            let perHour = r?["per_hour"] as Int? ?? 0
+            let lastAt = r?["last_at"] as String?
+            return (total, done, open, max(0, total - done - open), perHour, lastAt)
+        }) ?? (0, 0, 0, 0, 0, nil)
+    }
+
     /// Exports deduplicated rows and the genre taxonomy directly in Swift structs
     /// so the analyzer app can sync into its own `DatabaseManager` without
-    /// serializing 85 MB of JSON over localhost HTTP.
-    public func exportForLocalSync() -> (features: [SyncFeatureExport], taxonomy: [(genre: String, parent: String?, mbid: String?)]) {
+    /// serializing 85 MB of JSON over localhost HTTP. Pass `since` (ISO8601) to
+    /// export only rows updated after that cursor.
+    public func exportForLocalSync(since: String? = nil)
+        -> (features: [SyncFeatureExport], taxonomy: [(genre: String, parent: String?, mbid: String?)], maxUpdatedAt: String?) {
         let t0 = ContinuousClock.now
         defer {
             AnalyzerDiagnostics.shared.recordDuration(
@@ -2398,13 +2450,26 @@ public final class FeatureStore {
                 durationMs: Self.elapsedMs(since: t0), slowThresholdMs: 5_000
             )
         }
-        let result = try? dbWriter.read { db -> ([SyncFeatureExport], [(String, String?, String?)]) in
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT match_key, artist, title, album, year, bpm, bpm_confidence, camelot, key_root, key_mode,
-                       energy, duration, tags, moods, attributes, mb_genres, popularity, loudness, isrc,
-                       recording_mbid, deezer_bpm, album_upc, label, release_date, explicit, deezer_genres, tags_model
-                FROM track_features WHERE bpm IS NOT NULL ORDER BY analyzed_at DESC, rowid DESC
-            """)
+        let result = try? dbWriter.read { db -> ([SyncFeatureExport], [(String, String?, String?)], String?) in
+            let maxUpdatedAt = try String.fetchOne(db, sql: "SELECT MAX(COALESCE(updated_at, analyzed_at)) FROM track_features")
+            let rows: [Row]
+            if let since, !since.isEmpty {
+                rows = try Row.fetchAll(db, sql: """
+                    SELECT match_key, artist, title, album, year, bpm, bpm_confidence, camelot, key_root, key_mode,
+                           energy, duration, tags, moods, attributes, mb_genres, popularity, loudness, isrc,
+                           recording_mbid, deezer_bpm, album_upc, label, release_date, explicit, deezer_genres, tags_model
+                    FROM track_features
+                    WHERE bpm IS NOT NULL AND COALESCE(updated_at, analyzed_at) > ?
+                    ORDER BY analyzed_at DESC, rowid DESC
+                """, arguments: [since])
+            } else {
+                rows = try Row.fetchAll(db, sql: """
+                    SELECT match_key, artist, title, album, year, bpm, bpm_confidence, camelot, key_root, key_mode,
+                           energy, duration, tags, moods, attributes, mb_genres, popularity, loudness, isrc,
+                           recording_mbid, deezer_bpm, album_upc, label, release_date, explicit, deezer_genres, tags_model
+                    FROM track_features WHERE bpm IS NOT NULL ORDER BY analyzed_at DESC, rowid DESC
+                """)
+            }
             var out: [SyncFeatureExport] = []
             out.reserveCapacity(rows.count)
             var position = [String: Int](minimumCapacity: rows.count)
@@ -2484,20 +2549,30 @@ public final class FeatureStore {
                 guard let g = r["genre"] as String?, !g.isEmpty else { return nil }
                 return (g, r["parent"] as String?, r["mbid"] as String?)
             }
-            return (out, taxonomy)
+            return (out, taxonomy, maxUpdatedAt)
         }
-        return result ?? ([], [])
+        return result ?? ([], [], nil)
     }
 
     /// Reads one rowid-paginated batch of raw embedding BLOBs (safe for async callers).
-    public func readEmbeddingBatch(afterRowid: Int64, limit: Int = 2000) throws
+    /// Pass `since` (ISO8601) to read only rows updated after that cursor.
+    public func readEmbeddingBatch(afterRowid: Int64, since: String? = nil, limit: Int = 2000) throws
         -> (lastRowid: Int64, items: [(matchKey: String, embedding: Data)]) {
         let chunk = try dbWriter.read { db -> [(rowid: Int64, matchKey: String, embedding: Data)] in
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT rowid, artist, album, title, embedding FROM track_features
-                WHERE rowid > ? AND embedding IS NOT NULL
-                ORDER BY rowid LIMIT ?
-            """, arguments: [afterRowid, max(100, limit)])
+            let rows: [Row]
+            if let since, !since.isEmpty {
+                rows = try Row.fetchAll(db, sql: """
+                    SELECT rowid, artist, album, title, embedding FROM track_features
+                    WHERE rowid > ? AND embedding IS NOT NULL AND COALESCE(updated_at, analyzed_at) > ?
+                    ORDER BY rowid LIMIT ?
+                """, arguments: [afterRowid, since, max(100, limit)])
+            } else {
+                rows = try Row.fetchAll(db, sql: """
+                    SELECT rowid, artist, album, title, embedding FROM track_features
+                    WHERE rowid > ? AND embedding IS NOT NULL
+                    ORDER BY rowid LIMIT ?
+                """, arguments: [afterRowid, max(100, limit)])
+            }
             return rows.compactMap { r in
                 guard let blob = r["embedding"] as Data?,
                       let rowid = r["rowid"] as Int64? else { return nil }

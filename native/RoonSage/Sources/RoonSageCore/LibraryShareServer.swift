@@ -635,8 +635,16 @@ public final class LibraryShareServer: @unchecked Sendable {
             // The event stream never produces a single body, so it cannot go
             // through `route`/`send`; it takes the connection over entirely.
             let targetInfo = Self.requestTarget(header)
-            if targetInfo.path.hasPrefix("/events") {
+            if targetInfo.path.hasPrefix("/events") || targetInfo.path.hasPrefix("/api/events") {
                 self.startEventStream(conn, header: header, loopback: loopback, peerIP: peerIP)
+                return
+            }
+
+            // Chunked Range-aware audio streaming for `/api/audio/{id}` (avoids loading large FLACs in RAM).
+            if (targetInfo.method == "GET" || targetInfo.method == "HEAD"),
+               targetInfo.path.hasPrefix("/api/audio/") {
+                self.startAudioStream(conn, target: targetInfo.target, method: targetInfo.method,
+                                      path: targetInfo.path, header: header, loopback: loopback, peerIP: peerIP)
                 return
             }
 
@@ -843,12 +851,138 @@ public final class LibraryShareServer: @unchecked Sendable {
         })
     }
 
+    /// Streams `/api/audio/{id}` in bounded 512 KB chunks with HTTP Range support and optional transcoding.
+    private static let audioStreamChunkBytes = 512 * 1024
+
+    private func startAudioStream(_ conn: NWConnection, target: String, method: String, path: String,
+                                  header: String, loopback: Bool, peerIP: String) {
+        if let denial = Self.authorize(method: method, path: path, header: header,
+                                       loopback: loopback, peerIP: peerIP) {
+            send(conn, status: denial.0, body: denial.1, ctype: denial.2, requestHeader: header)
+            return
+        }
+        let rawID = String(path.dropFirst("/api/audio/".count)).removingPercentEncoding ?? ""
+        guard !rawID.isEmpty, !rawID.contains(".."), !rawID.contains("\0") else {
+            send(conn, status: "400 Bad Request", body: Data("{\"detail\":\"Invalid track ID\"}".utf8),
+                 ctype: "application/json", requestHeader: header)
+            return
+        }
+        let qParams = UnifiedAPIRouter.queryParams(from: target)
+        let format = qParams["format"]?.lowercased()
+        let requestedBitrate = Int(qParams["bitrate"] ?? "") ?? (format == "opus" ? 128 : 192)
+        let headOnly = method == "HEAD"
+        let rangeHeader = Self.headerValue("Range", in: header)
+
+        Task {
+            let id = TrackKey.internalID(rawID)
+            let track = await self.database.unifiedTracks(ids: [id])[id]
+            let resolvedPath: String? = track?.filePath.flatMap { $0.isEmpty ? nil : $0 }
+                ?? track?.matchKey.flatMap { self.unifiedRouter.bridge.audioFilePath?($0) }
+                ?? self.unifiedRouter.bridge.audioFilePath?(rawID)
+            guard let sourcePath = resolvedPath, !sourcePath.isEmpty else {
+                self.send(conn, status: "404 Not Found", body: Data("{\"detail\":\"Audio file not found\"}".utf8),
+                          ctype: "application/json", requestHeader: header)
+                return
+            }
+            var finalPath = sourcePath
+            var ctype = UnifiedAPIRouter.audioMimeType(for: sourcePath)
+            if let format, format == "aac" || format == "opus",
+               let transcoder = self.unifiedRouter.bridge.transcodeAudio,
+               let result = await transcoder(sourcePath, format, requestedBitrate) {
+                finalPath = result.url.path
+                ctype = result.contentType
+            }
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: finalPath, isDirectory: &isDir), !isDir.boolValue,
+                  let attrs = try? FileManager.default.attributesOfItem(atPath: finalPath),
+                  let fileSize = attrs[.size] as? Int, fileSize > 0 else {
+                self.send(conn, status: "404 Not Found", body: Data("{\"detail\":\"Audio file unreadable\"}".utf8),
+                          ctype: "application/json", requestHeader: header)
+                return
+            }
+            let start: Int
+            let end: Int
+            let status: String
+            var rangeLine = ""
+            if let rangeHeader, rangeHeader.lowercased().hasPrefix("bytes=") {
+                guard let slice = Self.parseByteRange(rangeHeader, totalSize: fileSize) else {
+                    let resp = "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Type: \(ctype)\r\nAccept-Ranges: bytes\r\nContent-Range: bytes */\(fileSize)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    conn.send(content: Data(resp.utf8), completion: .contentProcessed { _ in
+                        conn.send(content: nil, isComplete: true, completion: .contentProcessed { _ in conn.cancel() })
+                    })
+                    return
+                }
+                start = slice.lowerBound
+                end = slice.upperBound - 1
+                status = "206 Partial Content"
+                rangeLine = "Content-Range: bytes \(start)-\(end)/\(fileSize)\r\n"
+            } else {
+                start = 0
+                end = fileSize - 1
+                status = "200 OK"
+            }
+            let totalLength = end - start + 1
+            var respHeader = "HTTP/1.1 \(status)\r\n"
+            respHeader += "Content-Type: \(ctype)\r\n"
+            respHeader += "Accept-Ranges: bytes\r\n"
+            respHeader += rangeLine
+            respHeader += "Content-Length: \(totalLength)\r\n"
+            respHeader += "Cache-Control: private, max-age=3600\r\n"
+            respHeader += "X-Content-Type-Options: nosniff\r\n"
+            respHeader += "Connection: close\r\n\r\n"
+
+            if headOnly {
+                conn.send(content: Data(respHeader.utf8), completion: .contentProcessed { _ in
+                    conn.send(content: nil, isComplete: true, completion: .contentProcessed { _ in conn.cancel() })
+                })
+                return
+            }
+            guard let handle = FileHandle(forReadingAtPath: finalPath) else {
+                self.send(conn, status: "500 Internal Server Error", body: Data("read failed".utf8), ctype: "text/plain")
+                return
+            }
+            do { try handle.seek(toOffset: UInt64(start)) } catch {
+                try? handle.close()
+                self.send(conn, status: "500 Internal Server Error", body: Data("seek failed".utf8), ctype: "text/plain")
+                return
+            }
+            func sendNext(remaining: Int) {
+                if remaining <= 0 {
+                    try? handle.close()
+                    conn.send(content: nil, isComplete: true, completion: .contentProcessed { _ in conn.cancel() })
+                    return
+                }
+                let want = min(Self.audioStreamChunkBytes, remaining)
+                guard let chunk = try? handle.read(upToCount: want), !chunk.isEmpty else {
+                    try? handle.close()
+                    conn.cancel()
+                    return
+                }
+                conn.send(content: chunk, completion: .contentProcessed { err in
+                    if err != nil { try? handle.close(); conn.cancel(); return }
+                    sendNext(remaining: remaining - chunk.count)
+                })
+            }
+            conn.send(content: Data(respHeader.utf8), completion: .contentProcessed { err in
+                if err != nil { try? handle.close(); conn.cancel(); return }
+                sendNext(remaining: totalLength)
+            })
+        }
+    }
+
     /// The actions of the older routes that a dashboard on this Mac may start: judging a discovery, a new round, and
     /// running a job that the scheduler already has. `authorize` opens only `/api/*` to such a dashboard, so they are
     /// repeated there one by one. `/discovery/play`, `/command` and `/settings` are left out on purpose.
     static func dashboardRoute(method: String, path: String) -> String? {
-        guard method == "POST", path.hasPrefix("/api/") else { return nil }
+        guard path.hasPrefix("/api/") else { return nil }
         let route = String(path.dropFirst("/api".count))
+        if method == "GET" || method == "HEAD" {
+            if ["/discovery/recommendations", "/discovery/run-status", "/discovery/fragment", "/system/tasks"].contains(route) {
+                return route
+            }
+            return nil
+        }
+        guard method == "POST" else { return nil }
         if ["/discovery/accept", "/discovery/reject", "/discovery/run"].contains(route) { return route }
         let parts = route.split(separator: "/", omittingEmptySubsequences: false)
         return parts.count == 5 && route.hasPrefix("/system/tasks/") && !parts[3].isEmpty && parts[4] == "run" ? route : nil

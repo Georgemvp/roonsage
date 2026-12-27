@@ -43,11 +43,20 @@ public actor PlaybackEventHub {
     private var ticker: Task<Void, Never>?
     /// Last body digest per zone, so we push changes rather than repeats.
     private var lastDigest: [String: String] = [:]
+    private var lastRoonNowDigest: String?
     private var lastKeepalive = Date.distantPast
 
     public init() {}
 
     public var subscriberCount: Int { subscribers.count }
+
+    /// Broadcast an arbitrary named event (`mix`, `discovery`, `analyzer`, etc.) to all connected streams.
+    public func publish(event: String, payload: [String: Any]) {
+        guard !subscribers.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: payload, options: []) else { return }
+        let frame = Self.frame(event: event, data: data)
+        for sub in subscribers.values { sub.write(frame) }
+    }
 
     /// Register a stream. `write` receives fully-framed SSE bytes. Returns the id
     /// to pass to `unsubscribe` when the connection dies.
@@ -59,6 +68,7 @@ public actor PlaybackEventHub {
         // Also drop this zone's remembered digest so the next tick re-evaluates
         // from scratch rather than assuming the newcomer has seen it.
         lastDigest[key] = nil
+        lastRoonNowDigest = nil
         startTickerIfNeeded()
         return id
     }
@@ -69,6 +79,7 @@ public actor PlaybackEventHub {
             ticker?.cancel()
             ticker = nil
             lastDigest.removeAll()
+            lastRoonNowDigest = nil
         }
     }
 
@@ -103,6 +114,21 @@ public actor PlaybackEventHub {
                 }
             }
 
+            // Broadcast unified `roon_now` event to global subscribers whenever any zone changes state/track/volume.
+            if subscribers.values.contains(where: { $0.zoneKey.isEmpty }) {
+                let nowRows = await Self.currentRoonNowPayload()
+                if let nowData = try? JSONSerialization.data(withJSONObject: nowRows, options: [.sortedKeys]) {
+                    let digest = HTTPPayload.etag(for: nowData)
+                    if lastRoonNowDigest != digest {
+                        lastRoonNowDigest = digest
+                        let frame = Self.frame(event: "roon_now", data: nowData)
+                        for sub in subscribers.values where sub.zoneKey.isEmpty {
+                            sub.write(frame)
+                        }
+                    }
+                }
+            }
+
             if Date().timeIntervalSince(lastKeepalive) >= Self.keepaliveInterval {
                 lastKeepalive = Date()
                 for sub in subscribers.values { sub.write(Self.keepaliveFrame) }
@@ -110,5 +136,29 @@ public actor PlaybackEventHub {
 
             try? await Task.sleep(nanoseconds: UInt64(Self.tickInterval * 1_000_000_000))
         }
+    }
+
+    private static func currentRoonNowPayload() async -> [String: Any] {
+        let zones = await MainActor.run { RoonClient.shared.zones }
+        let sorted = zones.sorted { ($0.state == .playing ? 0 : 1, $0.displayName) < ($1.state == .playing ? 0 : 1, $1.displayName) }
+        var rows: [[String: Any]] = []
+        for z in sorted {
+            guard let np = z.nowPlaying, !np.title.isEmpty else { continue }
+            var volume: Any = NSNull()
+            if let out = z.outputs.first(where: { $0.volume != nil }), let v = out.volume {
+                let steps = v.type == "incremental"
+                volume = [
+                    "output_id": out.id, "type": v.type ?? "number", "min": v.min, "max": v.max,
+                    "value": steps ? NSNull() : v.value as Any, "step": v.step, "is_muted": v.isMuted,
+                ] as [String: Any]
+            }
+            rows.append([
+                "zone_id": z.id, "zone": z.displayName, "display_name": z.displayName, "state": z.state.rawValue,
+                "title": np.title, "artist": np.artist ?? "", "album": np.album ?? "",
+                "length": np.length ?? NSNull(), "position": z.seekPosition.map { Int($0) } ?? NSNull(),
+                "volume": volume,
+            ])
+        }
+        return ["zones": rows]
     }
 }

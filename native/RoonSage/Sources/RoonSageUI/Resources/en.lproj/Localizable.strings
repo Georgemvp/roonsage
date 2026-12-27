@@ -1752,3 +1752,5 @@
 "unified.bucketHeard" = "Heard";
 "unified.bucketArtist" = "Same artist";
 "unified.bucketNew" = "New";
+"analyzer.settings.showMenuBarIcon" = "Show menu bar icon";
+"analyzer.settings.showMenuBarIconHelp" = "Hide the extra icon when you monitor RoonSage from MacStatus.";

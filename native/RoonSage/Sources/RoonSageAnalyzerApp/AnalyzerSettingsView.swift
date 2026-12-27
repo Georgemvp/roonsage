@@ -249,6 +249,15 @@ struct AnalyzerSettingsView: View {
             }
             Toggle(LS("analyzer.devices.enforce"), isOn: $model.enforceToken)
             Toggle(LS("analyzer.settings.launchAtLogin"), isOn: $model.launchAtLogin)
+            Toggle(LS("analyzer.settings.showMenuBarIcon"), isOn: Binding(
+                get: { UserDefaults.standard.object(forKey: "analyzer.showMenuBarIcon") as? Bool ?? true },
+                set: {
+                    UserDefaults.standard.set($0, forKey: "analyzer.showMenuBarIcon")
+                    AnalyzerMenuBarController.shared.setVisible($0)
+                }
+            ))
+            Text(LS("analyzer.settings.showMenuBarIconHelp"))
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 

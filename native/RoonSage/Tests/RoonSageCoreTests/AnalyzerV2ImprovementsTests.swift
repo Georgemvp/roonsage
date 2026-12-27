@@ -106,6 +106,51 @@ final class AnalyzerV2ImprovementsTests: XCTestCase {
         XCTAssertEqual(deltaEmbeds.count, 1)
         let localExport = store.exportForLocalSync()
         XCTAssertEqual(localExport.features.count, 2)
+        XCTAssertNotNil(localExport.maxUpdatedAt)
+
+        let deltaLocal = store.exportForLocalSync(since: oldCursor)
+        XCTAssertEqual(deltaLocal.features.count, 1)
+        XCTAssertEqual(deltaLocal.features.first?.matchKey, "artist\u{1f}t1")
+
+        let deltaBatch = try store.readEmbeddingBatch(afterRowid: 0, since: oldCursor, limit: 100)
+        XCTAssertEqual(deltaBatch.items.count, 1)
+    }
+
+    func testStatsUsesCoveringIndex() throws {
+        let dbPath = dir + "/analyzer.db"
+        let store = try FeatureStore(path: dbPath)
+        try store.upsertBatch([makeRow(key: "t1", path: "/m/1.flac", loudness: -9.0, tags: "[\"jazz\"]")])
+        let plan = try DatabaseQueue(path: dbPath).read { db in
+            try Row.fetchAll(db, sql: """
+                EXPLAIN QUERY PLAN
+                SELECT
+                    COUNT(*) AS total,
+                    COUNT(embedding_model) AS embedded,
+                    SUM(CASE WHEN embedding_model LIKE '%-v3' THEN 1 ELSE 0 END) AS clap_v3,
+                    SUM(CASE WHEN tags IS NOT NULL THEN 1 ELSE 0 END) AS tagged,
+                    SUM(CASE WHEN tags_model = ? THEN 1 ELSE 0 END) AS clap_tagged,
+                    SUM(CASE WHEN embedding_model IS NOT NULL AND (CASE WHEN attributes IS NOT NULL THEN 1 ELSE 0 END) = 0 THEN 1 ELSE 0 END) AS missing_attrs,
+                    SUM(CASE WHEN embedding_model IS NOT NULL AND (CASE WHEN attributes IS NOT NULL THEN 1 ELSE 0 END) = 1 AND (CASE WHEN attributes LIKE '%"arousal"%' THEN 1 ELSE 0 END) = 0 THEN 1 ELSE 0 END) AS missing_arousal,
+                    SUM(CASE WHEN mb_genres IS NOT NULL THEN 1 ELSE 0 END) AS mb_genres,
+                    SUM(CASE WHEN deezer_genres IS NOT NULL THEN 1 ELSE 0 END) AS deezer_genres,
+                    SUM(CASE WHEN popularity IS NOT NULL THEN 1 ELSE 0 END) AS popularity,
+                    SUM(CASE WHEN loudness IS NOT NULL THEN 1 ELSE 0 END) AS loudness,
+                    SUM(CASE WHEN (CASE WHEN native_camelot IS NOT NULL THEN native_key_model ELSE key_model END) = ? THEN 1 ELSE 0 END) AS current_key,
+                    SUM(CASE WHEN (isrc IS NOT NULL AND isrc != '') OR (recording_mbid IS NOT NULL AND recording_mbid != '') OR (release_track_mbid IS NOT NULL AND release_track_mbid != '') THEN 1 ELSE 0 END) AS hard_id,
+                    SUM(CASE WHEN isrc IS NOT NULL AND isrc != '' THEN 1 ELSE 0 END) AS isrc_count
+                FROM track_features
+                """, arguments: [ClapTagVocabulary.version, KeyAnalyzer.model])
+                .compactMap { $0["detail"] as String? }
+                .joined(separator: " | ")
+        }
+        XCTAssertTrue(plan.contains("COVERING INDEX idx_tf_stats_cover"), "Expected covering index, got: \(plan)")
+        let s = store.stats()
+        XCTAssertEqual(s.total, 1)
+        XCTAssertEqual(s.embedded, 1)
+        XCTAssertEqual(s.tagged, 1)
+        XCTAssertEqual(s.loudness, 1)
+        let kp = store.keyProgressCounts()
+        XCTAssertEqual(kp.total, 1)
     }
 
     // MARK: - Single-pass AudioDecoder

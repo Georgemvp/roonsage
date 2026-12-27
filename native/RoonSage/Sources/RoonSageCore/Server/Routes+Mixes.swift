@@ -129,12 +129,18 @@ extension UnifiedAPIRouter {
         if method == "GET", path == "/api/results" {
             let limit = Int(query["limit"] ?? "40") ?? 40
             let rows = await database.listMixResults(limit: limit)
+            let artIDs = Array(Set(rows.compactMap { $0.artKey.map(TrackKey.internalID) }))
+            let artTracks = artIDs.isEmpty ? [:] : await database.unifiedTracks(ids: artIDs)
             return Self.jsonResponse([
                 "results": rows.map { r in
-                    [
+                    let albumKey = r.artKey.flatMap { artTracks[TrackKey.internalID($0)]?.albumKey }
+                    let artURL: Any = albumKey.map { "/api/art/\($0)" } ?? NSNull()
+                    return [
                         "id": r.id, "result_type": r.resultType, "type": r.resultType, "title": r.title,
                         "subtitle": Self.orNull(r.subtitle), "prompt": Self.orNull(r.prompt), "track_count": r.trackCount,
-                        "art_key": Self.orNull(r.artKey), "art_rating_key": Self.orNull(r.artKey), "created_at": r.createdAt,
+                        "art_key": Self.orNull(r.artKey), "art_rating_key": Self.orNull(r.artKey),
+                        "album_key": Self.orNull(albumKey), "art_url": artURL,
+                        "created_at": r.createdAt,
                         // The tracks come with the result itself; older apps can't do without the field.
                         "snapshot_json": "[]",
                     ] as [String: Any]
@@ -157,6 +163,43 @@ extension UnifiedAPIRouter {
             if method == "DELETE" {
                 try? await database.deleteMixResult(id: id)
                 return Self.jsonResponse(["deleted": true])
+            }
+        }
+
+        // Server-side "Mijn wens" state (shared across MacStatus, WebApp, iOS & MCP)
+        if path == "/api/wish" {
+            if method == "GET" {
+                let state = await database.loadWishState()
+                let currentObj: Any = state.currentJSON
+                    .flatMap { $0.data(using: .utf8) }
+                    .flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? NSNull()
+                let historyObj: Any = state.historyJSON.data(using: .utf8)
+                    .flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? [Any]()
+                return Self.jsonResponse([
+                    "current": currentObj,
+                    "history": historyObj,
+                    "updated_at": Self.orNull(state.updatedAt),
+                ])
+            }
+            if method == "PUT" {
+                let d = Self.parseJSONBody(body)
+                let currentJSON: String? = {
+                    guard let c = d["current"], !(c is NSNull),
+                          let data = try? JSONSerialization.data(withJSONObject: c) else { return nil }
+                    return String(data: data, encoding: .utf8)
+                }()
+                let historyJSON: String = {
+                    guard let h = d["history"], JSONSerialization.isValidJSONObject(h),
+                          let data = try? JSONSerialization.data(withJSONObject: h) else { return "[]" }
+                    return String(data: data, encoding: .utf8) ?? "[]"
+                }()
+                do {
+                    let updatedAt = try await database.saveWishState(currentJSON: currentJSON, historyJSON: historyJSON)
+                    await PlaybackEventHub.shared.publish(event: "mix", payload: ["kind": "wish", "updated_at": updatedAt])
+                    return Self.jsonResponse(["ok": true, "updated_at": updatedAt])
+                } catch {
+                    return Self.errorResponse("500 Internal Server Error", error.localizedDescription)
+                }
             }
         }
 

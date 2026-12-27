@@ -5,6 +5,7 @@ import SwiftUI
 
 @MainActor
 struct AnalyzerMenuBarContent: View {
+    var onOpenMain: (() -> Void)? = nil
     @Environment(AnalyzerModel.self) private var model
     @Environment(AnalyzerUpdater.self) private var updater
     @Environment(RoonClient.self) private var client
@@ -155,7 +156,11 @@ struct AnalyzerMenuBarContent: View {
     private var footerActions: some View {
         HStack {
             Button(LS("analyzer.menubar.open")) {
-                openWindow(id: "main")
+                if let onOpenMain {
+                    onOpenMain()
+                } else {
+                    openWindow(id: "main")
+                }
                 NSApp.activate(ignoringOtherApps: true)
             }
             .buttonStyle(.borderedProminent)

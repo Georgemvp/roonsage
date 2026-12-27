@@ -1027,6 +1027,15 @@ enum Schema {
             }
         }
 
+        migrator.registerMigration("v58_wish_state") { db in
+            try db.create(table: "wish_state", ifNotExists: true) { t in
+                t.primaryKey("id", .integer).check { $0 == 1 }
+                t.column("current_json", .text)
+                t.column("history_json", .text).notNull().defaults(to: "[]")
+                t.column("updated_at", .text).notNull()
+            }
+        }
+
         try migrator.migrate(db)
     }
 }

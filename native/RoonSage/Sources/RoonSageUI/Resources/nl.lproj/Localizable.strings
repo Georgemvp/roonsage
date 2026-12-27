@@ -1752,3 +1752,5 @@
 "unified.bucketHeard" = "Bekend";
 "unified.bucketArtist" = "Zelfde artiest";
 "unified.bucketNew" = "Nieuw";
+"analyzer.settings.showMenuBarIcon" = "Toon menubalkicoon";
+"analyzer.settings.showMenuBarIconHelp" = "Verberg het extra icoon als je RoonSage vanuit MacStatus volgt.";

@@ -173,6 +173,12 @@ final class AnalyzerModel {
     private var server: HTTPServer?
     private var clap: CLAPModel?
     private let clapBox = CLAPBox()
+    private let stateSnapshotBox = OSAllocatedUnfairLock<(paused: Bool, activeStages: [String])>(initialState: (false, []))
+
+    private func publishStateSnapshot() {
+        let snap = (paused: isPausedAll, activeStages: activeStageNames())
+        stateSnapshotBox.withLock { $0 = snap }
+    }
 
     private nonisolated func currentCLAP() -> CLAPModel? {
         clapBox.get()
@@ -187,7 +193,12 @@ final class AnalyzerModel {
     private var calibrationLoop: Task<Void, Never>?
     private var upkeepLoop: Task<Void, Never>?
     private var revisionRefreshTask: Task<Void, Never>?
+    private var memoryPressureSource: (any DispatchSourceMemoryPressure)?
+    private var autoPausedForMemory = false
     private var watchdog: MainThreadWatchdog?
+    private static let softMemoryEvictMB = 1500
+    private static let hardMemoryPauseMB = 2500
+    private static let memoryResumeMB = 1200
     private var lastWalkEnd: Date?
     /// Something asked for the pipeline while it was busy: a change in the music folder, a drive that came back, a
     /// model that finished loading. It runs once more when it is done.
@@ -376,6 +387,7 @@ final class AnalyzerModel {
         reconfigureWatcher()
         observeVolumes()
         startWatchdog()
+        registerMemoryPressureMonitor()
 
         if let store {
             Task { [weak self] in
@@ -405,8 +417,9 @@ final class AnalyzerModel {
         localAddresses = Self.detectLocalIPv4Addresses()
         diagnostics = AnalyzerDiagnostics.shared.snapshot()
         guard let store else { return }
+        let statsMaxAge: TimeInterval = isAnyWorkerActive ? 5 : 30
         Task { [weak self] in
-            let s = await Task.detached(priority: .utility) { store.stats(maxAge: 5) }.value
+            let s = await Task.detached(priority: .utility) { store.stats(maxAge: statsMaxAge) }.value
             guard let self else { return }
             self.stats = s
             self.publishFeatureRevision()
@@ -670,10 +683,12 @@ final class AnalyzerModel {
         popularityEnricher?.cancel()
         calibrationBackfill?.cancel()
         status = LS("analyzer.status.paused")
+        publishStateSnapshot()
     }
 
     func resumeAll() {
         isPausedAll = false
+        publishStateSnapshot()
         runFullPipeline()
     }
 
@@ -693,6 +708,9 @@ final class AnalyzerModel {
         guard let store, !musicPath.isEmpty, !isAnalyzing else { return }
         isPausedAll = false
         Task { [weak self] in
+            if let db = RoonClient.shared.database {
+                try? await db.setSyncState(key: "local_feature_sync_at", value: "")
+            }
             _ = await Task.detached(priority: .userInitiated) {
                 AnalyzerIssues.shared.write("mark all for reanalysis") {
                     _ = try store.markAllForReanalysis()
@@ -1271,6 +1289,15 @@ final class AnalyzerModel {
             audioFilePath: { matchKey in
                 storeRef.filePath(forMatchKey: matchKey)
             },
+            transcodeAudio: { sourcePath, format, bitrate in
+                guard let codec = AudioTranscoder.Codec(rawValue: format),
+                      AudioTranscoder.shouldTranscode(sourcePath: sourcePath, requestedKbps: bitrate),
+                      let result = await AudioTranscoder.shared.transcoded(
+                          sourcePath: sourcePath, kbps: bitrate, codec: codec) else {
+                    return nil
+                }
+                return (url: result.url, contentType: result.codec.contentType)
+            },
             analyzerHealth: { [weak self] in
                 let st = storeRef.stats(maxAge: 30)
                 let clapReady = self?.currentCLAP() != nil
@@ -1282,6 +1309,43 @@ final class AnalyzerModel {
                     "tagged": st.tagged,
                     "loudness": st.loudness,
                 ]
+            },
+            analyzerProgress: { [weak self] in
+                let kp = storeRef.keyProgressCounts()
+                let snap = self?.stateSnapshotBox.withLock { $0 } ?? (paused: false, activeStages: [])
+                let pct = kp.total > 0 ? ((Double(kp.done) / Double(kp.total)) * 1000).rounded() / 10 : 0.0
+                return [
+                    "available": true,
+                    "total": kp.total,
+                    "current_key": kp.done,
+                    "open": kp.open,
+                    "not_found": kp.notFound,
+                    "done": kp.open == 0,
+                    "pct": pct,
+                    "per_hour": kp.perHour,
+                    "last_at": kp.lastAt as Any? ?? NSNull(),
+                    "key_model": KeyAnalyzer.model,
+                    "is_paused": snap.paused,
+                    "active_stages": snap.activeStages,
+                ]
+            },
+            analyzerUnreadable: {
+                storeRef.unreadableFiles(limit: 1000).map { f in
+                    [
+                        "path": f.path,
+                        "last_error": f.lastError as Any? ?? NSNull(),
+                        "attempts": f.attempts,
+                        "last_at": f.lastAt,
+                    ] as [String: Any]
+                }
+            },
+            setAnalyzerPaused: { [weak self] pause in
+                await MainActor.run {
+                    guard let self else { return false }
+                    self.autoPausedForMemory = false
+                    if pause { self.pauseAll() } else { self.resumeAll() }
+                    return self.isPausedAll
+                }
             },
             analyzerDiagnostics: {
                 AnalyzerDiagnostics.shared.exportJSON(pretty: false)
@@ -1428,9 +1492,13 @@ final class AnalyzerModel {
     private nonisolated static func performLocalFeatureSync(store: FeatureStore, database db: DatabaseManager) async -> DatabaseManager.AudioFeatureDiagnostic? {
         let startedAt = ContinuousClock.now
         var hadError = false
-        let diag = await Task.detached(priority: .utility) { () -> (DatabaseManager.AudioFeatureDiagnostic?, Bool) in
+        let existingCount = (try? await db.audioFeatureCount()) ?? 0
+        let storedCursor = (try? db.syncStateValue(forKey: "local_feature_sync_at")) ?? nil
+        let since: String? = (existingCount > 0 && !(storedCursor ?? "").isEmpty) ? storedCursor : nil
+
+        let diag = await Task.detached(priority: .utility) { () -> (DatabaseManager.AudioFeatureDiagnostic?, Bool, String?) in
             var failed = false
-            var (exports, taxonomy) = store.exportForLocalSync()
+            var (exports, taxonomy, maxUpdatedAt) = store.exportForLocalSync(since: since)
             var features: [DatabaseManager.AudioFeatureRow] = []
             var identities: [DatabaseManager.FeatureIdentity] = []
             var years: [(matchKey: String, year: Int)] = []
@@ -1483,30 +1551,42 @@ final class AnalyzerModel {
             }
             exports.removeAll()
 
-            do { try await db.upsertAudioFeatures(features) } catch { recordSyncError("upsertAudioFeatures", error); failed = true }
-            features.removeAll()
+            if !features.isEmpty {
+                do { try await db.upsertAudioFeatures(features) } catch { recordSyncError("upsertAudioFeatures", error); failed = true }
+                features.removeAll()
+            }
 
             var d: DatabaseManager.AudioFeatureDiagnostic?
-            do { d = try await db.reconcileFeatureMatches(identities, apply: true) } catch { recordSyncError("reconcileFeatureMatches", error); failed = true }
-            identities.removeAll()
+            if !identities.isEmpty {
+                do { d = try await db.reconcileFeatureMatches(identities, apply: true) } catch { recordSyncError("reconcileFeatureMatches", error); failed = true }
+                identities.removeAll()
+            }
 
-            do { _ = try await db.ingestLocalTracks(localRows) } catch { recordSyncError("ingestLocalTracks", error); failed = true }
-            localRows.removeAll()
+            if !localRows.isEmpty {
+                do { _ = try await db.ingestLocalTracks(localRows) } catch { recordSyncError("ingestLocalTracks", error); failed = true }
+                localRows.removeAll()
+            }
 
-            do { _ = try await db.applyTrackYears(years) } catch { recordSyncError("applyTrackYears", error); failed = true }
-            years.removeAll()
+            if !years.isEmpty {
+                do { _ = try await db.applyTrackYears(years) } catch { recordSyncError("applyTrackYears", error); failed = true }
+                years.removeAll()
+            }
 
-            do { _ = try await db.upsertMBGenres(genres) } catch { recordSyncError("upsertMBGenres", error); failed = true }
-            genres.removeAll()
+            if !genres.isEmpty {
+                do { _ = try await db.upsertMBGenres(genres) } catch { recordSyncError("upsertMBGenres", error); failed = true }
+                genres.removeAll()
+            }
 
-            do { _ = try await db.upsertDeezerGenres(deezerGenres) } catch { recordSyncError("upsertDeezerGenres", error); failed = true }
-            deezerGenres.removeAll()
+            if !deezerGenres.isEmpty {
+                do { _ = try await db.upsertDeezerGenres(deezerGenres) } catch { recordSyncError("upsertDeezerGenres", error); failed = true }
+                deezerGenres.removeAll()
+            }
 
             if !taxonomy.isEmpty {
                 do { try await db.upsertGenreTaxonomy(taxonomy) } catch { recordSyncError("upsertGenreTaxonomy", error); failed = true }
                 taxonomy.removeAll()
             }
-            return (d, failed)
+            return (d, failed, maxUpdatedAt)
         }.value
         hadError = diag.1
 
@@ -1516,7 +1596,7 @@ final class AnalyzerModel {
             nonisolated(unsafe) let s = store
             do {
                 let page = try await Task.detached(priority: .utility, operation: {
-                    try s.readEmbeddingBatch(afterRowid: currentCursor, limit: 2000)
+                    try s.readEmbeddingBatch(afterRowid: currentCursor, since: since, limit: 2000)
                 }).value
                 guard !page.items.isEmpty else { break }
                 cursor = page.lastRowid
@@ -1526,6 +1606,10 @@ final class AnalyzerModel {
                 hadError = true
                 break
             }
+        }
+
+        if !hadError, let nextCursor = diag.2, !nextCursor.isEmpty {
+            try? await db.setSyncState(key: "local_feature_sync_at", value: nextCursor)
         }
 
         _ = malloc_zone_pressure_relief(nil, 0)
@@ -1558,6 +1642,7 @@ final class AnalyzerModel {
                 self.issues = AnalyzerIssues.shared.snapshot()
                 let mem = Self.currentMemoryFootprintMB()
                 self.memoryUsageMB = mem
+                self.evaluateMemoryPressure(currentMB: mem, critical: false)
                 let activeWorkers = self.activeStageNames().count
                 let cache = await self.server?.cacheStats() ?? (entries: 0, bytes: 0, hits: 0, misses: 0, coalesced: 0)
                 if let store = self.store {
@@ -1583,6 +1668,7 @@ final class AnalyzerModel {
     }
 
     private func updateStageTelemetry() {
+        publishStateSnapshot()
         let d = AnalyzerDiagnostics.shared
         d.updateStageProgress(stage: "audio", done: analyze?.scanned ?? 0, active: isAnalyzing)
         d.updateStageProgress(stage: "loudness", done: loudness?.done ?? 0, active: isLoudnessBackfilling)
@@ -1593,6 +1679,48 @@ final class AnalyzerModel {
         d.updateStageProgress(stage: "mb_genres", done: (enrich?.checked ?? 0) + (enrich?.albums ?? 0), active: isEnriching)
         d.updateStageProgress(stage: "deezer_genres", done: deezerGenre?.checked ?? 0, active: isDeezerGenreEnriching)
         d.updateStageProgress(stage: "popularity", done: popularity?.checked ?? 0, active: isPopularityEnriching)
+    }
+
+    // MARK: - Self-regulating Memory Pressure Guard
+
+    private func registerMemoryPressureMonitor() {
+        guard memoryPressureSource == nil else { return }
+        let src = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
+        src.setEventHandler { [weak self] in
+            guard let self else { return }
+            let event = src.data
+            let isCritical = event.contains(.critical)
+            let mem = Self.currentMemoryFootprintMB()
+            Task { @MainActor in
+                self.memoryUsageMB = mem
+                self.evaluateMemoryPressure(currentMB: mem, critical: isCritical)
+            }
+        }
+        memoryPressureSource = src
+        src.resume()
+    }
+
+    private func evaluateMemoryPressure(currentMB mem: Int, critical: Bool) {
+        if critical || mem >= Self.hardMemoryPauseMB {
+            server?.clearCaches()
+            _ = malloc_zone_pressure_relief(nil, 0)
+            if !isPausedAll {
+                pauseAll()
+                autoPausedForMemory = true
+                Log.warning("memory_self_throttled: paused workers at \(mem) MB (critical=\(critical))", category: .audio)
+                AnalyzerIssues.shared.record("memory_self_throttled", "paused workers at \(mem) MB")
+                Task { await PlaybackEventHub.shared.publish(event: "analyzer", payload: ["paused": true, "memoryMB": mem, "reason": "memory_self_throttled"]) }
+            }
+        } else if mem >= Self.softMemoryEvictMB {
+            server?.clearCaches()
+            _ = malloc_zone_pressure_relief(nil, 0)
+            Log.info("memory guard: evicted caches at \(mem) MB", category: .audio)
+        } else if autoPausedForMemory, mem < Self.memoryResumeMB {
+            autoPausedForMemory = false
+            resumeAll()
+            Log.info("memory guard: resumed workers at \(mem) MB", category: .audio)
+            Task { await PlaybackEventHub.shared.publish(event: "analyzer", payload: ["paused": false, "memoryMB": mem]) }
+        }
     }
 
     // MARK: - Diagnostics Helpers
