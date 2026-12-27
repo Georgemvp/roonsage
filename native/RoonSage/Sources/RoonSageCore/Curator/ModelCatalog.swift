@@ -17,12 +17,17 @@ public enum ModelCatalog {
         public let legacy: Bool
         /// `reasoning_effort` to send; nil for models that take a temperature.
         public var effort: String?
+        /// Price of input that the provider still had from an earlier call; nil when that isn't known.
+        public var cachedInputCostPerMillion: Double?
 
-        public func estimatedCost(promptTokens: Int, completionTokens: Int) -> Double {
+        /// `promptTokens` includes `cachedTokens`.
+        public func estimatedCost(promptTokens: Int, completionTokens: Int, cachedTokens: Int = 0) -> Double {
             let isLong = (longContextThreshold.map { promptTokens > $0 }) ?? false
             let inRate = isLong ? (longInputCostPerMillion ?? inputCostPerMillion) : inputCostPerMillion
             let outRate = isLong ? (longOutputCostPerMillion ?? outputCostPerMillion) : outputCostPerMillion
-            return (Double(promptTokens) * inRate + Double(completionTokens) * outRate) / 1_000_000.0
+            let cached = min(max(cachedTokens, 0), promptTokens)
+            let cachedRate = isLong ? inRate : (cachedInputCostPerMillion ?? inRate)
+            return (Double(promptTokens - cached) * inRate + Double(cached) * cachedRate + Double(completionTokens) * outRate) / 1_000_000.0
         }
     }
 
@@ -50,37 +55,41 @@ public enum ModelCatalog {
               inputCostPerMillion: 1.50, outputCostPerMillion: 9.00, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false),
         Entry(provider: "gemini", model: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", context: 1_000_000,
               inputCostPerMillion: 0.30, outputCostPerMillion: 2.50, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false),
-        // Mistral
+        // Mistral — prices and dates from docs.mistral.ai/models, checked 2026-12-26
+        Entry(provider: "mistral", model: "mistral-large-latest", label: "Mistral Large 4", context: 1_000_000,
+              inputCostPerMillion: 0.70, outputCostPerMillion: 2.10, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false, effort: "low", cachedInputCostPerMillion: 0.07),
         Entry(provider: "mistral", model: "mistral-5-flash", label: "Mistral 5 Flash", context: 1_000_000,
-              inputCostPerMillion: 0.21, outputCostPerMillion: 0.60, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false, effort: "low"),
-        Entry(provider: "mistral", model: "mistral-medium-latest", label: "Mistral Medium", context: 128_000,
-              inputCostPerMillion: 0.40, outputCostPerMillion: 2.00, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false),
-        Entry(provider: "mistral", model: "mistral-large-latest", label: "Mistral Large", context: 256_000,
-              inputCostPerMillion: 0.50, outputCostPerMillion: 1.50, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false),
-        Entry(provider: "mistral", model: "mistral-small-latest", label: "Mistral Small", context: 128_000,
-              inputCostPerMillion: 0.10, outputCostPerMillion: 0.30, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false),
+              inputCostPerMillion: 0.21, outputCostPerMillion: 0.60, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false, effort: "low", cachedInputCostPerMillion: 0.025),
+        Entry(provider: "mistral", model: "mistral-5-nano", label: "Mistral 5 Nano", context: 1_000_000,
+              inputCostPerMillion: 0.105, outputCostPerMillion: 0.30, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false, effort: "low", cachedInputCostPerMillion: 0.0125),
+        Entry(provider: "mistral", model: "zai-glm-5-3-flash", label: "GLM 5.3 Flash (Z.ai)", context: 1_000_000,
+              inputCostPerMillion: 0.15, outputCostPerMillion: 0.50, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false, effort: "low", cachedInputCostPerMillion: 0.03),
+        Entry(provider: "mistral", model: "deepseek-v4-1-flash-1017", label: "DeepSeek V4.1 Flash", context: 1_000_000,
+              inputCostPerMillion: 0.30, outputCostPerMillion: 1.20, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false, effort: "low", cachedInputCostPerMillion: 0.007),
+        Entry(provider: "mistral", model: "mistral-small-latest", label: "Mistral Small 4", context: 256_000,
+              inputCostPerMillion: 0.15, outputCostPerMillion: 0.60, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false),
+        // Deprecated since 2026-10-31, gone on 2027-04-30; Mistral names Large 4 as the replacement.
+        Entry(provider: "mistral", model: "mistral-medium-latest", label: "Mistral Medium 3.5", context: 256_000,
+              inputCostPerMillion: 1.50, outputCostPerMillion: 7.50, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: true, cachedInputCostPerMillion: 0.15),
     ]
 
-    public static func estimateCost(provider: String, model: String, promptTokens: Int, completionTokens: Int) -> Double {
-        let vendor = provider.lowercased()
-        if vendor == "ollama" || vendor == "custom" { return 0 }
-        if let entry = entries.first(where: { $0.provider == vendor && $0.model == model }) {
-            return entry.estimatedCost(promptTokens: promptTokens, completionTokens: completionTokens)
-        }
-        return 0
+    static func entry(vendor: String, model: String) -> Entry? {
+        entries.first { $0.provider == vendor && $0.model == model }
     }
 
     /// Cost for the configured connection. A "Custom" base URL that points at a known vendor
     /// (`https://api.mistral.ai`) is billed by that vendor, so it is priced like it.
-    public static func estimateCost(config: LLMConfig, promptTokens: Int, completionTokens: Int) -> Double {
-        estimateCost(provider: vendor(of: config), model: config.effectiveModel,
-                     promptTokens: promptTokens, completionTokens: completionTokens)
+    public static func estimateCost(config: LLMConfig, promptTokens: Int, completionTokens: Int, cachedTokens: Int = 0) -> Double {
+        entry(vendor: vendor(of: config), model: config.effectiveModel)?
+            .estimatedCost(promptTokens: promptTokens, completionTokens: completionTokens, cachedTokens: cachedTokens) ?? 0
     }
 
     static func vendor(of config: LLMConfig) -> String {
-        guard config.provider == .custom, let host = URL(string: config.baseURL)?.host()?.lowercased() else {
-            return config.provider.rawValue.lowercased()
-        }
+        vendor(provider: config.provider, url: URL(string: config.baseURL))
+    }
+
+    static func vendor(provider: LLMConfig.Provider, url: URL?) -> String {
+        guard provider == .custom, let host = url?.host()?.lowercased() else { return provider.rawValue.lowercased() }
         let known = ["mistral.ai": "mistral", "openai.com": "openai", "googleapis.com": "gemini"]
         return known.first { host == $0.key || host.hasSuffix("." + $0.key) }?.value ?? "custom"
     }

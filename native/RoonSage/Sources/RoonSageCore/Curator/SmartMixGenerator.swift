@@ -198,7 +198,8 @@ public enum SmartMixGenerator {
                 askAI: askAI ?? { system, user, maxTokens in
                     try await LLMClient.shared.completeWithUsage(
                         system: system, user: user, config: llmConfig, jsonMode: true,
-                        temperature: 0.4, maxTokens: maxTokens, timeout: 300
+                        temperature: 0.4, maxTokens: maxTokens, timeout: 300,
+                        purpose: request.scheduleID == nil ? .mix : .scheduled
                     )
                 },
                 runID: runID, started: started, trace: trace, emit: emit
@@ -240,7 +241,8 @@ public enum SmartMixGenerator {
         func spent(_ reply: LLMClient.CompletionWithUsage, config: LLMConfig) {
             tokens += reply.totalTokens
             cost += ModelCatalog.estimateCost(
-                config: config, promptTokens: reply.promptTokens, completionTokens: reply.completionTokens)
+                config: config, promptTokens: reply.promptTokens, completionTokens: reply.completionTokens,
+                cachedTokens: reply.cachedTokens)
         }
     }
 

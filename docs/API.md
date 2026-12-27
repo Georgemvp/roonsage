@@ -110,6 +110,7 @@ Served by `LibraryShareServer` + `UnifiedAPIRouter` inside `RoonSage Analyzer.ap
 | `GET` | `/api/livez` | Public liveness probe |
 | `GET` | `/api/health` | Unified backend health (library, Taste v2, calibration, analyzer, Roon plays) |
 | `GET`/`POST` | `/api/config`, `/api/models` | Configuration & model catalog |
+| `GET` | `/api/usage?days=62` | What the AI calls used: one row per day, model and purpose with calls, input, cached and output tokens and cost in USD at the list price. `since` is the first call that was counted; `unpriced_calls` have no known price; `limits` holds the provider's latest rate-limit headers |
 | `POST` | `/api/generate/stream`, `/api/journey/stream` | SSE-streaming smart mix & Journey SLERP generation |
 | `POST` | `/api/analyze/prompt`, `/api/analyze/track`, `/api/filter/preview` | Prompt/track analysis & filter preview |
 | `POST` | `/api/playlist`, `/api/playlist/update` | Save/update Plex playlist + optional Roon M3U8 export |
