@@ -117,8 +117,10 @@ jobs:
           **RoonSage Analyzer** — standalone native macOS audio analyzer and feature/streaming server (macOS 14+, Apple silicon).
 
           ### Highlights
+          - **WebApp Library Analyzer (`#analyzer`):** full browser dashboard for all 11 analysis stages, ring gauges, start/pause/resume/re-analyze controls, problem files with retry, device/network pairing (`token_hash` masking), diagnostics, and database backup/vacuum/reset
+          - **Multi-arch Linux Docker (`ghcr.io/georgemvp/roonsage`):** headless `roonsage-server` for `linux/amd64` and `linux/arm64` with `ffmpeg`/`ffprobe`, SQLite 3.48 (`FTS5` + `SNAPSHOT`), SwiftNIO HTTP/WebSocket, and optional ONNX Runtime CLAP embeddings
           - **Roon only or Plex + Roon:** choose your library mode right in onboarding or Settings — no Plex required (exports M3U8 playlists for Roon watched folders)
-          - **Webapp for desktop and phone (`:5767`, EN + NL):** create and adjust mixes, schedule automatic playlists, search by sound, explore the music map, and inspect what RoonSage learned about your taste
+          - **AI-first Webapp for desktop and phone (`:5767`, EN + NL, 6 themes, `⌘K`):** AI Studio, AI Music Discovery with 30s previews, scheduled mixes, Sonic AI & 2D sound map, Taste Model v2, and live AI usage/cost tracking
           - **Single-pass audio decoding:** BPM, learned HPCP Camelot key, BS.1770 loudness, and 512-dim CLAP embeddings
           - **Zero-shot audio-grounded tagging:** library-relative z-score calibration — no Ollama tagger required
           - **Free & local core + optional AI:** bring your own API key (Mistral, Anthropic, OpenAI, Gemini) or free local Ollama, with built-in token and cost tracking
