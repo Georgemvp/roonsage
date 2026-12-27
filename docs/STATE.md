@@ -23,7 +23,7 @@ naast het companion-dashboard en de iPhone-app in MacStatus
 (`https://github.com/Georgemvp/MacStatus`).
 
 ## Now
-**2026-12-27: analyzer 3.3.1 (draait op de mini; lokaal gecommit, niet gepusht/getagd).** `/api/roon/now` en SSE `roon_now` gaven de positie van de laatste nummerwissel; nu via `zonesWithLiveSeek`, en `roonNowDigest` negeert `position`. 1358 tests (9 skipped, 0 fouten), live positie loopt op.
+**2026-12-27: analyzer 3.3.1 (draait op de mini; gepusht en getagd als `analyzer-v3.3.1`).** `/api/roon/now` en SSE `roon_now` gaven de positie van de laatste nummerwissel; nu via `zonesWithLiveSeek`, en `roonNowDigest` negeert `position`. 1358 tests (9 skipped, 0 fouten), live positie loopt op.
 
 **2026-12-27: analyzer 3.3.0 — live SSE, audio-streaming, covering indexes, AppKit menubar & geheugenbescherming (draait op de mini; lokaal gecommit).**
 - **API & MacStatus-koppeling:** `GET/HEAD /api/audio/*` (512 KB chunked streaming, HTTP Range `200`/`206`/`416`, optionele `?format=aac|opus&bitrate=` transcoding), `GET /api/events` alias naast `/events` met live `event: roon_now` / `mix` / `discovery` / `analyzer`, `GET/PUT /api/wish` (migratie `v58_wish_state`), `album_key` + `art_url` in `GET /api/results`, `GET /api/analyzer/progress`, `GET /api/analyzer/unreadable`, `POST /api/analyzer/pause|resume`, en `GET/HEAD`-forward voor `/api/discovery/recommendations|run-status|fragment` en `/api/system/tasks`.
