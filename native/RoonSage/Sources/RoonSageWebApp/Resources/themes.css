@@ -1,0 +1,273 @@
+/* ==========================================================================
+   RoonSage · Curated Themes (MacStatus Design System)
+   All 6 themes define complete token sets so WebKit never retains stale
+   values when switching themes.
+   ========================================================================== */
+
+/* Midnight (Dark · Indigo-Violet, default dark) */
+:root[data-thema="donker"] {
+  color-scheme: dark;
+  --bg: #13121a;
+  --zijbalk-bg: #0e0d15;
+  --kaart: #1c1b23;
+  --kaart-2: #201f27;
+  --kaart-3: #2a2932;
+  --kaart-4: #35343d;
+  --lijn: rgba(200, 196, 214, .12);
+  --rand: rgba(146, 143, 160, .20);
+  --rand-sterk: rgba(146, 143, 160, .34);
+  --tekst: #e8e4f0;
+  --tekst-2: #b6b1c6;
+  --tekst-3: rgba(200, 196, 214, .46);
+  --glas: rgba(19, 18, 26, .84);
+  --glas-rand: rgba(200, 196, 214, .14);
+  --acc: #7b6cf6;
+  --acc-licht: #9488ff;
+  --acc-tekst: #c9c2ff;
+  --acc-contrast: #ffffff;
+  --acc-zacht: color-mix(in oklab, var(--acc) 16%, transparent);
+  --acc-rand: color-mix(in oklab, var(--acc) 36%, transparent);
+  --ok: #34d399;
+  --let: #fbbf24;
+  --fout: #fb923c;
+  --stuk: #f87171;
+  --rust: #928fa0;
+  --map-bg: #0d0c13;
+  --map-grid: rgba(200, 196, 214, .08);
+  --g-heard: #5b528c;
+  --g-artist: #7b6cf6;
+  --g-new: #34d399;
+}
+
+/* Sunset Amber (Dark · Warm Copper & Gold — honors classic RoonSage) */
+:root[data-thema="koper"] {
+  color-scheme: dark;
+  --bg: #151113;
+  --zijbalk-bg: #100c0e;
+  --kaart: #20191d;
+  --kaart-2: #271f24;
+  --kaart-3: #32282e;
+  --kaart-4: #3f333a;
+  --lijn: rgba(245, 215, 200, .12);
+  --rand: rgba(245, 205, 185, .20);
+  --rand-sterk: rgba(245, 205, 185, .36);
+  --tekst: #f7ece6;
+  --tekst-2: #c5b0a8;
+  --tekst-3: rgba(245, 215, 200, .44);
+  --glas: rgba(21, 17, 19, .84);
+  --glas-rand: rgba(245, 205, 185, .16);
+  --acc: #e58e26;
+  --acc-licht: #f59e0b;
+  --acc-tekst: #fcd34d;
+  --acc-contrast: #191003;
+  --acc-zacht: color-mix(in oklab, var(--acc) 16%, transparent);
+  --acc-rand: color-mix(in oklab, var(--acc) 36%, transparent);
+  --ok: #4ade80;
+  --let: #fbbf24;
+  --fout: #fb923c;
+  --stuk: #fb7185;
+  --rust: #9c8882;
+  --map-bg: #0f0c0e;
+  --map-grid: rgba(245, 215, 200, .08);
+  --g-heard: #7b5842;
+  --g-artist: #e58e26;
+  --g-new: #fbbf24;
+}
+
+/* Aurora (Dark · Emerald & Cyan) */
+:root[data-thema="aurora"] {
+  color-scheme: dark;
+  --bg: #0a1117;
+  --zijbalk-bg: #070d12;
+  --kaart: #111c26;
+  --kaart-2: #162330;
+  --kaart-3: #1e2e3e;
+  --kaart-4: #283b4e;
+  --lijn: rgba(165, 220, 235, .12);
+  --rand: rgba(145, 210, 228, .20);
+  --rand-sterk: rgba(145, 210, 228, .34);
+  --tekst: #e6f4f7;
+  --tekst-2: #9ab9c6;
+  --tekst-3: rgba(165, 220, 235, .42);
+  --glas: rgba(10, 17, 23, .84);
+  --glas-rand: rgba(145, 210, 228, .16);
+  --acc: #14b8a6;
+  --acc-licht: #2dd4bf;
+  --acc-tekst: #5eead4;
+  --acc-contrast: #031514;
+  --acc-zacht: color-mix(in oklab, var(--acc) 16%, transparent);
+  --acc-rand: color-mix(in oklab, var(--acc) 36%, transparent);
+  --ok: #34d399;
+  --let: #fbbf24;
+  --fout: #fb923c;
+  --stuk: #fb7185;
+  --rust: #7c9aa8;
+  --map-bg: #070d12;
+  --map-grid: rgba(165, 220, 235, .08);
+  --g-heard: #2e6070;
+  --g-artist: #14b8a6;
+  --g-new: #38bdf8;
+}
+
+/* OLED Black (Pure Black · Electric Violet) */
+:root[data-thema="oled"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --zijbalk-bg: #000000;
+  --kaart: #0d0d11;
+  --kaart-2: #14141a;
+  --kaart-3: #1d1d26;
+  --kaart-4: #282834;
+  --lijn: rgba(255, 255, 255, .10);
+  --rand: rgba(255, 255, 255, .16);
+  --rand-sterk: rgba(255, 255, 255, .30);
+  --tekst: #f5f5f8;
+  --tekst-2: #a8a8ba;
+  --tekst-3: rgba(255, 255, 255, .40);
+  --glas: rgba(0, 0, 0, .86);
+  --glas-rand: rgba(255, 255, 255, .15);
+  --acc: #8b7bff;
+  --acc-licht: #a99cff;
+  --acc-tekst: #d3ccff;
+  --acc-contrast: #0b0724;
+  --acc-zacht: color-mix(in oklab, var(--acc) 17%, transparent);
+  --acc-rand: color-mix(in oklab, var(--acc) 36%, transparent);
+  --ok: #30d158;
+  --let: #ffd60a;
+  --fout: #ff9f0a;
+  --stuk: #ff453a;
+  --rust: #8e8e93;
+  --map-bg: #040407;
+  --map-grid: rgba(255, 255, 255, .07);
+  --g-heard: #4e4782;
+  --g-artist: #8b7bff;
+  --g-new: #30d158;
+}
+:root[data-thema="oled"] body { background-image: none; }
+
+/* Daylight (Light · Porcelain & Indigo, default light) */
+:root[data-thema="licht"] {
+  color-scheme: light;
+  --bg: #f5f1fc;
+  --zijbalk-bg: #fcf8ff;
+  --kaart: #ffffff;
+  --kaart-2: #f0ecf8;
+  --kaart-3: #e5e0ec;
+  --kaart-4: #dcd8e4;
+  --lijn: rgba(71, 69, 84, .14);
+  --rand: rgba(71, 69, 84, .16);
+  --rand-sterk: rgba(71, 69, 84, .28);
+  --tekst: #1c1b23;
+  --tekst-2: #474554;
+  --tekst-3: rgba(71, 69, 84, .48);
+  --glas: rgba(252, 248, 255, .86);
+  --glas-rand: rgba(71, 69, 84, .14);
+  --acc: #5644cf;
+  --acc-licht: #6f60e9;
+  --acc-tekst: #4a38bd;
+  --acc-contrast: #ffffff;
+  --acc-zacht: color-mix(in oklab, var(--acc) 13%, transparent);
+  --acc-rand: color-mix(in oklab, var(--acc) 30%, transparent);
+  --ok: #1b7750;
+  --let: #946100;
+  --fout: #b85000;
+  --stuk: #ba1a1a;
+  --rust: #6c697a;
+  --map-bg: #ede8f7;
+  --map-grid: rgba(71, 69, 84, .10);
+  --g-heard: #948bc4;
+  --g-artist: #5644cf;
+  --g-new: #1b7750;
+}
+
+/* macOS Silver (Light · Frost & Apple Blue) */
+:root[data-thema="zilver"] {
+  color-scheme: light;
+  --bg: #eef2f7;
+  --zijbalk-bg: #f8fafc;
+  --kaart: #ffffff;
+  --kaart-2: #f1f5f9;
+  --kaart-3: #e2e8f0;
+  --kaart-4: #cbd5e1;
+  --lijn: rgba(15, 23, 42, .10);
+  --rand: rgba(15, 23, 42, .13);
+  --rand-sterk: rgba(15, 23, 42, .25);
+  --tekst: #0f172a;
+  --tekst-2: #475569;
+  --tekst-3: rgba(15, 23, 42, .46);
+  --glas: rgba(248, 250, 252, .86);
+  --glas-rand: rgba(15, 23, 42, .12);
+  --acc: #0071e3;
+  --acc-licht: #2997ff;
+  --acc-tekst: #005bb5;
+  --acc-contrast: #ffffff;
+  --acc-zacht: color-mix(in oklab, var(--acc) 12%, transparent);
+  --acc-rand: color-mix(in oklab, var(--acc) 30%, transparent);
+  --ok: #15803d;
+  --let: #a15204;
+  --fout: #c2410c;
+  --stuk: #dc2626;
+  --rust: #64748b;
+  --map-bg: #e5ebf3;
+  --map-grid: rgba(15, 23, 42, .09);
+  --g-heard: #7ca7d9;
+  --g-artist: #0071e3;
+  --g-new: #15803d;
+}
+:root[data-thema="zilver"] body {
+  background-image:
+    radial-gradient(ellipse 85% 48% at 22% -10%, rgba(0, 113, 227, .09), transparent 60%),
+    radial-gradient(ellipse 60% 36% at 86% 0%, rgba(56, 189, 248, .07), transparent 55%);
+}
+
+/* Mode-wide polish */
+:root[data-modus="donker"] .card,
+:root[data-modus="donker"] .kpi,
+:root[data-modus="donker"] .ai-hero,
+:root[data-modus="donker"] .taste-hero,
+:root[data-modus="donker"] .discover-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .055),
+    0 4px 18px -6px rgba(0, 0, 0, .38);
+}
+
+:root[data-modus="licht"] .card,
+:root[data-modus="licht"] .kpi,
+:root[data-modus="licht"] .ai-hero,
+:root[data-modus="licht"] .taste-hero,
+:root[data-modus="licht"] .discover-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .9),
+    0 1px 2px rgba(28, 27, 35, .04),
+    0 10px 26px -14px rgba(28, 27, 35, .12);
+}
+
+:root[data-modus="licht"] .hero-glow { opacity: .20; }
+:root[data-modus="licht"] .ai-hero-title,
+:root[data-modus="licht"] .taste-auc-num {
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  color: var(--tekst);
+}
+:root[data-modus="licht"] .glow-aan::before {
+  background: radial-gradient(280px circle at var(--mx, 50%) var(--my, 50%), color-mix(in oklab, var(--acc) 8%, transparent), transparent 65%);
+}
+:root[data-modus="licht"] .sidebar-item[aria-current="page"] { color: var(--acc-tekst); }
+:root[data-modus="licht"] .ai-note { background: color-mix(in oklab, var(--acc) 8%, var(--kaart-2)); }
+:root[data-modus="licht"] .roon-bar { background: color-mix(in oklab, var(--kaart) 92%, transparent); }
+:root[data-modus="licht"] .btn.primary { color: #ffffff; }
+:root[data-modus="licht"] .cover {
+  background: linear-gradient(140deg, var(--kaart-3), var(--kaart-2));
+  color: var(--tekst-2);
+}
+:root[data-modus="licht"] .toast {
+  background: var(--kaart);
+  color: var(--tekst);
+  box-shadow: 0 14px 36px -10px rgba(28, 27, 35, .18);
+}
+:root[data-modus="licht"] .toast.bad {
+  background: #fdecec;
+  color: #8c1717;
+  border-color: rgba(186, 26, 26, .28);
+}

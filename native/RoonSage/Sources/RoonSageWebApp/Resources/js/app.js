@@ -1,24 +1,88 @@
+import { apiGet } from './api.js';
 import { t, applyStatic } from './i18n.js';
-import { $, $$, setTrackActions } from './ui.js';
+import { initTheme } from './theme.js';
+import { initMotion, animatePanel } from './motion.js';
+import { initPalette } from './palette.js';
+import { $, $$, esc, num, setTrackActions } from './ui.js';
 import { initRoon, play, canPlay, zoneName } from './roon.js';
-import { initMixes, startFrom } from './mixes.js';
+import { initMixes, startFrom, promptAndRun } from './mixes.js';
+import { initDiscover, loadDiscover } from './discover.js';
 import { initSchedules, loadSchedules } from './schedules.js';
-import { initSearch, loadSearch, withTrack, albumOf } from './search.js';
+import { initSearch, loadSearch, withTrack, albumOf, searchSound } from './search.js';
 import { initTaste, loadTaste } from './taste.js';
 import { initSettings, loadSettings } from './settings.js';
 
-const pages = { maken: null, automatisch: loadSchedules, zoeken: loadSearch, smaak: loadTaste, instellingen: loadSettings };
+const pages = {
+  maken: null,
+  ontdekken: loadDiscover,
+  automatisch: loadSchedules,
+  zoeken: loadSearch,
+  smaak: loadTaste,
+  instellingen: loadSettings,
+};
+
+const TITLES = {
+  maken: 'nav.make',
+  ontdekken: 'nav.discover',
+  automatisch: 'nav.auto',
+  zoeken: 'nav.search',
+  smaak: 'nav.taste',
+  instellingen: 'nav.settings',
+};
 
 function goTo() {
   const name = location.hash.slice(1) in pages ? location.hash.slice(1) : 'maken';
-  $$('.tab').forEach((a) => { if (a.dataset.tab === name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-  $$('.panel').forEach(p => p.classList.toggle('active', p.id === `tab-${name}`));
-  if ($('#sheet').open) $('#sheet').close();
+  $$('.tab').forEach((a) => {
+    if (a.dataset.tab === name) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+  let activePanel = null;
+  $$('.panel').forEach(p => {
+    const on = p.id === `tab-${name}`;
+    p.classList.toggle('active', on);
+    if (on) activePanel = p;
+  });
+  const topTitle = $('#top-title');
+  if (topTitle) topTitle.textContent = t(TITLES[name]);
+  if ($('#sheet')?.open) $('#sheet').close();
   window.scrollTo(0, 0);
+  if (activePanel) animatePanel(activePanel);
   pages[name]?.();
 }
 
-const mixLike = (t) => { location.hash = '#maken'; startFrom(t); };
+async function refreshChromeStatus() {
+  const get = (p) => apiGet(p).catch(() => null);
+  const [cfg, health] = await Promise.all([get('/api/config'), get('/api/health')]);
+  const ok = Boolean(cfg?.llm_configured);
+  const modelLabel = ok ? (cfg.llm_model || cfg.llm_provider || 'AI') : t('set.notConfigured');
+  const tracks = health?.library_tracks || 0;
+  const modeLabel = (cfg?.library_mode || 'roon') === 'plex_roon' ? t('set.modePlexRoon') : t('set.modeRoon');
+
+  const pill = $('#top-ai-pill');
+  const pillText = $('#top-ai-text');
+  if (pill && pillText) {
+    pill.classList.toggle('off', !ok);
+    const dot = pill.querySelector('.sf-dot');
+    if (dot) dot.className = `sf-dot ${ok ? 'ok' : 'warn'}`;
+    pillText.textContent = ok ? modelLabel : t('chrome.aiSetup');
+  }
+
+  const sf = $('#sidebar-ai');
+  if (sf) {
+    sf.innerHTML = `
+      <div class="sf-row">
+        <span class="sf-label">${esc(t('chrome.aiEngine'))}</span>
+        <span class="sf-status"><span class="sf-dot ${ok ? 'ok' : 'warn'}" aria-hidden="true"></span>${esc(ok ? t('chrome.ready') : t('chrome.setup'))}</span>
+      </div>
+      <div class="sf-model" title="${esc(modelLabel)}">${esc(modelLabel)}</div>
+      <div class="sf-meta">
+        <span>${tracks ? esc(t('set.tracks', { n: num(tracks) })) : 'RoonSage'}</span>
+        <span class="sf-mode">${esc(modeLabel)}</span>
+      </div>`;
+  }
+}
+
+const mixLike = (tr) => { location.hash = '#maken'; startFrom(tr); };
 
 setTrackActions(tr => [
   ...(canPlay() ? [
@@ -31,11 +95,20 @@ setTrackActions(tr => [
 ]);
 
 applyStatic();
+initTheme();
+initMotion();
 initMixes();
+initDiscover();
 initSchedules();
 initSearch();
 initTaste();
-initSettings();
+initSettings({ onConfigChanged: refreshChromeStatus });
 initRoon(mixLike);
+initPalette({
+  onNavigate: (tab) => { location.hash = `#${tab}`; },
+  onCreateMix: (q) => { location.hash = '#maken'; promptAndRun(q); },
+  onSonicSearch: (q) => searchSound(q),
+});
+refreshChromeStatus();
 window.addEventListener('hashchange', goTo);
 goTo();

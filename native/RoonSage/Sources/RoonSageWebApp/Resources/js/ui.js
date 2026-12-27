@@ -29,7 +29,6 @@ export function toast(text, { bad = false, action, onAction } = {}) {
 
 export const failed = (e) => toast(e.message || String(e), { bad: true });
 
-/// Runs `work` with the button switched off, and tells what went wrong.
 export async function busy(button, work) {
   if (button?.disabled) return undefined;
   if (button) { button.disabled = true; button.classList.add('busy'); }
@@ -42,33 +41,90 @@ export const loading = (text = t('common.loading')) => `<p class="empty"><span c
 export const empty = (text) => `<p class="empty">${esc(text)}</p>`;
 export const problem = (e) => `<p class="empty bad">${esc(e.message || e)}</p>`;
 
-// MARK: sheet
+// MARK: top-layer dialog helpers (Modern Web Guidance)
+
+let supportsDisplayTransition;
+function canTransitionDisplay() {
+  if (supportsDisplayTransition !== undefined) return supportsDisplayTransition;
+  if (!window.CSS?.supports?.('transition-behavior', 'allow-discrete') || !document.body) return false;
+  const probe = document.createElement('div');
+  probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+  document.body.appendChild(probe);
+  getComputedStyle(probe).display;
+  probe.style.display = 'none';
+  supportsDisplayTransition = getComputedStyle(probe).display === 'block';
+  probe.remove();
+  return supportsDisplayTransition;
+}
+
+const supportsTopLayerExit = () => Boolean(window.CSS?.supports?.('overlay', 'auto')) && canTransitionDisplay();
+
+export async function closeDialog(dialog) {
+  if (!dialog?.open) return;
+  if (!supportsTopLayerExit()) {
+    dialog.setAttribute('data-closing', '');
+    const anims = dialog.getAnimations({ subtree: true });
+    if (anims.length) {
+      await Promise.race([
+        Promise.allSettled(anims.map(a => a.finished)),
+        new Promise(r => setTimeout(r, 400)),
+      ]);
+    }
+    if (!dialog.hasAttribute('data-closing')) return;
+    dialog.removeAttribute('data-closing');
+  }
+  dialog.close();
+}
+
+const wiredDialogs = new WeakSet();
+export function wireDialogDismiss(dialog) {
+  if (!dialog || wiredDialogs.has(dialog)) return;
+  wiredDialogs.add(dialog);
+  dialog.setAttribute('closedby', 'any');
+  dialog.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    closeDialog(dialog);
+  });
+  // Safari fallback for <dialog closedby="any">
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    dialog.addEventListener('click', (event) => {
+      if (event.target !== dialog) return;
+      const rect = dialog.getBoundingClientRect();
+      const inside = rect.top <= event.clientY && event.clientY <= rect.top + rect.height
+        && rect.left <= event.clientX && event.clientX <= rect.left + rect.width;
+      if (!inside) closeDialog(dialog);
+    });
+  }
+}
 
 export function openSheet(html) {
   const d = $('#sheet');
+  wireDialogDismiss(d);
+  d.removeAttribute('data-closing');
   d.innerHTML = `<div class="sheet-body">${html}</div>`;
   if (!d.open) d.showModal();
-  d.onclick = (e) => { if (e.target === d || e.target.closest('[data-close]')) d.close(); };
+  d.onclick = (e) => {
+    if (e.target.closest('[data-close]')) closeDialog(d);
+  };
   return d;
 }
 
-export const closeSheet = () => $('#sheet').close();
+export const closeSheet = () => closeDialog($('#sheet'));
 
 export function ask(question, yes, detail = '') {
   return new Promise((resolve) => {
     const d = openSheet(`<h3>${esc(question)}</h3>${detail ? `<p class="muted">${esc(detail)}</p>` : ''}
       <div class="row end"><button class="btn" data-close>${esc(t('common.cancel'))}</button><button class="btn danger" data-yes>${esc(yes)}</button></div>`);
     let answer = false;
-    $('[data-yes]', d).onclick = () => { answer = true; d.close(); };
+    $('[data-yes]', d).onclick = () => { answer = true; closeDialog(d); };
     d.addEventListener('close', () => resolve(answer), { once: true });
   });
 }
 
-// MARK: words
+// MARK: words & formatters
 
 export const dayNames = () => [0, 1, 2, 3, 4, 5, 6].map(i => t(`day.${i}`));
 
-/// Dates come as ISO, as SQLite text (UTC) or as seconds.
 export function toDate(v) {
   if (v == null || v === '') return null;
   if (typeof v === 'number') return new Date(v * 1000);
@@ -103,24 +159,37 @@ export function howOften(s) {
 export const num = (n) => Number(n || 0).toLocaleString(locale());
 export const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
 export const money = (v) => {
-  if (v < 0.01) return t('common.lessThanCent');
-  const s = `$${v.toFixed(2)}`;
+  const x = Number(v || 0);
+  if (x > 0 && x < 0.01) return t('common.lessThanCent');
+  const s = `$${x.toFixed(2)}`;
   return lang() === 'nl' ? s.replace('.', ',') : s;
+};
+export const tokens = (n) => {
+  const v = Number(n || 0);
+  if (v >= 1e6) return `${(v / 1e6).toLocaleString(locale(), { maximumFractionDigits: 1 })}M`;
+  if (v >= 1000) return `${Math.round(v / 1000)}k`;
+  return String(v);
 };
 
 export function duration(tracks) {
-  const min = Math.round(tracks.reduce((s, t) => s + (t.duration_ms || 0), 0) / 60000);
+  const min = Math.round(tracks.reduce((s, tr) => s + (tr.duration_ms || 0), 0) / 60000);
   if (!min) return '';
   return min < 60 ? t('common.min', { m: min }) : t('common.hoursMin', { h: Math.floor(min / 60), m: min % 60 });
 }
 
+export function initials(name) {
+  const parts = String(name || '').split(/\s+/).filter(w => /^[\p{L}\d]/u.test(w) && !/^(the|de|het)$/i.test(w));
+  return parts.slice(0, 2).map(w => w[0]).join('').toUpperCase() || '♪';
+}
+
 // MARK: covers
 
-export const albumKey = (t) => t?.album_key || String(t?.image_key || '').split('|')[0] || '';
+export const albumKey = (tr) => tr?.album_key || String(tr?.image_key || '').split('|')[0] || '';
 
-export function cover(key, cls = '') {
+export function cover(key, cls = '', fallbackName = '') {
   const known = Boolean(key);
-  return `<span class="cover ${cls}">${known ? `<img loading="lazy" alt="" src="/api/art/${encodeURIComponent(key)}">` : ''}</span>`;
+  const mono = fallbackName ? ` monogram" data-initials="${esc(initials(fallbackName))}` : '';
+  return `<span class="cover ${cls}${mono}">${known ? `<img loading="lazy" alt="" src="/api/art/${encodeURIComponent(key)}">` : ''}</span>`;
 }
 
 export function mosaic(tracks, cls = '') {
@@ -129,34 +198,63 @@ export function mosaic(tracks, cls = '') {
   return `<span class="mosaic ${cls}">${keys.map(k => cover(k)).join('')}</span>`;
 }
 
-// A cover that isn't there leaves the drawn note.
 document.addEventListener('error', (e) => {
   if (e.target instanceof HTMLImageElement && e.target.closest('.cover')) e.target.remove();
 }, true);
 
+// MARK: mix visualizations
+
+export function mixBalanceBar(tracks) {
+  if (!tracks?.length) return '';
+  const counts = { heard: 0, artist: 0, new: 0 };
+  tracks.forEach(tr => { if (tr.group in counts) counts[tr.group] += 1; });
+  const total = counts.heard + counts.artist + counts.new;
+  if (!total) return '';
+  const pct = (k) => Math.round((counts[k] / total) * 100);
+  const segs = ['heard', 'artist', 'new'].filter(k => counts[k] > 0);
+  return `<div class="mix-balance" role="group" aria-label="${esc(t('mix.balanceAria'))}">
+    <div class="mix-balance-bar">${segs.map(k => `<i class="g-${k}" style="width:${(counts[k] / total * 100).toFixed(1)}%"></i>`).join('')}</div>
+    <div class="mix-balance-legend">${segs.map(k => `<span><i class="g-${k}"></i>${esc(t(`group.${k}`))} · ${pct(k)}%</span>`).join('')}</div>
+  </div>`;
+}
+
+export function energyLine(tracks) {
+  const v = tracks.map(tr => tr.energy).filter(e => typeof e === 'number');
+  if (v.length < 4) return '';
+  const avg = Math.round((v.reduce((a, b) => a + b, 0) / v.length) * 100);
+  const peak = Math.round(Math.max(...v) * 100);
+  return `<figure class="energy" role="img" aria-label="${esc(t('common.energyAria'))}">
+    <figcaption><span>${esc(t('common.energyCaption'))}</span><span class="mono">${esc(t('common.energyStats', { avg, peak }))}</span></figcaption>
+    <div class="energy-bars">${v.map(e => `<i style="--h:${Math.max(10, Math.round(e * 100))}%" title="${Math.round(e * 100)}%"></i>`).join('')}</div>
+  </figure>`;
+}
+
 // MARK: tracks
 
-const GROUP_TONES = { new: 'new', artist: '', heard: '' };
+const GROUP_TONES = { new: 'new', artist: 'artist', heard: 'heard' };
 let trackActions = () => [];
 export function setTrackActions(fn) { trackActions = fn; }
 
-/// `extra(track)` adds actions of the page the list is on; `mark(track)` a word behind the title.
 export function trackList(el, tracks, { numbered = false, extra = () => [], mark = () => '', schedule = null } = {}) {
   el.innerHTML = tracks.map((tr, i) => {
     const tone = GROUP_TONES[tr.group];
     const group = tone !== undefined ? t(`group.${tr.group}`) : '';
     const sound = [tr.bpm ? `${Math.round(tr.bpm)} bpm` : '', tr.camelot || ''].filter(Boolean).join(' · ');
+    const energyPct = typeof tr.energy === 'number' ? Math.max(8, Math.min(100, Math.round(tr.energy * 100))) : null;
     const word = mark(tr);
     return `<li class="track" data-i="${i}">
-      ${numbered ? `<span class="nr">${i + 1}</span>` : ''}${cover(albumKey(tr))}
+      ${numbered ? `<span class="nr">${i + 1}</span>` : ''}${cover(albumKey(tr), '', tr.artist)}
       <div class="track-main">
         <div class="track-title">${esc(tr.title)}${word ? ` <em>${esc(word)}</em>` : ''}</div>
         <div class="track-sub">${esc(tr.artist)}${tr.album ? ` · ${esc(tr.album)}` : ''}</div>
         ${tr.reason ? `<div class="track-why">${esc(tr.reason)}</div>` : ''}
       </div>
-      <div class="track-meta">${group ? `<span class="pill ${tone}">${esc(group)}</span>` : ''}${sound ? `<span>${esc(sound)}</span>` : ''}</div>
-      <button class="icon heart ${tr.favourite ? 'on' : ''}" data-act="heart" aria-pressed="${Boolean(tr.favourite)}" aria-label="${esc(t('common.favFor', { title: tr.title }))}"><svg viewBox="0 0 24 24"><path d="M12 20S4 15 4 9.300A4.300 4.300 0 0112 7a4.300 4.300 0 018 2.300C20 15 12 20 12 20z"/></svg></button>
-      <button class="icon" data-act="more" aria-label="${esc(t('common.moreFor', { title: tr.title }))}"><svg viewBox="0 0 24 24"><path d="M5 10a2 2 0 100 4 2 2 0 000-4zm7 0a2 2 0 100 4 2 2 0 000-4zm7 0a2 2 0 100 4 2 2 0 000-4z"/></svg></button>
+      <div class="track-meta">
+        ${group ? `<span class="pill ${tone}">${esc(group)}</span>` : ''}
+        ${(sound || energyPct != null) ? `<span class="track-sound">${esc(sound)}${energyPct != null ? `<span class="energy-mini" aria-hidden="true"><i style="width:${energyPct}%"></i></span>` : ''}</span>` : ''}
+      </div>
+      <button class="icon-btn heart ${tr.favourite ? 'on' : ''}" data-act="heart" aria-pressed="${Boolean(tr.favourite)}" aria-label="${esc(t('common.favFor', { title: tr.title }))}"><svg class="ico" viewBox="0 0 24 24"><path d="M12 20S4 15 4 9.3A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 8 2.3C20 15 12 20 12 20z"/></svg></button>
+      <button class="icon-btn" data-act="more" aria-label="${esc(t('common.moreFor', { title: tr.title }))}"><svg class="ico-fill" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18" cy="12" r="1.8"/></svg></button>
     </li>`;
   }).join('');
   el.classList.add('tracks');
@@ -183,12 +281,13 @@ export function trackList(el, tracks, { numbered = false, extra = () => [], mark
         });
       },
     }];
-    const d = openSheet(`<div class="sheet-head">${cover(albumKey(tr), 'big')}<div><h3>${esc(tr.title)}</h3>
-      <p class="muted">${esc(tr.artist)}<br>${esc(tr.album || '')}${tr.year ? ` (${tr.year})` : ''}</p></div></div>
+    const d = openSheet(`<div class="sheet-head">${cover(albumKey(tr), 'big', tr.artist)}<div><h3>${esc(tr.title)}</h3>
+      <p class="muted">${esc(tr.artist)}<br>${esc(tr.album || '')}${tr.year ? ` (${tr.year})` : ''}</p>
+      ${tr.reason ? `<p class="track-why">${esc(tr.reason)}</p>` : ''}</div></div>
       <div class="menu">${actions.map((a, i) => `<button data-n="${i}" class="${a.bad ? 'bad' : ''}">${esc(a.label)}</button>`).join('')}
       <button data-close>${esc(t('common.close'))}</button></div>`);
     $$('[data-n]', d).forEach((b) => {
-      b.onclick = async () => { closeSheet(); try { await actions[Number(b.dataset.n)].run(); } catch (err) { failed(err); } };
+      b.onclick = async () => { await closeSheet(); try { await actions[Number(b.dataset.n)].run(); } catch (err) { failed(err); } };
     });
   };
 }
@@ -201,7 +300,6 @@ async function vote(tr, value, schedule) {
 
 // MARK: choosing tracks
 
-/// A search field that ends in chosen tracks. Returns { keys(), tracks(), set(tracks) }.
 export function trackPicker(el, { label, max = 1 }) {
   let chosen = [], found = [], timer, turn = 0;
   const id = `p${Math.random().toString(36).slice(2, 8)}`;
@@ -210,8 +308,8 @@ export function trackPicker(el, { label, max = 1 }) {
     <input id="${id}" type="search" autocomplete="off" placeholder="${esc(t('common.titleOrArtist'))}"><ul class="found" hidden></ul>`;
   const input = $('input', el), list = $('.found', el);
   const draw = () => {
-    $('.chosen', el).innerHTML = chosen.map((tr, i) => `<span class="pick">${cover(albumKey(tr))}<span><b>${esc(tr.title)}</b><small>${esc(tr.artist)}</small></span>
-      <button data-i="${i}" aria-label="${esc(t('common.removeTitle', { title: tr.title }))}">×</button></span>`).join('');
+    $('.chosen', el).innerHTML = chosen.map((tr, i) => `<span class="pick">${cover(albumKey(tr), '', tr.artist)}<span><b>${esc(tr.title)}</b><small>${esc(tr.artist)}</small></span>
+      <button type="button" data-i="${i}" aria-label="${esc(t('common.removeTitle', { title: tr.title }))}">×</button></span>`).join('');
     input.hidden = chosen.length >= max;
   };
   $('.chosen', el).onclick = (e) => {
@@ -227,7 +325,7 @@ export function trackPicker(el, { label, max = 1 }) {
         const rows = await apiGet(`/api/library/search?q=${encodeURIComponent(q)}&limit=8`);
         if (mine !== turn) return;
         found = rows.filter(tr => !chosen.some(c => c.rating_key === tr.rating_key));
-        list.innerHTML = found.map((tr, i) => `<li><button type="button" data-i="${i}">${cover(albumKey(tr))}<span><b>${esc(tr.title)}</b><small>${esc(tr.artist)} · ${esc(tr.album)}</small></span></button></li>`).join('')
+        list.innerHTML = found.map((tr, i) => `<li><button type="button" data-i="${i}">${cover(albumKey(tr), '', tr.artist)}<span><b>${esc(tr.title)}</b><small>${esc(tr.artist)} · ${esc(tr.album)}</small></span></button></li>`).join('')
           || `<li class="empty">${esc(t('common.nothingFound'))}</li>`;
         list.hidden = false;
       } catch (e) { failed(e); }
@@ -243,22 +341,10 @@ export function trackPicker(el, { label, max = 1 }) {
   return { keys: () => chosen.map(tr => tr.rating_key), tracks: () => chosen, set: (tracks) => { chosen = [...tracks]; draw(); } };
 }
 
-/// Buttons of which one is on. Calls `change(value)`.
 export function segments(el, items, value, change) {
   el.className = 'segments';
   el.innerHTML = items.map(([v, text]) => `<button type="button" data-v="${v}" aria-pressed="${v === value}">${esc(text)}</button>`).join('');
   const choose = (v) => { $$('button', el).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === v))); change(v); };
   el.onclick = (e) => { const b = e.target.closest('button'); if (b) choose(b.dataset.v); };
   return choose;
-}
-
-/// The course of the energy through a mix, as a small filled line.
-export function energyLine(tracks) {
-  const v = tracks.map(tr => tr.energy).filter(e => typeof e === 'number');
-  if (v.length < 4) return '';
-  const x = (i) => (i / (v.length - 1)) * 600, y = (e) => 58 - e * 52;
-  const line = v.map((e, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(e).toFixed(1)}`).join('');
-  return `<figure class="energy"><figcaption>${esc(t('common.energyCaption'))}</figcaption>
-    <svg viewBox="0 0 600 60" preserveAspectRatio="none" role="img" aria-label="${esc(t('common.energyAria'))}">
-    <path class="fill" d="${line}L600 60L0 60Z"/><path class="line" d="${line}" vector-effect="non-scaling-stroke"/></svg></figure>`;
 }

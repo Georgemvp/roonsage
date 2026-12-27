@@ -3,35 +3,134 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>RoonSage</title>
-  <meta name="theme-color" content="#121216">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const s = localStorage.getItem('roonsage_theme') || 'donker';
+      const dark = s === 'auto' ? matchMedia('(prefers-color-scheme: dark)').matches : !['licht', 'zilver'].includes(s);
+      const t = s === 'auto' ? (dark ? 'donker' : 'licht') : s;
+      const r = document.documentElement;
+      r.setAttribute('data-thema', t);
+      r.setAttribute('data-modus', dark ? 'donker' : 'licht');
+      document.querySelector('meta[name="color-scheme"]').content = s === 'auto' ? 'light dark' : (dark ? 'dark' : 'light');
+    } catch (_) {}
+  </script>
+  <title>RoonSage · AI Music Curator</title>
+  <meta name="theme-color" content="#13121a">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" href="/icons/manifest.webmanifest">
   <link rel="icon" type="image/png" href="/icons/favicon-32.png">
   <link rel="apple-touch-icon" href="/icons/icon-180.png">
+  <link rel="preload" href="/fonts/InstrumentSans-11aa49.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/Jost-80724b.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/themes.css">
 </head>
 <body>
-  <nav class="nav" data-i18n-aria="nav.label" aria-label="Main menu">
-    <div class="brand"><img src="/icons/icon-192.png" alt="" width="30" height="30"><span>RoonSage</span></div>
-    <a class="tab" href="#maken" data-tab="maken"><svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span data-i18n="nav.make">Mixes</span></a>
-    <a class="tab" href="#automatisch" data-tab="automatisch"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 109 9h-2a7 7 0 11-2-4.9L14 10h7V3l-2.6 2.6A9 9 0 0012 3zm-1 4v6l4.5 2.6 1-1.7-3.5-2V7z"/></svg><span data-i18n="nav.auto">Scheduled</span></a>
-    <a class="tab" href="#zoeken" data-tab="zoeken"><svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 105.2 11.7l5 5 1.5-1.4-5-5A7 7 0 0010 3zm0 2a5 5 0 110 10 5 5 0 010-10z"/></svg><span data-i18n="nav.search">Search</span></a>
-    <a class="tab" href="#smaak" data-tab="smaak"><svg viewBox="0 0 24 24"><path d="M12 21S3 15.5 3 9.2A4.8 4.8 0 0112 6.900a4.800 4.800 0 019 2.300C21 15.500 12 21 12 21z"/></svg><span data-i18n="nav.taste">Taste</span></a>
-    <a class="tab" href="#instellingen" data-tab="instellingen"><svg viewBox="0 0 24 24"><path d="M4 6h9v2H4zm13 0h3v2h-3zM14 4h2v6h-2zM4 16h3v2H4zm7 0h9v2h-9zM8 14h2v6H8zM4 11h16v2H4z"/></svg><span data-i18n="nav.settings">Settings</span></a>
+  <a class="skip" href="#main" data-i18n="chrome.skip">Skip to content</a>
+
+  <div class="shell">
+    <nav class="sidebar" data-i18n-aria="nav.label" aria-label="Main menu">
+      <a class="brand" href="#maken">
+        <span class="brand-mark" aria-hidden="true"><img src="/icons/icon-192.png" alt="" width="28" height="28"></span>
+        <span>
+          <span class="brand-name">RoonSage</span>
+          <span class="brand-sub" data-i18n="brand.sub">AI Music Curator</span>
+        </span>
+      </a>
+
+      <div class="sidebar-nav">
+        <a class="sidebar-item tab" href="#maken" data-tab="maken">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.7 2L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7z"/></svg>
+          <span data-i18n="nav.make">AI Studio</span>
+        </a>
+        <a class="sidebar-item tab" href="#ontdekken" data-tab="ontdekken">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M16.2 7.8l-2.3 6.1-6.1 2.3 2.3-6.1z"/></svg>
+          <span data-i18n="nav.discover">Discover</span>
+        </a>
+        <a class="sidebar-item tab" href="#automatisch" data-tab="automatisch">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4l3 2"/><path d="M3.1 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          <span data-i18n="nav.auto">Scheduled</span>
+        </a>
+        <a class="sidebar-item tab" href="#zoeken" data-tab="zoeken">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h2m3-5v10m4-7v4m4-6v8m3-4h1"/></svg>
+          <span data-i18n="nav.search">Sonic AI</span>
+        </a>
+        <a class="sidebar-item tab" href="#smaak" data-tab="smaak">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5S4 15.6 4 9.6A4.6 4.6 0 0 1 12 6.8a4.6 4.6 0 0 1 8 2.8c0 6-8 10.9-8 10.9z"/></svg>
+          <span data-i18n="nav.taste">AI Taste</span>
+        </a>
+        <a class="sidebar-item tab" href="#instellingen" data-tab="instellingen">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9m4 0h3M14 4v4M4 12h3m4 0h9M8 10v4M4 18h11m4 0h1M16 16v4"/></svg>
+          <span data-i18n="nav.settings">Settings</span>
+        </a>
+      </div>
+
+      <div id="sidebar-ai" class="sidebar-footer">
+        <div class="sf-row">
+          <span class="sf-label" data-i18n="chrome.aiEngine">AI Engine</span>
+          <span class="sf-status"><span class="sf-dot" aria-hidden="true"></span><span data-i18n="common.loading">Loading…</span></span>
+        </div>
+        <div class="sf-model">—</div>
+        <div class="sf-meta"><span>RoonSage</span><span class="sf-mode">…</span></div>
+      </div>
+    </nav>
+
+    <div class="content">
+      <header class="topbar" id="topbar">
+        <p class="top-title" id="top-title" aria-hidden="true"></p>
+        <div class="tools">
+          <a id="top-ai-pill" class="ai-pill" href="#instellingen" title="AI Engine">
+            <span class="sf-dot" aria-hidden="true"></span>
+            <span id="top-ai-text">AI</span>
+          </a>
+          <button type="button" id="cmd-btn" class="tool-btn" data-i18n-aria="cmd.openAria" aria-label="Search and AI commands (⌘K)">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="tool-label" data-i18n="cmd.trigger">Ask AI…</span>
+            <kbd class="tool-kbd">⌘K</kbd>
+          </button>
+          <button type="button" id="theme-btn" class="tool-btn icon-only" aria-haspopup="menu" aria-expanded="false" aria-controls="theme-menu" data-i18n-aria="theme.choose" aria-label="Choose theme">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <main id="main">
+        <section id="tab-maken" class="panel"></section>
+        <section id="tab-ontdekken" class="panel"></section>
+        <section id="tab-automatisch" class="panel"></section>
+        <section id="tab-zoeken" class="panel"></section>
+        <section id="tab-smaak" class="panel"></section>
+        <section id="tab-instellingen" class="panel"></section>
+      </main>
+    </div>
+  </div>
+
+  <nav class="bottom-nav" data-i18n-aria="nav.mobileLabel" aria-label="Mobile navigation">
+    <a class="tab" href="#maken" data-tab="maken"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg><span data-i18n="nav.mob.make">Studio</span></a>
+    <a class="tab" href="#ontdekken" data-tab="ontdekken"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M16.2 7.8l-2.3 6.1-6.1 2.3 2.3-6.1z"/></svg><span data-i18n="nav.mob.discover">Discover</span></a>
+    <a class="tab" href="#automatisch" data-tab="automatisch"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4l3 2"/><path d="M3.1 12a9 9 0 1 0 3-6.7L3 8"/></svg><span data-i18n="nav.mob.auto">Auto</span></a>
+    <a class="tab" href="#zoeken" data-tab="zoeken"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h2m3-5v10m4-7v4m4-6v8m3-4h1"/></svg><span data-i18n="nav.mob.search">Sonic</span></a>
+    <a class="tab" href="#smaak" data-tab="smaak"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5S4 15.6 4 9.6A4.6 4.6 0 0 1 12 6.8a4.6 4.6 0 0 1 8 2.8c0 6-8 10.9-8 10.9z"/></svg><span data-i18n="nav.mob.taste">Taste</span></a>
+    <a class="tab" href="#instellingen" data-tab="instellingen"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9m4 0h3M14 4v4M4 12h3m4 0h9M8 10v4M4 18h11m4 0h1M16 16v4"/></svg><span data-i18n="nav.mob.settings">More</span></a>
   </nav>
 
-  <main id="main">
-    <section id="tab-maken" class="panel"></section>
-    <section id="tab-automatisch" class="panel"></section>
-    <section id="tab-zoeken" class="panel"></section>
-    <section id="tab-smaak" class="panel"></section>
-    <section id="tab-instellingen" class="panel"></section>
-  </main>
+  <div id="theme-menu" class="theme-popover" role="menu" data-i18n-aria="theme.choose" aria-label="Choose theme" hidden></div>
+
+  <dialog id="cmd-palette" class="palette-dialog" closedby="any" data-i18n-aria="cmd.label" aria-label="Command palette">
+    <div class="palette-head">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>
+      <label class="sr" for="palette-input" data-i18n="cmd.inputLabel">Search commands or ask AI</label>
+      <input type="search" id="palette-input" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" data-i18n-placeholder="cmd.placeholder" placeholder="Create an AI mix, search music, jump to a page…">
+      <kbd class="tool-kbd">esc</kbd>
+    </div>
+    <div id="palette-list" class="palette-list" role="listbox"></div>
+  </dialog>
 
   <aside id="roon-bar" class="roon-bar" data-i18n-aria="roon.barLabel" aria-label="Now playing on Roon"></aside>
-  <dialog id="sheet" class="sheet"></dialog>
+  <dialog id="sheet" class="sheet" closedby="any"></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <noscript data-i18n="chrome.noscript">RoonSage requires JavaScript.</noscript>
   <script type="module" src="/js/app.js"></script>

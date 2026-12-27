@@ -2,7 +2,7 @@ import { apiGet, apiPost, apiPatch, apiDelete } from './api.js';
 import { t, lang } from './i18n.js';
 import { play } from './roon.js';
 import {
-  $, esc, toast, busy, loading, empty, problem, ask, when, howOften, plural, money, mosaic, trackList,
+  $, esc, toast, busy, loading, empty, problem, ask, when, howOften, plural, money, mosaic, mixBalanceBar, trackList,
   energyLine, openSheet, closeSheet, dayNames,
 } from './ui.js';
 
@@ -11,7 +11,18 @@ const open = new Set();
 
 export function initSchedules() {
   root = $('#tab-automatisch');
-  root.innerHTML = `<h1>${esc(t('sched.heading'))}</h1><p id="a-now" class="lead"></p><div id="a-list">${loading()}</div><p id="a-cost" class="muted"></p>`;
+  root.innerHTML = `
+    <div class="ai-hero">
+      <div class="ai-hero-top">
+        <div>
+          <h1 class="ai-hero-title">${esc(t('sched.heading'))}</h1>
+          <div class="ai-context-strip" id="a-meta"></div>
+        </div>
+      </div>
+      <p id="a-now" class="muted"></p>
+    </div>
+    <div id="a-list" style="display:grid;gap:14px">${loading()}</div>
+    <p id="a-cost" class="muted mono" style="font-size:12px"></p>`;
   root.addEventListener('click', click);
   root.addEventListener('change', change);
 }
@@ -25,6 +36,11 @@ export async function loadSchedules() {
     const temp = w && w.temp != null ? t('sched.nowTemp', { t: Math.round(w.temp) }) : '';
     $('#a-now').textContent = t('sched.now', { now: day.now }) + (w ? t('sched.nowWeather', { desc, temp }) : '') + t('sched.nowEnd');
     list = sched.schedules || [];
+    const on = list.filter(s => s.enabled).length;
+    $('#a-meta').innerHTML = [
+      `<span class="pill accent">✦ ${esc(on === 1 ? t('sched.oneActive') : t('sched.manyActive', { n: on }))}</span>`,
+      sched.paid_provider && sched.cost_per_month ? `<span class="pill">${esc(t('sched.costPill', { cost: money(sched.cost_per_month) }))}</span>` : '',
+    ].filter(Boolean).join('');
     draw(sched);
     if (list.some(s => s.is_running)) poll = setTimeout(loadSchedules, 5000);
   } catch (e) { $('#a-list').innerHTML = problem(e); }
@@ -45,18 +61,26 @@ function draw(sched) {
   list.forEach(loadTracks);
 }
 
-const offer = (kind, title, text) => `<article class="card plan offer"><div><h2>${esc(title)}</h2><p class="muted">${esc(text)}</p></div><button class="btn primary" data-make="${kind}">${esc(t('sched.makeOffer'))}</button></article>`;
+const offer = (kind, title, text) => `<article class="card plan offer"><div><span class="pill accent" style="margin-bottom:6px">✦ ${esc(t('sched.aiTemplate'))}</span><h2>${esc(title)}</h2><p class="muted" style="margin-top:4px">${esc(text)}</p></div><button class="btn primary" data-make="${kind}">${esc(t('sched.makeOffer'))}</button></article>`;
 
 function card(s) {
   const state = s.is_running ? `<span class="spin"></span>${esc(t('sched.running'))}`
     : s.last_error ? `<span class="bad">${esc(t('sched.failed', { err: s.last_error }))}</span>`
-      : [s.last_run_at ? t('sched.refreshed', { when: when(s.last_run_at) }) : t('sched.notYet'), s.enabled ? t('sched.next', { when: when(s.next_run_at) }) : ''].filter(Boolean).map(esc).join(', ');
+      : [s.last_run_at ? t('sched.refreshed', { when: when(s.last_run_at) }) : t('sched.notYet'), s.enabled ? t('sched.next', { when: when(s.next_run_at) }) : ''].filter(Boolean).map(esc).join(' · ');
   return `<article class="card plan ${s.enabled ? '' : 'off'}" data-id="${esc(s.id)}">
     <span class="plan-cover"></span>
-    <div class="plan-main"><h2>${esc(s.playlist_title)}</h2><p>${esc(howOften(s))}</p><p class="muted">${state}</p></div>
+    <div class="plan-main">
+      <h2>${esc(s.playlist_title)}</h2>
+      <div class="row" style="gap:6px"><span class="pill accent">${esc(howOften(s))}</span></div>
+      <p class="muted" style="font-size:13px">${state}</p>
+    </div>
     <label class="switch"><input type="checkbox" ${s.enabled ? 'checked' : ''} aria-label="${esc(t('sched.toggleAria', { title: s.playlist_title }))}"><i></i></label>
-    <div class="row plan-buttons"><button class="btn" data-do="play">${esc(t('common.play'))}</button><button class="btn" data-do="run" ${s.is_running ? 'disabled' : ''}>${esc(t('sched.refresh'))}</button>
-      <button class="btn" data-do="tracks" aria-expanded="${open.has(s.id)}">${esc(t('sched.tracks'))}</button><button class="btn" data-do="more">${esc(t('sched.edit'))}</button></div>
+    <div class="row plan-buttons">
+      <button class="btn primary sm" data-do="play">${esc(t('common.play'))}</button>
+      <button class="btn sm" data-do="run" ${s.is_running ? 'disabled' : ''}>${esc(t('sched.refresh'))}</button>
+      <button class="btn sm" data-do="tracks" aria-expanded="${open.has(s.id)}">${esc(t('sched.tracks'))}</button>
+      <button class="btn sm" data-do="more">${esc(t('sched.edit'))}</button>
+    </div>
     <div class="plan-tracks" ${open.has(s.id) ? '' : 'hidden'}></div></article>`;
 }
 
@@ -70,7 +94,7 @@ async function loadTracks(s) {
     $('.plan-cover', el).innerHTML = mosaic(d.tracks || [], 'big');
     const box = $('.plan-tracks', el);
     if (!d.tracks?.length) { box.innerHTML = empty(t('sched.noTracks')); return; }
-    box.innerHTML = `${d.narrative ? `<p>${esc(d.narrative)}</p>` : ''}${energyLine(d.tracks)}<ol></ol>`;
+    box.innerHTML = `${d.narrative ? `<div class="ai-note"><span>${esc(d.narrative)}</span></div>` : ''}${mixBalanceBar(d.tracks)}${energyLine(d.tracks)}<ol></ol>`;
     trackList($('ol', box), d.tracks, {
       numbered: true, schedule: s.id,
       mark: tr => (tr.banned ? t('sched.markBanned') : tr.skipped ? t('sched.markSkipped') : tr.heard ? t('sched.markHeard') : ''),

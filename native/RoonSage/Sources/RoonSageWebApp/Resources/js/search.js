@@ -4,30 +4,83 @@ import { playAlbum } from './roon.js';
 import { show } from './mixes.js';
 import { $, $$, esc, toast, busy, loading, empty, problem, plural, cover, trackList, trackPicker, segments } from './ui.js';
 
-let root, setMode, plus, minus, start, timer, turn = 0, points = [], recentLoaded = false;
+let root, setMode, plus, minus, start, timer, turn = 0, points = [], selectedPoint = null, recentLoaded = false;
 
 export function initSearch() {
   root = $('#tab-zoeken');
-  root.innerHTML = `<h1>${esc(t('search.heading'))}</h1><div id="z-mode"></div>
-    <div data-mode="name"><label class="sr" for="z-q">${esc(t('search.label'))}</label>
-      <input id="z-q" class="searchbox" type="search" placeholder="${esc(t('search.placeholder'))}"><div id="z-recent"></div></div>
-    <form data-mode="sound" class="card" hidden><p class="muted">${esc(t('search.soundDesc'))}</p>
-      <label class="sr" for="z-sound">${esc(t('search.soundLabel'))}</label>
-      <div class="change"><input id="z-sound" type="text" placeholder="${esc(t('search.soundPlaceholder'))}"><button class="btn primary">${esc(t('search.btn'))}</button></div></form>
-    <form data-mode="mix" class="card" hidden><p class="muted">${esc(t('search.mixDesc'))}</p>
-      <div class="fields"><div id="z-plus"></div><div id="z-minus"></div></div><button class="btn primary">${esc(t('search.btn'))}</button></form>
-    <form data-mode="dj" class="card" hidden><p class="muted">${esc(t('search.djDesc'))}</p>
-      <div class="fields"><div id="z-start"></div><label class="field">${esc(t('mix.trackCount'))}<input id="z-count" type="number" inputmode="numeric" min="5" max="50" value="18"></label></div>
-      <div class="row"><button class="btn primary">${esc(t('search.djBuild'))}</button><button type="button" class="btn" id="z-next">${esc(t('search.djNext'))}</button></div></form>
-    <div data-mode="map" class="card" hidden><p class="muted">${esc(t('search.mapDesc'))}</p>
-      <canvas id="z-map" aria-label="${esc(t('search.mapAria'))}"></canvas><div id="z-point" class="muted">${esc(t('search.mapTap'))}</div></div>
-    <div id="z-status"></div><ol id="z-list"></ol>`;
-  setMode = segments($('#z-mode'), [['name', t('search.mode.name')], ['sound', t('search.mode.sound')], ['mix', t('search.mode.mix')], ['dj', t('search.mode.dj')], ['map', t('search.mode.map')]], 'name', (m) => {
+  root.innerHTML = `
+    <div class="ai-hero">
+      <div class="ai-hero-top">
+        <div>
+          <h1 class="ai-hero-title">${esc(t('search.heading'))}</h1>
+          <div class="ai-context-strip"><span class="pill accent">✦ CLAP 512-dim Neural Audio</span></div>
+        </div>
+        <div id="z-mode"></div>
+      </div>
+
+      <form data-mode="sound" class="ai-prompt-box">
+        <p class="muted" style="font-size:13.5px">${esc(t('search.soundDesc'))}</p>
+        <label class="sr" for="z-sound">${esc(t('search.soundLabel'))}</label>
+        <div class="change">
+          <input id="z-sound" type="text" placeholder="${esc(t('search.soundPlaceholder'))}" autocomplete="off">
+          <button class="btn primary">${esc(t('search.btn'))}</button>
+        </div>
+        <div class="chips" id="z-sound-chips"></div>
+      </form>
+
+      <div data-mode="name" hidden>
+        <label class="sr" for="z-q">${esc(t('search.label'))}</label>
+        <input id="z-q" type="search" placeholder="${esc(t('search.placeholder'))}">
+      </div>
+
+      <form data-mode="mix" hidden style="display:grid;gap:14px">
+        <p class="muted">${esc(t('search.mixDesc'))}</p>
+        <div class="fields"><div id="z-plus"></div><div id="z-minus"></div></div>
+        <button class="btn primary" style="justify-self:start">${esc(t('search.btn'))}</button>
+      </form>
+
+      <form data-mode="dj" hidden style="display:grid;gap:14px">
+        <p class="muted">${esc(t('search.djDesc'))}</p>
+        <div class="fields"><div id="z-start"></div><label class="field">${esc(t('mix.trackCount'))}<input id="z-count" type="number" inputmode="numeric" min="5" max="50" value="18"></label></div>
+        <div class="row"><button class="btn primary">${esc(t('search.djBuild'))}</button><button type="button" class="btn" id="z-next">${esc(t('search.djNext'))}</button></div>
+      </form>
+
+      <div data-mode="map" hidden>
+        <p class="muted">${esc(t('search.mapDesc'))}</p>
+      </div>
+    </div>
+
+    <div data-mode="map" class="card" hidden>
+      <canvas id="z-map" aria-label="${esc(t('search.mapAria'))}"></canvas>
+      <div id="z-point" class="muted">${esc(t('search.mapTap'))}</div>
+    </div>
+    <div id="z-recent" hidden></div>
+    <div id="z-status"></div>
+    <ol id="z-list"></ol>`;
+
+  const soundChips = [t('search.chip1'), t('search.chip2'), t('search.chip3'), t('search.chip4'), t('search.chip5')];
+  $('#z-sound-chips').innerHTML = soundChips.map((c, i) => `<button type="button" class="chip" data-sc="${i}">${esc(c)}</button>`).join('');
+  $('#z-sound-chips').onclick = (e) => {
+    const b = e.target.closest('[data-sc]');
+    if (!b) return;
+    $('#z-sound').value = soundChips[Number(b.dataset.sc)];
+    $('[data-mode=sound]').requestSubmit();
+  };
+
+  setMode = segments($('#z-mode'), [
+    ['sound', t('search.mode.sound')],
+    ['name', t('search.mode.name')],
+    ['mix', t('search.mode.mix')],
+    ['dj', t('search.mode.dj')],
+    ['map', t('search.mode.map')],
+  ], 'sound', (m) => {
     $$('[data-mode]', root).forEach((el) => { el.hidden = el.dataset.mode !== m; });
+    $('#z-recent').hidden = m !== 'name' || $('#z-q').value.trim().length > 1;
     clear();
     if (m === 'name') byName();
     if (m === 'map') loadMap();
   });
+
   plus = trackPicker($('#z-plus'), { label: t('search.plus'), max: 4 });
   minus = trackPicker($('#z-minus'), { label: t('search.minus'), max: 4 });
   start = trackPicker($('#z-start'), { label: t('search.djStart') });
@@ -36,7 +89,7 @@ export function initSearch() {
   $('[data-mode=sound]').onsubmit = (e) => {
     e.preventDefault();
     const query = $('#z-sound').value.trim();
-    if (query) find($('[data-mode=sound] button'), () => apiPost('/api/sonic/search', { query, limit: 30 }).then(d => d.tracks));
+    if (query) find($('[data-mode=sound] button.primary'), () => apiPost('/api/sonic/search', { query, limit: 30 }).then(d => d.tracks));
   };
   $('[data-mode=mix]').onsubmit = (e) => {
     e.preventDefault();
@@ -57,14 +110,15 @@ export function initSearch() {
     find($('#z-next'), () => apiGet(`/api/dj/live?key=${encodeURIComponent(start.keys()[0])}`).then(d => d.suggestions));
   };
   $('#z-map').onclick = tapMap;
-  window.addEventListener('resize', () => { if (points.length) drawMap(); });
+  window.addEventListener('resize', () => { if (points.length) drawMap(selectedPoint); });
+  window.addEventListener('roonsage:theme', () => { if (points.length) drawMap(selectedPoint); });
 }
 
 function clear() { turn += 1; $('#z-status').innerHTML = ''; $('#z-list').innerHTML = ''; }
 
 function results(tracks) {
   const n = tracks?.length || 0;
-  $('#z-status').innerHTML = n ? `<p class="muted">${plural(n, t('mix.trackOne'), t('mix.trackMany'))}</p>` : empty(t('common.nothingFound'));
+  $('#z-status').innerHTML = n ? `<p class="muted mono" style="font-size:12px">${plural(n, t('mix.trackOne'), t('mix.trackMany'))}</p>` : empty(t('common.nothingFound'));
   trackList($('#z-list'), tracks || []);
 }
 
@@ -88,7 +142,10 @@ async function byName() {
   } catch (e) { if (mine === turn) $('#z-status').innerHTML = problem(e); }
 }
 
-export const loadSearch = () => { if (!recentLoaded) loadRecent(); };
+export const loadSearch = () => {
+  if (!recentLoaded) loadRecent();
+  if (!$('[data-mode=map]', root).hidden && points.length) drawMap(selectedPoint);
+};
 
 async function loadRecent() {
   if (recentLoaded) return;
@@ -97,7 +154,8 @@ async function loadRecent() {
   el.innerHTML = loading();
   try {
     const d = await apiGet('/api/listening/recent?limit=24');
-    el.innerHTML = `<h2>${esc(t('search.recentHeading'))}</h2><div class="covers small">${(d.artists || []).slice(0, 18).map(a => `<button class="open album" data-q="${esc(a.artist)}">${cover(a.album_key, 'big')}<b>${esc(a.artist)}</b><small>${plural(a.plays, t('search.playOne'), t('search.playMany'))}</small></button>`).join('')}</div>`;
+    el.innerHTML = `<div class="section-head" style="margin-bottom:12px"><h2>${esc(t('search.recentHeading'))}</h2></div>
+      <div class="covers small">${(d.artists || []).slice(0, 18).map(a => `<article class="album artist-card"><button class="open" data-q="${esc(a.artist)}">${cover(a.album_key, 'big circle', a.artist)}<b>${esc(a.artist)}</b><small>${plural(a.plays, t('search.playOne'), t('search.playMany'))}</small></button></article>`).join('')}</div>`;
     el.onclick = (e) => { const b = e.target.closest('[data-q]'); if (b) lookUp(b.dataset.q); };
   } catch (e) { recentLoaded = false; el.innerHTML = problem(e); }
 }
@@ -107,6 +165,13 @@ export function lookUp(q) {
   setMode('name');
   $('#z-q').value = q;
   byName();
+}
+
+export function searchSound(q) {
+  location.hash = '#zoeken';
+  setMode('sound');
+  $('#z-sound').value = q;
+  $('[data-mode=sound]').requestSubmit();
 }
 
 export function withTrack(mode, track) {
@@ -119,12 +184,12 @@ export function withTrack(mode, track) {
 export const albumOf = (tr) => playAlbum(tr.artist, tr.album);
 
 async function loadMap() {
-  if (points.length) { drawMap(); return; }
+  if (points.length) { drawMap(selectedPoint); return; }
   $('#z-point').innerHTML = loading(t('search.drawingMap'));
   try {
     points = (await apiGet('/api/sonic/music-map?limit=1000')).points || [];
     $('#z-point').textContent = points.length ? t('search.mapTap') : t('search.noMapData');
-    drawMap();
+    drawMap(selectedPoint);
   } catch (e) { $('#z-point').innerHTML = problem(e); }
 }
 
@@ -134,11 +199,43 @@ function drawMap(chosen) {
   c.width = w * r; c.height = h * r;
   const g = c.getContext('2d');
   g.scale(r, r);
+  const cs = getComputedStyle(document.documentElement);
+  const bg = cs.getPropertyValue('--map-bg').trim() || '#0d0c13';
+  const grid = cs.getPropertyValue('--map-grid').trim() || 'rgba(200,196,214,.08)';
+  const acc = cs.getPropertyValue('--acc').trim() || '#7b6cf6';
+  const accLight = cs.getPropertyValue('--acc-licht').trim() || '#9488ff';
+  const ok = cs.getPropertyValue('--ok').trim() || '#34d399';
+  const text = cs.getPropertyValue('--tekst').trim() || '#ffffff';
+
+  g.fillStyle = bg;
+  g.fillRect(0, 0, w, h);
+
+  // Subtle radar grid
+  g.strokeStyle = grid;
+  g.lineWidth = 1;
+  for (let i = 1; i < 4; i += 1) {
+    g.beginPath(); g.moveTo(0, (h / 4) * i); g.lineTo(w, (h / 4) * i); g.stroke();
+    g.beginPath(); g.moveTo((w / 4) * i, 0); g.lineTo((w / 4) * i, h); g.stroke();
+  }
+
   for (const p of points) {
-    const e = typeof p.energy === 'number' ? p.energy : 0.4;
-    g.fillStyle = `hsl(41 ${50 + e * 45}% ${26 + e * 42}%)`;
-    g.beginPath(); g.arc(12 + p.x * (w - 24), 12 + (1 - p.y) * (h - 24), p === chosen ? 8 : 3.5, 0, 7); g.fill();
-    if (p === chosen) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); }
+    const e = typeof p.energy === 'number' ? Math.max(0, Math.min(1, p.energy)) : 0.45;
+    const x = 16 + p.x * (w - 32), y = 16 + (1 - p.y) * (h - 32);
+    if (p === chosen) continue;
+    g.globalAlpha = 0.45 + e * 0.5;
+    g.fillStyle = e > 0.72 ? accLight : (e > 0.4 ? acc : ok);
+    g.beginPath(); g.arc(x, y, 2.8 + e * 2.1, 0, Math.PI * 2); g.fill();
+  }
+  g.globalAlpha = 1;
+  if (chosen) {
+    const x = 16 + chosen.x * (w - 32), y = 16 + (1 - chosen.y) * (h - 32);
+    const halo = g.createRadialGradient(x, y, 3, x, y, 24);
+    halo.addColorStop(0, accLight);
+    halo.addColorStop(1, 'transparent');
+    g.fillStyle = halo;
+    g.beginPath(); g.arc(x, y, 24, 0, Math.PI * 2); g.fill();
+    g.fillStyle = text;
+    g.beginPath(); g.arc(x, y, 6.5, 0, Math.PI * 2); g.fill();
   }
 }
 
@@ -146,10 +243,11 @@ function tapMap(e) {
   const c = $('#z-map'), w = c.clientWidth, h = c.clientHeight;
   let best = null, near = 30 ** 2;
   for (const p of points) {
-    const d = (12 + p.x * (w - 24) - e.offsetX) ** 2 + (12 + (1 - p.y) * (h - 24) - e.offsetY) ** 2;
+    const d = (16 + p.x * (w - 32) - e.offsetX) ** 2 + (16 + (1 - p.y) * (h - 32) - e.offsetY) ** 2;
     if (d < near) { near = d; best = p; }
   }
   if (!best) return;
+  selectedPoint = best;
   drawMap(best);
   $('#z-point').innerHTML = '<ol></ol>';
   trackList($('#z-point ol'), [best]);

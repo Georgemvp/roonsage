@@ -18,6 +18,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 `larger_clap_music_and_speech` by LAION, <https://huggingface.co/laion/larger_clap_music_and_speech>, licensed under the Apache License, Version 2.0, <https://www.apache.org/licenses/LICENSE-2.0>. RoonSage converts the weights to Core ML format (`native/scripts/convert_clap_to_coreml.py`); the model is not changed otherwise. The accompanying tokenizer files (`vocab.json`, `merges.txt`) come from the same model.
 
+## Bundled web fonts (OFL 1.1)
+
+The bundled `RoonSageWebApp` self-hosts three variable fonts under the SIL Open Font License, Version 1.1 (<https://openfontlicense.org>), so the webapp renders cleanly offline without external font requests:
+
+- **Instrument Sans** (`InstrumentSans-11aa49.woff2`) — body and UI text
+- **Jost** (`Jost-80724b.woff2`) — display titles and hero numerals
+- **Spline Sans Mono** (`SplineSansMono-850940.woff2`) — BPM, Camelot, cost, and telemetry readouts
+
 ## Data from online services
 
 Genres and genre hierarchy: [MusicBrainz](https://musicbrainz.org). Popularity and genres: [Deezer](https://www.deezer.com). RoonSage is not made or endorsed by these services, nor by Roon Labs or Plex.
