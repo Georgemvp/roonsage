@@ -21,7 +21,10 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
-**2026-12-27, branch `feat/macstatus-design-ai-focus`: analyzer 3.5.0 — Flagship design system & AI-first webapp.**
+**2026-12-27, branch `fix/serve-webapp-themes-and-fonts`: analyzer 3.5.1 — `/themes.css` & `/fonts/*` static route fix.**
+- Live check op `3.5.0` ving een 404 op `/themes.css` en `/fonts/*.woff2` (`LibraryShareServer.swift` allowlist). Toegevoegd inclusief live `HEAD`-regressietest in `UnifiedAPITests`.
+
+**2026-12-27, branch `feat/macstatus-design-ai-focus`: analyzer 3.5.0 — Flagship design system & AI-first webapp (gemerged `#52` → `edd4418`, opgevolgd door `3.5.1`).**
 - **Design system:** Zelfgehoste OFL-fonts (*Instrument Sans*, *Jost*, *Spline Sans Mono*), 6 thema's (`themes.css`: *Midnight*, *Sunset Amber*, *Aurora*, *OLED Black*, *Daylight*, *macOS Silver*), 244px zijbalk met live AI Engine-kaart, glazen bovenbalk met AI-pil & `⌘K`-opdrachtenpalet, spotlight-hovergloed, dialogen met `@starting-style` + `transition-behavior: allow-discrete` + Safari-fallback, en vernieuwde glazen Now Playing-balk.
 - **AI-focus:** Vernieuwde **AI Studio** (`#maken`), nieuw **AI Music Discovery**-tabblad (`#ontdekken`, gekoppeld aan `/api/discovery/*` en 30s audiofragmenten), **Sonic AI** (`#zoeken`) met themagevoelige 2D-klankkaart, **AI Taste**-hero met gloeiende `AUC`-ringmeter, live 30-dagen **AI Usage & Costs**-grafiek in Instellingen (`/api/usage`), plus **AI Curator**-kaart en **Open AI Webapp**-knop in macOS `DashboardView`.
 - **Bewijs:** 5 nieuwe geanonimiseerde Engelse screenshots (`docs/images/webapp/`), `i18n.js` EN/NL 100% gelijk, `check-localization.sh --strict` 0 fouten, `README.md`/`README.nl.md` AI-first bijgewerkt.
