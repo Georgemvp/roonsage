@@ -1791,7 +1791,7 @@ final class MainThreadWatchdog: @unchecked Sendable {
     func start() {
         stop()
         let source = DispatchSource.makeTimerSource(queue: queue)
-        source.schedule(deadline: .now() + .milliseconds(500), repeating: .milliseconds(500))
+        source.schedule(deadline: .now() + .seconds(5), repeating: .milliseconds(500))
         source.setEventHandler { [weak self] in
             self?.tick()
         }

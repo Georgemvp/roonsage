@@ -488,6 +488,8 @@ public final class FeatureStore {
                     checked_at TEXT NOT NULL
                 )
             """)
+            // Covering index so `stats()` counts lyrics without scanning 73+ MB of inline text.
+            try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_tl_found ON track_lyrics(found)")
 
             // Compact covering expression index so `stats()` never scans 493 MB of inline embedding BLOBs.
             // Integer CASE WHEN expressions ensure SQLite matches AST verbatim with 0 main-table reads.

@@ -144,6 +144,15 @@ final class AnalyzerV2ImprovementsTests: XCTestCase {
                 .joined(separator: " | ")
         }
         XCTAssertTrue(plan.contains("COVERING INDEX idx_tf_stats_cover"), "Expected covering index, got: \(plan)")
+        let lyricsPlan = try DatabaseQueue(path: dbPath).read { db in
+            try Row.fetchAll(db, sql: """
+                EXPLAIN QUERY PLAN
+                SELECT COUNT(*) AS checked, SUM(CASE WHEN found = 1 THEN 1 ELSE 0 END) AS found FROM track_lyrics
+                """)
+                .compactMap { $0["detail"] as String? }
+                .joined(separator: " | ")
+        }
+        XCTAssertTrue(lyricsPlan.contains("COVERING INDEX idx_tl_found"), "Expected covering index on track_lyrics, got: \(lyricsPlan)")
         let s = store.stats()
         XCTAssertEqual(s.total, 1)
         XCTAssertEqual(s.embedded, 1)
