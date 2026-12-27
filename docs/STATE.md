@@ -23,7 +23,7 @@ naast het companion-dashboard en de iPhone-app in MacStatus
 (`https://github.com/Georgemvp/MacStatus`).
 
 ## Now
-**2026-12-26, branch `feat/ai-usage`: analyzer 3.2.0 — verbruik van de AI (draait op de mini; nog geen openbare release).**
+**2026-12-27: analyzer 3.2.0 — verbruik van de AI (PR #49, gemerged; draait op de mini; openbaar uitgebracht als `analyzer-v3.2.0`).**
 - `LLMClient.send` telt elk antwoord in `logs/runs/usage.jsonl` (`LLMUsage`); `GET /api/usage?days=` telt op per dag, model en doel. MacStatus toont het bij Muziek > Beheer. Mistral's eigen usage-API is alleen voor Enterprise.
 - Regels met `estimated` zijn eenmalig teruggerekend uit de mixlogs van MediaSage en RoonSage (19 t/m 26-12).
 - Prijzen van Mistral nagelopen: Medium 3.5 kost 1,50/7,50 (stond op 0,40/2,00), is vervangen door Large 4 en verdwijnt op 30-04-2027.
