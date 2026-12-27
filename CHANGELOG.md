@@ -8,7 +8,7 @@ RoonSage is now a unified native Swift/SwiftUI product. Per-release notes are pu
 on **[GitHub Releases](https://github.com/Georgemvp/roonsage/releases)** (the
 in-app updater consumes the same feed):
 
-- **Analyzer (Unified Server + Webapp)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.4.0`)
+- **Analyzer (Unified Server + Webapp)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.5.0`)
 - **iOS (legacy standalone)** — `ios-vX.Y.Z` (latest: `ios-v1.8.0`; the responsive webapp works on iPhone/iPad as a PWA)
 - **macOS desktop client** — `vX.Y.Z` (retired after `v1.10.301` and removed in v3.4.0)
 
@@ -16,6 +16,16 @@ The per-tag notes on GitHub are authoritative; the themed highlights below
 summarise the major native milestones. RoonSage began as a Docker web app; that
 source and its changelog were removed on 2026-12-25 and are still in the git
 history.
+
+### Analyzer v3.5.0 — Flagship redesign & AI-first webapp (2026-12-27)
+
+- **MacStatus-inspired design system (`RoonSageWebApp`):** Self-hosted OFL variable fonts (*Instrument Sans*, *Jost*, *Spline Sans Mono*), **6 curated themes** (*Midnight*, *Sunset Amber*, *Aurora*, *OLED Black*, *Daylight*, *macOS Silver*) with FOUC-free persistence, frosted-glass topbar, 244px sidebar with glowing active indicator & live AI Engine footer card, spotlight card glow, and animated floating glass Now Playing bar with live equalizer.
+- **AI Studio (`#maken`):** Ambient 4-cover glow hero composer, live AI model/daypart/weather/analyzed-tracks context pills, IME-safe `Enter` submit, quick track-count & arc selectors, personalized + starter prompt chips, 6-segment animated AI generation bar, AI liner notes callout, 3-tone composition bar, and vertical energy bar chart.
+- **AI Music Discovery (`#ontdekken`):** New dedicated tab backed by `/api/discovery/recommendations`, `/api/discovery/run`, `/api/discovery/accept|reject`, and `/api/discovery/fragment` with vibe input, match scores, AI explanations, 30-second previews with circular progress ring, and thumbs up/down voting.
+- **`⌘K` Command Palette & live AI Usage dashboard:** Instant global `⌘K` palette to launch an AI mix or Sonic AI search from any text, jump across tabs, control Roon, or switch themes. Settings now includes an interactive 30-day **AI Usage & Costs** chart (`GET /api/usage`) broken down by day, feature, and model.
+- **Sonic AI & Taste Model v2:** Default sound-search view with starter CLAP prompt chips, theme-aware 2D sound map, and a Taste Intelligence hero card with animated glowing `AUC` accuracy ring.
+- **macOS Dashboard AI highlight:** Added an **AI Curator** card (active model, `LibraryMode`, quick links) and **Open AI Webapp** toolbar button to `DashboardView`.
+- **Docs & screenshots:** Refreshed all 5 anonymized English webapp screenshots (`docs/images/webapp/`) and rewrote `README.md` / `README.nl.md` leads to spotlight RoonSage's AI capabilities.
 
 ### Analyzer v3.4.0 — Roon-only mode & EN/NL webapp (2026-12-27)
 

@@ -21,7 +21,12 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
-**2026-12-27, branch `feat/roon-community-readiness`: analyzer 3.4.0 — Roon-only modus, EN+NL webapp, community cleanup.**
+**2026-12-27, branch `feat/macstatus-design-ai-focus`: analyzer 3.5.0 — Flagship design system & AI-first webapp.**
+- **Design system:** Zelfgehoste OFL-fonts (*Instrument Sans*, *Jost*, *Spline Sans Mono*), 6 thema's (`themes.css`: *Midnight*, *Sunset Amber*, *Aurora*, *OLED Black*, *Daylight*, *macOS Silver*), 244px zijbalk met live AI Engine-kaart, glazen bovenbalk met AI-pil & `⌘K`-opdrachtenpalet, spotlight-hovergloed, dialogen met `@starting-style` + `transition-behavior: allow-discrete` + Safari-fallback, en vernieuwde glazen Now Playing-balk.
+- **AI-focus:** Vernieuwde **AI Studio** (`#maken`), nieuw **AI Music Discovery**-tabblad (`#ontdekken`, gekoppeld aan `/api/discovery/*` en 30s audiofragmenten), **Sonic AI** (`#zoeken`) met themagevoelige 2D-klankkaart, **AI Taste**-hero met gloeiende `AUC`-ringmeter, live 30-dagen **AI Usage & Costs**-grafiek in Instellingen (`/api/usage`), plus **AI Curator**-kaart en **Open AI Webapp**-knop in macOS `DashboardView`.
+- **Bewijs:** 5 nieuwe geanonimiseerde Engelse screenshots (`docs/images/webapp/`), `i18n.js` EN/NL 100% gelijk, `check-localization.sh --strict` 0 fouten, `README.md`/`README.nl.md` AI-first bijgewerkt.
+
+**2026-12-27, branch `feat/roon-community-readiness`: analyzer 3.4.0 — Roon-only modus, EN+NL webapp, community cleanup (gemerged `#51` → `32aa693`, tag `analyzer-v3.4.0`).**
 - **LibraryMode (`roon` / `plex_roon`):** Expliciete keuze in onboarding, macOS Instellingen → Koppelingen en Webapp Instellingen (`/api/config` `library_mode`). Bestaande Plex-installaties (zoals de mini) blijven automatisch op `plex_roon`; verse installs starten op `roon` (M3U8-playlists + lokale albumhoezen via `AnalyzerBridge.artworkData`, geen Plex nodig).
 - **Webapp EN + NL:** `RoonSageWebApp` volledig vertaald (`js/i18n.js`, browsertaal-detectie, schakelaar in Instellingen), lokale artwork-ondersteuning zonder `plex::`-prefix.
 - **Neutrale defaults:** `TimeZone.current`, weer uit tot coördinaten zijn ingevuld (geen De Bilt/`Europe/Amsterdam` meer), `playlistLanguage` volgt systeemtaal, `MixError` tweetalig + `.noPlaylistDestination`.

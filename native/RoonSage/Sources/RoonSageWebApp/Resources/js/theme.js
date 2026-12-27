@@ -1,0 +1,126 @@
+import { t } from './i18n.js';
+import { $, $$, esc } from './ui.js';
+
+const THEME_KEY = 'roonsage_theme';
+
+export const THEMES = [
+  { id: 'donker', nameKey: 'theme.donker', descKey: 'theme.donkerDesc', bg: '#13121a', card: '#1c1b23', acc: '#7b6cf6', light: false, bar: '#13121a' },
+  { id: 'koper', nameKey: 'theme.koper', descKey: 'theme.koperDesc', bg: '#151113', card: '#20191d', acc: '#e58e26', light: false, bar: '#151113' },
+  { id: 'aurora', nameKey: 'theme.aurora', descKey: 'theme.auroraDesc', bg: '#0a1117', card: '#111c26', acc: '#14b8a6', light: false, bar: '#0a1117' },
+  { id: 'oled', nameKey: 'theme.oled', descKey: 'theme.oledDesc', bg: '#000000', card: '#0d0d11', acc: '#8b7bff', light: false, bar: '#000000' },
+  { id: 'licht', nameKey: 'theme.licht', descKey: 'theme.lichtDesc', bg: '#f5f1fc', card: '#ffffff', acc: '#5644cf', light: true, bar: '#f5f1fc' },
+  { id: 'zilver', nameKey: 'theme.zilver', descKey: 'theme.zilverDesc', bg: '#eef2f7', card: '#ffffff', acc: '#0071e3', light: true, bar: '#eef2f7' },
+];
+
+const validID = (id) => id === 'auto' || THEMES.some(th => th.id === id);
+
+export function storedTheme() {
+  try {
+    const v = localStorage.getItem(THEME_KEY);
+    return validID(v) ? v : 'donker';
+  } catch (_) { return 'donker'; }
+}
+
+export function currentTheme() {
+  const s = storedTheme();
+  if (s === 'auto') {
+    return matchMedia('(prefers-color-scheme: dark)').matches ? 'donker' : 'licht';
+  }
+  return s;
+}
+
+export function applyTheme(id, { persist = true, notify = true } = {}) {
+  const chosen = validID(id) ? id : 'donker';
+  if (persist) {
+    try {
+      if (chosen === 'auto') localStorage.removeItem(THEME_KEY);
+      else localStorage.setItem(THEME_KEY, chosen);
+    } catch (_) { /* ignore storage errors */ }
+  }
+  const prefersDark = matchMedia('(prefers-color-scheme: dark)').matches;
+  const resolved = chosen === 'auto' ? (prefersDark ? 'donker' : 'licht') : chosen;
+  const meta = THEMES.find(th => th.id === resolved) || THEMES[0];
+  const root = document.documentElement;
+  root.classList.add('theme-switching');
+  root.setAttribute('data-thema', resolved);
+  root.setAttribute('data-modus', meta.light ? 'licht' : 'donker');
+  const csMeta = document.querySelector('meta[name="color-scheme"]');
+  if (csMeta) csMeta.content = chosen === 'auto' ? 'light dark' : (meta.light ? 'light' : 'dark');
+  const tcMeta = document.querySelector('meta[name="theme-color"]');
+  if (tcMeta) tcMeta.content = meta.bar;
+  requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('theme-switching')));
+  syncThemeMenus(chosen);
+  if (notify) window.dispatchEvent(new CustomEvent('roonsage:theme', { detail: { chosen, resolved } }));
+}
+
+export function renderThemeGrid(container, { inline = false } = {}) {
+  const chosen = storedTheme();
+  container.innerHTML = THEMES.map(th => `
+    <button type="button" role="${inline ? 'radio' : 'menuitemradio'}" class="theme-option${chosen === th.id ? ' active' : ''}"
+      aria-checked="${chosen === th.id}" data-pick-theme="${th.id}">
+      <span class="theme-swatch" style="--sw-bg:${th.bg};--sw-card:${th.card};--sw-acc:${th.acc}"></span>
+      <span class="theme-name"><b>${esc(t(th.nameKey))}</b><small>${esc(t(th.descKey))}</small></span>
+    </button>`).join('');
+  container.classList.toggle('inline', inline);
+  container.onclick = (e) => {
+    const b = e.target.closest('[data-pick-theme]');
+    if (!b) return;
+    applyTheme(b.dataset.pickTheme);
+    if (!inline) closePopover();
+  };
+}
+
+function syncThemeMenus(chosen) {
+  $$('[data-pick-theme]').forEach(b => {
+    const on = b.dataset.pickTheme === chosen;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-checked', String(on));
+  });
+  $$('[data-pick-theme-auto]').forEach(b => b.classList.toggle('active', chosen === 'auto'));
+}
+
+let menuEl, btnEl;
+
+function closePopover() {
+  if (!menuEl || menuEl.hidden) return;
+  menuEl.hidden = true;
+  btnEl?.setAttribute('aria-expanded', 'false');
+}
+
+function openPopover() {
+  if (!menuEl) return;
+  menuEl.innerHTML = `
+    <div class="theme-pop-head">
+      <span>${esc(t('theme.title'))}</span>
+      <button type="button" class="chip${storedTheme() === 'auto' ? ' active' : ''}" data-pick-theme-auto="auto">${esc(t('theme.system'))}</button>
+    </div>
+    <div class="theme-grid" id="theme-pop-grid"></div>`;
+  renderThemeGrid($('#theme-pop-grid', menuEl));
+  $('[data-pick-theme-auto]', menuEl).onclick = () => { applyTheme('auto'); closePopover(); };
+  menuEl.hidden = false;
+  btnEl?.setAttribute('aria-expanded', 'true');
+}
+
+export function initTheme() {
+  btnEl = $('#theme-btn');
+  menuEl = $('#theme-menu');
+  applyTheme(storedTheme(), { persist: false, notify: false });
+  if (btnEl && menuEl) {
+    btnEl.onclick = (e) => {
+      e.stopPropagation();
+      if (menuEl.hidden) openPopover(); else closePopover();
+    };
+    document.addEventListener('click', (e) => {
+      if (!menuEl.hidden && !menuEl.contains(e.target) && !btnEl.contains(e.target)) closePopover();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !menuEl.hidden) { closePopover(); btnEl.focus(); }
+    });
+  }
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    if (storedTheme() === 'auto') applyTheme('auto', { persist: false });
+  });
+  window.addEventListener('storage', (e) => {
+    if (e.key === THEME_KEY || e.key === null) applyTheme(storedTheme(), { persist: false });
+  });
+}

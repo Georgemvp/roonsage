@@ -2,7 +2,7 @@
 
 # 🎵 RoonSage
 
-**Native macOS-muziekserver, audio-analyzer & webapp voor Roon — Core ML CLAP-embeddings, Sonic Search, Taste v2, AI-mixen, geplande playlists, DJ-tools en Roon-bediening.**
+**AI Muziekcurator & lokale CLAP neurale audio-engine voor Roon — AI Studio, AI-ontdekking, automatische AI-playlists, Klank-AI & 2D-klankkaart, Taste Model v2 en een vernieuwde NL + EN-webapp met 6 thema's & `⌘K`-opdrachtenpalet.**
 
 [![Native Tests](https://github.com/Georgemvp/roonsage/actions/workflows/native-tests.yml/badge.svg?branch=main)](https://github.com/Georgemvp/roonsage/actions/workflows/native-tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -20,12 +20,15 @@ _Eén native Swift-app voor **alleen Roon** of **Plex + Roon**. Geen Docker, gee
 
 ---
 
-**RoonSage v3.4** (`RoonSage Analyzer.app` + CLI) analyseert je lokale muziekbibliotheek (BPM, geleerde HPCP Camelot-toonsoort, BS.1770-loudness, 512-dim Core ML CLAP-embeddings, zero-shot audiotags), bedient je **Roon Core**-zones en serveert een ingebouwde **NL + EN-webapp** (`:5767`, optionele alias `:5765`) naast de Analyzer HTTP v2-API (`:5766`).
+**RoonSage v3.5** (`RoonSage Analyzer.app` + CLI) maakt van je lokale muziekbibliotheek een **AI-gedreven luisterstudio** voor **Roon**. De app combineert je eigen LLM (**Mistral**, **Anthropic**, **OpenAI**, **Google Gemini** of gratis lokaal **Ollama**) met lokale **512-dim Core ML CLAP-audio-embeddings**, **Taste Model v2** en een verfijnde **NL + EN-webapp met 6 thema's** (`:5767`, optioneel `:5765`) met glazen navigatie, AI Studio-composer, `⌘K`-opdrachtenpalet en live kostenoverzicht.
 
-- **Alleen Roon of Plex + Roon:** Kies je **bibliotheekmodus** direct in de onboarding-wizard of Instellingen. **Alleen Roon** gebruikt je lokale muziekmap en Roon Core rechtstreeks (playlists als atomaire `.m3u8`-bestanden in je Roon watched folder) — **geen Plex nodig**. **Plex + Roon** voegt Plex-bibliotheeksync, playlists, hoezencollages en stemmingen toe naast Roon-bediening.
-- **Gratis & lokale kern:** Audio-analyse, BPM/Camelot/LUFS, het optionele 1-klik CLAP Core ML-model (~720 MB), Sonic Search, Music Map, Alchemy, DJ-tools, live Roon-bediening en ListenBrainz/Last.fm-scrobbelen draaien lokaal zonder abonnement of API-sleutel.
-- **Optionele AI-curatie:** Gebruik je eigen API-sleutel (**Mistral**, **Anthropic**, **OpenAI**, **Google Gemini**, of een OpenAI-compatibel adres) of gratis lokaal via **Ollama**. De ingebouwde kostenteller (`GET /api/usage`) houdt verbruik en prijzen inzichtelijk.
-- **Snel & betrouwbaar:** Single-pass 48 kHz-decode + in-memory downsampling, WAL-backed SQLite `DatabasePool` met covering indexes, FSEvents live mapbewaking, automatische **Diagnostiek**-tab (`GET /diagnostics`, `roonsage-analyzer diagnostics`, geroteerde JSONL-logs), SHA-256-geverifieerde auto-updater en live SSE (`/api/events`).
+- **AI Studio & bijsturen in gewone taal:** Beschrijf een sfeer, tijdperk of moment — de AI schrijft een toelichting, kiest alleen echte tracks uit je bibliotheek met reden per nummer, balanceert bekende favorieten met nieuwe ontdekkingen en laat je de mix direct bijsturen (*vasthouden* / *weglaten* / *verfijnen*).
+- **AI Muziekontdekking (`#ontdekken`):** Vindt nieuwe artiesten die je nog niet hebt en missende albums van artiesten die je graag draait — gescoord op je klankembeddings en luistergedrag, met 30-seconden luisterfragment en duimen om volgende rondes te sturen.
+- **Automatische AI-playlists & Taste Model v2:** *Dagdeelmix*, *Ontdekkingsmix* en eigen dagelijkse/wekelijkse lijsten verversen vanzelf en bewegen mee met het dagdeel en optioneel het weer. Het geleerde smaakmodel toont zijn voorspelscore (`AUC`) in een gloeiende ringmeter.
+- **Klank-AI & 2D-klankkaart:** Vrije-tekst CLAP-zoeken (*"dromerige ambient piano"*, *"funk met blazers"*), Vector Alchemy, harmonische DJ-overgangen (BPM + Camelot) en een themagevoelige 2D PCA-klankkaart.
+- **Alleen Roon of Plex + Roon:** Kies je **bibliotheekmodus** in Onboarding, macOS Instellingen of Webapp Instellingen. **Alleen Roon** vereist geen Plex — playlists gaan atomair als `.m3u8` naar je Roon watched folder met lokale hoezen. **Plex + Roon** voegt Plex-sync, stemmingen en collages toe.
+- **Transparante AI-kosten & 6 thema's:** Interactief 30-dagen **AI-verbruik & kosten**-overzicht (`GET /api/usage`) per dag, onderdeel en model (gratis via Ollama). Schakel direct tussen **Middernacht**, **Zonsondergang**, **Noorderlicht**, **OLED Zwart**, **Daglicht** en **macOS Zilver**.
+- **Snel, lokaal & betrouwbaar:** Single-pass 48 kHz-decode, WAL-backed SQLite `DatabasePool`, FSEvents-bewaking, automatische **Diagnostiek** (`GET /diagnostics`, `roonsage-analyzer diagnostics`), SHA-256-geverifieerde auto-updater en live SSE (`/api/events`).
 
 Zie [`SECURITY.md`](SECURITY.md) voor toegangscontrole en privacy, en [`docs/API.md`](docs/API.md) voor de volledige HTTP API-documentatie.
 
@@ -44,15 +47,19 @@ Zie [`SECURITY.md`](SECURITY.md) voor toegangscontrole en privacy, en [`docs/API
 
 ## Screenshots
 
-### Webapp (`http://localhost:5767` — EN + NL, desktop & telefoon)
+### Webapp (`http://localhost:5767` — EN + NL, 6 thema's, `⌘K`-opdrachtenpalet)
 
-| Mixen & AI-prompt | Automatisch gepland |
+| AI Studio & Mix-composer | AI Muziekontdekking (30s previews) |
 | :---: | :---: |
-| ![Mixen](docs/images/webapp/mixes.png) | ![Automatisch](docs/images/webapp/schedules.png) |
-| **Zoeken & CLAP Music Map** | **Smaakprofiel & inzichten** |
-| ![Zoeken](docs/images/webapp/search.png) | ![Smaak](docs/images/webapp/taste.png) |
+| ![AI Studio](docs/images/webapp/mixes.png) | ![AI Ontdekken](docs/images/webapp/discover.png) |
+| **Automatische AI-playlists** | **Klank-AI & 2D-klankkaart** |
+| ![Automatisch](docs/images/webapp/schedules.png) | ![Klank-AI](docs/images/webapp/search.png) |
 
-*Gerenderd vanuit de gebundelde `RoonSageWebApp` met geanonimiseerde demodata in alleen-Roon-modus.*
+| AI Smaakmodel v2 (`AUC`-ringmeter) |
+| :---: |
+| ![AI Smaak](docs/images/webapp/taste.png) |
+
+*Gerenderd vanuit de gebundelde `RoonSageWebApp` (thema Middernacht) met geanonimiseerde demodata in alleen-Roon-modus.*
 
 ### macOS-app (`RoonSage Analyzer.app` — EN + NL)
 

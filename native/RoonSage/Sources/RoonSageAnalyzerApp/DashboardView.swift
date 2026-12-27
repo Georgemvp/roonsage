@@ -1,3 +1,4 @@
+import AppKit
 import RoonSageCore
 import RoonSageUI
 import SwiftUI
@@ -66,6 +67,7 @@ struct DashboardView: View {
                 }
 
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+                    aiCuratorCard
                     libraryCard
                     clapCard
                     serverCard
@@ -94,6 +96,14 @@ struct DashboardView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    if let url = URL(string: "http://127.0.0.1:5767") {
+                        NSWorkspace.shared.open(url)
+                    }
+                } label: {
+                    Label(LS("analyzer.action.openWebapp"), systemImage: "sparkles")
+                }
+
                 if model.isAnyWorkerActive && !model.isPausedAll {
                     Button {
                         model.pauseAll()
@@ -164,7 +174,42 @@ struct DashboardView: View {
         return .secondary
     }
 
-    // MARK: - 2×2 KPI Cards
+    // MARK: - KPI Cards
+
+    private var aiCuratorCard: some View {
+        let llm = LLMConfigStore.load()
+        let configured = model.isDemoMode ? true : (llm.provider == .ollama || !llm.apiKey.isEmpty)
+        let modelName = model.isDemoMode ? "Mistral 5 Flash" : llm.effectiveModel
+        let modeLabel = model.libraryMode == .plexAndRoon ? LS("analyzer.mode.plexAndRoon") : LS("analyzer.mode.roonOnly")
+
+        return AnalyzerCard(
+            title: LS("analyzer.card.aiCurator"),
+            icon: "sparkles",
+            tint: .indigo,
+            trailingBadge: configured ? LS("analyzer.ai.badgeReady") : LS("analyzer.ai.badgeSetup"),
+            trailingColor: configured ? .green : .orange
+        ) {
+            Text(configured ? modelName : LS("analyzer.ai.notConfigured"))
+                .font(.headline)
+                .lineLimit(1)
+            Text(String(format: LS("analyzer.ai.modeSummary"), modeLabel))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            HStack(spacing: 12) {
+                Button(LS("analyzer.ai.openStudio")) {
+                    if let url = URL(string: "http://127.0.0.1:5767/#maken") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+                Button(LS("analyzer.ai.configure")) { navigateTo(.settings) }
+                    .buttonStyle(.link)
+                    .font(.caption)
+            }
+        }
+    }
 
     private var libraryCard: some View {
         let pct = model.stats.total > 0 ? Int((Double(model.stats.clapV3) / Double(model.stats.total) * 100).rounded()) : 0

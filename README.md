@@ -2,7 +2,7 @@
 
 # 🎵 RoonSage
 
-**Native macOS music server, audio analyzer & webapp for Roon — Core ML CLAP embeddings, Sonic Search, Taste v2, AI mixes, scheduled playlists, DJ tools, and Roon playback control.**
+**AI Music Curator & local CLAP neural audio engine for Roon — AI Studio, AI Discovery, autonomous scheduled playlists, Sonic AI search & 2D sound map, Taste Model v2, and a redesigned EN + NL webapp with 6 curated themes & `⌘K` command palette.**
 
 [![Native Tests](https://github.com/Georgemvp/roonsage/actions/workflows/native-tests.yml/badge.svg?branch=main)](https://github.com/Georgemvp/roonsage/actions/workflows/native-tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -20,12 +20,15 @@ _Single native Swift app for **Roon only** or **Plex + Roon**. No Docker, no Pyt
 
 ---
 
-**RoonSage v3.4** (`RoonSage Analyzer.app` + CLI) analyzes your local music library (BPM, learned HPCP Camelot key, BS.1770 loudness, 512-dim Core ML CLAP embeddings, zero-shot audio tags), controls your **Roon Core** zones, and serves a built-in **EN + NL webapp** (`:5767`, optional `:5765` alias) alongside the Analyzer HTTP v2 API (`:5766`).
+**RoonSage v3.5** (`RoonSage Analyzer.app` + CLI) turns your local music library into an **AI-powered listening studio** for **Roon**. It pairs your own LLM (**Mistral**, **Anthropic**, **OpenAI**, **Google Gemini**, or free local **Ollama**) with local **512-dim Core ML CLAP audio embeddings**, **Taste Model v2**, and a sleek **6-theme EN + NL webapp** (`:5767`, optional `:5765` alias) featuring a frosted glass shell, glowing AI Studio composer, `⌘K` command palette, and real-time cost tracking.
 
-- **Roon only or Plex + Roon:** Choose your **Library mode** right in the onboarding wizard or Settings. **Roon only** uses your local music folder and Roon Core directly (exporting playlists as atomic `.m3u8` files to your Roon watched folder) — **no Plex required**. **Plex + Roon** adds Plex library sync, playlists, cover collages, and moods alongside Roon playback.
-- **Free & local core:** Audio analysis, BPM/Camelot/LUFS extraction, the optional 1-click CLAP Core ML model (~720 MB), Sonic Search, Music Map, Alchemy, DJ tools, live Roon control, and ListenBrainz/Last.fm scrobbling run locally with **no subscription or API key**.
-- **Optional AI curation:** Bring your own API key (**Mistral**, **Anthropic**, **OpenAI**, **Google Gemini**, or any OpenAI-compatible endpoint) or use **Ollama** locally for free. Built-in token & cost tracking (`GET /api/usage`) keeps spending transparent.
-- **Fast & reliable:** Single-pass 48 kHz decode + in-memory downsampling, WAL-backed SQLite `DatabasePool` with covering expression indexes, FSEvents live watching, automatic **Diagnostics** tab (`GET /diagnostics`, `roonsage-analyzer diagnostics`, rotated JSONL logs), SHA-256-verified auto-updater, and live SSE updates (`/api/events`).
+- **AI Studio & mix refinement:** Describe a mood, era, or listening moment — the AI writes custom liner notes, picks only real tracks from your library with per-track reasons, balances familiar favorites with fresh discoveries, and lets you refine mixes in plain language (*keep* / *exclude* / *tweak*).
+- **AI Music Discovery (`#ontdekken`):** Surfaces new artists you don't own yet and missing albums from artists you love — scored against your audio embeddings and listening habits, with 30-second audio previews and thumbs up/down feedback that steers future rounds.
+- **Autonomous AI Schedules & Taste Model v2:** *Daypart Mix*, *Discovery Mix*, and custom daily/weekly playlists rebuild on schedule while adapting to time of day and optional weather. The learned Taste v2 model tracks held-out accuracy (`AUC`) in a live ring gauge and exposes every signal driving your picks.
+- **Sonic AI & 2D Sound Map:** Free-text CLAP sound search (*"dreamy ambient piano"*, *"funk with brass horns"*), Vector Alchemy (add/subtract tracks), Harmonic DJ transitions (BPM + Camelot), and a theme-aware 2D PCA sound map.
+- **Roon only or Plex + Roon:** Choose your **Library mode** in Onboarding, macOS Settings, or Webapp Settings. **Roon only** needs no Plex at all — exporting playlists atomically as `.m3u8` files to your Roon watched folder with local artwork fallback. **Plex + Roon** adds full Plex sync, moods, and collages.
+- **Transparent AI spend & 6 curated themes:** Interactive 30-day **AI Usage & Costs** dashboard (`GET /api/usage`) breaks down estimated cost by day, feature, and model (free with Ollama). Switch anytime between **Midnight**, **Sunset Amber**, **Aurora**, **OLED Black**, **Daylight**, and **macOS Silver**.
+- **Fast, local & reliable:** Single-pass 48 kHz decode, WAL-backed SQLite `DatabasePool`, FSEvents watching, automatic **Diagnostics** (`GET /diagnostics`, `roonsage-analyzer diagnostics`), SHA-256-verified auto-updater, and live SSE (`/api/events`).
 
 See [`SECURITY.md`](SECURITY.md) for network access controls and privacy details, and [`docs/API.md`](docs/API.md) for the HTTP API reference (including integration endpoints for custom dashboards).
 
@@ -44,15 +47,19 @@ See [`SECURITY.md`](SECURITY.md) for network access controls and privacy details
 
 ## Screenshots
 
-### Webapp (`http://localhost:5767` — EN + NL, Desktop & Mobile)
+### Webapp (`http://localhost:5767` — EN + NL, 6 Themes, `⌘K` Command Palette)
 
-| Mixes & AI Prompt | Scheduled Mixes |
+| AI Studio & Mix Composer | AI Music Discovery (30s Previews) |
 | :---: | :---: |
-| ![Mixes](docs/images/webapp/mixes.png) | ![Scheduled](docs/images/webapp/schedules.png) |
-| **Search & CLAP Music Map** | **Taste Profile & Insights** |
-| ![Search](docs/images/webapp/search.png) | ![Taste](docs/images/webapp/taste.png) |
+| ![AI Studio](docs/images/webapp/mixes.png) | ![AI Discovery](docs/images/webapp/discover.png) |
+| **Autonomous Scheduled AI Mixes** | **Sonic AI & 2D Sound Map** |
+| ![Scheduled AI](docs/images/webapp/schedules.png) | ![Sonic AI](docs/images/webapp/search.png) |
 
-*Captured from the bundled `RoonSageWebApp` using anonymized demo data in Roon-only mode.*
+| AI Taste Model v2 (`AUC` Accuracy Ring) |
+| :---: |
+| ![AI Taste](docs/images/webapp/taste.png) |
+
+*Captured from the bundled `RoonSageWebApp` (Midnight theme) using anonymized demo data in Roon-only mode.*
 
 ### macOS App (`RoonSage Analyzer.app` — EN + NL)
 

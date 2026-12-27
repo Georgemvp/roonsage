@@ -1727,3 +1727,11 @@
 "unified.bucketNew" = "Nieuw";
 "analyzer.settings.showMenuBarIcon" = "Toon menubalkicoon";
 "analyzer.settings.showMenuBarIconHelp" = "Verberg het extra icoon als je RoonSage vanuit MacStatus volgt.";
+"analyzer.action.openWebapp" = "Open AI-webapp";
+"analyzer.card.aiCurator" = "AI-curator";
+"analyzer.ai.badgeReady" = "Gereed";
+"analyzer.ai.badgeSetup" = "Instellen";
+"analyzer.ai.notConfigured" = "Nog geen AI ingesteld";
+"analyzer.ai.modeSummary" = "Bibliotheekmodus: %@ · Mixen, Ontdekken & Smaak";
+"analyzer.ai.openStudio" = "Open AI Studio →";
+"analyzer.ai.configure" = "Instellen →";

@@ -1727,3 +1727,11 @@
 "unified.bucketNew" = "New";
 "analyzer.settings.showMenuBarIcon" = "Show menu bar icon";
 "analyzer.settings.showMenuBarIconHelp" = "Hide the extra icon when you monitor RoonSage from MacStatus.";
+"analyzer.action.openWebapp" = "Open AI Webapp";
+"analyzer.card.aiCurator" = "AI Curator";
+"analyzer.ai.badgeReady" = "Ready";
+"analyzer.ai.badgeSetup" = "Setup";
+"analyzer.ai.notConfigured" = "No AI provider configured";
+"analyzer.ai.modeSummary" = "Library mode: %@ · Mixes, Discovery & Taste";
+"analyzer.ai.openStudio" = "Open AI Studio →";
+"analyzer.ai.configure" = "Configure →";
