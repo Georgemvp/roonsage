@@ -15,6 +15,8 @@ public final class UnifiedAPIRouter: Sendable {
     public let lbRecs = ListenBrainzRecs()
     public let runLog: RunLogStore
     let cache = ResponseCache()
+    let soundMap = SoundMapService()
+    let host = DJHost()
 
     /// Where Plex is. Replaceable, so a test can never reach the real server.
     let plexClient: @Sendable () async -> PlexClient?
@@ -65,7 +67,7 @@ public final class UnifiedAPIRouter: Sendable {
         return obj
     }
 
-    public static let fallbackVersion = "3.6.0"
+    public static let fallbackVersion = "3.7.0"
 
     static var appVersion: String {
         if let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, !v.isEmpty {
@@ -203,6 +205,7 @@ public final class UnifiedAPIRouter: Sendable {
         if let res = await handleTasteInsightsRoutes(method: method, path: path, query: query, body: body) { return res }
         if let res = await handleRoonAndLibraryRoutes(method: method, path: path, query: query, body: body) { return res }
         if let res = await handleAnalyzerRoutes(method: method, path: path, query: query, body: body) { return res }
+        if let res = await handleListeningRoomRoutes(method: method, path: path, query: query, body: body) { return res }
         if let res = await handleSonicAndDJRoutes(method: method, path: path, query: query, body: body) { return res }
 
         return Self.errorResponse("404 Not Found", "Unknown API route: \(method) \(path)")

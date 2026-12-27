@@ -127,5 +127,10 @@ Served by `LibraryShareServer` + `UnifiedAPIRouter` inside `RoonSage Analyzer.ap
 | `GET` | `/api/taste/profile`, `/api/tracks/taste`, `/api/tracks/sound`, `/api/insights`, `/api/listening/*`, `/api/logs/*` | Taste v2, listener balance, insights & JSONL logs |
 | `GET`/`POST` | `/api/library/*`, `/api/art/{id}`, `/api/audio/{id}` | Library search/stats, Plex/local artwork proxy & Range-aware audio streaming |
 | `GET`/`POST` | `/api/roon`, `/api/roon/now`, `/api/roon/play`, `/api/roon/control`, `/api/roon/volume`, `/api/roon/play-album` | Roon zone status & playback control |
-| `POST`/`GET` | `/api/sonic/search`, `/api/sonic/listen`, `/api/sonic/alchemy`, `/api/sonic/music-map`, `/api/dj/set`, `/api/dj/live` | CLAP Sonic Search, Luister mee, Alchemy, PCA Music Map & DJ tools |
+| `POST`/`GET` | `/api/sonic/search`, `/api/sonic/listen`, `/api/sonic/alchemy`, `/api/sonic/music-map`, `/api/dj/set`, `/api/dj/live` | CLAP Sonic Search, Luister mee, Alchemy, Music Map & DJ tools. `/api/dj/set` takes an optional `track_keys` list as its pool |
+| `GET` | `/api/sonic/galaxy` | The whole library as a map, in columns (`ids`, `x`, `y` from 0 to 4095, `energy`, `year`, `genre` as an index into `genres`, `plays`, `days_ago`). `building: true` with `count: 0` while the map is being made |
+| `POST` | `/api/sonic/tracks` | Track details for `track_keys`, a list of ids from the map (at most 500) |
+| `POST` | `/api/dj/fit` | `{"track_keys": [...]}` → `fits`: for each pair in order `fit` 1 to 5, `tempo_change` in bpm, `key_relation` (`same`, `near`, `far`) and `ending` (`fade`, `cold`) |
+| `GET` | `/api/dj/host?key=&previous=&style=&lang=` | One or two sentences about a song. `style`: `facts` (no AI), `warm`, `expert`, `night`. An AI line with a number or name that is not in the facts is dropped for the facts |
+| `GET` | `/api/lyrics?title=&artist=&album=&duration=` | Lyrics of a song, with times when known |
 | `GET`/`POST` | `/api/analyzer/status`, `/api/analyzer/diagnostics`, `/api/analyzer/calibrate`, `/api/moods/sync` | In-process Analyzer status, diagnostics, calibration & Plex mood sync |

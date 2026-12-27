@@ -1,3 +1,4 @@
+import AudioAnalysis
 import Foundation
 
 /// `@Sendable` capability bridge injected into `LibraryShareServer` by `RoonSageAnalyzerApp`.
@@ -17,6 +18,7 @@ public struct AnalyzerBridge: Sendable {
     public var runCalibration: (@Sendable () async -> [String: Any])?
     public var analyzerOverview: (@Sendable () async -> [String: Any])?
     public var analyzerAction: (@Sendable (String, [String: Any]) async -> [String: Any])?
+    public var measureEnding: (@Sendable (String) async -> EndingReading)?
     public var webAppRootURL: URL?
 
     public init(
@@ -33,6 +35,7 @@ public struct AnalyzerBridge: Sendable {
         runCalibration: (@Sendable () async -> [String: Any])? = nil,
         analyzerOverview: (@Sendable () async -> [String: Any])? = nil,
         analyzerAction: (@Sendable (String, [String: Any]) async -> [String: Any])? = nil,
+        measureEnding: (@Sendable (String) async -> EndingReading)? = nil,
         webAppRootURL: URL? = nil
     ) {
         self.textEmbed = textEmbed
@@ -48,6 +51,7 @@ public struct AnalyzerBridge: Sendable {
         self.runCalibration = runCalibration
         self.analyzerOverview = analyzerOverview
         self.analyzerAction = analyzerAction
+        self.measureEnding = measureEnding
         self.webAppRootURL = webAppRootURL
     }
 

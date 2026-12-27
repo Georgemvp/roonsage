@@ -274,6 +274,10 @@ actor HeadlessAnalyzerService {
                 guard let self else { return ["ok": false, "error": "Service unavailable"] }
                 return await self.handleAction(action, payload: payload)
             },
+            measureEnding: { matchKey in
+                if snapBoxRef.withLock({ $0.isPaused }) { return .unavailable }
+                return await EndingListener.measure(storeRef.filePath(forMatchKey: matchKey))
+            },
             webAppRootURL: WebAppBundle.rootURL
         )
 
@@ -770,6 +774,7 @@ actor HeadlessAnalyzerService {
         let mixScheduler = MixScheduler()
         let lbRecs = ListenBrainzRecs()
         let lbListens = ListenBrainzListens()
+        ListeningRoomJobs.register()
         Task {
             await TaskScheduler.shared.register(name: "unified-mix-scheduler", title: "Scheduled AI mixes", interval: 60, initialDelay: 45) {
                 guard let db = await MainActor.run(body: { RoonClient.shared.database }) else { return .skipped }

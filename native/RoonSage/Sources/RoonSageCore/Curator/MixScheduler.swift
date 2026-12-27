@@ -102,7 +102,8 @@ public actor MixScheduler {
             }
             _ = try? await runSchedule(
                 id: s.id, database: database, tasteModel: tasteModel,
-                discoveryEngine: discoveryEngine, plexClient: plexClient, runLog: runLog, textEmbed: textEmbed
+                discoveryEngine: discoveryEngine, plexClient: plexClient, runLog: runLog, textEmbed: textEmbed,
+                onTime: true
             )
             executed += 1
         }
@@ -120,7 +121,8 @@ public actor MixScheduler {
         runLog: RunLogStore = .shared,
         textEmbed: (@Sendable (String) -> [Float]?)? = nil,
         llmConfig: LLMConfig = LLMConfigStore.load(),
-        askAI: SmartMixGenerator.AskAI? = nil
+        askAI: SmartMixGenerator.AskAI? = nil,
+        onTime: Bool = false
     ) async throws -> SmartMixGenerator.MixOutput? {
         guard !inFlight.contains(id), var sched = await database.getScheduledMix(id: id) else { return nil }
         inFlight.insert(id)
@@ -238,6 +240,8 @@ public actor MixScheduler {
                 "duration_s": (dur * 100).rounded() / 100, "outcome": "ok", "tracks": output.tracks.count,
                 "error": roonError as Any? ?? NSNull(),
             ])
+            // Only when its hour has come: refreshing a mix by hand must not start the music.
+            if onTime { await playOnTime(sched, output: output, database: database, runLog: runLog) }
             return output
         } catch {
             let message = error.localizedDescription
@@ -252,6 +256,32 @@ public actor MixScheduler {
             ])
             throw error
         }
+    }
+
+    /// The Roon zone a schedule starts in by itself (`play_zone` in its request: a name or an id), nil when it only refreshes.
+    static func playZone(of s: ScheduledMixRecord) -> String? {
+        let request = (try? JSONSerialization.jsonObject(with: Data(s.requestJSON.utf8))) as? [String: Any]
+        return (request?["play_zone"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Starts the mix in its zone, unless something plays there already. A name is kept next to the id because Roon
+    /// gives a zone another id when its speakers are grouped.
+    private func playOnTime(_ s: ScheduledMixRecord, output: SmartMixGenerator.MixOutput, database: DatabaseManager,
+                            runLog: RunLogStore) async {
+        guard let wanted = Self.playZone(of: s) else { return }
+        let zone = await MainActor.run { RoonClient.shared.zones.first { $0.id == wanted || $0.displayName == wanted } }
+        var log: [String: Any] = ["schedule_id": s.id, "schedule": s.playlistTitle, "zone": wanted, "command": "programme"]
+        if let zone, zone.state != .playing {
+            let byID = await database.unifiedTracks(ids: output.tracks.map(\.ratingKey))
+            let tracks = output.tracks.compactMap { byID[$0.ratingKey] }.map(UnifiedAPIRouter.roonRecord)
+            do { try await RoonClient.shared.playInZone(tracks, zoneID: zone.id); log["ok"] = true } catch {
+                log["ok"] = false; log["error"] = error.localizedDescription
+            }
+        } else {
+            log["ok"] = false
+            log["error"] = zone == nil ? "Zone niet gevonden." : "In deze zone speelde al muziek."
+        }
+        runLog.write(kind: "roon", record: log)
     }
 
     /// Writes the outcome onto the schedule as it is now: a run takes a minute or two, and what the listener

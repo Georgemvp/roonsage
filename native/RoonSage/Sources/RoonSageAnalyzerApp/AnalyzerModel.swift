@@ -1396,6 +1396,10 @@ final class AnalyzerModel {
                     return self.performWebAction(action, payload: payload)
                 }
             },
+            measureEnding: { [weak self] matchKey in
+                if self?.stateSnapshotBox.withLock({ $0.paused }) ?? true { return .unavailable }
+                return await EndingListener.measure(storeRef.filePath(forMatchKey: matchKey))
+            },
             webAppRootURL: WebAppBundle.rootURL
         )
         RoonClient.shared.configureUnifiedServer(bridge: bridge)
@@ -1407,6 +1411,7 @@ final class AnalyzerModel {
         let lbRecs = ListenBrainzRecs()
         let lbListens = ListenBrainzListens()
 
+        ListeningRoomJobs.register()
         Task {
             await TaskScheduler.shared.register(
                 name: "unified-mix-scheduler",

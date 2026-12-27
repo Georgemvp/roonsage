@@ -2,9 +2,10 @@ import { apiGet, apiPost } from './api.js';
 import { t } from './i18n.js';
 import { playAlbum } from './roon.js';
 import { show } from './mixes.js';
+import { initGalaxy, loadGalaxy } from './galaxy.js';
 import { $, $$, esc, toast, busy, loading, empty, problem, plural, cover, trackList, trackPicker, segments } from './ui.js';
 
-let root, setMode, plus, minus, start, timer, turn = 0, points = [], selectedPoint = null, recentLoaded = false;
+let root, setMode, plus, minus, start, timer, turn = 0, recentLoaded = false;
 
 export function initSearch() {
   root = $('#tab-zoeken');
@@ -50,10 +51,7 @@ export function initSearch() {
       </div>
     </div>
 
-    <div data-mode="map" class="card" hidden>
-      <canvas id="z-map" aria-label="${esc(t('search.mapAria'))}"></canvas>
-      <div id="z-point" class="muted">${esc(t('search.mapTap'))}</div>
-    </div>
+    <div data-mode="map" class="card" id="z-galaxy" hidden></div>
     <div id="z-recent" hidden></div>
     <div id="z-status"></div>
     <ol id="z-list"></ol>`;
@@ -78,7 +76,7 @@ export function initSearch() {
     $('#z-recent').hidden = m !== 'name' || $('#z-q').value.trim().length > 1;
     clear();
     if (m === 'name') byName();
-    if (m === 'map') loadMap();
+    if (m === 'map') loadGalaxy();
   });
 
   plus = trackPicker($('#z-plus'), { label: t('search.plus'), max: 4 });
@@ -109,9 +107,7 @@ export function initSearch() {
     if (!start.keys().length) { toast(t('search.needSeed'), { bad: true }); return; }
     find($('#z-next'), () => apiGet(`/api/dj/live?key=${encodeURIComponent(start.keys()[0])}`).then(d => d.suggestions));
   };
-  $('#z-map').onclick = tapMap;
-  window.addEventListener('resize', () => { if (points.length) drawMap(selectedPoint); });
-  window.addEventListener('roonsage:theme', () => { if (points.length) drawMap(selectedPoint); });
+  initGalaxy($('#z-galaxy'));
 }
 
 function clear() { turn += 1; $('#z-status').innerHTML = ''; $('#z-list').innerHTML = ''; }
@@ -144,7 +140,7 @@ async function byName() {
 
 export const loadSearch = () => {
   if (!recentLoaded) loadRecent();
-  if (!$('[data-mode=map]', root).hidden && points.length) drawMap(selectedPoint);
+  if (!$('[data-mode=map]', root).hidden) loadGalaxy();
 };
 
 async function loadRecent() {
@@ -182,73 +178,3 @@ export function withTrack(mode, track) {
 }
 
 export const albumOf = (tr) => playAlbum(tr.artist, tr.album);
-
-async function loadMap() {
-  if (points.length) { drawMap(selectedPoint); return; }
-  $('#z-point').innerHTML = loading(t('search.drawingMap'));
-  try {
-    points = (await apiGet('/api/sonic/music-map?limit=1000')).points || [];
-    $('#z-point').textContent = points.length ? t('search.mapTap') : t('search.noMapData');
-    drawMap(selectedPoint);
-  } catch (e) { $('#z-point').innerHTML = problem(e); }
-}
-
-function drawMap(chosen) {
-  const c = $('#z-map'), w = c.clientWidth, h = c.clientHeight, r = window.devicePixelRatio || 1;
-  if (!w) return;
-  c.width = w * r; c.height = h * r;
-  const g = c.getContext('2d');
-  g.scale(r, r);
-  const cs = getComputedStyle(document.documentElement);
-  const bg = cs.getPropertyValue('--map-bg').trim() || '#0d0c13';
-  const grid = cs.getPropertyValue('--map-grid').trim() || 'rgba(200,196,214,.08)';
-  const acc = cs.getPropertyValue('--acc').trim() || '#7b6cf6';
-  const accLight = cs.getPropertyValue('--acc-licht').trim() || '#9488ff';
-  const ok = cs.getPropertyValue('--ok').trim() || '#34d399';
-  const text = cs.getPropertyValue('--tekst').trim() || '#ffffff';
-
-  g.fillStyle = bg;
-  g.fillRect(0, 0, w, h);
-
-  // Subtle radar grid
-  g.strokeStyle = grid;
-  g.lineWidth = 1;
-  for (let i = 1; i < 4; i += 1) {
-    g.beginPath(); g.moveTo(0, (h / 4) * i); g.lineTo(w, (h / 4) * i); g.stroke();
-    g.beginPath(); g.moveTo((w / 4) * i, 0); g.lineTo((w / 4) * i, h); g.stroke();
-  }
-
-  for (const p of points) {
-    const e = typeof p.energy === 'number' ? Math.max(0, Math.min(1, p.energy)) : 0.45;
-    const x = 16 + p.x * (w - 32), y = 16 + (1 - p.y) * (h - 32);
-    if (p === chosen) continue;
-    g.globalAlpha = 0.45 + e * 0.5;
-    g.fillStyle = e > 0.72 ? accLight : (e > 0.4 ? acc : ok);
-    g.beginPath(); g.arc(x, y, 2.8 + e * 2.1, 0, Math.PI * 2); g.fill();
-  }
-  g.globalAlpha = 1;
-  if (chosen) {
-    const x = 16 + chosen.x * (w - 32), y = 16 + (1 - chosen.y) * (h - 32);
-    const halo = g.createRadialGradient(x, y, 3, x, y, 24);
-    halo.addColorStop(0, accLight);
-    halo.addColorStop(1, 'transparent');
-    g.fillStyle = halo;
-    g.beginPath(); g.arc(x, y, 24, 0, Math.PI * 2); g.fill();
-    g.fillStyle = text;
-    g.beginPath(); g.arc(x, y, 6.5, 0, Math.PI * 2); g.fill();
-  }
-}
-
-function tapMap(e) {
-  const c = $('#z-map'), w = c.clientWidth, h = c.clientHeight;
-  let best = null, near = 30 ** 2;
-  for (const p of points) {
-    const d = (16 + p.x * (w - 32) - e.offsetX) ** 2 + (16 + (1 - p.y) * (h - 32) - e.offsetY) ** 2;
-    if (d < near) { near = d; best = p; }
-  }
-  if (!best) return;
-  selectedPoint = best;
-  drawMap(best);
-  $('#z-point').innerHTML = '<ol></ol>';
-  trackList($('#z-point ol'), [best]);
-}

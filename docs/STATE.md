@@ -21,7 +21,14 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
-**2026-12-27, PR #54: vier fouten van de Codex-review opgelost; 3.6.0 gaat uit zodra CI groen is.**
+**2026-12-28, branch `feat/radio-experience`: analyzer 3.7.0 — de luisterkamer (ideeën uit SUB/WAVE; opdracht user: "Doe echt alles").**
+- Vijf delen: Nu speelt op volledig scherm (`js/nowplaying.js`), sterrenkaart (`js/galaxy.js`, `Sonic/SoundMap.swift`), DJ-regel (`DJ/DJHost.swift`), weekrooster met vanzelf starten (`js/schedules.js`, `MixScheduler` `play_zone`), betere volgorde, echte jaartallen en eindes (`SmartMixGenerator.smoothed`, `DJ/MixFit.swift`, `Database/OriginalYears.swift`, `EndingAnalyzer`). Routes in `Routes+ListeningRoom.swift`, migratie `v59`.
+- Achtergrondtaken in `ListeningRoomJobs`: `sound-map` (6 u), `original-years` (24 u, 300 albums per ronde), `track-endings` (6 u).
+- Bewijs: 1385 tests, 10 skipped, 0 fouten; strikte build exit 0; schermen bekeken op een kopie van de echte bibliotheek (telefoon en desktop, licht en donker, NL en EN).
+- UNVERIFIED: vanzelf starten in een echte Roon-zone (alleen met tests gecontroleerd).
+- Beperking: voorlezen kan alleen op het apparaat met de webpagina, niet via de Roon-speakers.
+
+**2026-12-27, PR #54 (gemerged als `4a7c98b`): vier fouten van de Codex-review opgelost; 3.6.0 openbaar uitgebracht en gecontroleerd (DMG, CLI, Docker-image voor beide architecturen).**
 - `ROONSAGE_PORT` werkte niet (`RoonClient.librarySharePort`), event-streams bleven op Linux hangen (`LinuxHTTPServer` annuleert nu bij sluiten), stap `attributes` ontbrak in `HeadlessAnalyzerService`, en het tuningformulier verloor invoer bij elke verversing (`tuningDirty`, `#an-live`).
 - `docker.yml` bouwt amd64 en arm64 elk op een eigen runner en draait `native/scripts/smoke-docker.sh`; pas als beide slagen krijgt het image een tag. Docker heet in de docs een bèta.
 - 3.4.0, 3.5.0 en 3.5.1 zijn getagd maar nooit uitgebracht (geen vrije Mac bij GitHub, of geannuleerd); 3.6.0 bevat ze.
@@ -266,6 +273,8 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 - CLAPEngine mag NOOIT een dependency van RoonSageCore/RoonSageUI worden: dat blaast elke client weer op met ~746 MB
 
 ## Decisions
+- DECISION: mixvolgorde weegt passing met factor 0,6 tegen energie 2,0 — op 55 echte mixen ging de passing van 1,5 naar 2,2 van 5 zonder de energieboog te schaden (2026-12-28).
+- DECISION: een AI-zin van de DJ met een getal of naam buiten de feiten wordt vervangen door de feitzin (voorstel "alleen gecontroleerde feiten", user: "Doe echt alles", 2026-12-27).
 - DECISION: namen komen alleen uit de tags die een naam bevatten (ARTIST, ALBUMARTIST, ALBUM, TITLE), nooit uit een veld dat ARTIST of ALBUM alleen in zijn naam heeft — een Deezer-nummer werd zo de artiest (2026-12-25).
 - DECISION: "Thuisnetwerk vertrouwen" uit bij nieuwe installaties, aan bij bestaande (`TrustedNetwork.settleDefault`) — een nieuwe gebruiker keurt zijn apparaten zelf goed (user: "doe alles", 2026-12-24).
 - DECISION: geen openbare dataset meer, wel het CLAP-model als eigen release — verspreidingsrecht van de metadata is niet nagegaan, het model is Apache-2.0 (user: "doe alles", 2026-12-24).

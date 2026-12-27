@@ -4,7 +4,7 @@ import { streamSSE } from './sse.js';
 import { play, playAlbum } from './roon.js';
 import {
   $, $$, esc, toast, failed, busy, loading, empty, problem, ask, when, plural, money, duration, num,
-  cover, mosaic, albumKey, mixBalanceBar, trackList, trackPicker, segments, energyLine, openSheet, closeSheet, dayNames,
+  cover, mosaic, albumKey, mixBalanceBar, trackList, trackPicker, segments, energyLine, showFits, momentName, openSheet, closeSheet, dayNames,
 } from './ui.js';
 
 const STEPS = { fetching: 1, ai_working: 3, matching: 4, narrative: 5 };
@@ -238,7 +238,7 @@ export function show(next, { scroll = true } = {}) {
   el.className = 'mix-stage';
   el.innerHTML = `
     <header class="mix-head">${mosaic(mix.tracks, 'huge')}<div>
-      <span class="pill accent" style="justify-self:start">✦ ${esc(t('mix.aiCurated'))}</span>
+      ${mix.request ? `<span class="pill accent" style="justify-self:start">✦ ${esc(t('mix.aiCurated'))}</span>` : ''}
       <label class="sr" for="r-title">${esc(t('mix.nameLabel'))}</label><input id="r-title" class="title" value="${esc(mix.title || t('mix.defaultTitle'))}">
       ${mix.story ? `<div class="ai-note"><span>${esc(mix.story)}</span></div>` : ''}
       <p class="muted mono" style="font-size:12px">${esc(facts.join(' · '))}</p>
@@ -284,6 +284,7 @@ function drawTracks() {
       { label: t('mix.removeTrack'), run: () => { out.add(tr.rating_key); held.delete(tr.rating_key); mix.tracks = mix.tracks.filter(x => x !== tr); drawTracks(); } },
     ],
   });
+  showFits($('#r-tracks'), mix.tracks);
   const note = $('#r-held');
   if (note) note.textContent = [held.size ? t('mix.keptCount', { n: held.size }) : '', out.size ? t('mix.removedCount', { n: out.size }) : ''].filter(Boolean).join(', ');
 }
@@ -349,7 +350,7 @@ async function loadContext() {
   else if (cfg) pills.push(`<span class="pill bad">${esc(t('set.notConfigured'))}</span>`);
   if (day?.now) {
     const w = day.weather ? `${lang() === 'nl' ? day.weather.nl : day.weather.en}${day.weather.temp != null ? ` ${Math.round(day.weather.temp)}°` : ''}` : '';
-    pills.push(`<span class="pill">${esc([day.now, w].filter(Boolean).join(' · '))}</span>`);
+    pills.push(`<span class="pill">${esc([momentName(day.now), w].filter(Boolean).join(' · '))}</span>`);
   }
   const analyzed = health?.analyzer?.embedded || health?.audio?.embedded || 0;
   if (analyzed > 0) pills.push(`<span class="pill accent">${esc(t('mix.analyzedPill', { n: num(analyzed) }))}</span>`);

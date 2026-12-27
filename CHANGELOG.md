@@ -8,7 +8,7 @@ RoonSage is now a unified native Swift/SwiftUI product. Per-release notes are pu
 on **[GitHub Releases](https://github.com/Georgemvp/roonsage/releases)** (the
 in-app updater consumes the same feed):
 
-- **Analyzer (Unified Server + Webapp + Linux Docker)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.6.0`)
+- **Analyzer (Unified Server + Webapp + Linux Docker)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.7.0`)
 - **iOS (legacy standalone)** — `ios-vX.Y.Z` (latest: `ios-v1.8.0`; the responsive webapp works on iPhone/iPad as a PWA)
 - **macOS desktop client** — `vX.Y.Z` (retired after `v1.10.301` and removed in v3.4.0)
 
@@ -16,6 +16,18 @@ The per-tag notes on GitHub are authoritative; the themed highlights below
 summarise the major native milestones. RoonSage began as a Docker web app; that
 source and its changelog were removed on 2026-12-25 and are still in the git
 history.
+
+### Analyzer v3.7.0 — The listening room (2026-12-28)
+
+Inspired by [SUB/WAVE](https://github.com/perminder-klair/subwave) (MIT).
+
+- **Full-screen Now Playing (`#speelt`):** cover, turntable or retro display in the colours of the cover, lyrics that move along, and a DJ line about the song. The line is made from facts (`DJHost`); with an AI style the wording comes from your AI, and a line with a number or name that is not in the facts is dropped. Reading aloud happens on the device you are looking at, not on the Roon speakers.
+- **The library as a sky:** `SoundMap` (UMAP) replaces the PCA map in the web app. Colour by genre, energy, year or plays, zoom, find what is playing, and circle an area to make a mix of it.
+- **The week:** the schedules page shows when each playlist is refreshed, the latest and the next. A schedule can start by itself in a Roon zone (`play_zone`).
+- **Better order in mixes:** tempo and key weigh more, and the order is improved as a whole after the first pick. Measured on 55 existing mixes: the average fit between songs went from 1.5 to 2.2 out of 5, with energy as close to its curve as before or closer. The fit is shown between the songs.
+- **Real years:** the original release year from Deezer and MusicBrainz replaces the year of a reissue or compilation, in the background.
+- **Endings:** the analyzer listens to the last seconds of each file to tell a fade from a cold stop; the DJ tools take it into account.
+- Migration `v59`. English visitors see the part of the day in English.
 
 ### Analyzer v3.6.0 — WebApp Library Analyzer & Multi-Arch Linux Docker (2026-12-27)
 

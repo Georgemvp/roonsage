@@ -7,7 +7,7 @@ import FoundationNetworking
 public enum LLMUsage {
 
     public enum Purpose: String, Sendable, CaseIterable {
-        case mix, scheduled, album, discovery, prompt, chat, test, other
+        case mix, scheduled, album, discovery, prompt, chat, host, test, other
     }
 
     /// The token counts in one answer. `input` includes `cached`; `output` includes the thinking of a reasoning model.

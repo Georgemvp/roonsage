@@ -838,6 +838,52 @@ public enum SmartMixGenerator {
             } ?? 0
             ordered.append(remaining.remove(at: bestIdx))
         }
-        return ordered
+        return smoothed(ordered) { targetEnergy(position: $0, arc: arc, waveAmplitude: waveAmplitude) }
     }
+
+    /// Picking the best next song each time leaves the misfits for the end. This swaps two songs, or turns a stretch
+    /// around, as long as the whole gets better: energy near its target, songs that run into each other, and no
+    /// artist twice in a row.
+    static func smoothed(_ tracks: [UnifiedTrackMeta], target: (Double) -> Double) -> [UnifiedTrackMeta] {
+        let n = tracks.count
+        guard n > 2 else { return tracks }
+        let targets = (0..<n).map { target(Double($0) / Double(n - 1)) }
+        let artists = tracks.map { TrackIdentity.normalisedPrimaryArtist($0.artist) }
+        let place = tracks.map { t in targets.map { abs((t.energy ?? 0.5) - $0) * 2.0 } }
+        let link = tracks.indices.map { i in
+            tracks.indices.map { j -> Double in
+                guard i != j else { return 0 }
+                return JourneyEngine.transitionPenalty(tracks[i], tracks[j])
+                    + (1 - (MixFit(from: tracks[i], to: tracks[j]).score ?? 0.5)) * fitWeight
+                    + (artists[i] == artists[j] ? 5.0 : 0)
+            }
+        }
+        var order = Array(0..<n)
+        func cost(_ o: [Int]) -> Double {
+            var sum = 0.0
+            for at in 0..<n { sum += place[o[at]][at] + (at > 0 ? link[o[at - 1]][o[at]] : 0) }
+            return sum
+        }
+        var best = cost(order)
+        for _ in 0..<12 {
+            var improved = false
+            for i in 0..<(n - 1) {
+                for j in (i + 1)..<n {
+                    var swapped = order
+                    swapped.swapAt(i, j)
+                    var turned = order
+                    turned[i...j].reverse()
+                    for tried in [swapped, turned] {
+                        let c = cost(tried)
+                        if c < best - 1e-9 { (best, order, improved) = (c, tried, true) }
+                    }
+                }
+            }
+            if !improved { break }
+        }
+        return order.map { tracks[$0] }
+    }
+
+    /// What a jump between two songs weighs against energy: as much as one song sitting 0.3 off its target.
+    private static let fitWeight = 0.6
 }

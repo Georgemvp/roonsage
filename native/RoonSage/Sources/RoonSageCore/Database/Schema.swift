@@ -1036,6 +1036,27 @@ enum Schema {
             }
         }
 
+        // What a file cannot tell by its tags: when a song first came out, and how it ends.
+        migrator.registerMigration("v59_original_years_and_endings") { db in
+            try db.create(table: "track_original_year", ifNotExists: true) { t in
+                t.primaryKey("match_key", .text)
+                t.column("year", .integer).notNull()
+                t.column("source", .text).notNull()
+                t.column("found_at", .text).notNull()
+            }
+            try db.create(table: "album_year_lookup", ifNotExists: true) { t in
+                t.primaryKey("album_key", .text)
+                t.column("year", .integer)
+                t.column("checked_at", .text).notNull()
+            }
+            try db.create(table: "track_ending", ifNotExists: true) { t in
+                t.primaryKey("match_key", .text)
+                t.column("kind", .text)
+                t.column("wind_down", .double)
+                t.column("checked_at", .text).notNull()
+            }
+        }
+
         try migrator.migrate(db)
     }
 }

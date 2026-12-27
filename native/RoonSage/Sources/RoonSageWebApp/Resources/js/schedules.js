@@ -1,13 +1,13 @@
 import { apiGet, apiPost, apiPatch, apiDelete } from './api.js';
 import { t, lang } from './i18n.js';
-import { play } from './roon.js';
+import { play, zoneList } from './roon.js';
 import {
   $, esc, toast, busy, loading, empty, problem, ask, when, howOften, plural, money, mosaic, mixBalanceBar, trackList,
-  energyLine, openSheet, closeSheet, dayNames,
+  energyLine, showFits, momentName, openSheet, closeSheet, dayNames,
 } from './ui.js';
 
 let root, list = [], poll;
-const open = new Set();
+const open = new Set(), fits = new Map();
 
 export function initSchedules() {
   root = $('#tab-automatisch');
@@ -21,6 +21,7 @@ export function initSchedules() {
       </div>
       <p id="a-now" class="muted"></p>
     </div>
+    <div id="a-week"></div>
     <div id="a-list" style="display:grid;gap:14px">${loading()}</div>
     <p id="a-cost" class="muted mono" style="font-size:12px"></p>`;
   root.addEventListener('click', click);
@@ -34,7 +35,7 @@ export async function loadSchedules() {
     const w = day.weather;
     const desc = w ? (lang() === 'nl' ? w.nl : w.en) : '';
     const temp = w && w.temp != null ? t('sched.nowTemp', { t: Math.round(w.temp) }) : '';
-    $('#a-now').textContent = t('sched.now', { now: day.now }) + (w ? t('sched.nowWeather', { desc, temp }) : '') + t('sched.nowEnd');
+    $('#a-now').textContent = t('sched.now', { now: momentName(day.now) }) + (w ? t('sched.nowWeather', { desc, temp }) : '') + t('sched.nowEnd');
     list = sched.schedules || [];
     const on = list.filter(s => s.enabled).length;
     $('#a-meta').innerHTML = [
@@ -58,7 +59,51 @@ function draw(sched) {
   $('#a-cost').textContent = !list.length ? '' : on
     ? t('sched.statusLine', { count: countStr }) + (sched.paid_provider && sched.cost_per_month ? t('sched.costMonth', { cost: money(sched.cost_per_month) }) : '')
     : t('sched.allOff');
+  week();
   list.forEach(loadTracks);
+}
+
+// MARK: the week
+
+const PARTS = [[0, 'night'], [6, 'morning'], [12, 'afternoon'], [18, 'evening']];
+const REFRESH = [23, 5, 11, 17];      // the daypart mix is made an hour before its part begins
+const tone = (s) => `--h:${(265 + list.indexOf(s) * 67) % 360}`;
+/// "Dagdeelmix · avond" is the daypart mix; which part it is, is already said by the hour.
+const nameOf = (s) => (s.frequency === 'dayparts' ? s.playlist_title.split(' · ')[0] : s.playlist_title);
+const zoneOf = (s) => zoneList().find(z => z.id === s.request?.play_zone || z.name === s.request?.play_zone)?.name || s.request?.play_zone || '';
+
+/// Every moment in the week at which something is made: minutes since Monday 00:00.
+function moments() {
+  return list.filter(s => s.enabled).flatMap((s) => {
+    const days = s.frequency === 'weekly' ? [s.weekday] : [0, 1, 2, 3, 4, 5, 6];
+    const hours = s.frequency === 'dayparts' ? REFRESH : [s.hour ?? 0];
+    return days.flatMap(d => hours.map(h => ({ s, at: (d * 24 + h) * 60 })));
+  }).sort((a, b) => a.at - b.at);
+}
+
+function week() {
+  const el = $('#a-week'), on = list.filter(s => s.enabled);
+  if (!on.length) { el.innerHTML = ''; return; }
+  const now = new Date(), today = (now.getDay() + 6) % 7, minute = (today * 24 + now.getHours()) * 60 + now.getMinutes();
+  const all = moments(), part = Math.floor(now.getHours() / 6);
+  const latest = [...all].reverse().find(m => m.at <= minute) || all[all.length - 1], next = all.find(m => m.at > minute) || all[0];
+  const label = (m) => `${dayNames()[Math.floor(m.at / 1440)]} ${String((m.at / 60) % 24).padStart(2, '0')}:00`;
+  const chip = (m) => `<button class="wk-chip" style="${tone(m.s)}" data-week="${esc(m.s.id)}"><b>${esc(m.s.playlist_title)}</b><small>${String((m.at / 60) % 24).padStart(2, '0')}:00${m.s.request?.play_zone ? ` ▶ ${esc(zoneOf(m.s))}` : ''}</small></button>`;
+  const big = (kind, m) => `<div class="wk-now" style="${tone(m.s)}"><span>${esc(t(`week.${kind}`))}</span><b>${esc(nameOf(m.s))}</b><small>${esc(label(m))}</small></div>`;
+  // The daypart mix fills the whole week, so it is shown as the colour behind it.
+  const base = on.find(s => s.frequency === 'dayparts');
+  el.innerHTML = `<section class="card wk">
+    <div class="wk-head">${big('now', latest)}${big('next', next)}</div>
+    <div class="wk-scroll" tabindex="0" role="group" aria-label="${esc(t('week.aria'))}"><div class="wk-grid">
+      <span></span>${dayNames().map((n, d) => `<span class="wk-day ${d === today ? 'today' : ''}">${esc(n)}</span>`).join('')}
+      ${PARTS.map(([from, name], p) => `<span class="wk-part">${esc(t(`week.${name}`))}<small>${String(from).padStart(2, '0')}–${String(from + 6).padStart(2, '0')}</small></span>${dayNames().map((_, d) => {
+        const here = all.filter(m => m.s !== base && Math.floor(m.at / 1440) === d && Math.floor(((m.at / 60) % 24) / 6) === p);
+        return `<div class="wk-cell ${base ? 'filled' : ''} ${d === today && p === part ? 'current' : ''}" ${base ? `style="${tone(base)}"` : ''}>${here.map(chip).join('')}</div>`;
+      }).join('')}`).join('')}
+    </div></div>
+    ${base ? `<p class="wk-base" style="${tone(base)}"><i></i>${esc(t('week.base', { title: nameOf(base) }))}</p>` : ''}</section>`;
+  const cell = $('.wk-day.today', el), box = $('.wk-scroll', el);
+  box.scrollLeft = Math.max(0, cell.offsetLeft - 90);
 }
 
 const offer = (kind, title, text) => `<article class="card plan offer"><div><span class="pill accent" style="margin-bottom:6px">✦ ${esc(t('sched.aiTemplate'))}</span><h2>${esc(title)}</h2><p class="muted" style="margin-top:4px">${esc(text)}</p></div><button class="btn primary" data-make="${kind}">${esc(t('sched.makeOffer'))}</button></article>`;
@@ -99,12 +144,15 @@ async function loadTracks(s) {
       numbered: true, schedule: s.id,
       mark: tr => (tr.banned ? t('sched.markBanned') : tr.skipped ? t('sched.markSkipped') : tr.heard ? t('sched.markHeard') : ''),
     });
+    if (open.has(s.id)) showFits($('ol', box), d.tracks);
+    else fits.set(s.id, () => showFits($('ol', box), d.tracks));
   } catch (e) { const box = $('.plan-tracks', cardOf(s.id) || root); if (box) box.innerHTML = problem(e); }
 }
 
 function click(e) {
   const b = e.target.closest('button');
   if (!b) return;
+  if (b.dataset.week) { more(list.find(x => x.id === b.dataset.week)); return; }
   if (b.dataset.make) {
     busy(b, async () => {
       await apiPost(b.dataset.make === 'dayparts' ? '/api/dayparts/playlist' : '/api/discovery/playlist', {
@@ -121,7 +169,7 @@ function click(e) {
     const box = $('.plan-tracks', cardOf(s.id));
     box.hidden = !box.hidden;
     b.setAttribute('aria-expanded', String(!box.hidden));
-    if (box.hidden) open.delete(s.id); else open.add(s.id);
+    if (box.hidden) open.delete(s.id); else { open.add(s.id); fits.get(s.id)?.(); fits.delete(s.id); }
   }
   if (b.dataset.do === 'play') busy(b, () => play({ title: s.playlist_title, schedule_id: s.id }));
   if (b.dataset.do === 'more') more(s);
@@ -144,6 +192,14 @@ async function change(e) {
   loadSchedules();
 }
 
+/// The name is kept, not the id: Roon gives a zone another id when its speakers are grouped.
+function zoneField(s) {
+  const names = zoneList().map(z => z.name), now = zoneOf(s);
+  if (now && !names.includes(now)) names.push(now);
+  if (!names.length) return '';
+  return `<label class="field wide">${esc(t('week.startIn'))}<select id="e-zone"><option value="">${esc(t('week.startNowhere'))}</option>${names.map(n => `<option ${n === now ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select><small class="muted">${esc(t('week.startHint'))}</small></label>`;
+}
+
 function more(s) {
   const id = encodeURIComponent(s.id), days = s.frequency === 'dayparts';
   const d = openSheet(`<h3>${esc(s.playlist_title)}</h3>
@@ -153,6 +209,7 @@ function more(s) {
     ${days ? '' : `<label class="field">${esc(t('mix.howOften'))}<select id="e-often"><option value="daily">${esc(t('mix.daily'))}</option><option value="weekly" ${s.frequency === 'weekly' ? 'selected' : ''}>${esc(t('mix.weekly'))}</option></select></label>
     <label class="field" id="e-day-field" ${s.frequency === 'weekly' ? '' : 'hidden'}>${esc(t('mix.day'))}<select id="e-day">${dayNames().map((n, i) => `<option value="${i}" ${i === s.weekday ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
     <label class="field">${esc(t('mix.hour'))}<select id="e-hour">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === s.hour ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select></label>`}
+    ${zoneField(s)}
     <div class="row end wide"><button type="button" class="btn" data-close>${esc(t('common.cancel'))}</button><button class="btn primary">${esc(t('common.save'))}</button></div></form>
     <details id="e-past"><summary>${esc(t('sched.pastRuns'))}</summary><div>${loading()}</div></details>
     <button class="btn danger" id="e-del">${esc(t('sched.deleteBtn'))}</button>`);
@@ -162,7 +219,7 @@ function more(s) {
     busy($('form .primary', d), async () => {
       await apiPatch(`/api/schedules/${id}`, {
         playlist_title: $('#e-title', d).value.trim(),
-        request: { prompt: $('#e-prompt', d).value.trim(), track_count: Number($('#e-count', d).value) || 25 },
+        request: { prompt: $('#e-prompt', d).value.trim(), track_count: Number($('#e-count', d).value) || 25, ...($('#e-zone', d) ? { play_zone: $('#e-zone', d).value } : {}) },
         ...(days ? {} : { frequency: $('#e-often', d).value, weekday: Number($('#e-day', d).value), hour: Number($('#e-hour', d).value) }),
       });
       closeSheet();

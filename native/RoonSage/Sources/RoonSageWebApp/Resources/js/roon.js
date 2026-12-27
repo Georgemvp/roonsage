@@ -3,7 +3,8 @@ import { t } from './i18n.js';
 import { $, esc, cover, toast, failed, openSheet, closeSheet } from './ui.js';
 
 const KEY = 'roonsage_zone';
-let zones = [], playing = new Map(), connected = false, zoneID = '', drawn = '', likeThis = () => {};
+let zones = [], playing = new Map(), connected = false, zoneID = '', drawn = '', likeThis = () => {}, polledAt = 0;
+const listeners = new Set();
 try { zoneID = localStorage.getItem(KEY) || ''; } catch (_) { /* session only */ }
 
 const ICONS = {
@@ -15,6 +16,13 @@ const icon = (name) => `<svg class="ico-fill" viewBox="0 0 24 24" aria-hidden="t
 const zone = () => zones.find(z => z.id === zoneID);
 export const zoneName = () => zone()?.name || '';
 export const canPlay = () => connected && Boolean(zone());
+export const zoneList = () => zones;
+
+/// What the chosen zone does. `polledAt` belongs to `track.position`: the server is only asked now and then.
+export const nowPlaying = () => ({ connected, zone: zone(), track: playing.get(zoneID), on: zone()?.state === 'playing', polledAt });
+export function onRoon(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+export function chooseZone(id) { choose(id); drawn = ''; draw(); }
+export const control = (action) => command('/api/roon/control', { action });
 
 function choose(id) {
   zoneID = id;
@@ -27,12 +35,14 @@ export async function refreshRoon() {
     zones = all.zones || [];
     connected = all.status === 'connected';
     playing = new Map((now.zones || []).map(z => [z.zone_id, z]));
+    polledAt = performance.now();
     if (!zone() && zones.length) choose((zones.find(z => z.state === 'playing') || zones[0]).id);
   } catch (_) { connected = false; }
   draw();
 }
 
 function draw() {
+  listeners.forEach(fn => fn());
   const bar = $('#roon-bar'), z = zone(), np = playing.get(zoneID), on = z?.state === 'playing';
   const v = z?.volume;
   const state = JSON.stringify([connected, zoneID, np?.title, np?.artist, np?.album_key, on, v?.value, zones.map(x => x.name)]);
@@ -57,7 +67,7 @@ function draw() {
       <button class="icon-btn main" data-do="playpause" aria-label="${esc(on ? t('roon.pause') : t('roon.play'))}">${icon(on ? 'pause' : 'play')}</button>
       <button class="icon-btn wide" data-do="next" aria-label="${esc(t('roon.next'))}">${icon('next')}</button>
     </div>
-    <div class="np-extra">${volume(v)}
+    <div class="np-extra"><a class="icon-btn" href="#speelt" aria-label="${esc(t('stage.open'))}" title="${esc(t('stage.open'))}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></a>${volume(v)}
       <select aria-label="${esc(t('roon.zone'))}">${zones.map(x => `<option value="${esc(x.id)}" ${x.id === zoneID ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
     </div>`;
 }
@@ -100,6 +110,7 @@ function sheet() {
     <label class="field">${esc(t('roon.zone'))}<select>${zones.map(x => `<option value="${esc(x.id)}" ${x.id === zoneID ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
     ${volume(z.volume)}
     <div class="row"><button class="btn" data-do="previous">${esc(t('roon.prev'))}</button><button class="btn" data-do="playpause">${esc(t('roon.playPause'))}</button><button class="btn" data-do="next">${esc(t('roon.next'))}</button></div>
+    <a class="btn" href="#speelt">${esc(t('stage.open'))}</a>
     ${np?.rating_key ? `<button class="btn primary" data-like>✦ ${esc(t('track.mixLike'))}</button>` : ''}<button class="btn" data-close>${esc(t('common.close'))}</button>`);
   wire($('.sheet-body', d));
 }
