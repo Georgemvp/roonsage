@@ -13,6 +13,7 @@ let diag = null;
 let problemFilter = '';
 let eventFilter = 'all';
 let tuningOpen = false;
+let tuningDirty = false;
 let pendingFolderEdit = null;
 let ringObserverReady = false;
 
@@ -254,10 +255,19 @@ function updateHeaderAndBadges() {
 }
 
 function renderActiveSubTab() {
+  // A poll replaces the panel: give a text field that is being typed in its focus and caret back.
+  const el = document.activeElement;
+  const typing = el?.id && root.contains(el) && el.matches('input[type="text"], input[type="search"]')
+    ? { id: el.id, start: el.selectionStart, end: el.selectionEnd } : null;
   if (activeSubTab === 'pipeline') renderPipeline();
   else if (activeSubTab === 'problems') renderProblems();
   else if (activeSubTab === 'devices') renderDevices();
   else if (activeSubTab === 'diagnostics') renderDiagnostics();
+  const again = typing && $(`#${typing.id}`, root);
+  if (again && again !== document.activeElement) {
+    again.focus({ preventScroll: true });
+    again.setSelectionRange(typing.start, typing.end);
+  }
 }
 
 function syncProgressRingAttrFallback(container) {
@@ -352,7 +362,7 @@ function renderPipeline() {
       </article>`;
   }).join('');
 
-  panel.innerHTML = `
+  const liveHtml = `
     <section class="card an-summary-card">
       <div class="progress-ring-wrapper">
         <progress class="progress-ring" value="${overallPct}" max="100" aria-label="${esc(t('an.coverageAria'))}" aria-valuetext="${esc(ringText)}" style="--value:${overallPct}"></progress>
@@ -407,8 +417,17 @@ function renderPipeline() {
         <span class="muted mono" style="font-size:12px">${esc(t('an.stageCount', { n: (overview.stages || []).length }))}</span>
       </div>
       <div class="an-stages">${stagesHtml}</div>
-    </section>
+    </section>`;
 
+  // Unsaved tuning values, or a field in use, survive a poll: then only the part above the form is replaced.
+  const openForm = $('#an-tuning', panel);
+  const keepTuning = Boolean(openForm && (tuningDirty
+    || (openForm.contains(document.activeElement) && document.activeElement.matches('input, select'))));
+  if (keepTuning) $('#an-live', panel).innerHTML = liveHtml;
+  else {
+    tuningDirty = false;
+    panel.innerHTML = `
+    <div id="an-live" style="display:contents">${liveHtml}</div>
     <details class="card" id="an-tuning"${tuningOpen ? ' open' : ''}>
       <summary>${esc(t('an.tuningTitle'))}</summary>
       <form id="an-tuning-form" class="fields" style="margin-top:14px">
@@ -430,6 +449,7 @@ function renderPipeline() {
       </form>
     </details>
   `;
+  }
 
   syncProgressRingAttrFallback(panel);
 
@@ -480,10 +500,13 @@ function renderPipeline() {
     }));
   });
 
+  if (keepTuning) return;   // the form is still there, with its listeners
   const det = $('#an-tuning', panel);
   det?.addEventListener('toggle', () => { tuningOpen = det.open; });
 
-  $('#an-tuning-form', panel)?.addEventListener('submit', (e) => {
+  const tuningForm = $('#an-tuning-form', panel);
+  tuningForm?.addEventListener('input', () => { tuningDirty = true; });
+  tuningForm?.addEventListener('submit', (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     const body = {
@@ -497,6 +520,7 @@ function renderPipeline() {
     };
     busy(e.submitter, async () => {
       await apiPost('/api/analyzer/action', body);
+      tuningDirty = false;
       toast(t('common.saved'));
       await fetchAll();
     });

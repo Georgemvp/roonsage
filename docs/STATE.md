@@ -21,6 +21,11 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-27, PR #54: vier fouten van de Codex-review opgelost; 3.6.0 gaat uit zodra CI groen is.**
+- `ROONSAGE_PORT` werkte niet (`RoonClient.librarySharePort`), event-streams bleven op Linux hangen (`LinuxHTTPServer` annuleert nu bij sluiten), stap `attributes` ontbrak in `HeadlessAnalyzerService`, en het tuningformulier verloor invoer bij elke verversing (`tuningDirty`, `#an-live`).
+- `docker.yml` bouwt amd64 en arm64 elk op een eigen runner en draait `native/scripts/smoke-docker.sh`; pas als beide slagen krijgt het image een tag. Docker heet in de docs een bèta.
+- 3.4.0, 3.5.0 en 3.5.1 zijn getagd maar nooit uitgebracht (geen vrije Mac bij GitHub, of geannuleerd); 3.6.0 bevat ze.
+
 **2026-12-27, branch `feat/webapp-analyzer-docker`: analyzer 3.6.0 — WebApp Library Analyzer & Multi-Arch Linux Docker (`roonsage-server`).**
 - **Fase 1 (live op de mini, commit `d09db9a`):** Volledig **Library Analyzer**-tabblad (`#analyzer`) in `RoonSageWebApp` (11 stages, ringmeters, start/pause/resume/re-analyze, probleembestanden + retry, devices/QR-koppeling met gemaskeerde `token_hash`, diagnostiek en back-up/vacuum/reset), plus `Routes+Analyzer.swift` (`/api/analyzer/overview|action|devices*`), `i18n.js` 585/585 EN/NL en `UnifiedAPITests`. Uitgerold op `/Applications/RoonSage Analyzer.app` (`3.6.0`, `plex_roon` behouden, `84.931` tracks, CLAP ready, `alerts: 0`).
 - **Fase 2 (gedeelde Swift-codebase op Linux + Docker):** `roonsage-server` executable (`RoonSageServer`), `COnnxRuntime` + `convert_clap_to_onnx.py`, pure-Swift `vDSP_*` / FFT / `OSAllocatedUnfairLock` / `autoreleasepool` shims (`PlatformCompat.swift`), `ffmpeg`/`ffprobe` decoder & metadata-reader, polling `FolderWatcher`, SwiftNIO HTTP (`:5766`/`:5767`) en WebSocket (`MOO/1`) transports, `Dockerfile` (incl. SQLite 3.48.0 met `FTS5` + `SNAPSHOT` en ONNX Runtime `1.20.1`), `docker-compose.yml`, `.github/workflows/docker.yml` en `docs/DOCKER.md`.

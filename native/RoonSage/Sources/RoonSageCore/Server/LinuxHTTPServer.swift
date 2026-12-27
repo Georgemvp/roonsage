@@ -171,21 +171,26 @@ private final class NIOBridgeHandler: ChannelInboundHandler, @unchecked Sendable
                     }
                     let closedFlag = OSAllocatedUnfairLock<Bool>(initialState: false)
                     channel.closeFuture.whenComplete { _ in closedFlag.withLock { $0 = true } }
-                    await run({ chunk in
-                        guard !closedFlag.withLock({ $0 }) else { return }
-                        channel.eventLoop.execute {
-                            var buf = channel.allocator.buffer(capacity: chunk.count)
-                            buf.writeBytes(chunk)
-                            channel.writeAndFlush(HTTPServerResponsePart.body(.byteBuffer(buf)), promise: nil)
-                        }
-                    }, {
-                        guard !closedFlag.withLock({ $0 }) else { return }
-                        channel.eventLoop.execute {
-                            channel.writeAndFlush(HTTPServerResponsePart.end(nil)).whenComplete { _ in
-                                channel.close(promise: nil)
+                    let stream = Task {
+                        await run({ chunk in
+                            guard !closedFlag.withLock({ $0 }) else { return }
+                            channel.eventLoop.execute {
+                                var buf = channel.allocator.buffer(capacity: chunk.count)
+                                buf.writeBytes(chunk)
+                                channel.writeAndFlush(HTTPServerResponsePart.body(.byteBuffer(buf)), promise: nil)
                             }
-                        }
-                    })
+                        }, {
+                            guard !closedFlag.withLock({ $0 }) else { return }
+                            channel.eventLoop.execute {
+                                channel.writeAndFlush(HTTPServerResponsePart.end(nil)).whenComplete { _ in
+                                    channel.close(promise: nil)
+                                }
+                            }
+                        })
+                    }
+                    // Without this an open-ended stream keeps its subscription and channel after the client left.
+                    channel.closeFuture.whenComplete { _ in stream.cancel() }
+                    await stream.value
 
                 case .fileStream(let status, let extraHeaders, let filePath, let offset, let length, let headOnly):
                     var respHeaders = HTTPHeaders()

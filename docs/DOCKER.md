@@ -12,6 +12,9 @@ The Docker image bundles:
 > [!NOTE]
 > On **macOS**, keep using the native `RoonSage Analyzer.app` (`.dmg`) for Apple Neural Engine speed. Docker Desktop on macOS/Windows does not reliably forward UDP multicast (`SOOD` port `9003`), so Docker is recommended for **Linux servers, Synology/QNAP NAS, Unraid, and Proxmox**.
 
+> [!IMPORTANT]
+> **The Docker image is a beta.** Every release starts and scans a test file on `amd64` and `arm64`, but it has not been proven on a large library yet. Please report problems in [Issues](https://github.com/Georgemvp/roonsage/issues).
+
 ## Quick Start (`docker compose`)
 
 1. Edit `docker-compose.yml` to mount your music library (`/music:ro`) and Roon playlist folder (`/playlists`).
@@ -20,6 +23,8 @@ The Docker image bundles:
 ```bash
 docker compose up -d
 ```
+
+This builds the image from source. To use the published image instead, replace `build: .` in `docker-compose.yml` with `image: ghcr.io/georgemvp/roonsage:latest`.
 
 3. Open the WebApp at `http://<host-ip>:5767`, configure your AI provider in **Settings**, and authorize **RoonSage** in **Roon → Settings → Extensions**.
 

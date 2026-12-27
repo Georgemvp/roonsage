@@ -52,6 +52,7 @@ intSource.resume()
 Task {
     await MainActor.run {
         RoonClient.disableQobuzServerSync = true
+        RoonClient.librarySharePort = sharePort
         RoonClient.useServerIdentity()
         if let mode = LibraryMode(rawValue: modeRaw) {
             LibraryMode.current = mode

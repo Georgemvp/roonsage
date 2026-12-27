@@ -57,6 +57,7 @@ actor HeadlessAnalyzerService {
     private var keyBackfill: KeyBackfill?
     private var identityBackfill: IdentityBackfill?
     private var lyricsBackfill: LyricsBackfill?
+    private var attributeWalker: LibraryWalker?
     private var tagger: ClapTagger?
     private var enricher: GenreEnricher?
     private var deezerEnricher: DeezerGenreEnricher?
@@ -303,6 +304,7 @@ actor HeadlessAnalyzerService {
         keyBackfill?.cancel()
         identityBackfill?.cancel()
         lyricsBackfill?.cancel()
+        cancelAttributeStage()
         tagger?.cancel()
         enricher?.cancel()
         deezerEnricher?.cancel()
@@ -479,6 +481,7 @@ actor HeadlessAnalyzerService {
             switch st {
             case "audio":         Task { await self.runWalkStage() }
             case "loudness":      Task { await self.runLoudnessStage() }
+            case "attributes":    Task { await self.runAttributeStage() }
             case "tags":          Task { await self.runTagStage() }
             case "identity":      Task { await self.runIdentityStage() }
             case "lyrics":        Task { await self.runLyricsStage() }
@@ -493,6 +496,7 @@ actor HeadlessAnalyzerService {
             switch st {
             case "audio":         walker?.cancel()
             case "loudness":      loudnessBackfill?.cancel(); keyBackfill?.cancel()
+            case "attributes":    cancelAttributeStage()
             case "tags":          tagger?.cancel()
             case "identity":      identityBackfill?.cancel()
             case "lyrics":        lyricsBackfill?.cancel()
@@ -593,7 +597,7 @@ actor HeadlessAnalyzerService {
         statusText = "Paused"
         diskTask?.cancel(); networkTask?.cancel()
         walker?.cancel(); loudnessBackfill?.cancel(); keyBackfill?.cancel()
-        identityBackfill?.cancel(); lyricsBackfill?.cancel(); tagger?.cancel()
+        identityBackfill?.cancel(); lyricsBackfill?.cancel(); cancelAttributeStage(); tagger?.cancel()
         enricher?.cancel(); deezerEnricher?.cancel(); popularityEnricher?.cancel()
         publishSnapshot()
     }
@@ -611,6 +615,7 @@ actor HeadlessAnalyzerService {
         }
         guard !isPausedAll && !Task.isCancelled else { return }
         if autoLyrics { await runLyricsStage() }
+        if !isPausedAll && !Task.isCancelled { await runAttributeStage() }
         if clap != nil, !isPausedAll && !Task.isCancelled {
             await runTagStage()
         }
@@ -685,6 +690,25 @@ actor HeadlessAnalyzerService {
         lyricsBackfill = b
         _ = await b.run { _ in }
         lyricsBackfill = nil; isLyricsBackfilling = false; refreshStats()
+    }
+
+    /// Same work as `AnalyzerModel.runAttributeBackfillStage`: from the stored embeddings, no audio is read.
+    private func runAttributeStage() async {
+        guard !isBackfilling, let clap else { return }
+        let missing = store.missingAttributesCount(), missingArousal = store.attributesMissingKeyCount("arousal")
+        guard missing > 0 || missingArousal > 0 else { return }
+        isBackfilling = true; publishSnapshot()
+        let w = LibraryWalker(store: store, clap: clap)
+        attributeWalker = w
+        if missing > 0 { _ = await w.backfillAttributes() }
+        // Each pass clears the walker's cancel flag, so a cancel is remembered by dropping the walker.
+        if missingArousal > 0, attributeWalker != nil { _ = await w.refreshAttributes(missingKey: "arousal") }
+        attributeWalker = nil; isBackfilling = false; refreshStats()
+    }
+
+    private func cancelAttributeStage() {
+        attributeWalker?.cancel()
+        attributeWalker = nil
     }
 
     private func runTagStage() async {

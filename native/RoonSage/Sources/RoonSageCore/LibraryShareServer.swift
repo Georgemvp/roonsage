@@ -597,11 +597,13 @@ public final class LibraryShareServer: @unchecked Sendable {
                 let subID = await PlaybackEventHub.shared.subscribe(zone: zone) { frame in
                     send(frame)
                 }
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(30))
+                // `LinuxHTTPServer` cancels this task when the client goes away.
+                while (try? await Task.sleep(for: .seconds(30))) != nil {
                     send(Data(": keepalive\n\n".utf8))
                 }
                 await PlaybackEventHub.shared.unsubscribe(subID)
+                let open = await PlaybackEventHub.shared.subscriberCount
+                Log.info("event stream closed (\(open) open)", category: .network)
             }
         }
 
@@ -618,7 +620,8 @@ public final class LibraryShareServer: @unchecked Sendable {
             let path = req.path
             let body = req.body
             return .sseStream(headers: ["Cache-Control": "no-cache"]) { send, finish in
-                _ = await router.streamPOST(path: path, body: body) { chunk in send(chunk) }
+                // Own task: a mix that is being made is finished even if the page is closed, as on macOS.
+                await Task { _ = await router.streamPOST(path: path, body: body) { chunk in send(chunk) } }.value
                 finish()
             }
         }

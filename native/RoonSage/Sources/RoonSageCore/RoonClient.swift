@@ -532,6 +532,10 @@ public final class RoonClient {
     /// (AI radio mirrors, Qobuz catalog discovery, LB/Last.fm → Qobuz pushes).
     public static var disableQobuzServerSync = false
 
+    /// Port of the library-share server. `roonsage-server` sets this from `ROONSAGE_PORT`
+    /// before the first use of `shared`, because `init()` can already start the server.
+    public static var librarySharePort: UInt16 = LibraryShareServer.defaultPort
+
     // MARK: - ListenBrainz playlist sync (server only)
 
     /// Whether the daily ListenBrainz → playlist-library import is on. Mirrored to
@@ -761,7 +765,7 @@ public final class RoonClient {
         UserDefaults.standard.set(enabled, forKey: "library_share_enabled")
         if enabled {
             guard shareServer == nil, let db = database else { return }
-            let server = LibraryShareServer(database: db, bridge: analyzerBridge)
+            let server = LibraryShareServer(port: Self.librarySharePort, database: db, bridge: analyzerBridge)
             Task { await LLMClient.shared.logUsage(to: .shared) }
             try? server.start()
             shareServer = server
