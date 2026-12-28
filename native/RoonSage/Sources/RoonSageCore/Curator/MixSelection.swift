@@ -167,15 +167,48 @@ public enum SoundAffinity {
 
     /// Bonus (0...`weight`) per track for how close it sounds to the described music. Only the order
     /// counts: text and audio vectors live far apart, so the absolute similarity says nothing.
+    /// Multiple descriptions use multi-anchor scoring (`0.7 * maxSim + 0.3 * meanSim`) so distinct
+    /// facets of a request are each rewarded instead of only tracks sitting at the midpoint.
     public static func bonuses(queries: [[Float]], matrix: EmbeddingMatrix, allowed: Set<String>) -> [String: Double] {
         let usable = queries.filter { $0.count == matrix.dim }
-        guard !usable.isEmpty, matrix.count > 0 else { return [:] }
-        var query = [Float](repeating: 0, count: matrix.dim)
-        for q in usable {
-            let n = max(norm(q), 1e-9)
-            for i in 0..<matrix.dim { query[i] += q[i] / n }
+        guard !usable.isEmpty, !matrix.keys.isEmpty else { return [:] }
+        let unitQueries: [[Float]] = usable.compactMap { q in
+            let n = norm(q)
+            guard n > 1e-9 else { return nil }
+            return q.map { $0 / n }
         }
-        return rank(query: query, matrix: matrix, allowed: allowed)
+        guard !unitQueries.isEmpty else { return [:] }
+        if unitQueries.count == 1 {
+            return rank(query: unitQueries[0], matrix: matrix, allowed: allowed)
+        }
+        let dim = matrix.dim
+        var allDots: [[Float]] = []
+        allDots.reserveCapacity(unitQueries.count)
+        for q in unitQueries {
+            var dots = [Float](repeating: 0, count: matrix.count)
+            vDSP_mmul(matrix.rawFlat, 1, q, 1, &dots, 1, vDSP_Length(matrix.count), 1, vDSP_Length(dim))
+            allDots.append(dots)
+        }
+        var scored: [(id: String, sim: Float)] = []
+        scored.reserveCapacity(allowed.count)
+        let invCount = 1.0 / Float(unitQueries.count)
+        matrix.rawFlat.withUnsafeBufferPointer { flat in
+            guard let base = flat.baseAddress else { return }
+            for row in 0..<matrix.count where allowed.contains(matrix.keys[row]) {
+                var squares: Float = 0
+                vDSP_svesq(base + row * dim, 1, &squares, vDSP_Length(dim))
+                let invNorm = 1.0 / max(squares.squareRoot(), 1e-9)
+                var maxSim = -Float.greatestFiniteMagnitude
+                var sumSim: Float = 0
+                for dots in allDots {
+                    let sim = dots[row] * invNorm
+                    if sim > maxSim { maxSim = sim }
+                    sumSim += sim
+                }
+                scored.append((matrix.keys[row], 0.7 * maxSim + 0.3 * (sumSim * invCount)))
+            }
+        }
+        return scoreRanks(scored)
     }
 
     /// The same, measured from the middle of a set of tracks.
@@ -207,8 +240,12 @@ public enum SoundAffinity {
                 scored.append((matrix.keys[row], dots[row] / max(squares.squareRoot(), 1e-9)))
             }
         }
-        guard scored.count > 1 else { return [:] }
-        scored.sort { $0.sim < $1.sim }
+        return scoreRanks(scored)
+    }
+
+    private static func scoreRanks(_ rawScored: [(id: String, sim: Float)]) -> [String: Double] {
+        guard rawScored.count > 1 else { return [:] }
+        let scored = rawScored.sorted { $0.sim < $1.sim }
         var out: [String: Double] = [:]
         for (place, item) in scored.enumerated() {
             let rank = Double(place) / Double(scored.count - 1)

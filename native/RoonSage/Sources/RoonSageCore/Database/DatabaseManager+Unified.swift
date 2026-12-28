@@ -1009,12 +1009,90 @@ public struct UnifiedTrackMeta: Sendable, Codable {
         self.tagsJSON = tagsJSON; self.moodsJSON = moodsJSON; self.ending = ending
     }
 
+    /// Parses a flat JSON object of numeric values (`{"key":number,...}`) without `JSONDecoder` overhead.
+    /// Falls back to `JSONSerialization` when escapes or non-simple formatting are present.
+    static func parseFlatDoubleMap(_ raw: String?) -> [String: Double] {
+        guard let raw, !raw.isEmpty else { return [:] }
+        if raw.contains("\\") { return fallbackParseDoubleMap(raw) }
+        let bytes = Array(raw.utf8)
+        let n = bytes.count
+        var i = 0
+        func skipWS() {
+            while i < n {
+                let b = bytes[i]
+                if b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D { i += 1 } else { break }
+            }
+        }
+        skipWS()
+        guard i < n, bytes[i] == 0x7B else { return fallbackParseDoubleMap(raw) } // '{'
+        i += 1
+        skipWS()
+        if i < n, bytes[i] == 0x7D { // '}'
+            i += 1
+            skipWS()
+            return i == n ? [:] : fallbackParseDoubleMap(raw)
+        }
+        var out: [String: Double] = [:]
+        while i < n {
+            guard bytes[i] == 0x22 else { return fallbackParseDoubleMap(raw) } // '"'
+            i += 1
+            let keyStart = i
+            while i < n, bytes[i] != 0x22 { i += 1 }
+            guard i < n, let key = String(bytes: bytes[keyStart..<i], encoding: .utf8) else {
+                return fallbackParseDoubleMap(raw)
+            }
+            i += 1
+            skipWS()
+            guard i < n, bytes[i] == 0x3A else { return fallbackParseDoubleMap(raw) } // ':'
+            i += 1
+            skipWS()
+            let numStart = i
+            while i < n {
+                let b = bytes[i]
+                let isNum = (b >= 0x30 && b <= 0x39) || b == 0x2D || b == 0x2B || b == 0x2E || b == 0x65 || b == 0x45
+                if isNum { i += 1 } else { break }
+            }
+            guard i > numStart,
+                  let numStr = String(bytes: bytes[numStart..<i], encoding: .utf8),
+                  let val = Double(numStr) else {
+                return fallbackParseDoubleMap(raw)
+            }
+            out[key] = val
+            skipWS()
+            guard i < n else { return fallbackParseDoubleMap(raw) }
+            if bytes[i] == 0x2C { // ','
+                i += 1
+                skipWS()
+                continue
+            }
+            if bytes[i] == 0x7D { // '}'
+                i += 1
+                skipWS()
+                return i == n ? out : fallbackParseDoubleMap(raw)
+            }
+            return fallbackParseDoubleMap(raw)
+        }
+        return fallbackParseDoubleMap(raw)
+    }
+
+    private static func fallbackParseDoubleMap(_ raw: String) -> [String: Double] {
+        guard let data = raw.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        var out: [String: Double] = [:]
+        out.reserveCapacity(dict.count)
+        for (k, v) in dict {
+            if v is Bool { continue }
+            if let d = v as? Double { out[k] = d } else if let n = v as? Int { out[k] = Double(n) }
+        }
+        return out
+    }
+
+    public var attributes: [String: Double] {
+        Self.parseFlatDoubleMap(attributesJSON)
+    }
+
     public func attribute(_ key: String) -> Double? {
-        guard let raw = attributesJSON, let data = raw.data(using: .utf8),
-              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        if let d = dict[key] as? Double { return d }
-        if let i = dict[key] as? Int { return Double(i) }
-        return nil
+        attributes[key]
     }
 
     public var tags: [String] {
@@ -1024,9 +1102,11 @@ public struct UnifiedTrackMeta: Sendable, Codable {
     }
 
     public var moods: [String: Double] {
-        guard let raw = moodsJSON, let data = raw.data(using: .utf8),
-              let dict = try? JSONDecoder().decode([String: Double].self, from: data) else { return [:] }
-        return dict
+        Self.parseFlatDoubleMap(moodsJSON)
+    }
+
+    public var floatMoods: [String: Float] {
+        moods.mapValues(Float.init)
     }
 }
 

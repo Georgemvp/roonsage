@@ -15,12 +15,12 @@ import Foundation
 public struct MoodCalibration: Sendable {
     let stats: [String: (mean: Float, std: Float)]
 
-    /// Per-mood gemiddelde + standaarddeviatie over `tracks`. Labels met
+    /// Per-mood gemiddelde + standaarddeviatie over `moodDictionaries`. Labels met
     /// minder dan 8 waarnemingen krijgen geen statistiek (te ruizig).
-    public init(tracks: [DatabaseManager.SonicTrack]) {
+    public init(moodDictionaries: [[String: Float]]) {
         var sums: [String: (n: Int, sum: Double, sumSq: Double)] = [:]
-        for t in tracks {
-            for (k, v) in t.moods.sorted(by: { $0.key < $1.key }) {
+        for moods in moodDictionaries {
+            for (k, v) in moods.sorted(by: { $0.key < $1.key }) {
                 let key = k.lowercased()
                 var s = sums[key] ?? (0, 0, 0)
                 s.n += 1
@@ -36,6 +36,12 @@ public struct MoodCalibration: Sendable {
             out[k] = (Float(mean), Float(variance.squareRoot()))
         }
         stats = out
+    }
+
+    /// Per-mood gemiddelde + standaarddeviatie over `tracks`. Labels met
+    /// minder dan 8 waarnemingen krijgen geen statistiek (te ruizig).
+    public init(tracks: [DatabaseManager.SonicTrack]) {
+        self.init(moodDictionaries: tracks.map(\.moods))
     }
 
     /// Dominante gekalibreerde mood: het label met de hoogste z-score, mits
@@ -113,5 +119,33 @@ public struct MoodCalibration: Sendable {
             let sb = calibratedScore($1.key, $1.value)
             return sa == sb ? $0.key < $1.key : sa > sb
         }.map { $0.key }
+    }
+
+    /// Up to `limit` moods with calibrated z-score >= `zFloor`, falling back to raw scores when no usable stats match.
+    public func topMoods(_ moods: [String: Float], limit: Int = 2, zFloor: Float = 0.5) -> [String] {
+        guard limit > 0 else { return [] }
+        var usable = false
+        var candidates: [(key: String, z: Float)] = []
+        for (k, v) in moods.sorted(by: { $0.key < $1.key }) {
+            let key = k.lowercased()
+            guard let st = stats[key], st.std > 1e-4 else { continue }
+            usable = true
+            let z = (v - st.mean) / st.std
+            if z >= zFloor { candidates.append((key, z)) }
+        }
+        guard usable else { return Self.uncalibratedTopMoods(moods, limit: limit, floor: 0.35) }
+        candidates.sort { $0.z == $1.z ? $0.key < $1.key : $0.z > $1.z }
+        return Array(candidates.prefix(limit).map(\.key))
+    }
+
+    /// Up to `limit` moods with raw cosine >= `floor`, sorted descending with deterministic tie-breaking.
+    public static func uncalibratedTopMoods(_ moods: [String: Float], limit: Int = 2, floor: Float = 0.35) -> [String] {
+        guard limit > 0 else { return [] }
+        var candidates: [(key: String, value: Float)] = []
+        for (k, v) in moods where v >= floor {
+            candidates.append((k.lowercased(), v))
+        }
+        candidates.sort { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+        return Array(candidates.prefix(limit).map(\.key))
     }
 }

@@ -167,6 +167,19 @@ final class ListeningRoomTests: XCTestCase {
         XCTAssertFalse(zip(rising, rising.dropFirst()).contains { $0.artist == $1.artist })
     }
 
+    func testOrderByFlowGroupsSonicallySimilarTracks() {
+        let mixed = (0..<8).map { i in
+            UnifiedTrackMeta(id: "\(i)", title: "S\(i)", artist: "Artist \(i)", album: "A", bpm: 110, camelot: "8A", energy: 0.55)
+        }
+        let embeds = Dictionary(uniqueKeysWithValues: mixed.enumerated().map { idx, t in
+            (t.id, idx.isMultiple(of: 2) ? [Float(1), 0, 0, 0] : [Float(0), 1, 0, 0])
+        })
+        let ordered = SmartMixGenerator.orderByFlow(tracks: mixed, arc: "steady", embeddings: embeds)
+        XCTAssertEqual(Set(ordered.map(\.id)), Set(mixed.map(\.id)))
+        let clusterJumps = zip(ordered, ordered.dropFirst()).filter { embeds[$0.id] != embeds[$1.id] }.count
+        XCTAssertEqual(clusterJumps, 1)
+    }
+
     func testFitAndTracksRoutes() async throws {
         try await add(1, album: "A", year: 2000)
         try await add(2, album: "A", year: 2000, bpm: 121)

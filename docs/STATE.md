@@ -21,6 +21,15 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-29, branch `feat/audit-upgrade-3.8`: analyzer 3.8.2 — AI-playlistkwaliteit (CLAP moods/valence, timbre-cues, multi-anchor retrieval, CLAP sonic flow).**
+- **Dekking gecontroleerd op de echte database:** `plex::` heeft al **76.328 / 76.357 (99,96%)** CLAP-embeddings, CLAP-moods en gekalibreerde attributes (`valence` AUC 0,842, `energy` AUC 0,917); `plex_moods` dekt maar **14.083 / 76.357 (18,4%)**. De 29 resterende Plex-rijen zijn o.a. `.opus`, testsignalen en kapotte bestanden.
+- **Vier verbeteringen:**
+  - `MoodCalibration` uitgebreid met `init(moodDictionaries:)`, `topMoods(_:limit:zFloor:)` en `uncalibratedTopMoods(_:limit:floor:)`.
+  - `UnifiedTrackMeta` kreeg een snelle flat-JSON-parser (`parseFlatDoubleMap`, incl. negatieve/scientific floats met `JSONSerialization`-fallback) plus `attributes` en `floatMoods`.
+  - `SoundAffinity.bonuses(queries:)` gebruikt nu multi-anchor retrieval (`0.7 * maxSim + 0.3 * meanSim`) per unit-genormaliseerde query i.p.v. één gemiddelde vector.
+  - `SmartMixGenerator`: valt zonder `plex_moods` terug op gekalibreerde CLAP-moods (`buildMoodCalibration`, `clapMoodTargets`) en stuurt op `valence`; geeft `valence` (`v0`–`v10`), `acoustic`/`electronic`, `instrumental` en gekalibreerde CLAP-moods mee in `candidateLines()` + `curatorPrompt()`; en neemt CLAP-cosinusafstand (`sonicWeight = 0.8`) mee in `orderByFlow()`/`smoothed()` met `sonic_avg_sim` in de run-trace.
+- **Bewijs:** SwiftLint op de 4 bronbestanden 0 waarschuwingen, `check-localization.sh --strict` 0 missend op 1.597 keys, `swift build -Xswiftc -strict-concurrency=complete` groen, `RoonProtocol` 12/12, `RoonSage` 1.394/1.395 in volledige run (enige fout was tie-telling in nieuwe test, daarna 1 vector/facet), daarna `UnifiedMixTests` 51/51 + `ListeningRoomTests` 19/19 (1 opt-in skip) groen, release build `RoonSageAnalyzerApp` groen (110,62 s).
+
 **2026-12-28, branch `feat/audit-upgrade-3.8`: analyzer 3.8.1 — audit-upgrade (stabiliteit, HTTP-beveiliging, unified brand, mobiele nav, SwiftUI-polish & `RoonSageLocalization`), live op de mini.**
 - **Live gezondheid hersteld (`degraded` → `healthy`, `alerts: 0`, `uiHitches: 0`):** `MainThreadWatchdog` gebruikt nu `SuspendingClock` + wake-jump guard (>1.500 ms gap reset `sentPing`); `FeatureStore.stats(maxAge:)` heeft single-flight coalescing (`statsFlightLock`, `maxAge: 0` forceert altijd verse scan); `AnalyzerModel` cachet `llmConfigured`/`llmModelLabel` off-main i.p.v. `LLMConfigStore.load()` in SwiftUI `body`; `ListenBrainzRecsError` vervangt ruwe `NSURLErrorDomain error -1011` door leesbare HTTP-statusmeldingen.
 - **HTTP-beveiliging op MacStatus-niveau:** `/js/boot.js` (externe anti-FOUC theme-loader, nul inline `<script>`), centrale `securityHeaders(forContentType:)` in `LibraryShareServer` + `HTTPServer` (`Content-Security-Policy` met `script-src 'self'`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `COOP`, `CORP`, `Permissions-Policy`, `nosniff`), en `Sec-Fetch-Site: cross-site` → `403` CSRF-guard.
