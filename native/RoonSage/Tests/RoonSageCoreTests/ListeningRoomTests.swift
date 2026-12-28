@@ -202,6 +202,33 @@ final class ListeningRoomTests: XCTestCase {
         XCTAssertFalse(state.isStale)
     }
 
+    func testMapShowsLiveRecordingsAndSaysHowMuchIsAnalysed() async throws {
+        for n in 1...30 {
+            var v = [Float](repeating: 0.01 * Float(n % 7), count: 8)
+            v[n % 5] = 1
+            try await add(n, album: "A", year: 2000, live: n <= 4, vector: v)
+        }
+        try await db.pool.write { db in
+            // Song 1 also as a regular recording, song 10 on a second album, and one song nobody analysed.
+            for (id, key, live) in [("plex::901", "mk-1", 0), ("plex::910", "mk-10", 0), ("plex::999", "mk-999", 0)] {
+                try db.execute(sql: "INSERT INTO tracks (id, title, artist, is_live, match_key, source) VALUES (?, 'T', 'A', ?, ?, 'plex')",
+                               arguments: [id, live, key])
+            }
+        }
+        _ = await router.soundMap.refreshIfStale(db)
+        let map = try await call("GET", "/api/sonic/galaxy")
+        XCTAssertEqual(map["count"] as? Int, 30)
+        XCTAssertEqual(map["analysed"] as? Int, 32)
+        XCTAssertEqual(map["total"] as? Int, 33)
+        let ids = try XCTUnwrap(map["ids"] as? [String]), live = try XCTUnwrap(map["live"] as? [Int])
+        XCTAssertEqual(Set(zip(ids, live).filter { $0.1 == 1 }.map(\.0)), ["plex::2", "plex::3", "plex::4"])
+        XCTAssertTrue(ids.contains("plex::901"), "the regular recording goes first")
+
+        // An area with nothing but live recordings can be made into a mix.
+        let set = try await call("POST", "/api/dj/set", ["track_keys": ["plex::2", "plex::3", "plex::4"], "track_count": 5])
+        XCTAssertFalse(try XCTUnwrap(set["tracks"] as? [Any]).isEmpty)
+    }
+
     // MARK: - Host
 
     private let song = UnifiedTrackMeta(id: "plex::1", title: "Dogs", artist: "Pink Floyd", album: "Animals", year: 1977)

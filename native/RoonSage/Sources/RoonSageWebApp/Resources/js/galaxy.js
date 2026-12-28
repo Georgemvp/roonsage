@@ -9,7 +9,9 @@ import { show } from './mixes.js';
 
 const HUES = [265, 22, 160, 45, 325, 200, 95, 350, 235, 130, 10, 180, 300, 70];
 let root, sky, ink, gl, map = null, by = 'genre', only = -1, view = { x: 0.5, y: 0.5, zoom: 1 };
-let chosen = -1, picked = [], loop = null, drawing = false, again, frame = 0, indexOf = null, top = [], buffers, wired = false;
+let live = true, chosen = -1, picked = [], loop = null, drawing = false, again, frame = 0, indexOf = null, top = [], buffers, wired = false;
+
+try { live = localStorage.getItem('roonsage.map.live') !== '0'; } catch (_) { /* no storage: show everything */ }
 
 export function initGalaxy(el) {
   root = el;
@@ -18,6 +20,7 @@ export function initGalaxy(el) {
       <label class="sr" for="gx-by">${esc(t('gx.colour'))}</label>
       <select id="gx-by">${['genre', 'energy', 'year', 'plays'].map(k => `<option value="${k}">${esc(t(`gx.by.${k}`))}</option>`).join('')}</select>
       <button class="btn sm" id="gx-lasso" aria-pressed="false">${esc(t('gx.lasso'))}</button>
+      <button class="chip" id="gx-live" aria-pressed="${live}">${esc(t('gx.live'))}</button>
       <button class="btn sm" id="gx-now">${esc(t('gx.now'))}</button>
       <span class="gx-gap"></span>
       <button class="icon-btn" id="gx-in" aria-label="${esc(t('gx.in'))}">+</button>
@@ -25,12 +28,21 @@ export function initGalaxy(el) {
       <button class="btn sm" id="gx-reset">${esc(t('gx.reset'))}</button>
     </div>
     <div class="gx-sky"><canvas id="gx-gl"></canvas><canvas id="gx-ink" tabindex="0" role="img" aria-label="${esc(t('search.mapAria'))}"></canvas><p id="gx-note" class="gx-note"></p></div>
+    <p id="gx-counts" class="muted"></p>
     <div id="gx-legend" class="chips"></div>
     <div id="gx-point" class="muted">${esc(t('gx.tap'))}</div>`;
   sky = $('#gx-gl'); ink = $('#gx-ink');
   gl = sky.getContext('webgl', { antialias: true, premultipliedAlpha: true });
   $('#gx-by').onchange = (e) => { by = e.target.value; only = -1; colours(); legend(); draw(); };
   $('#gx-lasso').onclick = () => setLasso($('#gx-lasso').getAttribute('aria-pressed') !== 'true');
+  $('#gx-live').onclick = () => {
+    live = !live;
+    try { localStorage.setItem('roonsage.map.live', live ? '1' : '0'); } catch (_) { /* only for this visit */ }
+    $('#gx-live').setAttribute('aria-pressed', String(live));
+    if (!live && map?.live[chosen]) chosen = -1;
+    picked = []; loop = null;
+    if (map) { genres(); if (!top.some(x => x.g === only)) only = -1; colours(); legend(); counts(); draw(); }
+  };
   $('#gx-now').onclick = findPlaying;
   $('#gx-in').onclick = () => zoom(1.7);
   $('#gx-out').onclick = () => zoom(1 / 1.7);
@@ -68,6 +80,7 @@ export async function loadGalaxy() {
     upload();
     colours();
     legend();
+    counts();
     draw();
   } catch (e) { $('#gx-note').innerHTML = problem(e); }
 }
@@ -77,12 +90,12 @@ export async function loadGalaxy() {
 /// The largest genres get a colour and a name, the name where most of their songs are.
 function genres() {
   const counts = new Array(map.genres.length).fill(0);
-  map.genre.forEach((g) => { if (g >= 0) counts[g] += 1; });
+  map.genre.forEach((g, i) => { if (g >= 0 && shown(i)) counts[g] += 1; });
   top = counts.map((n, g) => ({ g, n })).sort((a, b) => b.n - a.n).slice(0, HUES.length).filter(x => x.n > 0);
   const cells = 28;
   for (const x of top) {
     const grid = new Uint32Array(cells * cells);
-    for (let i = 0; i < map.count; i += 1) if (map.genre[i] === x.g) grid[Math.min(cells - 1, (map.y[i] * cells) >> 12) * cells + Math.min(cells - 1, (map.x[i] * cells) >> 12)] += 1;
+    for (let i = 0; i < map.count; i += 1) if (map.genre[i] === x.g && shown(i)) grid[Math.min(cells - 1, (map.y[i] * cells) >> 12) * cells + Math.min(cells - 1, (map.x[i] * cells) >> 12)] += 1;
     let best = 0;
     for (let c = 1; c < grid.length; c += 1) if (grid[c] > grid[best]) best = c;
     x.x = ((best % cells) + 0.5) / cells;
@@ -90,6 +103,7 @@ function genres() {
   }
 }
 
+const shown = (i) => live || !map.live[i];
 const dark = () => document.documentElement.getAttribute('data-modus') !== 'licht';
 const rank = (g) => top.findIndex(x => x.g === g);
 const hue = (r) => `hsl(${HUES[r]} ${dark() ? '85% 68%' : '70% 42%'})`;
@@ -113,12 +127,19 @@ function colours() {
     if (by === 'year' && map.year[i]) { c = scale(Math.max(0, Math.min(1, (map.year[i] - from) / (to - from || 1)))); a = 180; }
     if (by === 'plays' && map.plays[i]) { c = scale(Math.min(1, Math.log2(1 + map.plays[i]) / 5)); a = 240; }
     if (only >= 0 && map.genre[i] !== only) a = 14;
+    if (!shown(i)) a = 0;
     out.set([c[0], c[1], c[2], a], i * 4);
   }
   map.colour = out;
   if (!gl) return;
   gl.bindBuffer(gl.ARRAY_BUFFER, buffers.colour);
   gl.bufferData(gl.ARRAY_BUFFER, out, gl.STATIC_DRAW);
+}
+
+/// One dot per song, while a song on three albums was analysed three times: say both.
+function counts() {
+  const dots = live ? map.count : map.live.filter(v => !v).length;
+  $('#gx-counts').textContent = t('gx.counts', { dots: num(dots), analysed: num(map.analysed), total: num(map.total) });
 }
 
 function legend() {
@@ -324,7 +345,7 @@ function wire() {
   };
 }
 
-const visible = (i) => only < 0 || map.genre[i] === only;
+const visible = (i) => shown(i) && (only < 0 || map.genre[i] === only);
 
 function tap(px, py) {
   const s = shape();
@@ -398,7 +419,7 @@ function lassoed() {
 
 function playingIndex() {
   const id = nowPlaying().track?.rating_key;
-  return id && indexOf?.has(id) ? indexOf.get(id) : -1;
+  return id && indexOf?.has(id) && shown(indexOf.get(id)) ? indexOf.get(id) : -1;
 }
 
 function findPlaying() {

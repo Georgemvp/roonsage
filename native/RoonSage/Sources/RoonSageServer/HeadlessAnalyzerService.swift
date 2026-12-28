@@ -836,8 +836,9 @@ actor HeadlessAnalyzerService {
             }
         }
         if !features.isEmpty { try? await db.upsertAudioFeatures(features) }
-        var diag: DatabaseManager.AudioFeatureDiagnostic?
-        if !identities.isEmpty { diag = try? await db.reconcileFeatureMatches(identities, apply: true) }
+        nonisolated(unsafe) let files = store
+        _ = try? await db.linkTracksByFile { files.matchKeys(forPaths: $0) }
+        let diag = try? await db.reconcileFeatureMatches(identities, apply: true)
         if !localRows.isEmpty { _ = try? await db.ingestLocalTracks(localRows) }
         if !taxonomy.isEmpty { try? await db.upsertGenreTaxonomy(taxonomy) }
         var cursor: Int64 = 0

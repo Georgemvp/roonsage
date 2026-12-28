@@ -104,7 +104,7 @@ extension DatabaseManager {
     }
 
     /// The whole library as a map, in columns: tens of thousands of tracks as separate objects would be ten times the size.
-    /// Coordinates run from 0 to 4095; -1 (or 0 for a year) means unknown.
+    /// Coordinates run from 0 to 4095; -1 (or 0 for a year) means unknown. `live` is 1 when there is only a live recording.
     func soundMapColumns() async -> [String: any Sendable] {
         let plays = Dictionary(((try? await playStatsByMatchKey()) ?? []).map { ($0.matchKey, ($0.count, $0.lastPlayed)) }, uniquingKeysWith: { a, _ in a })
         let now = Date()
@@ -126,13 +126,13 @@ extension DatabaseManager {
             for set in genresOf.values { for g in set { sizes[g, default: 0] += 1 } }
             let enough = max(8, genresOf.count / 250)
             var ids: [String] = [], x: [Int] = [], y: [Int] = [], energy: [Int] = [], year: [Int] = [], genre: [Int] = []
-            var count: [Int] = [], ago: [Int] = [], names: [String] = [], indexOf: [String: Int] = [:]
+            var count: [Int] = [], ago: [Int] = [], live: [Int] = [], names: [String] = [], indexOf: [String: Int] = [:]
             let iso = ISO8601DateFormatter()
             let rows = try Row.fetchCursor(db, sql: """
-                SELECT MIN(t.id) AS id, t.match_key AS mk, f.map_x AS x, f.map_y AS y, f.energy AS e, COALESCE(oy.year, MIN(t.year)) AS year
+                SELECT COALESCE(MIN(CASE WHEN t.is_live = 0 THEN t.id END), MIN(t.id)) AS id, MIN(t.is_live) AS live, t.match_key AS mk, f.map_x AS x, f.map_y AS y, f.energy AS e, COALESCE(oy.year, MIN(t.year)) AS year
                 FROM tracks t JOIN track_audio_features f ON f.match_key = t.match_key
                 LEFT JOIN track_original_year oy ON oy.match_key = t.match_key
-                WHERE f.map_x IS NOT NULL AND t.is_live = 0 \(hasPlex ? "AND t.id LIKE 'plex::%'" : "")
+                WHERE f.map_x IS NOT NULL \(hasPlex ? "AND t.id LIKE 'plex::%'" : "")
                 GROUP BY t.match_key ORDER BY t.match_key
                 """)
             while let r = try rows.next() {
@@ -145,11 +145,19 @@ extension DatabaseManager {
                     if indexOf[best] == nil { indexOf[best] = names.count; names.append(best) }
                     genre.append(indexOf[best]!)
                 } else { genre.append(-1) }
+                live.append((r["live"] as Int?) ?? 0)
                 let p = plays[mk]
                 count.append(p?.0 ?? 0)
                 ago.append(p.flatMap { iso.date(from: $0.1) }.map { max(0, Int(now.timeIntervalSince($0) / 86_400)) } ?? -1)
             }
-            return ["count": ids.count, "ids": ids, "x": x, "y": y, "energy": energy, "year": year, "genre": genre,
+            // A song on three albums is one dot, so the number of dots says little about how much was analysed.
+            let songs = try Row.fetchOne(db, sql: """
+                SELECT COUNT(*) AS total, COUNT(f.match_key) AS analysed FROM tracks t
+                LEFT JOIN track_audio_features f ON f.match_key = t.match_key AND f.embedding IS NOT NULL
+                \(hasPlex ? "WHERE t.id LIKE 'plex::%'" : "")
+                """)
+            return ["count": ids.count, "live": live, "analysed": (songs?["analysed"] as Int?) ?? 0, "total": (songs?["total"] as Int?) ?? 0,
+                    "ids": ids, "x": x, "y": y, "energy": energy, "year": year, "genre": genre,
                     "genres": names, "plays": count, "days_ago": ago]
         }) ?? [:]
     }
