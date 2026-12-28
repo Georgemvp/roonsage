@@ -24,8 +24,11 @@ en een gebundelde EN+NL ES6-webapp.
 **2026-12-28, branch `feat/radio-experience`: analyzer 3.7.0 — de luisterkamer (ideeën uit SUB/WAVE; opdracht user: "Doe echt alles").**
 - Vijf delen: Nu speelt op volledig scherm (`js/nowplaying.js`), sterrenkaart (`js/galaxy.js`, `Sonic/SoundMap.swift`), DJ-regel (`DJ/DJHost.swift`), weekrooster met vanzelf starten (`js/schedules.js`, `MixScheduler` `play_zone`), betere volgorde, echte jaartallen en eindes (`SmartMixGenerator.smoothed`, `DJ/MixFit.swift`, `Database/OriginalYears.swift`, `EndingAnalyzer`). Routes in `Routes+ListeningRoom.swift`, migratie `v59`.
 - Achtergrondtaken in `ListeningRoomJobs`: `sound-map` (6 u), `original-years` (24 u, 300 albums per ronde), `track-endings` (6 u).
-- Bewijs: 1385 tests, 10 skipped, 0 fouten; strikte build exit 0; schermen bekeken op een kopie van de echte bibliotheek (telefoon en desktop, licht en donker, NL en EN).
+- Bewijs: 1386 tests (CI), 10 skipped, 0 fouten; strikte build exit 0; schermen bekeken op een kopie van de echte bibliotheek (telefoon en desktop, licht en donker, NL en EN).
 - UNVERIFIED: vanzelf starten in een echte Roon-zone (alleen met tests gecontroleerd).
+- PR #55 (concept), CI groen. UITGEROLD op de mini op 28-12 (vorige app: `.bak-3.6.0-20261228002259`, databasekopie: `RoonSage/backups/library-pre-3.7.0.db`). Live gezien: kaart met 54.312 nummers, DJ-regel met AI, 2.450 jaartallen, ~440 eindes; de eindes lopen nog ongeveer een dag door, de jaartallen langer.
+- Meegerepareerd: `TaskScheduler.drive` draaide zonder pauze rond als een taak met de hand gestart was vlak voor hij aan de beurt kwam (een hele kern, andere taken stonden stil).
+- Wacht op akkoord van de user: mergen en `analyzer-v3.7.0` openbaar uitbrengen.
 - Beperking: voorlezen kan alleen op het apparaat met de webpagina, niet via de Roon-speakers.
 
 **2026-12-27, PR #54 (gemerged als `4a7c98b`): vier fouten van de Codex-review opgelost; 3.6.0 openbaar uitgebracht en gecontroleerd (DMG, CLI, Docker-image voor beide architecturen).**
