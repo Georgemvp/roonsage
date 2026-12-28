@@ -125,6 +125,15 @@ export function ask(question, yes, detail = '') {
 
 export const dayNames = () => [0, 1, 2, 3, 4, 5, 6].map(i => t(`day.${i}`));
 
+/// The server names a moment in Dutch ("zondagnacht").
+export function momentName(now) {
+  const m = /^(maan|dins|woens|donder|vrij|zater|zon)dag(ochtend|middag|avond|nacht)$/.exec(now || '');
+  if (!m || lang() === 'nl') return now || '';
+  const day = ['maan', 'dins', 'woens', 'donder', 'vrij', 'zater', 'zon'].indexOf(m[1]);
+  const part = { ochtend: 'morning', middag: 'afternoon', avond: 'evening', nacht: 'night' }[m[2]];
+  return `${dayNames()[day]} ${t(`week.${part}`).toLowerCase()}`;
+}
+
 export function toDate(v) {
   if (v == null || v === '') return null;
   if (typeof v === 'number') return new Date(v * 1000);
@@ -290,6 +299,21 @@ export function trackList(el, tracks, { numbered = false, extra = () => [], mark
       b.onclick = async () => { await closeSheet(); try { await actions[Number(b.dataset.n)].run(); } catch (err) { failed(err); } };
     });
   };
+}
+
+/// Shows between two songs how well the one runs into the other. Loaded afterwards: the list does not wait for it.
+export async function showFits(el, tracks) {
+  if (tracks.length < 2) return;
+  let fits;
+  try { fits = (await apiPost('/api/dj/fit', { track_keys: tracks.map(tr => tr.rating_key) })).fits; } catch (_) { return; }
+  const rows = $$('.track', el);
+  if (rows.length !== tracks.length) return;
+  fits.forEach((f, i) => {
+    if (!f?.fit) return;
+    const bpm = Math.round(f.tempo_change || 0);
+    const words = [t(`fit.${f.fit}`), bpm ? `${bpm > 0 ? '+' : ''}${bpm} bpm` : t('fit.sameTempo'), t(`fit.key.${f.key_relation}`), f.ending ? t(`fit.${f.ending}`) : ''].filter(Boolean).join(' · ');
+    rows[i].insertAdjacentHTML('beforeend', `<span class="fit f${f.fit}" role="img" aria-label="${esc(t('fit.aria', { words }))}" title="${esc(words)}">${[1, 2, 3, 4, 5].map(n => `<i class="${n <= f.fit ? 'on' : ''}"></i>`).join('')}</span>`);
+  });
 }
 
 async function vote(tr, value, schedule) {

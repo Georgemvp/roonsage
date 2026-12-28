@@ -26,6 +26,10 @@ The bundled `RoonSageWebApp` self-hosts three variable fonts under the SIL Open 
 - **Jost** (`Jost-80724b.woff2`) — display titles and hero numerals
 - **Spline Sans Mono** (`SplineSansMono-850940.woff2`) — BPM, Camelot, cost, and telemetry readouts
 
+## Ideas from SUB/WAVE
+
+The mix fit (`MixFit.swift`), the sky, the listening screen and the DJ line follow ideas from [SUB/WAVE](https://github.com/perminder-klair/subwave), MIT License, Copyright (c) 2026 Parminder Klair. The code is written for RoonSage.
+
 ## Data from online services
 
 Genres and genre hierarchy: [MusicBrainz](https://musicbrainz.org). Popularity and genres: [Deezer](https://www.deezer.com). RoonSage is not made or endorsed by these services, nor by Roon Labs or Plex.

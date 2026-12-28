@@ -612,7 +612,7 @@ extension DatabaseManager {
     public func sonicTracks(excludeLive: Bool = true) async throws -> [SonicTrack] {
         try await pool.read { db in
             var sql = """
-                SELECT t.id, t.title, t.artist, t.album, t.image_key, t.match_key, t.year,
+                SELECT t.id, t.title, t.artist, t.album, t.image_key, t.match_key, COALESCE(oy.year, t.year) AS year,
                        f.bpm, f.bpm_confidence, f.camelot, f.energy, f.tags, f.tags_model, f.loudness,
                        f.embedding, f.moods, f.attributes, f.map_x, f.map_y, f.popularity,
                        (SELECT GROUP_CONCAT(genre, CHAR(31)) FROM track_mb_genres g
@@ -620,6 +620,7 @@ extension DatabaseManager {
                        (SELECT GROUP_CONCAT(genre, CHAR(31)) FROM track_deezer_genres g
                          WHERE g.match_key = f.match_key) AS deezer_genres
                 FROM tracks t JOIN track_audio_features f ON t.match_key = f.match_key
+                LEFT JOIN track_original_year oy ON oy.match_key = t.match_key
                 WHERE f.match_key IS NOT NULL
             """
             if excludeLive { sql += " AND t.is_live = 0" }
@@ -683,7 +684,10 @@ extension DatabaseManager {
         try await pool.read { db in
             var map: [String: Int] = [:]
             for row in try Row.fetchAll(
-                db, sql: "SELECT match_key, year FROM tracks WHERE year BETWEEN 1900 AND 2035"
+                db, sql: """
+                    SELECT match_key, year FROM tracks WHERE year BETWEEN 1900 AND 2035
+                    UNION ALL SELECT match_key, year FROM track_original_year
+                    """
             ) {
                 guard let k = row["match_key"] as String?, let y = row["year"] as Int? else { continue }
                 // Keep the earliest year seen for a match_key (original release).

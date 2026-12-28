@@ -94,12 +94,14 @@ extension DatabaseManager {
     }
 
     private static let trackMetaSelect = """
-        SELECT t.id, t.title, t.artist, t.album, t.album_key, t.year, t.is_live, t.match_key,
+        SELECT t.id, t.title, t.artist, t.album, t.album_key, COALESCE(oy.year, t.year) AS year, t.is_live, t.match_key,
                t.image_key, t.file_path,
                af.bpm, af.bpm_confidence, af.camelot, af.energy, af.attributes, af.popularity,
-               af.loudness, af.recording_mbid, af.duration, af.tags, af.moods
+               af.loudness, af.recording_mbid, af.duration, af.tags, af.moods, te.kind AS ending
         FROM tracks t
         LEFT JOIN track_audio_features af ON af.match_key = t.match_key
+        LEFT JOIN track_original_year oy ON oy.match_key = t.match_key
+        LEFT JOIN track_ending te ON te.match_key = t.match_key
         """
 
     private static func trackMeta(_ r: Row) -> UnifiedTrackMeta {
@@ -124,7 +126,8 @@ extension DatabaseManager {
             mbid: r["recording_mbid"],
             duration: r["duration"],
             tagsJSON: r["tags"],
-            moodsJSON: r["moods"]
+            moodsJSON: r["moods"],
+            ending: r["ending"]
         )
     }
 
@@ -985,6 +988,8 @@ public struct UnifiedTrackMeta: Sendable, Codable {
     public var duration: Double?
     public var tagsJSON: String?
     public var moodsJSON: String?
+    /// "fade" or "cold"; nil when the file has not been listened to yet.
+    public var ending: String?
 
     public init(
         id: String, title: String, artist: String = "", album: String = "",
@@ -993,7 +998,7 @@ public struct UnifiedTrackMeta: Sendable, Codable {
         bpm: Double? = nil, bpmConfidence: Double? = nil, camelot: String? = nil,
         energy: Double? = nil, attributesJSON: String? = nil, popularity: Int? = nil,
         loudness: Double? = nil, mbid: String? = nil, duration: Double? = nil,
-        tagsJSON: String? = nil, moodsJSON: String? = nil
+        tagsJSON: String? = nil, moodsJSON: String? = nil, ending: String? = nil
     ) {
         self.id = id; self.title = title; self.artist = artist; self.album = album
         self.albumKey = albumKey; self.year = year; self.isLive = isLive
@@ -1001,7 +1006,7 @@ public struct UnifiedTrackMeta: Sendable, Codable {
         self.bpm = bpm; self.bpmConfidence = bpmConfidence; self.camelot = camelot
         self.energy = energy; self.attributesJSON = attributesJSON; self.popularity = popularity
         self.loudness = loudness; self.mbid = mbid; self.duration = duration
-        self.tagsJSON = tagsJSON; self.moodsJSON = moodsJSON
+        self.tagsJSON = tagsJSON; self.moodsJSON = moodsJSON; self.ending = ending
     }
 
     public func attribute(_ key: String) -> Double? {

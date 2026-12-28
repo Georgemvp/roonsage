@@ -20,12 +20,15 @@ _Single shared Swift codebase for **Roon only** or **Plex + Roon** — native ma
 
 ---
 
-**RoonSage v3.6** (`RoonSage Analyzer.app`, CLI & headless Linux Docker image `roonsage-server`) turns your local music library into an **AI-powered listening studio** for **Roon**. It pairs your own LLM (**Mistral**, **Anthropic**, **OpenAI**, **Google Gemini**, or free local **Ollama**) with local **512-dim CLAP audio embeddings** (Core ML on macOS, optional ONNX Runtime on Linux), **Taste Model v2**, a full **Library Analyzer** dashboard right inside the browser, and a sleek **6-theme EN + NL webapp** (`:5767`, optional `:5765` alias) featuring a frosted glass shell, glowing AI Studio composer, `⌘K` command palette, and real-time cost tracking.
+**RoonSage v3.7** (`RoonSage Analyzer.app`, CLI & headless Linux Docker image `roonsage-server`) turns your local music library into an **AI-powered listening studio** for **Roon**. It pairs your own LLM (**Mistral**, **Anthropic**, **OpenAI**, **Google Gemini**, or free local **Ollama**) with local **512-dim CLAP audio embeddings** (Core ML on macOS, optional ONNX Runtime on Linux), **Taste Model v2**, a full **Library Analyzer** dashboard right inside the browser, and a sleek **6-theme EN + NL webapp** (`:5767`, optional `:5765` alias) featuring a frosted glass shell, glowing AI Studio composer, `⌘K` command palette, and real-time cost tracking.
 
 - **AI Studio & mix refinement:** Describe a mood, era, or listening moment — the AI writes custom liner notes, picks only real tracks from your library with per-track reasons, balances familiar favorites with fresh discoveries, and lets you refine mixes in plain language (*keep* / *exclude* / *tweak*).
 - **AI Music Discovery (`#ontdekken`):** Surfaces new artists you don't own yet and missing albums from artists you love — scored against your audio embeddings and listening habits, with 30-second audio previews and thumbs up/down feedback that steers future rounds.
 - **Autonomous AI Schedules & Taste Model v2:** *Daypart Mix*, *Discovery Mix*, and custom daily/weekly playlists rebuild on schedule while adapting to time of day and optional weather. The learned Taste v2 model tracks held-out accuracy (`AUC`) in a live ring gauge and exposes every signal driving your picks.
-- **Sonic AI & 2D Sound Map:** Free-text CLAP sound search (*"dreamy ambient piano"*, *"funk with brass horns"*), Vector Alchemy (add/subtract tracks), Harmonic DJ transitions (BPM + Camelot), and a theme-aware 2D PCA sound map.
+- **Sonic AI & 2D Sound Map:** Free-text CLAP sound search (*"dreamy ambient piano"*, *"funk with brass horns"*), Vector Alchemy (add/subtract tracks), and Harmonic DJ transitions (BPM + Camelot).
+- **Your library as a sky:** Every song is a dot and what sounds alike sits close together. Zoom in, colour by genre, energy, year or plays, tap a song to play it, or circle an area to make a mix of it.
+- **Full-screen Now Playing:** Cover, turntable or retro display, lyrics that move along, and a DJ line about the song built from checked facts (optionally worded by your AI, read aloud on the device you are looking at).
+- **A week at a glance:** See when each playlist is refreshed, what was latest and what is next, and let a mix start by itself in a Roon zone.
 - **Roon only or Plex + Roon:** Choose your **Library mode** in Onboarding, macOS Settings, or Webapp Settings. **Roon only** needs no Plex at all — exporting playlists atomically as `.m3u8` files to your Roon watched folder with local artwork fallback. **Plex + Roon** adds full Plex sync, moods, and collages.
 - **Transparent AI spend & 6 curated themes:** Interactive 30-day **AI Usage & Costs** dashboard (`GET /api/usage`) breaks down estimated cost by day, feature, and model (free with Ollama). Switch anytime between **Midnight**, **Sunset Amber**, **Aurora**, **OLED Black**, **Daylight**, and **macOS Silver**.
 - **Fast, local & reliable:** Single-pass 48 kHz decode (Apple Accelerate on macOS; `ffmpeg`/`ffprobe` + pure-Swift DSP on Linux), WAL-backed SQLite `DatabasePool`, FSEvents / polling watcher, automatic **Diagnostics** (`GET /diagnostics`, `roonsage-analyzer diagnostics`), SHA-256-verified auto-updater, and live SSE (`/api/events`).
@@ -110,7 +113,7 @@ Design principles:
 ### Sonic intelligence (CLAP embeddings)
 The sonic features run over **CLAP sonic embeddings** (512-dim vectors extracted per track via Core ML), with a rule-based BPM/Camelot/energy/tag fallback before analysis completes.
 - **Sonic Search** — free-text query ("dreamy ambient piano", "energetic funk with horns") → CLAP text encoder → cosine match against your library.
-- **Music Map** — 2D scatter of analyzed tracks projected via PCA over CLAP embeddings, colored by energy; tap any dot to inspect or play.
+- **Music Map** — 2D scatter of analyzed tracks laid out by sound (UMAP over CLAP embeddings), colored by genre, energy, year or plays; tap any dot to inspect or play, or circle an area to make a mix.
 - **Song Paths & Sonic Journey** — smooth nearest-neighbor bridges between two tracks through the embedding space.
 - **Song Alchemy** — add/subtract track vectors to blend or steer a selection.
 - **Discovery Corner** — surfaces new artists you don't own yet and missing albums from artists you play, with 30-second audio previews (`GET /discovery/fragment?id=`), honest factual reasons, and accept/reject feedback.
@@ -169,7 +172,7 @@ docker compose up -d
 python3 native/scripts/convert_clap_to_onnx.py --out ./data/clap
 
 # Analyzer / Unified Server app DMG (signs/notarizes when signing env is set — see native/SIGNING.md)
-cd native && ./scripts/build-analyzer-release.sh 3.6.0
+cd native && ./scripts/build-analyzer-release.sh 3.7.0
 
 # Run the Swift test suites
 cd native/RoonProtocol && swift test
@@ -223,6 +226,7 @@ CI: `.github/workflows/native-tests.yml` (primary) runs the Swift suites; `relea
 MIT — see [LICENSE](LICENSE). Licences of included software: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 - [Roon Labs](https://roon.app) for the Extension, Browse, and discovery (SOOD/MOO) APIs
+- [SUB/WAVE](https://github.com/perminder-klair/subwave) for the ideas behind the sky, the listening screen, the DJ line and the mix fit
 - [GRDB.swift](https://github.com/groue/GRDB.swift) for the local database
 - [ListenBrainz](https://listenbrainz.org) for open listening data
 - [Last.fm](https://www.last.fm) for music intelligence and community tags

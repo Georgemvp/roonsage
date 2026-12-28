@@ -300,6 +300,8 @@ final class UnifiedAPITests: XCTestCase {
             ("/fonts/SplineSansMono-850940.woff2", "font/woff2"),
             ("/js/discover.js", "application/javascript"),
             ("/js/analyzer.js", "application/javascript"),
+            ("/js/nowplaying.js", "application/javascript"),
+            ("/js/galaxy.js", "application/javascript"),
         ]
         for (assetPath, mimePrefix) in expectedAssets {
             var req = URLRequest(url: URL(string: "http://127.0.0.1:57692\(assetPath)")!)

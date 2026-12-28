@@ -12,6 +12,7 @@ import { initSearch, loadSearch, withTrack, albumOf, searchSound } from './searc
 import { initTaste, loadTaste } from './taste.js';
 import { initAnalyzer, loadAnalyzer, stopAnalyzerPoll } from './analyzer.js';
 import { initSettings, loadSettings } from './settings.js';
+import { openStage, closeStage } from './nowplaying.js';
 
 const pages = {
   maken: null,
@@ -34,6 +35,9 @@ const TITLES = {
 };
 
 function goTo() {
+  // A page of its own, so a tablet on the wall can open straight into it.
+  if (location.hash === '#speelt') { if ($('#sheet')?.open) $('#sheet').close(); openStage(); return; }
+  closeStage();
   const name = location.hash.slice(1) in pages ? location.hash.slice(1) : 'maken';
   if (name !== 'analyzer') stopAnalyzerPoll();
   $$('.tab').forEach((a) => {

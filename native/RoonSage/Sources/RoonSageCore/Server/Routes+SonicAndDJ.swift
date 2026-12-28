@@ -96,7 +96,11 @@ extension UnifiedAPIRouter {
             let targetCount = min(60, max(5, (d["track_count"] as? Int) ?? 20))
             // The start may be any track, a live one too; what follows it are regular recordings.
             let known = await database.unifiedTrackRows().filter { $0.bpm != nil && $0.camelot != nil }
-            let rows = MixSelection.playable(known).filter { !$0.isLive && !TrackIdentity.looksLikeOuttake(title: $0.title) }
+            // With `track_keys` (an area drawn on the map) the set is made of those songs only.
+            let pool = (d["track_keys"] as? [String]).map { Set($0.map(TrackKey.internalID)) }
+            let rows = MixSelection.playable(known).filter {
+                !$0.isLive && !TrackIdentity.looksLikeOuttake(title: $0.title) && pool?.contains($0.id) != false
+            }
             guard !rows.isEmpty else { return Self.jsonResponse(["tracks": []]) }
             let seed = seedID.flatMap { sid in known.first { $0.id == sid } }
             if seedID != nil, seed == nil {
@@ -115,7 +119,9 @@ extension UnifiedAPIRouter {
                 let bpm0 = last.bpm ?? 120
                 func cost(_ t: UnifiedTrackMeta) -> Double {
                     let keyPen = compat.contains(t.camelot ?? "") ? 0.0 : 4.0
-                    return keyPen + abs((t.bpm ?? bpm0) - bpm0) / 10.0 - (near[t.id] ?? 0)
+                    // A song that fades out hides a jump in tempo; one that stops dead does not.
+                    let tempo = abs((t.bpm ?? bpm0) - bpm0) / (last.ending == "fade" ? 15.0 : 10.0)
+                    return keyPen + tempo - (near[t.id] ?? 0)
                 }
                 let free = rows.lazy.filter { !used.contains($0.id) }.map { (cost($0), $0) }.sorted { $0.0 < $1.0 }
                 guard let chosen = (free.first { !artists.contains(TrackIdentity.normalisedPrimaryArtist($0.1.artist)) } ?? free.first)?.1
@@ -141,7 +147,7 @@ extension UnifiedAPIRouter {
                 .sorted { abs(($0.bpm ?? bpm0) - bpm0) < abs(($1.bpm ?? bpm0) - bpm0) }
                 .prefix(20)
             return Self.jsonResponse([
-                "seed": Self.trackDict(seed), "suggestions": picks.map(Self.trackDict),
+                "seed": Self.trackDict(seed), "suggestions": picks.map { Self.trackDict($0).merging(MixFit(from: seed, to: $0).dict) { a, _ in a } },
             ])
         }
 

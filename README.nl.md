@@ -20,12 +20,15 @@ _Eén gedeelde Swift-codebase voor **alleen Roon** of **Plex + Roon** — native
 
 ---
 
-**RoonSage v3.6** (`RoonSage Analyzer.app`, CLI & headless Linux Docker-image `roonsage-server`) maakt van je lokale muziekbibliotheek een **AI-gedreven luisterstudio** voor **Roon**. De app combineert je eigen LLM (**Mistral**, **Anthropic**, **OpenAI**, **Google Gemini** of gratis lokaal **Ollama**) met lokale **512-dim CLAP-audio-embeddings** (Core ML op macOS, optioneel ONNX Runtime op Linux), **Taste Model v2**, een volledige **Library Analyzer** direct in de browser en een verfijnde **NL + EN-webapp met 6 thema's** (`:5767`, optioneel `:5765`) met glazen navigatie, AI Studio-composer, `⌘K`-opdrachtenpalet en live kostenoverzicht.
+**RoonSage v3.7** (`RoonSage Analyzer.app`, CLI & headless Linux Docker-image `roonsage-server`) maakt van je lokale muziekbibliotheek een **AI-gedreven luisterstudio** voor **Roon**. De app combineert je eigen LLM (**Mistral**, **Anthropic**, **OpenAI**, **Google Gemini** of gratis lokaal **Ollama**) met lokale **512-dim CLAP-audio-embeddings** (Core ML op macOS, optioneel ONNX Runtime op Linux), **Taste Model v2**, een volledige **Library Analyzer** direct in de browser en een verfijnde **NL + EN-webapp met 6 thema's** (`:5767`, optioneel `:5765`) met glazen navigatie, AI Studio-composer, `⌘K`-opdrachtenpalet en live kostenoverzicht.
 
 - **AI Studio & bijsturen in gewone taal:** Beschrijf een sfeer, tijdperk of moment — de AI schrijft een toelichting, kiest alleen echte tracks uit je bibliotheek met reden per nummer, balanceert bekende favorieten met nieuwe ontdekkingen en laat je de mix direct bijsturen (*vasthouden* / *weglaten* / *verfijnen*).
 - **AI Muziekontdekking (`#ontdekken`):** Vindt nieuwe artiesten die je nog niet hebt en missende albums van artiesten die je graag draait — gescoord op je klankembeddings en luistergedrag, met 30-seconden luisterfragment en duimen om volgende rondes te sturen.
 - **Automatische AI-playlists & Taste Model v2:** *Dagdeelmix*, *Ontdekkingsmix* en eigen dagelijkse/wekelijkse lijsten verversen vanzelf en bewegen mee met het dagdeel en optioneel het weer. Het geleerde smaakmodel toont zijn voorspelscore (`AUC`) in een gloeiende ringmeter.
-- **Klank-AI & 2D-klankkaart:** Vrije-tekst CLAP-zoeken (*"dromerige ambient piano"*, *"funk met blazers"*), Vector Alchemy, harmonische DJ-overgangen (BPM + Camelot) en een themagevoelige 2D PCA-klankkaart.
+- **Klank-AI & 2D-klankkaart:** Vrije-tekst CLAP-zoeken (*"dromerige ambient piano"*, *"funk met blazers"*), Vector Alchemy en harmonische DJ-overgangen (BPM + Camelot).
+- **Je bibliotheek als sterrenhemel:** Elk nummer is een punt en wat op elkaar lijkt ligt dicht bij elkaar. Zoom in, kleur op genre, energie, jaar of hoe vaak je iets draait, tik een nummer aan om het te spelen of omcirkel een gebied voor een mix.
+- **Nu speelt op volledig scherm:** Hoes, draaitafel of retroscherm, meelopende songtekst en een DJ-regel over het nummer op basis van gecontroleerde feiten (naar keuze verwoord door je AI, voorgelezen op het apparaat waar je naar kijkt).
+- **Je week in één oogopslag:** Zie wanneer elke playlist ververst, wat de laatste was en wat er straks komt, en laat een mix vanzelf starten in een Roon-zone.
 - **Alleen Roon of Plex + Roon:** Kies je **bibliotheekmodus** in Onboarding, macOS Instellingen of Webapp Instellingen. **Alleen Roon** vereist geen Plex — playlists gaan atomair als `.m3u8` naar je Roon watched folder met lokale hoezen. **Plex + Roon** voegt Plex-sync, stemmingen en collages toe.
 - **Transparante AI-kosten & 6 thema's:** Interactief 30-dagen **AI-verbruik & kosten**-overzicht (`GET /api/usage`) per dag, onderdeel en model (gratis via Ollama). Schakel direct tussen **Middernacht**, **Zonsondergang**, **Noorderlicht**, **OLED Zwart**, **Daglicht** en **macOS Zilver**.
 - **Snel, lokaal & betrouwbaar:** Single-pass 48 kHz-decode (Apple Accelerate op macOS; `ffmpeg`/`ffprobe` + pure-Swift DSP op Linux), WAL-backed SQLite `DatabasePool`, FSEvents-/polling-bewaking, automatische **Diagnostiek** (`GET /diagnostics`, `roonsage-analyzer diagnostics`), SHA-256-geverifieerde auto-updater en live SSE (`/api/events`).
@@ -110,7 +113,7 @@ Ontwerpprincipes:
 ### Sonische intelligentie (CLAP-embeddings)
 De sonische functies draaien over **CLAP-embeddings** (512-dim vectoren per track via Core ML), met een rule-based fallback op BPM/Camelot/energie/tags zolang een track nog niet is geanalyseerd.
 - **Sonic Search** — vrije-tekstquery ("dromerige ambient piano", "energieke funk met blazers") → CLAP-tekstencoder → cosine-match tegen je bibliotheek.
-- **Music Map** — 2D-scatter van geanalyseerde tracks via PCA over CLAP-embeddings, gekleurd op energie; tik op een punt om te inspecteren of af te spelen.
+- **Music Map** — 2D-scatter van geanalyseerde tracks op klank gelegd (UMAP over CLAP-embeddings), gekleurd op genre, energie, jaar of hoe vaak gedraaid; omcirkel een gebied voor een mix; tik op een punt om te inspecteren of af te spelen.
 - **Song Paths & Sonic Journey** — vloeiende nearest-neighbour-bruggen tussen twee tracks.
 - **Song Alchemy** — optellen/aftrekken van trackvectoren om een selectie te mengen of te sturen.
 - **Ontdekken** — vindt nieuwe artiesten die je nog niet hebt en ontbrekende albums van artiesten die je draait, met 30-seconden luisterfragment (`GET /discovery/fragment?id=`), feitelijke redenen en duimen om de volgende ronde te sturen.
@@ -169,7 +172,7 @@ docker compose up -d
 python3 native/scripts/convert_clap_to_onnx.py --out ./data/clap
 
 # Analyzer- / Unified Server-app-DMG (ondertekent/notariseert als de signing-env is gezet — zie native/SIGNING.md)
-cd native && ./scripts/build-analyzer-release.sh 3.6.0
+cd native && ./scripts/build-analyzer-release.sh 3.7.0
 
 # Draai de Swift-testsuites
 cd native/RoonProtocol && swift test
@@ -223,6 +226,7 @@ CI: `.github/workflows/native-tests.yml` (primair) draait de Swift-suites; `rele
 MIT — zie [LICENSE](LICENSE). Licenties van meegeleverde software: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 - [Roon Labs](https://roon.app) voor de Extension-, Browse- en discovery-API's (SOOD/MOO)
+- [SUB/WAVE](https://github.com/perminder-klair/subwave) voor de ideeën achter de sterrenhemel, het luisterscherm, de DJ-regel en de passing tussen nummers
 - [GRDB.swift](https://github.com/groue/GRDB.swift) voor de lokale database
 - [ListenBrainz](https://listenbrainz.org) voor open luisterdata
 - [Last.fm](https://www.last.fm) voor muziekintelligentie en community-tags

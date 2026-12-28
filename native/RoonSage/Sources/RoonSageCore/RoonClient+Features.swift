@@ -1075,7 +1075,7 @@ extension RoonClient {
         return await sonicCache.moodCalibration(from: db)
     }
 
-    /// Compute the PCA-2D Music Map projection over the CLAP embeddings, persist
+    /// Compute the 2D Music Map projection (`SoundMap`) over the CLAP embeddings, persist
     /// map_x/map_y, and invalidate the cache so the next load carries coords.
     /// Returns the number of tracks projected (0 when too few embeddings exist).
     @discardableResult
@@ -1087,7 +1087,7 @@ extension RoonClient {
             guard withEmb.count >= 3, let dim = withEmb.first?.embedding?.count else { return [] }
             var flat = [Float](); flat.reserveCapacity(withEmb.count * dim)
             for t in withEmb { flat.append(contentsOf: t.embedding!) }
-            let pts = PCAProjector.project(flat: flat, n: withEmb.count, dim: dim)
+            let pts = SoundMap.project(flat: flat, n: withEmb.count, dim: dim)
             guard pts.count == withEmb.count else { return [] }
             return zip(withEmb, pts).map { (matchKey: $0.matchKey, x: Double($1.x), y: Double($1.y)) }
         }.value
@@ -1095,6 +1095,7 @@ extension RoonClient {
         let database = db
         do {
             try await database.updateMapCoords(coords)
+            try await database.setSoundMapVersion(SoundMap.version)
         } catch {
             Log.warning("Music Map opslaan mislukt: \(error)", category: .roon)
             reportError("Music Map berekenen mislukt — probeer het opnieuw.")

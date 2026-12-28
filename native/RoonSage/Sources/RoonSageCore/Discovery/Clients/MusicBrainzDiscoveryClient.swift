@@ -177,6 +177,14 @@ public actor MusicBrainzDiscoveryClient {
         return out
     }
 
+    /// The year an album first came out, over all its editions.
+    public func firstReleaseYear(artist: String, album: String) async -> OriginalYears.Answer {
+        let title = AlbumEdition.baseTitle(album, artist: artist)
+        guard let url = url("/release-group", query: ["query": "releasegroup:\(lucene(title)) AND artist:\(lucene(artist))", "limit": "10"]),
+              let json = await getJSON(url), let groups = json["release-groups"] as? [[String: Any]] else { return .noAnswer }
+        return OriginalYears.year(in: groups, artist: artist, album: album).map { .found($0) } ?? .notFound
+    }
+
     // MARK: - Cover art (Cover Art Archive)
 
     /// The front cover for a release-group from the Cover Art Archive — the REAL

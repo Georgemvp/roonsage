@@ -80,7 +80,7 @@ Appended cleanly to `native/RoonSage/Sources/RoonSageCore/Database/Schema.swift`
 | Results / Presets / Votes | `GET/DELETE /api/results`, `GET /api/results/{id}`, `GET/POST/DELETE /api/presets`, `GET/POST /api/genres/groups`, `POST /api/feedback` (`up`/`down`/`allow`) |
 | Taste, Listening & Insights | `GET /api/listening`, `/listening/ideas`, `/listening/recent`, `/listening/week`, `GET /api/taste/profile`, `GET /api/tracks/taste?keys=`, `GET /api/tracks/sound?keys=`, `GET /api/insights`, `GET /api/logs/{kind}` |
 | Roon Control | `GET /api/roon`, `GET /api/roon/now`, `GET /api/roon/playlist`, `POST /api/roon/play`, `POST /api/roon/control`, `POST /api/roon/volume`, `POST /api/roon/play-album` |
-| Sonic Lab & DJ | `POST /api/sonic/search`, `POST /api/sonic/listen`, `POST /api/sonic/alchemy`, `GET /api/sonic/music-map`, `POST /api/dj/set`, `GET /api/dj/live` |
+| Sonic Lab & DJ | `POST /api/sonic/search`, `POST /api/sonic/listen`, `POST /api/sonic/alchemy`, `GET /api/sonic/music-map`, `GET /api/sonic/galaxy`, `POST /api/sonic/tracks`, `POST /api/dj/set`, `GET /api/dj/live`, `POST /api/dj/fit`, `GET /api/dj/host`, `GET /api/lyrics` (`Routes+ListeningRoom.swift`) |
 | Analyzer & Calibration | `GET /api/analyzer/status`, `GET /api/analyzer/diagnostics`, `POST /api/analyzer/calibrate`, `POST /api/moods/sync` |
 | Webapp | `GET /`, `/style.css`, `/js/*`, `/icons/*` (path-traversal hardened) |
 | Legacy RoonSage | All existing `/health`, `/library`, `/playback`, `/command`, `/playlists`, `/history`, `/settings`, `/events`, etc. preserved |

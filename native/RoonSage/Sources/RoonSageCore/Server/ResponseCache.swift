@@ -107,7 +107,7 @@ extension UnifiedAPIRouter {
             "album_key": orNull(t.albumKey), "image_key": orNull(t.imageKey ?? t.albumKey),
             "year": orNull(t.year), "duration_ms": orNull(t.duration.map { Int($0 * 1000) }),
             "bpm": orNull(t.bpm.map { ($0 * 10).rounded() / 10 }), "camelot": orNull(t.camelot),
-            "energy": orNull(t.energy.map(round2)),
+            "energy": orNull(t.energy.map(round2)), "ending": orNull(t.ending),
         ]
     }
 }

@@ -267,7 +267,7 @@ extension UnifiedAPIRouter {
     }
 
     /// Roon has its own ids, so a library row is looked up there by artist and title.
-    private static func roonRecord(_ t: UnifiedTrackMeta) -> TrackRecord {
+    static func roonRecord(_ t: UnifiedTrackMeta) -> TrackRecord {
         TrackRecord(id: BrowseService.qobuzSearchKey(artist: t.artist, title: t.title), title: t.title, artist: t.artist, album: t.album)
     }
 }

@@ -1,0 +1,291 @@
+import AudioAnalysis
+import GRDB
+import XCTest
+@testable import RoonSageCore
+
+/// The map, original years, endings, the fit between songs, the host's line and starting a mix by itself.
+final class ListeningRoomTests: XCTestCase {
+    private var dir: URL!
+    private var db: DatabaseManager!
+    private var router: UnifiedAPIRouter!
+
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("roonsage-room-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        db = try DatabaseManager(url: dir.appendingPathComponent("library.db"))
+        router = UnifiedAPIRouter(database: db, runLog: RunLogStore(directoryURL: dir.appendingPathComponent("logs", isDirectory: true)), plexClient: { nil })
+    }
+
+    override func tearDownWithError() throws {
+        router = nil; db = nil
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    private func add(_ n: Int, artist: String = "Pink Floyd", album: String, year: Int, release: String? = nil,
+                     bpm: Double = 120, key: String = "8A", live: Bool = false, vector: [Float]? = nil) async throws {
+        try await db.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO tracks (id, title, artist, album, album_key, year, is_live, match_key, source)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'plex')
+                """, arguments: ["plex::\(n)", "Song \(n)", artist, album, "plex::a\(album)", year, live, "mk-\(n)"])
+            try db.execute(sql: """
+                INSERT INTO track_audio_features (match_key, bpm, camelot, energy, release_date, embedding) VALUES (?, ?, ?, 0.5, ?, ?)
+                """, arguments: ["mk-\(n)", bpm, key, release, vector.map { v in v.withUnsafeBytes { Data($0) } }])
+        }
+    }
+
+    private func call(_ method: String, _ target: String, _ body: [String: Any] = [:]) async throws -> [String: Any] {
+        let data = body.isEmpty ? Data() : try JSONSerialization.data(withJSONObject: body)
+        let answer = await router.handle(method: method, path: String(target.split(separator: "?")[0]), target: target, body: data)
+        let r = try XCTUnwrap(answer)
+        XCTAssertEqual(r.0, "200 OK", target)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: r.1) as? [String: Any])
+    }
+
+    private func year(_ n: Int) async -> Int? { await db.unifiedTracks(ids: ["plex::\(n)"])["plex::\(n)"]?.year }
+
+    // MARK: - Years
+
+    func testReleaseDateOfTheRecordingReplacesAReissueYear() async throws {
+        try await add(1, album: "A", year: 2011, release: "1975-09-12")
+        try await add(2, album: "B", year: 2011, release: "2010-12-30")     // a December release, not a reissue
+        try await add(3, album: "C", year: 1999, release: "2015-01-01")     // later than the tag: a reissue at Deezer
+        try await add(4, album: "D", year: 1999, release: "1900-01-01")     // "unknown"
+        await db.takeOriginalYearsFromReleaseDates()
+        let years = [await year(1), await year(2), await year(3), await year(4)]
+        XCTAssertEqual(years, [1975, 2011, 1999, 1999])
+
+        // Somebody corrects the tag: the stored year has nothing left to add.
+        try await db.pool.write { try $0.execute(sql: "UPDATE tracks SET year = 1975 WHERE id = 'plex::1'") }
+        await db.takeOriginalYearsFromReleaseDates()
+        let left = try await db.pool.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM track_original_year") }
+        XCTAssertEqual(left, 0)
+    }
+
+    func testAlbumLookupCoversEditionsAndSkipsWhatHasNoYearOfItsOwn() async throws {
+        try await add(1, album: "Animals", year: 2018)
+        try await add(2, album: "Animals (Deluxe Edition)", year: 2018)
+        try await add(3, album: "Greatest Hits", year: 1981)
+        try await add(4, album: "Pulse", year: 1995, live: true)
+        try await add(5, artist: "Various Artists", album: "Movie", year: 1990)
+        let asked = Asked()
+        let left = await OriginalYears.update(db) { _, album in await asked.add(album); return .found(1977) }
+        XCTAssertEqual(left, 0)
+        let albums = await asked.albums
+        XCTAssertEqual(albums.count, 1, "one question for all editions, none for a collection, a live album or a compilation")
+        XCTAssertTrue(albums[0].hasPrefix("Animals"))
+        let years = [await year(1), await year(2), await year(3)]
+        XCTAssertEqual(years, [1977, 1977, 1981])
+        _ = await OriginalYears.update(db) { _, album in await asked.add(album); return .found(1977) }
+        let again = await asked.albums.count
+        XCTAssertEqual(again, 1, "an album is asked about once")
+    }
+
+    func testNoAnswerIsAskedAgainLater() async throws {
+        try await add(1, album: "Animals", year: 2018)
+        let left = await OriginalYears.update(db, pause: 0) { _, _ in .noAnswer }
+        XCTAssertEqual(left, 1)
+        let open = await db.albumsWithoutYearLookup().count
+        XCTAssertEqual(open, 1)
+    }
+
+    func testChoosingTheReleaseGroup() {
+        func group(_ title: String, _ artist: String, _ date: String, type: String = "Album", second: [String] = []) -> [String: Any] {
+            ["title": title, "first-release-date": date, "primary-type": type, "secondary-types": second, "artist-credit": [["name": artist]]]
+        }
+        let floyd = [group("Animals", "Pink Floyd", "1977-01-21"), group("Animals", "Somebody Else", "1960"),
+                     group("Animals", "Pink Floyd", "1990", second: ["Live"]), group("Animals", "Pink Floyd", "1976", type: "Single")]
+        XCTAssertEqual(OriginalYears.year(in: floyd, artist: "Pink Floyd", album: "Animals (2018 Remix)"), 1977)
+        let gabriel = [group("Peter Gabriel", "Peter Gabriel", "1977"), group("Peter Gabriel", "Peter Gabriel", "1978")]
+        XCTAssertNil(OriginalYears.year(in: gabriel, artist: "Peter Gabriel", album: "Peter Gabriel"))
+    }
+
+    // MARK: - Endings
+
+    private func tone(_ level: (Double) -> Double, seconds: Double = 30, rate: Double = 8000) -> [Float] {
+        (0..<Int(seconds * rate)).map { i in
+            let t = Double(i) / rate
+            return Float(level(t) * 0.6 * sin(2 * .pi * 220 * t))
+        }
+    }
+
+    func testFadeAndColdEndings() throws {
+        let fade = try XCTUnwrap(EndingAnalyzer.classify(tone { $0 < 20 ? 1 : max(0, 1 - ($0 - 20) / 10) }, sampleRate: 8000))
+        XCTAssertEqual(fade.kind, .fade)
+        let cold = try XCTUnwrap(EndingAnalyzer.classify(tone { $0 < 26 ? 1 : 0 }, sampleRate: 8000))
+        XCTAssertEqual(cold.kind, .cold, "silence after the last note is not a fade")
+        XCTAssertNil(EndingAnalyzer.classify(tone { _ in 0 }, sampleRate: 8000))
+    }
+
+    func testListeningToEndingsStopsWhenTheMusicIsAway() async throws {
+        for n in 1...4 { try await add(n, album: "A", year: 2000) }
+        let more = await ListeningRoomJobs.listenToEndings(db, pause: 0) { key in
+            switch key {
+            case "mk-1": .measured(TrackEnding(kind: .fade, windDown: 6))
+            case "mk-2": .unreadable
+            default: .unavailable
+            }
+        }
+        XCTAssertFalse(more)
+        let open = await db.tracksWithoutEnding(limit: 10)
+        XCTAssertEqual(open, ["mk-3", "mk-4"], "a damaged file is not tried again, an absent drive is")
+        let ending = await db.unifiedTracks(ids: ["plex::1"])["plex::1"]?.ending
+        XCTAssertEqual(ending, "fade")
+    }
+
+    // MARK: - Fit
+
+    func testMixFit() {
+        XCTAssertEqual(MixFit(bpm: 120, key: "8A", nextBPM: 121, nextKey: "8A").steps, 5)
+        XCTAssertEqual(MixFit(bpm: 120, key: "8A", nextBPM: 121, nextKey: "9A").steps, 4)
+        XCTAssertEqual(MixFit(bpm: 120, key: "8A", nextBPM: 170, nextKey: "3B").steps, 1)
+        XCTAssertEqual(MixFit(bpm: 70, key: "8A", nextBPM: 140, nextKey: "8A").tempoChange, 0, "double tempo is felt as the same")
+        XCTAssertNil(MixFit(bpm: nil, key: "8A", nextBPM: 140, nextKey: "8A").steps)
+    }
+
+    func testOrderPutsSongsThatFitNextToEachOther() {
+        func song(_ n: Int, _ bpm: Double, _ key: String, _ energy: Double, artist: String? = nil) -> UnifiedTrackMeta {
+            UnifiedTrackMeta(id: "\(n)", title: "S\(n)", artist: artist ?? "Artist \(n)", album: "A", bpm: bpm, camelot: key, energy: energy)
+        }
+        func fit(_ l: [UnifiedTrackMeta]) -> Double { zip(l, l.dropFirst()).map { MixFit(from: $0, to: $1).score ?? 0 }.reduce(0, +) / Double(l.count - 1) }
+        func strays(_ l: [UnifiedTrackMeta], _ arc: String) -> Double {
+            l.enumerated().map { abs($1.energy! - SmartMixGenerator.targetEnergy(position: Double($0) / Double(l.count - 1), arc: arc)) }.reduce(0, +) / Double(l.count)
+        }
+        // Two kinds of song, taking turns.
+        let mixed = (0..<8).map { $0.isMultiple(of: 2) ? song($0, 120, "8A", 0.55) : song($0, 88, "2B", 0.55) }
+        let sorted = SmartMixGenerator.smoothed(mixed) { _ in 0.55 }
+        XCTAssertEqual(zip(sorted, sorted.dropFirst()).filter { $0.bpm != $1.bpm }.count, 1, "one jump is all it takes")
+        XCTAssertEqual(Set(sorted.map(\.id)), Set(mixed.map(\.id)))
+
+        // A rising mix still rises, and one artist is never heard twice in a row.
+        let tempos = [84.0, 97, 110, 121, 133, 146], keys = ["8A", "3B", "9A", "12A", "8B"]
+        let pool = (0..<24).map { song($0, tempos[$0 * 5 % 6], keys[$0 * 3 % 5], 0.2 + Double($0 * 7 % 24) / 32, artist: $0 < 4 ? "Same" : nil) }
+        let byEnergy = pool.sorted { $0.energy! < $1.energy! }
+        let rising = SmartMixGenerator.orderByFlow(tracks: pool, arc: "build")
+        XCTAssertGreaterThan(fit(rising), fit(byEnergy) + 0.15)
+        XCTAssertLessThan(strays(rising, "build"), 0.12)
+        XCTAssertFalse(zip(rising, rising.dropFirst()).contains { $0.artist == $1.artist })
+    }
+
+    func testFitAndTracksRoutes() async throws {
+        try await add(1, album: "A", year: 2000)
+        try await add(2, album: "A", year: 2000, bpm: 121)
+        let answer = try await call("POST", "/api/dj/fit", ["track_keys": ["1", "plex::2", "9"]])
+        let fits = try XCTUnwrap(answer["fits"] as? [Any])
+        XCTAssertEqual(fits.count, 2)
+        XCTAssertEqual((fits[0] as? [String: Any])?["fit"] as? Int, 5)
+        XCTAssertTrue(fits[1] is NSNull)
+        let tracks = try await call("POST", "/api/sonic/tracks", ["track_keys": ["plex::2", "plex::1"]])["tracks"] as? [[String: Any]]
+        XCTAssertEqual(tracks?.compactMap { $0["rating_key"] as? String }, ["plex::2", "plex::1"])
+    }
+
+    // MARK: - Map
+
+    func testGalaxyIsMadeInTheBackgroundAndThenServed() async throws {
+        for n in 0..<40 {
+            var v = [Float](repeating: 0.01 * Float(n % 7), count: 8)
+            v[n < 20 ? 0 : 5] = 1
+            try await add(n + 1, album: "A", year: 2000, vector: v)
+        }
+        let first = try await call("GET", "/api/sonic/galaxy")
+        XCTAssertEqual(first["building"] as? Bool, true)
+        _ = await router.soundMap.refreshIfStale(db)
+        await router.cache.forget("galaxy")
+        let map = try await call("GET", "/api/sonic/galaxy")
+        XCTAssertEqual(map["count"] as? Int, 40)
+        XCTAssertEqual(map["building"] as? Bool, false)
+        for column in ["ids", "x", "y", "energy", "year", "genre", "plays", "days_ago"] {
+            XCTAssertEqual((map[column] as? [Any])?.count, 40, column)
+        }
+        XCTAssertTrue(try XCTUnwrap(map["x"] as? [Int]).allSatisfy { (0...4095).contains($0) })
+        let state = await SoundMapService.state(db)
+        XCTAssertFalse(state.isStale)
+    }
+
+    // MARK: - Host
+
+    private let song = UnifiedTrackMeta(id: "plex::1", title: "Dogs", artist: "Pink Floyd", album: "Animals", year: 1977)
+    private let now = ISO8601DateFormatter().date(from: "2027-06-01T12:00:00Z")!
+
+    func testFactsComeFromTheLibrary() {
+        let facts = DJHost.facts(song, after: nil, plays: 3, last: now.addingTimeInterval(-400 * 86_400), ownedByArtist: 45, dutch: true, now: now)
+        XCTAssertEqual(facts.sentences, [
+            "Deze muziek uit 1977 bestaat dit jaar 50 jaar.", "Je hoorde dit al 3 keer, voor het laatst 13 maanden geleden.",
+            "In je bibliotheek staan 45 nummers van Pink Floyd.",
+        ])
+    }
+
+    func testNoYearFromACollection() {
+        let hits = UnifiedTrackMeta(id: "plex::2", title: "Dogs", artist: "Pink Floyd", album: "The Best of Pink Floyd", year: 2001)
+        let facts = DJHost.facts(hits, after: nil, plays: 1, last: now, ownedByArtist: 1, dutch: true, now: now)
+        XCTAssertFalse(facts.sentences.joined().contains("2001"))
+    }
+
+    func testASetFromAnAreaOnTheMapUsesOnlyThoseSongs() async throws {
+        for n in 1...8 { try await add(n, artist: "Artist \(n)", album: "A\(n)", year: 2000) }
+        let set = try await call("POST", "/api/dj/set", ["track_keys": ["plex::2", "plex::3", "plex::4"], "track_count": 25])
+        let ids = try XCTUnwrap(set["tracks"] as? [[String: Any]]).compactMap { $0["rating_key"] as? String }
+        XCTAssertEqual(Set(ids), ["plex::2", "plex::3", "plex::4"])
+    }
+
+    func testInventedLinesAreRefused() {
+        let facts = DJHost.facts(song, after: nil, plays: 0, last: nil, ownedByArtist: 45, dutch: false, now: now)
+        XCTAssertTrue(DJHost.isTrue("Dogs turns 50 this year, and tonight is your first time with it.", to: facts))
+        XCTAssertFalse(DJHost.isTrue("Dogs turns 50 this year and reached number 2 in the charts.", to: facts))
+        XCTAssertFalse(DJHost.isTrue("Here is a song that Roger Waters wrote in anger, 50 years ago.", to: facts))
+    }
+
+    func testAnUntrueLineFallsBackToTheFactsAndIsAskedOnce() async throws {
+        let asked = Asked()
+        let host = DJHost { _, _ in await asked.add("x"); return "Recorded in London in 1976, this one still bites." }
+        let first = await host.line(for: song, after: nil, style: .warm, dutch: false, database: db, now: now)
+        let second = await host.line(for: song, after: nil, style: .warm, dutch: false, database: db, now: now)
+        XCTAssertEqual(first, second)
+        XCTAssertEqual(first?.ai, false)
+        XCTAssertEqual(first?.text.hasPrefix("This music from 1977 turns 50 this year."), true)
+        let count = await asked.albums.count
+        XCTAssertEqual(count, 1)
+    }
+
+    // MARK: - Starting by itself
+
+    func testOnlyAScheduleWithAZoneStartsTheMusic() {
+        func schedule(_ request: String) -> ScheduledMixRecord {
+            ScheduledMixRecord(id: "s", playlistTitle: "Morning", frequency: "daily", hour: 7, weekday: 0, timezone: "Europe/Amsterdam",
+                               requestJSON: request, enabled: true, failureCount: 0, costPerRun: 0, createdAt: "")
+        }
+        XCTAssertNil(MixScheduler.playZone(of: schedule("{}")))
+        XCTAssertNil(MixScheduler.playZone(of: schedule(#"{"play_zone":""}"#)))
+        XCTAssertEqual(MixScheduler.playZone(of: schedule(#"{"play_zone":"Kitchen"}"#)), "Kitchen")
+    }
+
+    /// Run by hand on a copy of a real library: ROONSAGE_LIBRARY_COPY=/path/library.db swift test --filter testRealLibrary
+    func testRealLibraryCopy() async throws {
+        guard let path = ProcessInfo.processInfo.environment["ROONSAGE_LIBRARY_COPY"] else { throw XCTSkip("no copy given") }
+        let real = try DatabaseManager(url: URL(fileURLWithPath: path))
+        let started = Date()
+        let placed = await SoundMapService().refreshIfStale(real)
+        print("map: \(placed) in \(Date().timeIntervalSince(started)) s")
+        let t1 = Date()
+        let json = try JSONSerialization.data(withJSONObject: await real.soundMapColumns())
+        print("columns: \(json.count) bytes in \(Date().timeIntervalSince(t1)) s")
+        await real.takeOriginalYearsFromReleaseDates()
+        let rows = try await real.pool.read { try Row.fetchAll($0, sql: """
+            SELECT t.artist, t.title, t.album, t.year AS tag, oy.year FROM track_original_year oy JOIN tracks t ON t.match_key = oy.match_key
+            WHERE t.id LIKE 'plex::%' ORDER BY random() LIMIT 25
+            """).map(\.description) }
+        let count = try await real.pool.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM track_original_year") }
+        print("years: \(count ?? 0)\n" + rows.joined(separator: "\n"))
+        let open = await real.albumsWithoutYearLookup()
+        print("albums to ask: \(open.count): \(open.prefix(15).map { "\($0.artist) – \($0.album)" })")
+        _ = await OriginalYears.update(real, limit: 12)
+        let asked = try await real.pool.read { try Row.fetchAll($0, sql: "SELECT album_key, year FROM album_year_lookup").map(\.description) }
+        print("asked:\n" + asked.joined(separator: "\n"))
+        XCTAssertGreaterThan(json.count, 1000)
+    }
+}
+
+private actor Asked {
+    var albums: [String] = []
+    func add(_ album: String) { albums.append(album) }
+}
