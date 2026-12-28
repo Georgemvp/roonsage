@@ -1057,6 +1057,17 @@ enum Schema {
             }
         }
 
+        // Which analysed file a library track is, for tracks whose artist in Plex is not the artist in the file.
+        migrator.registerMigration("v60_track_file_links") { db in
+            try db.create(table: "track_file_links", ifNotExists: true) { t in
+                t.primaryKey("track_id", .text)
+                t.column("file_path", .text).notNull()
+                t.column("match_key", .text).notNull()
+            }
+            // The links are made during a feature sync, which otherwise waits for a new analysis.
+            try db.execute(sql: "DELETE FROM sync_state WHERE key = 'features_synced_revision'")
+        }
+
         try migrator.migrate(db)
     }
 }

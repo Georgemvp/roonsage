@@ -21,14 +21,22 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
-**2026-12-28, branch `feat/radio-experience`: analyzer 3.7.0 — de luisterkamer (ideeën uit SUB/WAVE; opdracht user: "Doe echt alles").**
+**2026-12-28, branch `feat/map-live-and-file-links` (bevat ook `docs/state-3.7.0`, PR #56): analyzer 3.7.1, draait op de mini; nog niet samengevoegd of openbaar.**
+- Vraag van de user: "Waarom heb je maar 54 duizend geanalyseerde nummers?" De kaart telde elk nummer één keer en liet live-opnames weg; en 5.244 Plex-nummers vonden hun analyse niet, omdat Plex de albumartiest als naam gebruikt en de analyzer de artiest uit het bestand.
+- `DatabaseManager+FileLinks.swift` koppelt op bestandspad (ook tweede exemplaren, via `known_twins`), bewaard in `track_file_links` (migratie `v60`), want `ingestPlexTracks` zet bij elke import de sleutel van Plex terug. Loopt mee in `feature-sync`.
+- RESULT live: Plex-nummers met analyse 70.963 → 76.207 van 76.325, ook na een Plex-import; 4.200 dubbele `local`-rijen weg. De laatste 118 zijn vrijwel allemaal beschadigde bestanden (steekproef `flac -t`: 11 van 12 kapot).
+- Kaart: kolom `live`, tellers `analysed` en `total`, knop Live-opnames; `/api/dj/set` met `track_keys` laat live-opnames toe.
+- Bewijs: `check-local.sh` op `b0f8463` alles groen, 1390 tests (10 skipped). Vorige app: `.bak-3.7.0-20261228095315`, databasekopie `RoonSage/backups/library-pre-3.7.1.db`.
+
+**2026-12-28, PR #55 (gemerged als `095c5e9`): analyzer 3.7.0, openbaar uitgebracht — de luisterkamer (ideeën uit SUB/WAVE; opdracht user: "Doe echt alles").**
 - Vijf delen: Nu speelt op volledig scherm (`js/nowplaying.js`), sterrenkaart (`js/galaxy.js`, `Sonic/SoundMap.swift`), DJ-regel (`DJ/DJHost.swift`), weekrooster met vanzelf starten (`js/schedules.js`, `MixScheduler` `play_zone`), betere volgorde, echte jaartallen en eindes (`SmartMixGenerator.smoothed`, `DJ/MixFit.swift`, `Database/OriginalYears.swift`, `EndingAnalyzer`). Routes in `Routes+ListeningRoom.swift`, migratie `v59`.
 - Achtergrondtaken in `ListeningRoomJobs`: `sound-map` (6 u), `original-years` (24 u, 300 albums per ronde), `track-endings` (6 u).
 - Bewijs: 1386 tests (CI), 10 skipped, 0 fouten; strikte build exit 0; schermen bekeken op een kopie van de echte bibliotheek (telefoon en desktop, licht en donker, NL en EN).
 - UNVERIFIED: vanzelf starten in een echte Roon-zone (alleen met tests gecontroleerd).
-- PR #55 (concept), CI groen. UITGEROLD op de mini op 28-12 (vorige app: `.bak-3.6.0-20261228002259`, databasekopie: `RoonSage/backups/library-pre-3.7.0.db`). Live gezien: kaart met 54.312 nummers, DJ-regel met AI, 2.450 jaartallen, ~440 eindes; de eindes lopen nog ongeveer een dag door, de jaartallen langer.
+- UITGEROLD op de mini op 28-12 (vorige app: `.bak-3.6.0-20261228002259`, databasekopie: `RoonSage/backups/library-pre-3.7.0.db`). Live gezien: kaart met 54.312 nummers, DJ-regel met AI, 2.450 jaartallen, ~440 eindes; de eindes lopen nog ongeveer een dag door, de jaartallen langer.
 - Meegerepareerd: `TaskScheduler.drive` draaide zonder pauze rond als een taak met de hand gestart was vlak voor hij aan de beurt kwam (een hele kern, andere taken stonden stil).
-- Wacht op akkoord van de user: mergen en `analyzer-v3.7.0` openbaar uitbrengen.
+- Release `analyzer-v3.7.0` gecontroleerd: controlegetallen van DMG en CLI kloppen, Docker-image `3.7.0` en `latest` openbaar op te halen voor amd64 en arm64.
+- MacStatus gebruikt dezelfde routes (`/api/sonic/galaxy|tracks`, `/api/dj/fit|host|set`, `/api/lyrics`, `play_zone`): een wijziging daaraan raakt ook dat dashboard en de iPhone-app.
 - Beperking: voorlezen kan alleen op het apparaat met de webpagina, niet via de Roon-speakers.
 
 **2026-12-27, PR #54 (gemerged als `4a7c98b`): vier fouten van de Codex-review opgelost; 3.6.0 openbaar uitgebracht en gecontroleerd (DMG, CLI, Docker-image voor beide architecturen).**
@@ -276,6 +284,7 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 - CLAPEngine mag NOOIT een dependency van RoonSageCore/RoonSageUI worden: dat blaast elke client weer op met ~746 MB
 
 ## Decisions
+- DECISION: een Plex-nummer zonder analyse krijgt de sleutel van het bestand (`tracks.match_key`), geen kopie van de analyse — zelfde aanpak als `reconcileFeatureMatches`, en Roon gebruikt ook de naam uit het bestand (2026-12-28).
 - DECISION: mixvolgorde weegt passing met factor 0,6 tegen energie 2,0 — op 55 echte mixen ging de passing van 1,5 naar 2,2 van 5 zonder de energieboog te schaden (2026-12-28).
 - DECISION: een AI-zin van de DJ met een getal of naam buiten de feiten wordt vervangen door de feitzin (voorstel "alleen gecontroleerde feiten", user: "Doe echt alles", 2026-12-27).
 - DECISION: namen komen alleen uit de tags die een naam bevatten (ARTIST, ALBUMARTIST, ALBUM, TITLE), nooit uit een veld dat ARTIST of ALBUM alleen in zijn naam heeft — een Deezer-nummer werd zo de artiest (2026-12-25).
@@ -291,7 +300,7 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 - test/build: `cd native/RoonSage && swift build && swift test`; release: `swift build -c release --product RoonSage`; lint: `swiftlint lint --config .swiftlint.yml`
 - `xcode-select` wijst naar de CLT: zet `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` voor `swift test` (anders "unable to resolve module dependency: 'XCTest'") en voor swiftlint (anders mist `sourcekitdInProc`). `swift test` schrijft in het echte `~/Library/Application Support/RoonSage/logs/roonsage.log`.
 - iOS: `cd native/iosapp && xcodegen generate`, dan `xcodebuild -project RoonSageiOS.xcodeproj -scheme RoonSageiOS -sdk iphonesimulator -derivedDataPath build/dd build`
-- Tag-namespaces: app `vX.Y.Z` · iOS `ios-vX.Y.Z` · analyzer `analyzer-vX.Y.Z`. Laatst getagd: v1.10.301 / ios-v1.7.266 / analyzer-v2.2.0.
+- Tag-namespaces: app `vX.Y.Z` · iOS `ios-vX.Y.Z` · analyzer `analyzer-vX.Y.Z`. Laatst getagd: v1.10.301 / ios-v1.7.266 / analyzer-v3.7.0 (3.7.1 draait op de mini, zonder tag).
 - Analyzer uitrollen op de mini: `native/scripts/deploy-analyzer-local.sh <versie>` (bouwt, tekent met Developer ID, zet de oude terug als de nieuwe niet antwoordt). Een tag levert een DMG, geen uitrol.
 - Alle controles in één keer: `native/scripts/check-local.sh HEAD --no-report` (schone kopie van een commit, ~3 min).
 - MusicBrainz antwoordt vaak 503 met `Retry-After: 1` als het druk is; dat is geen storing (`BusyRetry` in `AudioAnalysis/ProviderGate.swift`).

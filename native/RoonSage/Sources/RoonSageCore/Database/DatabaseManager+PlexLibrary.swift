@@ -283,6 +283,10 @@ extension DatabaseManager {
                 """, arguments: StatementArguments(args))
                 start += slice.count
             }
+            // The statement above put Plex's own key back; before the displacement, or the local copy stays as well.
+            try Self.applyFileLinks(db)
+            // New tracks may be files the analyser already knows: let the next feature sync look.
+            if inserted > 0 { try db.execute(sql: "DELETE FROM sync_state WHERE key = 'features_synced_revision'") }
 
             // Displace the rows Plex now owns, genres first: `track_genres` is
             // keyed on the ROW with ON DELETE CASCADE, so deleting without moving

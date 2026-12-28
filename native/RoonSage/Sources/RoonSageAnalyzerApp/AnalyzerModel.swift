@@ -1585,11 +1585,14 @@ final class AnalyzerModel {
                 features.removeAll()
             }
 
+            // By file first: that is certain, the names below are a guess.
+            nonisolated(unsafe) let files = store
+            do { _ = try await db.linkTracksByFile { files.matchKeys(forPaths: $0) } } catch { recordSyncError("linkTracksByFile", error); failed = true }
+
+            // Also without new analyses: no answer at all reads as a failed sync, which is tried again every five minutes.
             var d: DatabaseManager.AudioFeatureDiagnostic?
-            if !identities.isEmpty {
-                do { d = try await db.reconcileFeatureMatches(identities, apply: true) } catch { recordSyncError("reconcileFeatureMatches", error); failed = true }
-                identities.removeAll()
-            }
+            do { d = try await db.reconcileFeatureMatches(identities, apply: true) } catch { recordSyncError("reconcileFeatureMatches", error); failed = true }
+            identities.removeAll()
 
             if !localRows.isEmpty {
                 do { _ = try await db.ingestLocalTracks(localRows) } catch { recordSyncError("ingestLocalTracks", error); failed = true }

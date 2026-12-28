@@ -50,6 +50,20 @@ final class IdentityStoreTests: XCTestCase {
             tags: nil, analyzedAt: "2026-06-27T00:00:00Z", isrc: isrc)
     }
 
+    // MARK: - Key of a file
+
+    func testKeyOfAFileAlsoForItsSecondCopy() throws {
+        let (store, path) = try makeStore()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let old = "the shadows\u{1f}hits\u{1f}apache"       // a row stored under a key of the old kind
+        try store.upsertBatch([row(old, artist: "The Shadows", album: "Hits", title: "Apache", path: "/m/Cafe\u{301}/1.flac")])
+        try store.markKnownTwin(path: "/m/twin.flac", mtime: 1, matchKey: old)
+        try store.markKnownTwin(path: "/m/lost.flac", mtime: 1, matchKey: "gone")
+        let key = TrackIdentity.matchKey(artist: "The Shadows", album: "Hits", title: "Apache")
+        XCTAssertEqual(store.matchKeys(forPaths: ["/m/Caf\u{e9}/1.flac", "/m/twin.flac", "/m/lost.flac", "/m/none.flac"]),
+                       ["/m/Caf\u{e9}/1.flac": key, "/m/twin.flac": key])
+    }
+
     // MARK: - Precedence between the two writers
 
     func testTagISRCWinsButAbsenceDoesNotWipeTheDatasetValue() throws {

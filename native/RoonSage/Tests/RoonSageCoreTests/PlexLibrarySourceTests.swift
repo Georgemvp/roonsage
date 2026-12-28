@@ -665,4 +665,46 @@ final class PlexLibrarySourceTests: XCTestCase {
         XCTAssertEqual(PlexClient.attribute("PlexOnlineToken", in: xml), "s3cr3t-t0k3n")
         XCTAssertNil(PlexClient.attribute("NoSuchKey", in: xml))
     }
+
+    // MARK: - Same file, another artist
+
+    func testTrackFindsItsAnalysisByFileAndKeepsItAfterAnImport() async throws {
+        let apache = plex("1", artist: "Frankie Valli", title: "Apache", album: "Sixties Hits", file: "/m/47 - Apache.flac")
+        let own = plex("2", artist: "Wings", title: "Soily", album: "Wings", file: "/m/31 - Soily.flac")
+        _ = try await db.ingestPlexTracks([apache, own])
+        let shadows = TrackIdentity.matchKey(artist: "The Shadows", album: nil, title: "Apache")
+        let wings = TrackIdentity.matchKey(artist: "Wings", album: nil, title: "Soily")
+        try await db.pool.write { db in
+            for key in [shadows, wings] { try db.execute(sql: "INSERT INTO track_audio_features (match_key, bpm) VALUES (?, 120)", arguments: [key]) }
+            try db.execute(sql: "INSERT OR REPLACE INTO sync_state (key, value) VALUES ('features_synced_revision', 'r1')")
+        }
+        func keys() async throws -> [String] { try await db.pool.read { try String.fetchAll($0, sql: "SELECT match_key FROM tracks ORDER BY id") } }
+
+        // Only the track without an analysis is asked about.
+        let linked = try await db.linkTracksByFile { paths in
+            XCTAssertEqual(paths, ["/m/47 - Apache.flac"])
+            return ["/m/47 - Apache.flac": shadows]
+        }
+        XCTAssertEqual(linked, 1)
+        var now = try await keys()
+        XCTAssertEqual(now, [shadows, wings])
+
+        _ = try await db.ingestPlexTracks([apache, own])
+        now = try await keys()
+        XCTAssertEqual(now, [shadows, wings], "an import must not undo the link")
+        XCTAssertEqual(try db.syncStateValue(forKey: "features_synced_revision"), "r1")
+
+        // Another file behind the same track: the link no longer counts. A new track asks for a new look.
+        let other = plex("1", artist: "Frankie Valli", title: "Apache", album: "Sixties Hits", file: "/m/other.flac")
+        _ = try await db.ingestPlexTracks([other, own, plex("3", artist: "X", title: "Y", album: "Z")])
+        now = try await keys()
+        XCTAssertEqual(now[0], TrackIdentity.matchKey(artist: "Frankie Valli", album: nil, title: "Apache"))
+        XCTAssertNil(try db.syncStateValue(forKey: "features_synced_revision"))
+    }
+
+    func testLinkToAnAnalysisThatIsNotThereChangesNothing() async throws {
+        _ = try await db.ingestPlexTracks([plex("1", artist: "A", title: "B", album: "C", file: "/m/1.flac")])
+        let linked = try await db.linkTracksByFile { _ in ["/m/1.flac": "nobody"] }
+        XCTAssertEqual(linked, 0)
+    }
 }

@@ -1237,6 +1237,32 @@ public final class FeatureStore {
         return built
     }
 
+    /// The current-scheme match key under which each of these files was analysed, also for a second copy whose analysis
+    /// sits with the first. Paths are compared in NFC; a file nobody analysed is left out.
+    public func matchKeys(forPaths paths: [String]) -> [String: String] {
+        let wanted = Set(paths)
+        guard !wanted.isEmpty else { return [:] }
+        return (try? dbWriter.read { db -> [String: String] in
+            var out: [String: String] = [:], current: [String: String] = [:]
+            func take(_ path: String?, _ key: String) {
+                guard let path = path?.precomposedStringWithCanonicalMapping, wanted.contains(path) else { return }
+                out[path] = key
+            }
+            let rows = try Row.fetchCursor(db, sql: "SELECT match_key, artist, album, title, file_path FROM track_features WHERE bpm IS NOT NULL")
+            while let r = try rows.next() {
+                let key = TrackIdentity.matchKey(artist: r["artist"], album: r["album"], title: r["title"])
+                guard !key.isEmpty else { continue }
+                if let stored = r["match_key"] as String? { current[stored] = key }
+                take(r["file_path"], key)
+            }
+            let twins = try Row.fetchCursor(db, sql: "SELECT path, match_key FROM known_twins")
+            while let r = try twins.next() {
+                if let stored = r["match_key"] as String?, let key = current[stored] { take(r["path"], key) }
+            }
+            return out
+        }) ?? [:]
+    }
+
     /// The locally-playable set: every match key (current scheme) that has an
     /// on-disk file. Every analysed track has a `file_path` (NOT NULL), so this
     /// is effectively "tracks the analyser walked from disk". Recomputes keys to

@@ -8,7 +8,7 @@ RoonSage is now a unified native Swift/SwiftUI product. Per-release notes are pu
 on **[GitHub Releases](https://github.com/Georgemvp/roonsage/releases)** (the
 in-app updater consumes the same feed):
 
-- **Analyzer (Unified Server + Webapp + Linux Docker)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.7.0`)
+- **Analyzer (Unified Server + Webapp + Linux Docker)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.7.1`)
 - **iOS (legacy standalone)** — `ios-vX.Y.Z` (latest: `ios-v1.8.0`; the responsive webapp works on iPhone/iPad as a PWA)
 - **macOS desktop client** — `vX.Y.Z` (retired after `v1.10.301` and removed in v3.4.0)
 
@@ -16,6 +16,12 @@ The per-tag notes on GitHub are authoritative; the themed highlights below
 summarise the major native milestones. RoonSage began as a Docker web app; that
 source and its changelog were removed on 2026-12-25 and are still in the git
 history.
+
+### Analyzer v3.7.1 — Every analysed song counts (2026-12-28)
+
+- **Tracks find their analysis by file.** Plex names a track after the album artist, the analyzer after the artist in the file, so songs on compilations looked as if they were never analysed. The file decides now, also for a second copy, and a Plex import no longer undoes it (`track_file_links`, migration `v60`). On the library it was built for: from 70,963 to 76,207 of 76,325 tracks.
+- **Live recordings on the map**, with a button to hide them, and a line that says how many dots there are and how many songs are analysed. A mix of a circled area may contain live recordings.
+- **Fixed:** a feature sync without new analyses counted as failed and was tried again every five minutes.
 
 ### Analyzer v3.7.0 — The listening room (2026-12-28)
 
