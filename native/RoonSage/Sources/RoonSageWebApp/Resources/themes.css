@@ -271,3 +271,28 @@
   color: #8c1717;
   border-color: rgba(186, 26, 26, .28);
 }
+
+/* Subtle film/paper grain texture (SUB/WAVE globals.css) — off on OLED & Lite mode */
+:root[data-modus="donker"]:not([data-thema="oled"]):not(.lite) body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 95;
+  opacity: .035;
+  mix-blend-mode: screen;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2'/><feColorMatrix values='0 0 0 0 0.55  0 0 0 0 0.5  0 0 0 0 0.45  0 0 0 0.4 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+}
+:root[data-thema="koper"]:not(.lite) body::after { opacity: .05; }
+
+/* Lite / Calm mode: zero heavy animations, backdrop blurs, shaders, or grain */
+html.lite *, html.lite *::before, html.lite *::after {
+  animation-duration: .001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: .001ms !important;
+}
+html.lite .topbar, html.lite .roon-bar, html.lite .bottom-nav, html.lite .theme-popover, html.lite .clock-pop {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html.lite .glow-aan::before { display: none !important; }

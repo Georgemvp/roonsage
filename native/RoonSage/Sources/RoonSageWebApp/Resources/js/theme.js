@@ -2,6 +2,22 @@ import { t } from './i18n.js';
 import { $, $$, esc } from './ui.js';
 
 const THEME_KEY = 'roonsage_theme';
+const LITE_KEY = 'roonsage_lite';
+
+export function isLiteMode() {
+  try { return localStorage.getItem(LITE_KEY) === '1'; } catch (_) { return false; }
+}
+
+export function setLiteMode(on, { notify = true } = {}) {
+  const active = Boolean(on);
+  try { localStorage.setItem(LITE_KEY, active ? '1' : '0'); } catch (_) { /* ignore */ }
+  document.documentElement.classList.toggle('lite', active);
+  $$('[data-toggle-lite]').forEach(b => {
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', String(active));
+  });
+  if (notify) window.dispatchEvent(new CustomEvent('roonsage:lite', { detail: { lite: active } }));
+}
 
 export const THEMES = [
   { id: 'donker', nameKey: 'theme.donker', descKey: 'theme.donkerDesc', bg: '#13121a', card: '#1c1b23', acc: '#7b6cf6', light: false, bar: '#13121a' },
@@ -89,14 +105,27 @@ function closePopover() {
 
 function openPopover() {
   if (!menuEl) return;
+  const lite = isLiteMode();
   menuEl.innerHTML = `
     <div class="theme-pop-head">
       <span>${esc(t('theme.title'))}</span>
       <button type="button" class="chip${storedTheme() === 'auto' ? ' active' : ''}" data-pick-theme-auto="auto">${esc(t('theme.system'))}</button>
     </div>
-    <div class="theme-grid" id="theme-pop-grid"></div>`;
+    <div class="theme-grid" id="theme-pop-grid"></div>
+    <div class="theme-pop-foot">
+      <button type="button" class="theme-lite-btn${lite ? ' active' : ''}" data-toggle-lite aria-pressed="${lite}">
+        <span><b>${esc(t('theme.lite'))}</b><small>${esc(t('theme.liteDesc'))}</small></span>
+        <span class="theme-lite-pill">${esc(lite ? t('theme.on') : t('theme.off'))}</span>
+      </button>
+    </div>`;
   renderThemeGrid($('#theme-pop-grid', menuEl));
   $('[data-pick-theme-auto]', menuEl).onclick = () => { applyTheme('auto'); closePopover(); };
+  $('[data-toggle-lite]', menuEl).onclick = () => {
+    const next = !isLiteMode();
+    setLiteMode(next);
+    const pill = $('.theme-lite-pill', menuEl);
+    if (pill) pill.textContent = next ? t('theme.on') : t('theme.off');
+  };
   menuEl.hidden = false;
   btnEl?.setAttribute('aria-expanded', 'true');
 }
@@ -104,6 +133,7 @@ function openPopover() {
 export function initTheme() {
   btnEl = $('#theme-btn');
   menuEl = $('#theme-menu');
+  setLiteMode(isLiteMode(), { notify: false });
   applyTheme(storedTheme(), { persist: false, notify: false });
   if (btnEl && menuEl) {
     btnEl.onclick = (e) => {

@@ -1,11 +1,81 @@
 import { locale } from './i18n.js';
 
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const isLite = () => document.documentElement.classList.contains('lite') || reduced();
+
+// Shared 30 fps slot for slow continuous drawings (SUB/WAVE restFrames.ts):
+// keeps multiple drawings on one clock so frames between stay free.
+export const REST_FPS = 30;
+export const restSlot = (now) => Math.floor((now * REST_FPS) / 1000);
+
+// Critically-damped spring (SUB/WAVE gauge-spring.ts): eases cleanly, never
+// overshoots, and stops its loop once settled within `rest`.
+export function springStep(s, target, dt, omega = 12, rest = 0.002) {
+  const stepDt = Math.min(0.05, Math.max(0.001, dt));
+  const a = omega * omega * (target - s.x) - 2 * omega * s.v;
+  s.v += a * stepDt;
+  s.x += s.v * stepDt;
+  if (Math.abs(target - s.x) >= rest || Math.abs(s.v) >= rest * omega) return true;
+  s.x = target;
+  s.v = 0;
+  return false;
+}
+
+// Vertically-rolling Odometer digits (SUB/WAVE OdometerNumber.tsx):
+// only digits that actually change animate; unchanged chars stay untouched.
+export function rollNumber(el, text) {
+  if (!el) return;
+  const next = String(text ?? '');
+  const prev = el.dataset.odoVal ?? '';
+  if (prev === next) return;
+  el.dataset.odoVal = next;
+  if (isLite() || !prev || next.length > 24) {
+    el.textContent = next;
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  const maxLen = Math.max(prev.length, next.length);
+  const pPad = prev.padStart(maxLen, ' ');
+  const nPad = next.padStart(maxLen, ' ');
+  for (let i = 0; i < next.length; i += 1) {
+    const ch = next[i];
+    const changed = nPad[i + (maxLen - next.length)] !== pPad[i + (maxLen - next.length)];
+    const span = document.createElement('span');
+    span.className = changed && /\d/.test(ch) ? 'odo-ch odo-roll' : 'odo-ch';
+    span.textContent = ch;
+    frag.appendChild(span);
+  }
+  el.replaceChildren(frag);
+}
+
+// Directional View Transitions for tab navigation (SUB/WAVE PageTransition + page-turn.ts).
+// Keeps sidebar, topbar and Roon bar still while only the active panel slides.
+export function startViewTurn(fromTab, toTab, order, commit) {
+  if (!fromTab || fromTab === toTab || isLite() || typeof document.startViewTransition !== 'function') {
+    commit();
+    return false;
+  }
+  const a = order.indexOf(fromTab);
+  const b = order.indexOf(toTab);
+  const root = document.documentElement;
+  if (a >= 0 && b >= 0) root.dataset.turn = b > a ? 'next' : 'prev';
+  else delete root.dataset.turn;
+  try {
+    const vt = document.startViewTransition(() => commit());
+    vt.finished.finally(() => { delete root.dataset.turn; });
+    return true;
+  } catch (_) {
+    delete root.dataset.turn;
+    commit();
+    return false;
+  }
+}
+
 const counted = new WeakSet();
 const drawnRings = new WeakSet();
 
 export function animateCounters(root = document) {
-  if (reduced()) return;
+  if (isLite()) return;
   root.querySelectorAll('.kpi .kpi-val[data-count]').forEach(el => {
     if (counted.has(el)) return;
     const raw = Number(el.dataset.count);
@@ -26,30 +96,110 @@ export function animateCounters(root = document) {
 }
 
 export function animateRings(root = document) {
-  if (reduced()) return;
+  if (isLite()) return;
   root.querySelectorAll('.score-ring-arc[data-target-offset]').forEach(el => {
     if (drawnRings.has(el)) return;
     drawnRings.add(el);
     const target = Number(el.dataset.targetOffset);
     const circ = Number(el.getAttribute('stroke-dasharray'));
     if (!Number.isFinite(target) || !Number.isFinite(circ)) return;
-    // Keep the DOM attribute at the real target so interrupted/offscreen renders are never empty.
     el.setAttribute('stroke-dashoffset', String(target));
-    if (typeof el.animate === 'function') {
-      el.animate(
-        [{ strokeDashoffset: circ }, { strokeDashoffset: target }],
-        { duration: 760, easing: 'cubic-bezier(.16, 1, .3, 1)' },
-      );
-    }
+    // Critically damped spring sweep for ring gauges; stops automatically when settled.
+    const spring = { x: circ, v: 0 };
+    let last = performance.now();
+    const tick = (now) => {
+      const dt = (now - last) / 1000;
+      last = now;
+      const moving = springStep(spring, target, dt, 9.5, 0.25);
+      el.setAttribute('stroke-dashoffset', spring.x.toFixed(2));
+      if (moving) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
   });
 }
 
 export function animatePanel(panelEl) {
-  if (!panelEl || reduced()) return;
+  if (!panelEl || isLite()) return;
   panelEl.classList.remove('entering');
   void panelEl.offsetWidth;
   panelEl.classList.add('entering');
   setTimeout(() => panelEl.classList.remove('entering'), 600);
+}
+
+// Broadcast studio clock in topbar (SUB/WAVE StationClock.tsx):
+// seconds only sweep an SVG rim (pathLength=60) so text never thrashes each second;
+// clicking opens a 60-lamp studio dial with date and day/night indicator.
+export function initStudioClock() {
+  const btn = document.getElementById('studio-clock');
+  const pop = document.getElementById('clock-pop');
+  if (!btn || !pop) return;
+
+  const turn = (parts, of, r, c = 0) => {
+    const a = (parts / of) * Math.PI * 2;
+    return [Math.round((c + Math.sin(a) * r) * 100) / 100, Math.round((c - Math.cos(a) * r) * 100) / 100];
+  };
+
+  btn.innerHTML = `<svg viewBox="0 0 24 24" class="sc-mini" aria-hidden="true">
+    <circle cx="12" cy="12" r="10.2" class="sc-rim"/>
+    <circle cx="12" cy="12" r="10.2" pathLength="60" transform="rotate(-90 12 12)" class="sc-sweep"/>
+    <path class="sc-hand sc-h"/><path class="sc-hand sc-m"/><circle cx="12" cy="12" r="1.3" class="sc-hub"/>
+  </svg><span class="sc-time mono"></span>`;
+
+  const sweep = btn.querySelector('.sc-sweep');
+  const hHand = btn.querySelector('.sc-h');
+  const mHand = btn.querySelector('.sc-m');
+  const timeEl = btn.querySelector('.sc-time');
+  let lastHM = '';
+
+  const renderPop = (d) => {
+    if (pop.hidden) return;
+    const sec = d.getSeconds(), hr = d.getHours(), day = hr >= 6 && hr < 20;
+    const lamps = Array.from({ length: 60 }, (_, i) => {
+      const [cx, cy] = turn(i, 60, 78);
+      return `<circle cx="${cx}" cy="${cy}" r="2.6" class="${i <= sec ? 'sc-lamp on' : 'sc-lamp'}"/>`;
+    }).join('');
+    const hours = Array.from({ length: 12 }, (_, i) => {
+      const [cx, cy] = turn(i, 12, 88);
+      return `<circle cx="${cx}" cy="${cy}" r="2.4" class="${i === hr % 12 ? 'sc-hlamp on' : 'sc-hlamp'}"/>`;
+    }).join('');
+    const loc = locale();
+    const hm = d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const date = d.toLocaleDateString(loc, { weekday: 'short', day: 'numeric', month: 'short' });
+    const pip = d.getMinutes() === 59 && sec >= 55;
+    pop.innerHTML = `<div class="sc-dial">
+      <svg viewBox="-94 -94 188 188" aria-hidden="true">${hours}<g>${lamps}</g></svg>
+      <div class="sc-center">
+        <span class="sc-sky" aria-hidden="true">${day ? '☀' : '☾'}</span>
+        <span class="sc-big mono${pip ? ' pip' : ''}">${hm}</span>
+        <span class="sc-date">${date}</span>
+      </div>
+    </div>`;
+  };
+
+  const paint = () => {
+    const d = new Date();
+    const sec = d.getSeconds(), min = d.getMinutes(), hr = d.getHours();
+    const [hx, hy] = turn((hr % 12) + min / 60, 12, 4.6, 12);
+    const [mx, my] = turn(min, 60, 6.6, 12);
+    sweep.setAttribute('stroke-dasharray', `${sec} 60`);
+    hHand.setAttribute('d', `M12 12L${hx} ${hy}`);
+    mHand.setAttribute('d', `M12 12L${mx} ${my}`);
+    const hm = `${String(hr).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+    if (hm !== lastHM) { lastHM = hm; rollNumber(timeEl, hm); }
+    renderPop(d);
+  };
+
+  const close = () => { if (!pop.hidden) { pop.hidden = true; btn.setAttribute('aria-expanded', 'false'); } };
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    if (pop.hidden) { pop.hidden = false; btn.setAttribute('aria-expanded', 'true'); renderPop(new Date()); }
+    else close();
+  };
+  document.addEventListener('click', (e) => { if (!pop.hidden && !pop.contains(e.target) && !btn.contains(e.target)) close(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !pop.hidden) { close(); btn.focus(); } });
+
+  paint();
+  setInterval(() => { if (!document.hidden) paint(); }, 1000);
 }
 
 export function initMotion() {
@@ -60,9 +210,12 @@ export function initMotion() {
     onScroll();
   }
 
-  if (matchMedia('(hover: hover)').matches && !reduced()) {
+  initStudioClock();
+
+  if (matchMedia('(hover: hover)').matches) {
     let activeCard = null, raf = 0, lastEvent = null;
     document.addEventListener('pointermove', (e) => {
+      if (isLite()) return;
       lastEvent = e;
       if (raf) return;
       raf = requestAnimationFrame(() => {
