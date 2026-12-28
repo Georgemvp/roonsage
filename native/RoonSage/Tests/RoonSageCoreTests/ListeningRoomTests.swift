@@ -194,9 +194,12 @@ final class ListeningRoomTests: XCTestCase {
         let map = try await call("GET", "/api/sonic/galaxy")
         XCTAssertEqual(map["count"] as? Int, 40)
         XCTAssertEqual(map["building"] as? Bool, false)
-        for column in ["ids", "x", "y", "energy", "year", "genre", "plays", "days_ago"] {
+        for column in ["ids", "x", "y", "energy", "year", "genre", "key", "bpm", "plays", "days_ago"] {
             XCTAssertEqual((map[column] as? [Any])?.count, 40, column)
         }
+        XCTAssertTrue(try XCTUnwrap(map["key"] as? [Int]).allSatisfy { $0 == 7 }) // "8A" -> index 7
+        XCTAssertTrue(try XCTUnwrap(map["bpm"] as? [Int]).allSatisfy { $0 == 120 })
+        XCTAssertNotNil(map["trail"] as? [String])
         XCTAssertTrue(try XCTUnwrap(map["x"] as? [Int]).allSatisfy { (0...4095).contains($0) })
         let state = await SoundMapService.state(db)
         XCTAssertFalse(state.isStale)

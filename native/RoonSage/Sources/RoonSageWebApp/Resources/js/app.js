@@ -1,7 +1,7 @@
 import { apiGet } from './api.js';
 import { t, applyStatic } from './i18n.js';
 import { initTheme } from './theme.js';
-import { initMotion, animatePanel } from './motion.js';
+import { initMotion, animatePanel, startViewTurn } from './motion.js';
 import { initPalette } from './palette.js';
 import { $, $$, esc, num, setTrackActions } from './ui.js';
 import { initRoon, play, canPlay, zoneName } from './roon.js';
@@ -34,27 +34,37 @@ const TITLES = {
   instellingen: 'nav.settings',
 };
 
+const TAB_ORDER = Object.keys(pages);
+let currentTab = null;
+
 function goTo() {
   // A page of its own, so a tablet on the wall can open straight into it.
   if (location.hash === '#speelt') { if ($('#sheet')?.open) $('#sheet').close(); openStage(); return; }
   closeStage();
   const name = location.hash.slice(1) in pages ? location.hash.slice(1) : 'maken';
+  const prevTab = currentTab;
+  currentTab = name;
   if (name !== 'analyzer') stopAnalyzerPoll();
-  $$('.tab').forEach((a) => {
-    if (a.dataset.tab === name) a.setAttribute('aria-current', 'page');
-    else a.removeAttribute('aria-current');
-  });
+  const commit = () => {
+    $$('.tab').forEach((a) => {
+      if (a.dataset.tab === name) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    });
+    let activePanel = null;
+    $$('.panel').forEach(p => {
+      const on = p.id === `tab-${name}`;
+      p.classList.toggle('active', on);
+      if (on) activePanel = p;
+    });
+    const topTitle = $('#top-title');
+    if (topTitle) topTitle.textContent = t(TITLES[name]);
+    if ($('#sheet')?.open) $('#sheet').close();
+    return activePanel;
+  };
   let activePanel = null;
-  $$('.panel').forEach(p => {
-    const on = p.id === `tab-${name}`;
-    p.classList.toggle('active', on);
-    if (on) activePanel = p;
-  });
-  const topTitle = $('#top-title');
-  if (topTitle) topTitle.textContent = t(TITLES[name]);
-  if ($('#sheet')?.open) $('#sheet').close();
+  const usedVT = startViewTurn(prevTab, name, TAB_ORDER, () => { activePanel = commit(); });
   window.scrollTo(0, 0);
-  if (activePanel) animatePanel(activePanel);
+  if (!usedVT && activePanel) animatePanel(activePanel);
   pages[name]?.();
 }
 

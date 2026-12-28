@@ -12,6 +12,7 @@
       const r = document.documentElement;
       r.setAttribute('data-thema', t);
       r.setAttribute('data-modus', dark ? 'donker' : 'licht');
+      if (localStorage.getItem('roonsage_lite') === '1') r.classList.add('lite');
       document.querySelector('meta[name="color-scheme"]').content = s === 'auto' ? 'light dark' : (dark ? 'dark' : 'light');
     } catch (_) {}
   </script>
@@ -86,6 +87,7 @@
       <header class="topbar" id="topbar">
         <p class="top-title" id="top-title" aria-hidden="true"></p>
         <div class="tools">
+          <button type="button" id="studio-clock" class="studio-clock" aria-haspopup="dialog" aria-expanded="false" aria-controls="clock-pop" data-i18n-aria="clock.aria" aria-label="Studio clock"></button>
           <a id="top-ai-pill" class="ai-pill" href="#instellingen" title="AI Engine">
             <span class="sf-dot" aria-hidden="true"></span>
             <span id="top-ai-text">AI</span>
@@ -124,6 +126,7 @@
   </nav>
 
   <div id="theme-menu" class="theme-popover" role="menu" data-i18n-aria="theme.choose" aria-label="Choose theme" hidden></div>
+  <div id="clock-pop" class="clock-pop" role="dialog" data-i18n-aria="clock.aria" aria-label="Studio clock" hidden></div>
 
   <dialog id="cmd-palette" class="palette-dialog" closedby="any" data-i18n-aria="cmd.label" aria-label="Command palette">
     <div class="palette-head">

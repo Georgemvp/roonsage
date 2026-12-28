@@ -1,12 +1,15 @@
 import { apiGet, apiPost } from './api.js';
 import { t, lang } from './i18n.js';
 import { $, $$, esc } from './ui.js';
+import { isLite, restSlot } from './motion.js';
 import { nowPlaying, onRoon, refreshRoon, chooseZone, zoneList, control } from './roon.js';
 
-// The full screen "now playing" page, with lyrics that move along. The idea of a listening screen with several looks
-// (record player, retro display) comes from SUB/WAVE (github.com/perminder-klair/subwave, MIT).
+// Full-screen Listening Room 2.0 — inspired by SUB/WAVE (github.com/perminder-klair/subwave, MIT):
+// 6 looks (cover, drift + kaleidoscope unfocus, platter 2.0 + dive-to-needle, liquid glass lens,
+// Unit SW-9 receiver, retro VFD), dual-layer 20s GPU crossfade washes, 5-bit cover color extraction,
+// synced lyrics, AI DJ host + session booth log.
 
-const LOOKS = ['cover', 'vinyl', 'retro'];
+const LOOKS = ['cover', 'drift', 'vinyl', 'glass', 'unit', 'retro'];
 const VOICES = ['off', 'facts', 'warm', 'expert', 'night'];
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -18,7 +21,13 @@ const keep = (key, v) => { try { localStorage.setItem(`roonsage_stage_${key}`, v
 
 let el, stop, poll, frame, idle, lock;
 let look = pref('look', LOOKS), voice = pref('voice', ['facts', ...VOICES]), aloud = pref('aloud', ['no', 'yes']) === 'yes';
+let focused = false, logOpen = false;
 let track = null, last = null, lines = [], line = -1, base = { at: 0, position: 0 }, turn = 0;
+let trackMeta = { bpm: 110, energy: 0.55, camelot: '', year: null };
+let colors = { vibrant: [123, 108, 246], average: [72, 62, 130] };
+let washFront = 0, lastSlot = -1;
+let driftGl = null, glassPtr = null;
+const boothLog = [];
 
 const same = (a, b) => Boolean(a && b) && a.title === b.title && a.artist === b.artist && a.zone_id === b.zone_id;
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -28,8 +37,9 @@ export function openStage() {
   if (el.open) return;
   build();
   el.showModal();
-  $('.st-lyrics').focus({ preventScroll: true });
+  $('.st-lyrics')?.focus({ preventScroll: true });
   track = null;
+  lastSlot = -1;
   stop = onRoon(update);
   update();
   refreshRoon();
@@ -45,6 +55,7 @@ export function closeStage() {
   clearInterval(poll);
   clearTimeout(idle);
   cancelAnimationFrame(frame);
+  destroyDriftGl();
   window.speechSynthesis?.cancel();
   lock?.release().catch(() => {});
   lock = null;
@@ -54,28 +65,78 @@ export function closeStage() {
 
 const leave = () => { location.hash = '#maken'; };
 
-/// Keeps a tablet from going dark. Browsers allow it only over https.
 async function awake() {
   try { lock = await navigator.wakeLock?.request('screen'); } catch (_) { lock = null; }
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && el?.open) awake(); });
 
-/// The buttons step aside when nobody touches the screen.
 function wake() {
+  if (!el) return;
   el.classList.remove('idle');
   clearTimeout(idle);
-  idle = setTimeout(() => { if (!el.contains(document.activeElement) || !document.activeElement.matches('select')) el.classList.add('idle'); }, 5000);
+  idle = setTimeout(() => {
+    if (!el.contains(document.activeElement) || !el.activeElement?.matches?.('select')) el.classList.add('idle');
+  }, 5000);
+}
+
+function setFocus(on) {
+  focused = Boolean(on);
+  if (!el) return;
+  el.classList.toggle('focused', focused);
+  const btn = $('#st-focus');
+  if (btn) btn.setAttribute('aria-pressed', String(focused));
+  if (look === 'drift' && focused && !isLite()) startDriftGl();
+  else destroyDriftGl();
+}
+
+function toggleBoothLog(open) {
+  logOpen = open ?? !logOpen;
+  const drawer = $('#st-booth-drawer');
+  const btn = $('#st-log-btn');
+  if (drawer) drawer.hidden = !logOpen;
+  if (btn) btn.setAttribute('aria-pressed', String(logOpen));
+  renderBoothLog();
+}
+
+function pushBooth(entry) {
+  if (!entry?.text) return;
+  if (boothLog[0]?.text === entry.text && boothLog[0]?.track === entry.track) return;
+  boothLog.unshift({ ...entry, at: new Date() });
+  if (boothLog.length > 16) boothLog.length = 16;
+  renderBoothLog();
+}
+
+function renderBoothLog() {
+  const list = $('#st-booth-list');
+  if (!list) return;
+  if (!boothLog.length) {
+    list.innerHTML = `<p class="st-booth-empty">${esc(t('stage.boothEmpty'))}</p>`;
+    return;
+  }
+  list.innerHTML = boothLog.map(item => `
+    <article class="st-booth-item">
+      <div class="st-booth-meta"><b>${esc(item.track || '')}</b><span class="mono">${item.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></div>
+      <p>${esc(item.text)}</p>
+    </article>`).join('');
 }
 
 function build() {
   const options = (list, name, value) => list.map(v => `<option value="${v}" ${v === value ? 'selected' : ''}>${esc(t(`stage.${name}.${v}`))}</option>`).join('');
   el.innerHTML = `
     <div class="st-bg" aria-hidden="true"><i></i><i></i></div>
+    <div class="st-washes" aria-hidden="true">
+      <div class="st-wash st-wash-a"><div class="st-wlayer front"></div><div class="st-wlayer"></div></div>
+      <div class="st-wash st-wash-b"><div class="st-wlayer front"></div><div class="st-wlayer"></div></div>
+      <div class="st-wash st-wash-c"><div class="st-wlayer front"></div><div class="st-wlayer"></div></div>
+    </div>
+    <canvas class="st-unfocus-gl" id="st-unfocus-gl" aria-hidden="true"></canvas>
     <header class="st-top">
       <label class="sr" for="st-zone">${esc(t('roon.zone'))}</label><select id="st-zone"></select>
       <span class="st-gap"></span>
       <label class="sr" for="st-look">${esc(t('stage.look'))}</label><select id="st-look">${options(LOOKS, 'look', look)}</select>
       <label class="sr" for="st-voice">${esc(t('stage.voice'))}</label><select id="st-voice">${options(VOICES, 'voice', voice)}</select>
+      <button class="icon-btn" id="st-focus" aria-pressed="${focused}" aria-label="${esc(t('stage.focus'))}" title="${esc(t('stage.focus'))}"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M14.3 8l5.7 10M9.7 8h11.5M7.4 12l5.7-10M9.7 16L4 6M14.3 16H2.8M16.6 12l-5.7 10"/></svg></button>
+      <button class="icon-btn" id="st-log-btn" aria-pressed="${logOpen}" aria-label="${esc(t('stage.boothLog'))}" title="${esc(t('stage.boothLog'))}"><svg class="ico" viewBox="0 0 24 24"><path d="M4 6h16M4 12h12M4 18h8"/></svg></button>
       <button class="icon-btn" id="st-aloud" aria-pressed="${aloud}" aria-label="${esc(t('stage.aloud'))}" title="${esc(t('stage.aloud'))}"><svg class="ico" viewBox="0 0 24 24"><path d="M5 9v6h4l5 4V5L9 9zM17 9a4 4 0 0 1 0 6M19.5 6.5a8 8 0 0 1 0 11"/></svg></button>
       <button class="icon-btn" id="st-full" aria-label="${esc(t('stage.full'))}" title="${esc(t('stage.full'))}"><svg class="ico" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
       <button class="icon-btn" id="st-close" aria-label="${esc(t('common.close'))}"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -88,6 +149,10 @@ function build() {
       </div>
       <div class="st-lyrics" tabindex="0" aria-label="${esc(t('stage.lyrics'))}"></div>
     </main>
+    <aside class="st-booth-drawer" id="st-booth-drawer" hidden>
+      <div class="st-booth-head"><strong>${esc(t('stage.boothLog'))}</strong><button type="button" class="icon-btn" id="st-log-close" aria-label="${esc(t('common.close'))}">×</button></div>
+      <div class="st-booth-list" id="st-booth-list"></div>
+    </aside>
     <footer class="st-foot">
       <span class="mono" id="st-at">0:00</span><span class="st-bar"><i></i></span><span class="mono" id="st-of"></span>
       <div class="st-buttons">
@@ -97,21 +162,46 @@ function build() {
       </div>
     </footer>`;
   el.dataset.look = look;
-  el.oncancel = (e) => { e.preventDefault(); leave(); };
-  el.onpointermove = wake;
+  el.classList.toggle('focused', focused);
+  el.oncancel = (e) => { e.preventDefault(); if (focused) setFocus(false); else leave(); };
+  el.onpointermove = (e) => {
+    wake();
+    if (look === 'glass') {
+      const r = el.getBoundingClientRect();
+      glassPtr = { x: (e.clientX - r.left) / Math.max(1, r.width), y: (e.clientY - r.top) / Math.max(1, r.height), at: performance.now() };
+    }
+  };
   el.onpointerdown = wake;
   el.onkeydown = (e) => {
     wake();
     if (e.target.matches('select, button')) return;
+    if (e.key === 'f' || e.key === 'F') { e.preventDefault(); setFocus(!focused); return; }
+    if (e.key === 'Escape' && focused) { e.preventDefault(); setFocus(false); return; }
     const action = { ' ': 'playpause', ArrowRight: 'next', ArrowLeft: 'previous' }[e.key];
     if (action) { e.preventDefault(); control(action); }
   };
-  el.onclick = (e) => { const b = e.target.closest('[data-do]'); if (b) control(b.dataset.do); };
+  el.onclick = (e) => {
+    const b = e.target.closest('[data-do]');
+    if (b) { control(b.dataset.do); return; }
+    if (e.target.closest('.st-platter-hit')) setFocus(!focused);
+  };
   $('#st-close').onclick = leave;
+  $('#st-focus').onclick = () => setFocus(!focused);
+  $('#st-log-btn').onclick = () => toggleBoothLog();
+  $('#st-log-close').onclick = () => toggleBoothLog(false);
   $('#st-full').hidden = !document.fullscreenEnabled;
   $('#st-full').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen()).catch(() => {});
   $('#st-zone').onchange = (e) => { chooseZone(e.target.value); e.target.blur(); };
-  $('#st-look').onchange = (e) => { look = e.target.value; keep('look', look); el.dataset.look = look; drawArt(); e.target.blur(); };
+  $('#st-look').onchange = (e) => {
+    look = e.target.value;
+    keep('look', look);
+    el.dataset.look = look;
+    if (look === 'drift' && focused && !isLite()) startDriftGl();
+    else destroyDriftGl();
+    drawArt();
+    updateWashes();
+    e.target.blur();
+  };
   $('#st-voice').onchange = (e) => { voice = e.target.value; keep('voice', voice); host(); e.target.blur(); };
   $('#st-aloud').hidden = !window.speechSynthesis;
   $('#st-aloud').onclick = (e) => {
@@ -132,7 +222,6 @@ function update() {
     if (zones.innerHTML !== html) zones.innerHTML = html;
   }
   if (next && typeof next.position === 'number') {
-    // Roon rounds to whole seconds: only jump when the difference is more than that.
     const guess = position(now.on);
     if (!same(track, next) || !base.on === now.on || Math.abs(guess - next.position) > 1.6) base = { at: now.polledAt, position: next.position };
     base.on = now.on;
@@ -140,6 +229,7 @@ function update() {
   if (same(track, next) || (!track && !next && $('.st-title').textContent)) return;
   if (track) last = track;
   track = next || null;
+  trackMeta = { bpm: 110, energy: 0.55, camelot: '', year: null };
   $('.st-title').textContent = track?.title || (now.connected ? t('roon.nothingPlaying') : t('roon.notConnected'));
   $('.st-artist').textContent = [track?.artist, track?.album].filter(Boolean).join(' · ');
   $('.st-sound').textContent = '';
@@ -153,21 +243,145 @@ function update() {
 
 const position = (on = base.on) => base.position + (on ? (performance.now() - base.at) / 1000 : 0);
 
-// MARK: the look
+// MARK: the looks
 
 const art = () => (track?.album_key ? `/api/art/${encodeURIComponent(track.album_key)}` : '');
+
+function hashSeed(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i += 1) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+
+// Platter 2.0 groove canvas: cuts concentric grooves shaped by a per-track amplitude contour
+// so quiet intros and loud choruses are visible right on the vinyl surface.
+function paintPlatterCanvas(canvas) {
+  if (!canvas) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const size = Math.max(240, Math.round((canvas.clientWidth || 320) * dpr));
+  if (canvas.width !== size) { canvas.width = size; canvas.height = size; }
+  const ctx = canvas.getContext('2d');
+  const cx = size / 2, cy = size / 2, outer = size * 0.485, inner = size * 0.215;
+  ctx.clearRect(0, 0, size, size);
+
+  // Base vinyl disc
+  const bg = ctx.createRadialGradient(cx, cy, inner, cx, cy, outer);
+  bg.addColorStop(0, '#14141a');
+  bg.addColorStop(0.5, '#0d0d12');
+  bg.addColorStop(1, '#191922');
+  ctx.beginPath(); ctx.arc(cx, cy, outer, 0, Math.PI * 2); ctx.fillStyle = bg; ctx.fill();
+
+  // Concentric loudness-modulated grooves (outer -> inner = song start -> end)
+  const seed = hashSeed(`${track?.title || ''}|${track?.artist || ''}`);
+  const energy = trackMeta.energy ?? 0.55;
+  const rings = 72;
+  const [vr, vg, vb] = colors.vibrant;
+  for (let i = 0; i < rings; i += 1) {
+    const p = i / rings;
+    const r = outer - (outer - inner) * p;
+    // Musical envelope: gentle intro, rising chorus swells, bridge dip, outro fade
+    const env = Math.sin(p * Math.PI) * 0.55 + Math.sin(p * Math.PI * 5 + (seed % 7)) * 0.28 + Math.cos(p * Math.PI * 11 + (seed % 13)) * 0.14;
+    const loud = Math.max(0.08, Math.min(1, 0.3 + energy * 0.55 + env * 0.35));
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = loud > 0.72
+      ? `rgba(${vr},${vg},${vb},${(0.14 + (loud - 0.72) * 0.65).toFixed(3)})`
+      : `rgba(255,255,255,${(0.03 + loud * 0.12).toFixed(3)})`;
+    ctx.lineWidth = (0.65 + loud * 1.15) * dpr;
+    ctx.stroke();
+  }
+
+  // Specular anisotropic sheen
+  const sheen = ctx.createConicGradient(0.4, cx, cy);
+  sheen.addColorStop(0, 'rgba(255,255,255,0)');
+  sheen.addColorStop(0.08, 'rgba(255,255,255,.15)');
+  sheen.addColorStop(0.16, 'rgba(255,255,255,0)');
+  sheen.addColorStop(0.5, 'rgba(255,255,255,0)');
+  sheen.addColorStop(0.58, 'rgba(255,255,255,.12)');
+  sheen.addColorStop(0.67, 'rgba(255,255,255,0)');
+  sheen.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.beginPath(); ctx.arc(cx, cy, outer, 0, Math.PI * 2); ctx.fillStyle = sheen; ctx.fill();
+}
 
 function drawArt() {
   const src = art(), img = src ? `<img alt="" src="${esc(src)}">` : '';
   const letter = `<b>${esc((track?.artist || '♪').trim()[0]?.toUpperCase() || '♪')}</b>`;
-  $('.st-art').innerHTML = look === 'vinyl'
-    ? `<div class="st-disc">${img || letter}<i></i></div><div class="st-arm"></div>`
-    : look === 'retro'
-      ? `<div class="st-vfd"><div class="st-vfd-line"><span>${esc(track ? `${track.artist} - ${track.title}` : t('roon.nothingPlaying'))}</span></div><div class="st-vfd-time">0:00</div><div class="st-vfd-bars" aria-hidden="true">${'<i></i>'.repeat(18)}</div></div>`
-      : `<div class="st-cover">${img || letter}</div>`;
+  const box = $('.st-art');
+  if (!box) return;
+  if (look === 'vinyl') {
+    box.innerHTML = `<div class="st-platter-hit" title="${esc(t('stage.focus'))}">
+      <div class="st-disc st-platter"><canvas class="st-grooves"></canvas><div class="st-label">${img || letter}</div><i></i></div>
+      <div class="st-arm"></div>
+      <div class="st-groove-lyric" aria-hidden="true"></div>
+    </div>`;
+    paintPlatterCanvas($('.st-grooves', box));
+  } else if (look === 'drift') {
+    box.innerHTML = `<div class="st-drift-sleeve">${img || letter}</div>`;
+  } else if (look === 'glass') {
+    const title = track?.title || t('roon.nothingPlaying');
+    const artist = track?.artist || '';
+    box.innerHTML = `<div class="st-glass-stage">
+      <div class="st-glass-fog">${img || letter}</div>
+      <div class="st-glass-marquee" aria-hidden="true">
+        <div class="st-glass-row st-glass-r1"><span>${esc(title)} · ${esc(title)} · </span></div>
+        <div class="st-glass-row st-glass-r2"><span>${esc(artist || title)} · ${esc(artist || title)} · </span></div>
+      </div>
+      <div class="st-glass-lens" id="st-glass-lens">
+        <div class="st-glass-clear">${img || letter}</div>
+        <span class="st-glass-lyric" id="st-glass-lyric">${esc(title)}</span>
+      </div>
+    </div>`;
+  } else if (look === 'unit') {
+    const title = track ? `${track.artist || ''} — ${track.title}` : t('roon.nothingPlaying');
+    box.innerHTML = `<div class="st-unit">
+      <div class="st-unit-head"><span class="st-unit-badge">UNIT SW-9</span><span class="st-unit-leds"><i class="led on"></i><i class="led"></i><span class="mono st-unit-meta"></span></span></div>
+      <div class="st-unit-body">
+        <div class="st-unit-art">${img || letter}</div>
+        <div class="st-unit-screen">
+          <div class="st-unit-dotline"><span>${esc(title)}</span></div>
+          <div class="st-unit-time mono">0:00</div>
+          <div class="st-unit-meters" aria-hidden="true">${'<i></i>'.repeat(14)}</div>
+        </div>
+        <div class="st-unit-knob" aria-hidden="true"><i class="st-knob-mark"></i></div>
+      </div>
+    </div>`;
+    updateUnitMeta();
+  } else if (look === 'retro') {
+    box.innerHTML = `<div class="st-vfd"><div class="st-vfd-line"><span>${esc(track ? `${track.artist} - ${track.title}` : t('roon.nothingPlaying'))}</span></div><div class="st-vfd-time">0:00</div><div class="st-vfd-bars" aria-hidden="true">${'<i></i>'.repeat(18)}</div></div>`;
+  } else {
+    box.innerHTML = `<div class="st-cover">${img || letter}</div>`;
+  }
 }
 
-/// Takes the two strongest colours out of the cover for the background and the lines.
+function updateUnitMeta() {
+  const m = $('.st-unit-meta');
+  if (m) m.textContent = [trackMeta.bpm ? `${Math.round(trackMeta.bpm)} BPM` : '', trackMeta.camelot || ''].filter(Boolean).join(' · ') || 'STEREO';
+}
+
+// MARK: 5-bit quantized cover color extraction + dual-layer GPU wash crossfade (SUB/WAVE useCoverColors + crossfade.ts)
+
+function updateWashes() {
+  if (!el) return;
+  const [vr, vg, vb] = colors.vibrant;
+  const [ar, ag, ab] = colors.average;
+  const next = washFront === 0 ? 1 : 0;
+  const poolColors = [
+    `rgba(${vr}, ${vg}, ${vb}, 0.52)`,
+    `rgba(${ar}, ${ag}, ${ab}, 0.46)`,
+    `rgba(${Math.round((vr + ar) / 2)}, ${Math.round((vg + ag) / 2)}, ${Math.round((vb + ab) / 2)}, 0.40)`,
+  ];
+  $$('.st-wash', el).forEach((w, idx) => {
+    const layers = $$('.st-wlayer', w);
+    if (layers.length < 2) return;
+    layers[next].style.setProperty('--sw-wash-c', poolColors[idx]);
+    layers[next].classList.add('front');
+    layers[washFront].classList.remove('front');
+  });
+  washFront = next;
+  el.style.setProperty('--st-vib', `rgb(${vr} ${vg} ${vb})`);
+  el.style.setProperty('--st-avg', `rgb(${ar} ${ag} ${ab})`);
+}
+
 function colour() {
   const [a, b] = $$('.st-bg i', el), src = art();
   const show = b.classList.contains('on') ? a : b, hide = show === a ? b : a;
@@ -175,22 +389,44 @@ function colour() {
   show.classList.add('on');
   hide.classList.remove('on');
   el.style.removeProperty('--st-acc');
-  if (!src) return;
+  if (!src) {
+    colors = { vibrant: [123, 108, 246], average: [68, 58, 128] };
+    updateWashes();
+    return;
+  }
   const img = new Image(), mine = track;
+  img.crossOrigin = 'anonymous';
   img.onload = () => {
     if (mine !== track) return;
     const c = document.createElement('canvas');
     c.width = 24; c.height = 24;
     const g = c.getContext('2d', { willReadFrequently: true });
     g.drawImage(img, 0, 0, 24, 24);
-    const px = g.getImageData(0, 0, 24, 24).data, bins = new Array(12).fill(0);
+    const px = g.getImageData(0, 0, 24, 24).data;
+    const buckets = new Map();
+    let ar = 0, ag = 0, ab = 0, an = 0;
     for (let i = 0; i < px.length; i += 4) {
-      const [h, s, l] = hsl(px[i], px[i + 1], px[i + 2]);
-      if (l > 0.12 && l < 0.92) bins[Math.floor(h * 12) % 12] += s * s;
+      if (px[i + 3] < 128) continue;
+      const r = px[i], gr = px[i + 1], bl = px[i + 2];
+      ar += r; ag += gr; ab += bl; an += 1;
+      const max = Math.max(r, gr, bl), min = Math.min(r, gr, bl);
+      const sat = max === 0 ? 0 : (max - min) / max;
+      const lum = (r + gr + bl) / 765;
+      const weight = (0.25 + sat) * (lum > 0.08 && lum < 0.94 ? 1 : 0.25);
+      const key = ((r >> 3) << 10) | ((gr >> 3) << 5) | (bl >> 3);
+      const bkt = buckets.get(key);
+      if (bkt) { bkt.r += r; bkt.g += gr; bkt.b += bl; bkt.n += 1; bkt.score += weight; }
+      else buckets.set(key, { r, g: gr, b: bl, n: 1, score: weight });
     }
-    const top = bins.indexOf(Math.max(...bins));
-    // A black and white cover keeps the theme's own colour.
-    if (bins[top] > 6) el.style.setProperty('--st-acc', `hsl(${top * 30 + 15} 78% 72%)`);
+    let best = null;
+    for (const bkt of buckets.values()) if (!best || bkt.score > best.score) best = bkt;
+    const avg = an ? [Math.round(ar / an), Math.round(ag / an), Math.round(ab / an)] : [72, 62, 130];
+    const vib = best ? [Math.round(best.r / best.n), Math.round(best.g / best.n), Math.round(best.b / best.n)] : avg;
+    colors = { vibrant: vib, average: avg };
+    const [h, s] = hsl(vib[0], vib[1], vib[2]);
+    if (s > 0.14) el.style.setProperty('--st-acc', `hsl(${Math.round(h * 360)} 78% 72%)`);
+    updateWashes();
+    if (look === 'vinyl') paintPlatterCanvas($('.st-grooves'));
   };
   img.src = src;
 }
@@ -200,6 +436,90 @@ function hsl(r, g, b) {
   if (!d) return [0, 0, l];
   const h = x === r / 255 ? ((g - b) / 255 / d + 6) % 6 : x === g / 255 ? (b - r) / 255 / d + 2 : (r - g) / 255 / d + 4;
   return [h / 6, d / (1 - Math.abs(2 * l - 1)), l];
+}
+
+// MARK: Drift Unfocus Kaleidoscope WebGL Shader (SUB/WAVE drift/unfocus.ts)
+
+const DRIFT_VERT = 'attribute vec2 aPos; void main() { gl_Position = vec4(aPos, 0.0, 1.0); }';
+const DRIFT_FRAG = `precision mediump float;
+uniform vec2 uRes; uniform float uTime; uniform vec3 uA; uniform vec3 uB; uniform float uBass;
+const float TAU = 6.2831853;
+mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
+void main() {
+  vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  float t = uTime, r = length(p);
+  float seg = TAU / 6.0;
+  float a = atan(p.y, p.x) + t * 0.05;
+  a = abs(mod(a, seg) - 0.5 * seg);
+  vec2 folded = r * vec2(cos(a), sin(a));
+  float fold = 0.5 + 0.5 * sin(t * 0.11);
+  vec2 q = mix(p * rot(t * 0.03), folded, 0.25 + 0.75 * fold) * 1.55;
+  float amp = 0.52 + 0.3 * uBass, f = 1.3;
+  for (int i = 0; i < 4; i++) {
+    float fi = float(i);
+    q += amp * vec2(sin(q.y * f + t * 0.28 + fi * 1.7), cos(q.x * f - t * 0.24 + fi * 2.3)) / f;
+    q = q * rot(0.68 + 0.05 * sin(t * 0.13 + fi));
+    f *= 1.35;
+  }
+  float field = 0.5 + 0.5 * sin(q.x * 1.9 + q.y * 1.4 + sin(r * 7.0 - t * 0.7) * 0.45);
+  vec3 col = mix(uB * 0.55, uA * 0.85, field);
+  col += 0.12 * vec3(sin(field * TAU), sin(field * TAU + 2.1), sin(field * TAU + 4.2));
+  col *= 0.46 + 0.14 * uBass;
+  gl_FragColor = vec4(clamp(col, 0.0, 0.85), 1.0);
+}`;
+
+function startDriftGl() {
+  destroyDriftGl();
+  const cv = $('#st-unfocus-gl');
+  if (!cv) return;
+  const gl = cv.getContext('webgl', { antialias: false, powerPreference: 'low-power' });
+  if (!gl) return;
+  const prog = gl.createProgram();
+  for (const [kind, src] of [[gl.VERTEX_SHADER, DRIFT_VERT], [gl.FRAGMENT_SHADER, DRIFT_FRAG]]) {
+    const s = gl.createShader(kind);
+    gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(prog, s);
+  }
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+  gl.useProgram(prog);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'aPos');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  driftGl = {
+    cv, gl, start: performance.now(),
+    uRes: gl.getUniformLocation(prog, 'uRes'),
+    uTime: gl.getUniformLocation(prog, 'uTime'),
+    uA: gl.getUniformLocation(prog, 'uA'),
+    uB: gl.getUniformLocation(prog, 'uB'),
+    uBass: gl.getUniformLocation(prog, 'uBass'),
+  };
+}
+
+function paintDriftGl(now) {
+  if (!driftGl) return;
+  const { cv, gl } = driftGl;
+  const w = cv.clientWidth || 1, h = cv.clientHeight || 1;
+  const scale = Math.min(1, 520 / Math.max(w, h));
+  const bw = Math.max(1, Math.round(w * scale)), bh = Math.max(1, Math.round(h * scale));
+  if (cv.width !== bw || cv.height !== bh) { cv.width = bw; cv.height = bh; }
+  gl.viewport(0, 0, bw, bh);
+  const tSec = (now - driftGl.start) / 1000;
+  const bpm = trackMeta.bpm || 110;
+  const bass = base.on ? (0.5 + 0.5 * Math.sin(tSec * (bpm / 60) * Math.PI * 2)) ** 2 * (trackMeta.energy || 0.55) : 0.15;
+  gl.uniform2f(driftGl.uRes, bw, bh);
+  gl.uniform1f(driftGl.uTime, tSec);
+  gl.uniform3f(driftGl.uA, colors.vibrant[0] / 255, colors.vibrant[1] / 255, colors.vibrant[2] / 255);
+  gl.uniform3f(driftGl.uB, colors.average[0] / 255, colors.average[1] / 255, colors.average[2] / 255);
+  gl.uniform1f(driftGl.uBass, bass);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+function destroyDriftGl() {
+  if (driftGl?.gl) driftGl.gl.getExtension('WEBGL_lose_context')?.loseContext();
+  driftGl = null;
 }
 
 // MARK: lyrics
@@ -236,7 +556,12 @@ function moveLyrics(at) {
   const box = $('.st-lyrics');
   $$('p', box).forEach((p, n) => { p.classList.toggle('now', n === i); p.classList.toggle('past', n < i); });
   const p = box.children[Math.max(0, i)];
-  box.scrollTo({ top: p.offsetTop - box.clientHeight * 0.38, behavior: still.matches ? 'auto' : 'smooth' });
+  const currentText = lines[Math.max(0, i)]?.text?.trim() || '';
+  const grooveLine = $('.st-groove-lyric');
+  if (grooveLine) grooveLine.textContent = currentText;
+  const glassLine = $('#st-glass-lyric');
+  if (glassLine && currentText) glassLine.textContent = currentText;
+  box.scrollTo({ top: p.offsetTop - box.clientHeight * 0.38, behavior: still.matches || isLite() ? 'auto' : 'smooth' });
 }
 
 // MARK: sound and host
@@ -247,9 +572,12 @@ async function loadSound(mine) {
   try {
     const { tracks } = await apiPost('/api/sonic/tracks', { track_keys: [track.rating_key] });
     if (mine !== turn || !tracks?.[0]) return;
-    const { bpm, camelot, year } = tracks[0];
+    const { bpm, camelot, year, energy } = tracks[0];
+    trackMeta = { bpm: bpm || 110, energy: typeof energy === 'number' ? energy : 0.55, camelot: camelot || '', year };
     if (bpm) el.style.setProperty('--st-beat', `${(60 / bpm).toFixed(3)}s`);
     $('.st-sound').textContent = [year, bpm ? `${Math.round(bpm)} bpm` : '', camelot].filter(Boolean).join(' · ');
+    updateUnitMeta();
+    if (look === 'vinyl') paintPlatterCanvas($('.st-grooves'));
   } catch (_) { /* extra information only */ }
 }
 
@@ -264,11 +592,11 @@ async function host() {
     const d = await apiGet(`/api/dj/host?${q}`);
     if (mine !== track || asked !== voice || !el.open || !d.text) return;
     box.textContent = d.text;
+    pushBooth({ track: `${track.artist || ''} — ${track.title}`, text: d.text });
     if (aloud) say(d.text);
   } catch (_) { /* the music goes on without it */ }
 }
 
-/// On this device, not over the Roon speakers.
 function say(text) {
   if (!text || !window.speechSynthesis) return;
   const u = new SpeechSynthesisUtterance(text);
@@ -277,18 +605,37 @@ function say(text) {
   window.speechSynthesis.speak(u);
 }
 
-function tick() {
+function tick(now) {
   if (!el.open) return;
   frame = requestAnimationFrame(tick);
+  const slot = restSlot(now);
+  if (slot !== lastSlot) {
+    lastSlot = slot;
+    if (driftGl && !isLite()) paintDriftGl(now);
+    if (look === 'glass' && !isLite()) {
+      const lens = $('#st-glass-lens');
+      if (lens) {
+        const ptrActive = glassPtr && (now - glassPtr.at) < 3500;
+        const ox = ptrActive ? (glassPtr.x - 0.5) * 34 : Math.sin(now * 0.00055) * 16;
+        const oy = ptrActive ? (glassPtr.y - 0.5) * 26 : Math.cos(now * 0.00043) * 12;
+        lens.style.transform = `translate(${ox.toFixed(1)}px, ${oy.toFixed(1)}px)`;
+      }
+    }
+  }
   if (!track) return;
   const length = track.length || 0, at = Math.max(0, length ? Math.min(length, position()) : position()), text = clock(at);
   if ($('#st-at').textContent !== text) {
     $('#st-at').textContent = text;
     $('#st-of').textContent = length ? clock(length) : '';
-    $('.st-bar i').style.width = `${length ? (at / length) * 100 : 0}%`;
-    el.style.setProperty('--st-done', length ? at / length : 0);
+    const done = length ? at / length : 0;
+    $('.st-bar i').style.width = `${done * 100}%`;
+    el.style.setProperty('--st-done', done);
     const vfd = $('.st-vfd-time');
     if (vfd) vfd.textContent = text;
+    const unitTime = $('.st-unit-time');
+    if (unitTime) unitTime.textContent = text;
+    const knob = $('.st-knob-mark');
+    if (knob) knob.style.transform = `rotate(${(-135 + done * 270).toFixed(1)}deg)`;
   }
   moveLyrics(at);
 }
