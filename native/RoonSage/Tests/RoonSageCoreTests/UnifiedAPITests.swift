@@ -292,17 +292,42 @@ final class UnifiedAPITests: XCTestCase {
         XCTAssertTrue((http.value(forHTTPHeaderField: "Content-Type") ?? "").hasPrefix("text/html"))
         XCTAssertTrue(headData.isEmpty)
 
-        // Ensure themes, bundled OFL fonts, and new ES6 modules are actually routed (not just present in bundle).
+        // Ensure themes, bundled OFL fonts, boot script, and new ES6 modules are actually routed (not just present in bundle).
         let expectedAssets: [(String, String)] = [
             ("/themes.css", "text/css"),
+            ("/icons/icon.svg", "image/svg+xml"),
             ("/fonts/InstrumentSans-11aa49.woff2", "font/woff2"),
             ("/fonts/Jost-80724b.woff2", "font/woff2"),
             ("/fonts/SplineSansMono-850940.woff2", "font/woff2"),
+            ("/js/boot.js", "application/javascript"),
             ("/js/discover.js", "application/javascript"),
             ("/js/analyzer.js", "application/javascript"),
             ("/js/nowplaying.js", "application/javascript"),
             ("/js/galaxy.js", "application/javascript"),
         ]
+        // Security headers on HTML responses
+        XCTAssertEqual(http.value(forHTTPHeaderField: "X-Content-Type-Options"), "nosniff")
+        XCTAssertEqual(http.value(forHTTPHeaderField: "X-Frame-Options"), "DENY")
+        XCTAssertEqual(http.value(forHTTPHeaderField: "Referrer-Policy"), "no-referrer")
+        XCTAssertEqual(http.value(forHTTPHeaderField: "Cross-Origin-Opener-Policy"), "same-origin")
+        XCTAssertEqual(http.value(forHTTPHeaderField: "Cross-Origin-Resource-Policy"), "same-origin")
+        XCTAssertNotNil(http.value(forHTTPHeaderField: "Content-Security-Policy"))
+        XCTAssertTrue((http.value(forHTTPHeaderField: "Content-Security-Policy") ?? "").contains("script-src 'self'"))
+
+        // Cross-site mutating request must be rejected with 403
+        var crossSiteReq = URLRequest(url: URL(string: "http://127.0.0.1:57692/api/analyzer/action")!)
+        crossSiteReq.httpMethod = "POST"
+        crossSiteReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        crossSiteReq.setValue("cross-site", forHTTPHeaderField: "Sec-Fetch-Site")
+        crossSiteReq.httpBody = Data(#"{"action":"pause_all"}"#.utf8)
+        let (_, crossResp) = try await session.data(for: crossSiteReq)
+        XCTAssertEqual((crossResp as? HTTPURLResponse)?.statusCode, 403)
+
+        // Human-readable ListenBrainz HTTP error formatting
+        XCTAssertEqual(ListenBrainzRecsError.httpStatus(503, path: "/").localizedDescription,
+                       "ListenBrainz is temporarily unavailable (HTTP 503). Keeping previous picks.")
+        XCTAssertEqual(ListenBrainzRecsError.httpStatus(429, path: "/").localizedDescription,
+                       "ListenBrainz rate limit reached (HTTP 429). Will retry automatically.")
         for (assetPath, mimePrefix) in expectedAssets {
             var req = URLRequest(url: URL(string: "http://127.0.0.1:57692\(assetPath)")!)
             req.httpMethod = "HEAD"

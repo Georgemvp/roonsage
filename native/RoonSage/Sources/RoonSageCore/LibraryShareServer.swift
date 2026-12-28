@@ -265,8 +265,7 @@ public final class LibraryShareServer: @unchecked Sendable {
     /// Set/clear the token on this device (client pairing UI).
     public static func setConfiguredToken(_ value: String) {
         let t = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty { KeychainStore.delete(key: tokenKey); cachedToken = nil }
-        else { KeychainStore.save(key: tokenKey, value: t); cachedToken = t }
+        if t.isEmpty { KeychainStore.delete(key: tokenKey); cachedToken = nil } else { KeychainStore.save(key: tokenKey, value: t); cachedToken = t }
     }
 
     /// When false unauthenticated requests are still served but logged — a grace
@@ -584,16 +583,43 @@ public final class LibraryShareServer: @unchecked Sendable {
         #endif
     }
 
+    static let webAppContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+    /// Standard security response headers applied to all HTTP responses, matching MacStatus's nginx policy.
+    static func securityHeaders(forContentType ctype: String) -> [String: String] {
+        var hdrs: [String: String] = [
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "X-Frame-Options": "DENY",
+            "Cross-Origin-Opener-Policy": "same-origin",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+        ]
+        if ctype.lowercased().hasPrefix("text/html") {
+            hdrs["Content-Security-Policy"] = webAppContentSecurityPolicy
+        }
+        return hdrs
+    }
+
+    static func securityHeaderLines(forContentType ctype: String) -> String {
+        securityHeaders(forContentType: ctype)
+            .sorted { $0.key < $1.key }
+            .map { "\($0.key): \($0.value)\r\n" }
+            .joined()
+    }
+
     #if os(Linux)
     private func handleLinuxRequest(_ req: LinuxHTTPServer.Request) async -> LinuxHTTPServer.Action {
         let headOnly = req.method == "HEAD"
         if req.path.hasPrefix("/events") || req.path.hasPrefix("/api/events") {
             if let denial = Self.authorize(method: req.method, path: req.path, header: req.rawHeader,
                                            loopback: req.isLoopback, peerIP: req.peerIP) {
-                return .response(status: denial.0, contentType: denial.2, headers: ["X-Content-Type-Options": "nosniff"], body: denial.1, headOnly: headOnly)
+                return .response(status: denial.0, contentType: denial.2, headers: Self.securityHeaders(forContentType: denial.2), body: denial.1, headOnly: headOnly)
             }
             let zone = Self.queryValue("zone", in: req.target)
-            return .sseStream(headers: ["Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"]) { send, _ in
+            var sseHdrs = Self.securityHeaders(forContentType: "text/event-stream")
+            sseHdrs["Cache-Control"] = "no-store"
+            return .sseStream(headers: sseHdrs) { send, _ in
                 let subID = await PlaybackEventHub.shared.subscribe(zone: zone) { frame in
                     send(frame)
                 }
@@ -626,7 +652,7 @@ public final class LibraryShareServer: @unchecked Sendable {
             }
         }
 
-        if (req.method == "GET" || req.method == "HEAD"), req.path.hasPrefix("/api/audio/") {
+        if req.method == "GET" || req.method == "HEAD", req.path.hasPrefix("/api/audio/") {
             if let denial = Self.authorize(method: req.method, path: req.path, header: req.rawHeader,
                                            loopback: req.isLoopback, peerIP: req.peerIP) {
                 return .response(status: denial.0, contentType: denial.2, headers: [:], body: denial.1, headOnly: headOnly)
@@ -660,7 +686,10 @@ public final class LibraryShareServer: @unchecked Sendable {
                   let fileSize = attrs[.size] as? Int, fileSize > 0 else {
                 return .response(status: "404 Not Found", contentType: "application/json", headers: [:], body: Data("{\"detail\":\"Audio file unreadable\"}".utf8), headOnly: headOnly)
             }
-            var hdrs = ["Content-Type": ctype, "Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"]
+            var hdrs = Self.securityHeaders(forContentType: ctype)
+            hdrs["Content-Type"] = ctype
+            hdrs["Accept-Ranges"] = "bytes"
+            hdrs["Cache-Control"] = "private, max-age=3600"
             if let rangeHeader = Self.headerValue("Range", in: req.rawHeader), rangeHeader.lowercased().hasPrefix("bytes=") {
                 guard let slice = Self.parseByteRange(rangeHeader, totalSize: fileSize) else {
                     hdrs["Content-Range"] = "bytes */\(fileSize)"
@@ -675,7 +704,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         let (rawStatus, rawBody, ctype) = await route(header: req.rawHeader, body: req.body, loopback: req.isLoopback, peerIP: req.peerIP)
         var status = rawStatus
         var payload = rawBody
-        var hdrs: [String: String] = ["X-Content-Type-Options": "nosniff"]
+        var hdrs = Self.securityHeaders(forContentType: ctype)
         let isCacheable = status.hasPrefix("200") && !Self.mustNotStore(req.rawHeader)
         if isCacheable, !payload.isEmpty {
             let tag = HTTPPayload.etag(for: payload)
@@ -710,8 +739,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         conn.stateUpdateHandler = { [weak self] state in
             switch state {
             case .ready:
-                if let self { self.receive(conn, accumulated: Data(), loopback: loopback, peerIP: peerIP) }
-                else { conn.cancel() }
+                if let self { self.receive(conn, accumulated: Data(), loopback: loopback, peerIP: peerIP) } else { conn.cancel() }
             case .failed, .cancelled: conn.cancel()
             default: break
             }
@@ -797,7 +825,7 @@ public final class LibraryShareServer: @unchecked Sendable {
             }
 
             // Chunked Range-aware audio streaming for `/api/audio/{id}` (avoids loading large FLACs in RAM).
-            if (targetInfo.method == "GET" || targetInfo.method == "HEAD"),
+            if targetInfo.method == "GET" || targetInfo.method == "HEAD",
                targetInfo.path.hasPrefix("/api/audio/") {
                 self.startAudioStream(conn, target: targetInfo.target, method: targetInfo.method,
                                       path: targetInfo.path, header: header, loopback: loopback, peerIP: peerIP)
@@ -861,7 +889,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         var head = "HTTP/1.1 200 OK\r\n"
         head += "Content-Type: text/event-stream\r\n"
         head += "Cache-Control: no-store\r\n"
-        head += "X-Content-Type-Options: nosniff\r\n"
+        head += Self.securityHeaderLines(forContentType: "text/event-stream")
         // No Content-Length: the body is open-ended. Keep the socket alive.
         head += "Connection: keep-alive\r\n\r\n"
         conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
@@ -975,7 +1003,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         } else {
             header += "Cache-Control: private, no-cache\r\n"
         }
-        header += "X-Content-Type-Options: nosniff\r\n"
+        header += Self.securityHeaderLines(forContentType: ctype)
         header += extraHeaders
 
         // Reuse the connection when the client speaks HTTP/1.1 and didn't ask to
@@ -1081,7 +1109,7 @@ public final class LibraryShareServer: @unchecked Sendable {
             respHeader += rangeLine
             respHeader += "Content-Length: \(totalLength)\r\n"
             respHeader += "Cache-Control: private, max-age=3600\r\n"
-            respHeader += "X-Content-Type-Options: nosniff\r\n"
+            respHeader += Self.securityHeaderLines(forContentType: ctype)
             respHeader += "Connection: close\r\n\r\n"
 
             if headOnly {
@@ -1154,6 +1182,25 @@ public final class LibraryShareServer: @unchecked Sendable {
         // `curl -I` return 401 on an otherwise-public route.
         let readOnly = method == "GET" || method == "HEAD"
         let sensitive = path.hasPrefix("/settings") || !readOnly
+
+        // CSRF hardening (matching MacStatus nginx policy): reject cross-site mutating
+        // browser requests immediately, even from loopback or trusted home networks.
+        // Non-browser clients (curl, native apps) do not send Sec-Fetch-Site.
+        if !readOnly {
+            if let sfs = headerValue("Sec-Fetch-Site", in: header)?.lowercased() {
+                if sfs == "cross-site" {
+                    Log.warning("share-server: rejected cross-site \(method) \(path) from \(peerIP)", category: .network)
+                    return ("403 Forbidden", Data("{\"error\":\"cross-site request denied\"}".utf8), "application/json")
+                }
+                if sfs == "same-site" {
+                    let origin = headerValue("Origin", in: header)
+                    if !HostHeader.isLocal(host: headerValue("Host", in: header), origin: origin) {
+                        Log.warning("share-server: rejected same-site mismatched origin \(method) \(path) from \(peerIP)", category: .network)
+                        return ("403 Forbidden", Data("{\"error\":\"origin mismatch denied\"}".utf8), "application/json")
+                    }
+                }
+            }
+        }
 
         // Everything but /health needs a valid token, unless the peer is loopback
         // or we're in the grace window. A token is valid when it matches the master
@@ -1277,7 +1324,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         }
 
         // Static bundled Webapp (/, /style.css, /themes.css, /js/*, /icons/*, /fonts/*) — HEAD supported (`send()` omits body).
-        if (method == "GET" || method == "HEAD"), let webRoot = unifiedRouter.bridge.webAppRootURL,
+        if method == "GET" || method == "HEAD", let webRoot = unifiedRouter.bridge.webAppRootURL,
            path == "/" || path == "/style.css" || path == "/themes.css" || path.hasPrefix("/js/") || path.hasPrefix("/icons/") || path.hasPrefix("/fonts/") || path == "/favicon.ico" {
             if let asset = StaticFileServer.serve(requestPath: path, rootURL: webRoot) {
                 return (asset.status, asset.data, asset.contentType)
@@ -1451,7 +1498,7 @@ public final class LibraryShareServer: @unchecked Sendable {
             return ("200 OK", data, "application/json")
         }
         if path.hasPrefix("/library") {
-            let sig = ((try? database.syncStateValue(forKey: "last_sync")) ?? nil) ?? ""
+            let sig = ((try? database.syncStateValue(forKey: "last_sync"))) ?? ""
             if let cached = await libCache.get(for: sig) {
                 return ("200 OK", cached, "application/json")
             }

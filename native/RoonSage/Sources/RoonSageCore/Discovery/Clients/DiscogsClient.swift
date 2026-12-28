@@ -116,7 +116,7 @@ public actor DiscogsClient {
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if code == 200 { return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] }
             // 429 = Discogs's rate-limit-exceeded; 503 = transient — both worth one retry.
-            if (code == 429 || code == 503), attempt == 0 { try? await Task.sleep(nanoseconds: 2_000_000_000); continue }
+            if code == 429 || code == 503, attempt == 0 { try? await Task.sleep(nanoseconds: 2_000_000_000); continue }
             return nil
         }
         return nil

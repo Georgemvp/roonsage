@@ -5,7 +5,7 @@ extension DatabaseManager {
     // MARK: - Discovery (cache-only sections)
 
     /// Albums with no matching entry in listening history — never played here.
-    public func undiscoveredAlbums(limit: Int = 16) async throws ->[AlbumResult] {
+    public func undiscoveredAlbums(limit: Int = 16) async throws -> [AlbumResult] {
         try await pool.read { db in
             let rows = try Row.fetchAll(db, sql: """
                 SELECT album_key, album, artist, year, COUNT(*) AS track_count, MAX(image_key) as image_key
@@ -21,12 +21,12 @@ extension DatabaseManager {
             """, arguments: [limit])
             return rows.map {
                 AlbumResult(
-                    albumKey:   $0["album_key"]   as String? ?? "",
-                    album:      $0["album"]        as String? ?? "",
-                    artist:     $0["artist"],
-                    year:       $0["year"],
+                    albumKey: $0["album_key"]   as String? ?? "",
+                    album: $0["album"]        as String? ?? "",
+                    artist: $0["artist"],
+                    year: $0["year"],
                     trackCount: $0["track_count"]  as Int? ?? 0,
-                    imageKey:   $0["image_key"]
+                    imageKey: $0["image_key"]
                 )
             }
         }
@@ -56,12 +56,12 @@ extension DatabaseManager {
                 let mkRaw = (row["match_keys"] as String?) ?? ""
                 let mks = mkRaw.split(separator: "|").map(String.init).filter { !$0.isEmpty }
                 let album = AlbumResult(
-                    albumKey:   row["album_key"]   as String? ?? "",
-                    album:      row["album"]        as String? ?? "",
-                    artist:     row["artist"],
-                    year:       row["year"],
+                    albumKey: row["album_key"]   as String? ?? "",
+                    album: row["album"]        as String? ?? "",
+                    artist: row["artist"],
+                    year: row["year"],
                     trackCount: row["track_count"]  as Int? ?? 0,
-                    imageKey:   row["image_key"]
+                    imageKey: row["image_key"]
                 )
                 return (album: album, matchKeys: mks)
             }
@@ -70,7 +70,7 @@ extension DatabaseManager {
 
     /// Tracks you used to play but haven't in the last `days` days, max 2 per
     /// artist, most-played first. Resolved to current library item_keys.
-    public func forgottenFavorites(days: Int = 60, limit: Int = 20) async throws ->[TrackRecord] {
+    public func forgottenFavorites(days: Int = 60, limit: Int = 20) async throws -> [TrackRecord] {
         try await pool.read { db in
             let cutoff = Self.isoFormatter.string(from: Date().addingTimeInterval(-Double(days) * 86_400))
             // Single JOIN: history aggregate → current library track (was an
@@ -135,12 +135,12 @@ extension DatabaseManager {
                 if perArtist[aKey, default: 0] >= 1 { continue }
                 perArtist[aKey, default: 0] += 1
                 result.append(AlbumResult(
-                    albumKey:   row["album_key"]  as String? ?? "",
-                    album:      row["album"]      as String? ?? "",
-                    artist:     row["artist"],
-                    year:       row["year"],
+                    albumKey: row["album_key"]  as String? ?? "",
+                    album: row["album"]      as String? ?? "",
+                    artist: row["artist"],
+                    year: row["year"],
                     trackCount: row["track_count"] as Int? ?? 0,
-                    imageKey:   row["image_key"]))
+                    imageKey: row["image_key"]))
                 if result.count >= limit { break }
             }
             return result
@@ -177,12 +177,12 @@ extension DatabaseManager {
             """, arguments: [minTracks, limit])
             return rows.map { row in
                 let album = AlbumResult(
-                    albumKey:   row["album_key"]  as String? ?? "",
-                    album:      row["album"]      as String? ?? "",
-                    artist:     row["artist"],
-                    year:       row["year"],
+                    albumKey: row["album_key"]  as String? ?? "",
+                    album: row["album"]      as String? ?? "",
+                    artist: row["artist"],
+                    year: row["year"],
                     trackCount: row["track_count"] as Int? ?? 0,
-                    imageKey:   row["image_key"])
+                    imageKey: row["image_key"])
                 let last = (row["last_play"] as String?).flatMap { Self.isoFormatter.date(from: $0) }
                 return (album: album, lastPlayedAt: last, playCount: row["plays"] as Int? ?? 0)
             }
@@ -265,17 +265,17 @@ extension DatabaseManager {
     /// `album_key/album/artist/year/track_count/image_key` projection).
     private static func albumResult(_ row: Row) -> AlbumResult {
         AlbumResult(
-            albumKey:   row["album_key"]   as String? ?? "",
-            album:      row["album"]       as String? ?? "",
-            artist:     row["artist"],
-            year:       row["year"],
+            albumKey: row["album_key"]   as String? ?? "",
+            album: row["album"]       as String? ?? "",
+            artist: row["artist"],
+            year: row["year"],
             trackCount: row["track_count"] as Int? ?? 0,
-            imageKey:   row["image_key"])
+            imageKey: row["image_key"])
     }
 
     /// Your most-played tracks (from listening history), resolved to current
     /// library item_keys.
-    public func topTracks(limit: Int = 25) async throws ->[TrackRecord] {
+    public func topTracks(limit: Int = 25) async throws -> [TrackRecord] {
         try await pool.read { db in
             // Single JOIN instead of N+1 per-row lookups.
             return try TrackRecord.fetchAll(db, sql: """
@@ -324,7 +324,7 @@ extension DatabaseManager {
 
     /// All tracks of one album (by album_key), in sync/browse order, joined with
     /// audio features. Used by the album detail drill-down.
-    public func tracksForAlbum(_ albumKey: String) async throws ->[LibraryTrackRow] {
+    public func tracksForAlbum(_ albumKey: String) async throws -> [LibraryTrackRow] {
         try await pool.read { db in
             let sql = """
                 SELECT t.id, t.title, t.artist, t.album, t.year, t.is_live, t.image_key, t.match_key AS mk,
@@ -342,7 +342,7 @@ extension DatabaseManager {
     /// Tracks (left-joined with audio features) filtered by free-text query and
     /// an optional tag. Returns title/artist/album + bpm/camelot/tags when known.
     public func browseTracks(query: String, tag: String?, limit: Int = 300,
-                             order: BrowseOrder = .artist, offset: Int = 0) async throws ->[LibraryTrackRow] {
+                             order: BrowseOrder = .artist, offset: Int = 0) async throws -> [LibraryTrackRow] {
         try await pool.read { db in
             var conditions: [String] = []
             var args: [DatabaseValueConvertible] = []
@@ -439,7 +439,7 @@ extension DatabaseManager {
     }
 
     /// Most common LLM tags (parsed from the JSON arrays), for filter chips.
-    public func topTags(limit: Int = 30) async throws ->[(tag: String, count: Int)] {
+    public func topTags(limit: Int = 30) async throws -> [(tag: String, count: Int)] {
         try await pool.read { db in
             let rows = try String.fetchAll(db, sql: "SELECT tags FROM track_audio_features WHERE tags IS NOT NULL")
             var counts: [String: Int] = [:]

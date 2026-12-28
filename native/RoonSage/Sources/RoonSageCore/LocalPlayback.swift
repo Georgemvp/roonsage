@@ -360,9 +360,7 @@ public final class LocalPlaybackController {
     public func next() {
         guard isEngaged else { return }
         let target: Int?
-        if index + 1 < queue.count { target = index + 1 }
-        else if loopMode == "loop" { target = 0 }
-        else { target = nil }
+        if index + 1 < queue.count { target = index + 1 } else if loopMode == "loop" { target = 0 } else { target = nil }
         guard let target else { stop(); return }
         #if canImport(AVFoundation)
         // When the follower the player already holds IS the track we want, skip
@@ -380,8 +378,7 @@ public final class LocalPlaybackController {
         guard isEngaged else { return }
         // Standard behaviour: restart the track if we're past the intro,
         // otherwise step back.
-        if positionSec > 3 || index == 0 { seek(toSeconds: 0) }
-        else { load(index: index - 1, autoPlay: true) }
+        if positionSec > 3 || index == 0 { seek(toSeconds: 0) } else { load(index: index - 1, autoPlay: true) }
     }
 
     public func seek(toSeconds seconds: Double) {

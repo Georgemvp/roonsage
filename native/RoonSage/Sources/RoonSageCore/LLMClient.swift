@@ -34,15 +34,15 @@ public struct LLMConfig: Sendable {
         }
     }
     public var provider: Provider
-    public var baseURL:  String
-    public var model:    String
-    public var apiKey:   String
+    public var baseURL: String
+    public var model: String
+    public var apiKey: String
 
     public init(
         provider: Provider = .ollama,
-        baseURL:  String   = "http://localhost:11434",
-        model:    String   = "qwen3:8b",
-        apiKey:   String   = ""
+        baseURL: String   = "http://localhost:11434",
+        model: String   = "qwen3:8b",
+        apiKey: String   = ""
     ) {
         self.provider = provider
         self.baseURL  = baseURL
@@ -66,17 +66,17 @@ public enum LLMConfigStore {
         let p = LLMConfig.Provider(rawValue: d.string(forKey: "llm_provider") ?? "") ?? .ollama
         return LLMConfig(
             provider: p,
-            baseURL:  d.string(forKey: "llm_base_url") ?? "http://localhost:11434",
-            model:    d.string(forKey: "llm_model")    ?? "qwen3:8b",
-            apiKey:   KeychainStore.load(key: "llm_apikey_\(p.rawValue)") ?? ""
+            baseURL: d.string(forKey: "llm_base_url") ?? "http://localhost:11434",
+            model: d.string(forKey: "llm_model")    ?? "qwen3:8b",
+            apiKey: KeychainStore.load(key: "llm_apikey_\(p.rawValue)") ?? ""
         )
     }
 
     public static func save(_ c: LLMConfig) {
         let d = UserDefaults.standard
         d.set(c.provider.rawValue, forKey: "llm_provider")
-        d.set(c.baseURL,           forKey: "llm_base_url")
-        d.set(c.model,             forKey: "llm_model")
+        d.set(c.baseURL, forKey: "llm_base_url")
+        d.set(c.model, forKey: "llm_model")
         if !c.apiKey.isEmpty {
             KeychainStore.save(key: "llm_apikey_\(c.provider.rawValue)", value: c.apiKey)
         }
@@ -385,7 +385,7 @@ public actor LLMClient {
             "model": config.effectiveModel,
             "messages": [
                 ["role": "system", "content": system],
-                ["role": "user",   "content": user]
+                ["role": "user", "content": user]
             ],
             "stream": false,
             "think": false,          // disable chain-of-thought for Qwen3 / deepseek-r1
@@ -454,7 +454,7 @@ public actor LLMClient {
             "model": config.effectiveModel,
             "messages": [
                 ["role": "system", "content": system],
-                ["role": "user",   "content": user]
+                ["role": "user", "content": user]
             ]
         ]
         Self.applySampling(to: &body, model: config.effectiveModel, temperature: temperature, maxTokens: maxTokens)
@@ -721,8 +721,7 @@ public enum LLMError: LocalizedError {
         case .rateLimited:
             "Te veel verzoeken naar de AI — wacht even en probeer het opnieuw."
         case .serverError(let code, let message):
-            if let message, !message.isEmpty { "De AI-server gaf een fout (\(code)): \(message)" }
-            else { "De AI-server is tijdelijk niet beschikbaar (fout \(code))." }
+            if let message, !message.isEmpty { "De AI-server gaf een fout (\(code)): \(message)" } else { "De AI-server is tijdelijk niet beschikbaar (fout \(code))." }
         case .providerError(let message):
             "De AI gaf een fout: \(message)"
         case .network(let e):

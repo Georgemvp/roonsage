@@ -164,8 +164,7 @@ public actor NotificationService {
 
     public func upsert(_ destination: NotificationDestination) {
         var list = destinations()
-        if let i = list.firstIndex(where: { $0.id == destination.id }) { list[i] = destination }
-        else { list.append(destination) }
+        if let i = list.firstIndex(where: { $0.id == destination.id }) { list[i] = destination } else { list.append(destination) }
         save(list)
     }
 

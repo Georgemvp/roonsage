@@ -1404,9 +1404,11 @@
 "analyzer.action.startPipeline" = "Start pipeline";
 "analyzer.action.pause" = "Pause";
 "analyzer.action.run" = "Run";
+"analyzer.action.recheck" = "Check";
 "analyzer.banner.volumeMissingTitle" = "Music volume is not mounted";
 "analyzer.banner.volumeMissingBody" = "Reconnect %@. Existing analysis rows will not be overwritten until the volume returns.";
 "analyzer.banner.issuesTitle" = "%d unreadable files · %d issues";
+"analyzer.banner.unreadableOnlyTitle" = "%@ unreadable files";
 "analyzer.banner.issuesBody" = "Review damaged files in the Problem Files tab and retry them anytime.";
 "analyzer.banner.viewProblems" = "Review";
 "analyzer.banner.databaseTitle" = "The database can't be used";
@@ -1416,9 +1418,9 @@
 "analyzer.banner.restoreConfirm" = "%@ replaces the current database. The current files are kept next to it. The app restarts.";
 "analyzer.card.library" = "Library";
 "analyzer.card.liveWatch" = "Live watch";
-"analyzer.card.tracksAnalyzed" = "%d tracks analyzed";
-"analyzer.card.clapCoverage" = "%d with CLAP vector (%d%%)";
-"analyzer.card.taggedAndLoudness" = "%d tagged · %d loudness";
+"analyzer.card.tracksAnalyzed" = "%@ tracks analyzed";
+"analyzer.card.clapCoverage" = "%@ with CLAP vector (%d%%)";
+"analyzer.card.taggedAndLoudness" = "%@ tagged · %@ loudness";
 "analyzer.card.openPipeline" = "Open pipeline →";
 "analyzer.card.clap" = "CLAP Sonic Engine";
 "analyzer.card.server" = "API & Share Server";
@@ -1649,7 +1651,7 @@
 "analyzer.diagnostics.reset" = "Reset Session";
 "analyzer.diagnostics.resetDone" = "Session counters reset.";
 "analyzer.diagnostics.kpiMemory" = "Memory (RSS)";
-"analyzer.diagnostics.kpiPeak" = "Peak %d MB";
+"analyzer.diagnostics.kpiPeak" = "Peak %@ MB";
 "analyzer.diagnostics.kpiWAL" = "SQLite WAL";
 "analyzer.diagnostics.kpiDB" = "DB total %@";
 "analyzer.diagnostics.kpiCache" = "Cache Hit Rate";
@@ -1658,6 +1660,9 @@
 "analyzer.diagnostics.kpiMaxHitch" = "Max %d ms";
 "analyzer.diagnostics.kpiHTTP" = "HTTP Requests";
 "analyzer.diagnostics.kpiHTTPErrors" = "%d server errors";
+"analyzer.diagnostics.colOp" = "Operation";
+"analyzer.diagnostics.colCalls" = "Calls";
+"analyzer.diagnostics.colStatus" = "Status";
 "analyzer.diagnostics.slowOpsTitle" = "Slowest Operations";
 "analyzer.diagnostics.errorsTitle" = "Recurring Errors & Bugs";
 "analyzer.diagnostics.recent5m" = "%d in last 5m";

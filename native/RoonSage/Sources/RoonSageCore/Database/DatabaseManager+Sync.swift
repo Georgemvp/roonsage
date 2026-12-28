@@ -43,7 +43,6 @@ extension DatabaseManager {
         }
     }
 
-
     /// Content keys already owned by a source that has the actual file.
     ///
     /// The Roon walk skips those records: a file-backed source is the primary

@@ -46,7 +46,7 @@ extension RoonClient {
 
         // Ondergrens: meest recente Last.fm-row in de DB, minus 60 seconden overlap.
         let fromTs: Int? = await Task.detached {
-            guard let iso = (try? await db.latestImportedListen(source: "lastfm")) ?? nil,
+            guard let iso = (try? await db.latestImportedListen(source: "lastfm")),
                   let date = ISO8601DateFormatter().date(from: iso)
             else { return nil }
             return max(0, Int(date.timeIntervalSince1970) - 60)
@@ -114,7 +114,7 @@ extension RoonClient {
 
         // Bovengrens: alleen historie vóór onze eerste eigen Roon-listen.
         let cutoff: Int? = await Task.detached {
-            guard let iso = (try? await db.earliestListen(excludingSource: "lastfm")) ?? nil else { return nil }
+            guard let iso = (try? await db.earliestListen(excludingSource: "lastfm")) else { return nil }
             return ISO8601DateFormatter().date(from: iso).map { Int($0.timeIntervalSince1970) - 1 }
         }.value
 

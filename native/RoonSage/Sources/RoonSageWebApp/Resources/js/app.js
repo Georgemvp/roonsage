@@ -34,21 +34,37 @@ const TITLES = {
   instellingen: 'nav.settings',
 };
 
+const MORE_TABS = new Set(['automatisch', 'analyzer', 'instellingen']);
 const TAB_ORDER = Object.keys(pages);
 let currentTab = null;
 
+function setMoreMenuOpen(open) {
+  const menu = $('#mob-more-menu');
+  const btn = $('#mob-more-btn');
+  if (!menu || !btn) return;
+  menu.hidden = !open;
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
 function goTo() {
   // A page of its own, so a tablet on the wall can open straight into it.
-  if (location.hash === '#speelt') { if ($('#sheet')?.open) $('#sheet').close(); openStage(); return; }
+  if (location.hash === '#speelt') { if ($('#sheet')?.open) $('#sheet').close(); setMoreMenuOpen(false); openStage(); return; }
   closeStage();
   const name = location.hash.slice(1) in pages ? location.hash.slice(1) : 'maken';
   const prevTab = currentTab;
   currentTab = name;
+  setMoreMenuOpen(false);
   if (name !== 'analyzer') stopAnalyzerPoll();
   const commit = () => {
     $$('.tab').forEach((a) => {
-      if (a.dataset.tab === name) a.setAttribute('aria-current', 'page');
-      else a.removeAttribute('aria-current');
+      if (a.id === 'mob-more-btn') {
+        if (MORE_TABS.has(name)) a.setAttribute('aria-current', 'page');
+        else a.removeAttribute('aria-current');
+      } else if (a.dataset.tab === name) {
+        a.setAttribute('aria-current', 'page');
+      } else {
+        a.removeAttribute('aria-current');
+      }
     });
     let activePanel = null;
     $$('.panel').forEach(p => {
@@ -118,6 +134,21 @@ initMotion();
 initMixes();
 initDiscover();
 initSchedules();
+
+$('#mob-more-btn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const menu = $('#mob-more-menu');
+  setMoreMenuOpen(Boolean(menu?.hidden));
+});
+document.addEventListener('click', (e) => {
+  const menu = $('#mob-more-menu');
+  if (menu && !menu.hidden && !menu.contains(e.target) && e.target !== $('#mob-more-btn')) {
+    setMoreMenuOpen(false);
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') setMoreMenuOpen(false);
+});
 initSearch();
 initTaste();
 initAnalyzer();

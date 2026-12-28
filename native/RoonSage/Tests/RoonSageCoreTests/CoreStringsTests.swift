@@ -88,7 +88,7 @@ final class CoreStringsCatalogueTests: XCTestCase {
         let root = URL(fileURLWithPath: #filePath)      // …/Tests/RoonSageCoreTests/<this>
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let url = root.appendingPathComponent(
-            "Sources/RoonSageUI/Resources/\(lang).lproj/Localizable.strings")
+            "Sources/RoonSageLocalization/Resources/\(lang).lproj/Localizable.strings")
         let text = try String(contentsOf: url, encoding: .utf8)
         var out: [String: String] = [:]
         for line in text.split(separator: "\n") {

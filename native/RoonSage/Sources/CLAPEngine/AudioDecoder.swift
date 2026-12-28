@@ -510,8 +510,7 @@ public struct AudioDecoder {
                     let base = raw.baseAddress!.assumingMemoryBound(to: Float.self)
                     try onChunk(UnsafeBufferPointer(start: base, count: aligned / 4))
                 }
-                if aligned == carry.count { carry.removeAll(keepingCapacity: true) }
-                else { carry = carry.subdata(in: aligned..<carry.count) }
+                if aligned == carry.count { carry.removeAll(keepingCapacity: true) } else { carry = carry.subdata(in: aligned..<carry.count) }
             }
         }
         proc.waitUntilExit()

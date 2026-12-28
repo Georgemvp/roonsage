@@ -349,7 +349,7 @@ extension RoonClient {
     /// instead of starting over.
     public var hasInterruptedSync: Bool {
         guard !isSyncing, let db = database else { return false }
-        return ((try? db.syncStateValue(forKey: "sync_in_progress")) ?? nil) == "1"
+        return ((try? db.syncStateValue(forKey: "sync_in_progress"))) == "1"
     }
 
     public func startSync() {
@@ -591,9 +591,9 @@ extension RoonClient {
         /// "Uit Jazz · chill · 1970s (240 kandidaten)".
         public func scopeSummary(poolSize: Int) -> String {
             var parts: [String] = []
-            if !genres.isEmpty  { parts.append(genres.joined(separator: ", ")) }
-            if !tags.isEmpty    { parts.append(tags.joined(separator: ", ")) }
-            if !moods.isEmpty   { parts.append(moods.map { RoonClient.moodLabel($0) }.joined(separator: ", ")) }
+            if !genres.isEmpty { parts.append(genres.joined(separator: ", ")) }
+            if !tags.isEmpty { parts.append(tags.joined(separator: ", ")) }
+            if !moods.isEmpty { parts.append(moods.map { RoonClient.moodLabel($0) }.joined(separator: ", ")) }
             if !activities.isEmpty {
                 parts.append(activities.map { RoonClient.activityLabel($0) }.joined(separator: ", "))
             }
@@ -723,9 +723,7 @@ extension RoonClient {
         var out: [Int] = []
         for v in arr {
             var year: Int?
-            if let i = v as? Int { year = i }
-            else if let d = v as? Double { year = Int(d) }
-            else if let s = v as? String {
+            if let i = v as? Int { year = i } else if let d = v as? Double { year = Int(d) } else if let s = v as? String {
                 let t = s.trimmingCharacters(in: .whitespaces)
                 year = Int(t) ?? Double(t).map(Int.init)
             }

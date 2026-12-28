@@ -24,12 +24,12 @@ struct RoonClientAuth {
         let defaultName = "RoonSage Native"
         #endif
         return [
-            "extension_id":    extensionIDOverride ?? defaultID,
-            "display_name":    displayNameOverride ?? defaultName,
+            "extension_id": extensionIDOverride ?? defaultID,
+            "display_name": displayNameOverride ?? defaultName,
             "display_version": "2.0.0",
-            "publisher":       "RoonSage",
-            "email":           "hello@roonsage.app",
-            "website":         "https://roonsage.app",
+            "publisher": "RoonSage",
+            "email": "hello@roonsage.app",
+            "website": "https://roonsage.app",
         ]
     }
 

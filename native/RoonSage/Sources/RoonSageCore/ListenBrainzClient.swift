@@ -315,9 +315,7 @@ public actor ListenBrainzClient {
         let value: String
         init(from decoder: Decoder) throws {
             let c = try decoder.singleValueContainer()
-            if let s = try? c.decode(String.self) { value = s }
-            else if let a = try? c.decode([String].self) { value = a.first ?? "" }
-            else { value = "" }
+            if let s = try? c.decode(String.self) { value = s } else if let a = try? c.decode([String].self) { value = a.first ?? "" } else { value = "" }
         }
     }
 

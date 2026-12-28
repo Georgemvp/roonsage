@@ -7,6 +7,7 @@ let package = Package(
     platforms: [.macOS(.v14), .iOS(.v17)],
     products: [
         .library(name: "RoonSageCore", targets: ["RoonSageCore"]),
+        .library(name: "RoonSageLocalization", targets: ["RoonSageLocalization"]),
         .library(name: "RoonSageUI", targets: ["RoonSageUI"]),
         .library(name: "AudioAnalysis", targets: ["AudioAnalysis"]),
         .library(name: "CLAPEngine", targets: ["CLAPEngine"]),
@@ -38,10 +39,15 @@ let package = Package(
             ]
         ),
         .target(
-            name: "RoonSageUI",
+            name: "RoonSageLocalization",
             dependencies: ["RoonSageCore"],
-            path: "Sources/RoonSageUI",
+            path: "Sources/RoonSageLocalization",
             resources: [.process("Resources")]
+        ),
+        .target(
+            name: "RoonSageUI",
+            dependencies: ["RoonSageCore", "RoonSageLocalization"],
+            path: "Sources/RoonSageUI"
         ),
         .executableTarget(
             name: "RoonSageMCP",
@@ -115,13 +121,13 @@ let package = Package(
         ),
         .executableTarget(
             name: "RoonSageAnalyzerApp",
-            dependencies: ["AnalyzerCore", "AudioAnalysis", "CLAPEngine", "RoonSageCore", "RoonSageUI", "RoonSageWebApp"],
+            dependencies: ["AnalyzerCore", "AudioAnalysis", "CLAPEngine", "RoonSageCore", "RoonSageLocalization", "RoonSageWebApp"],
             path: "Sources/RoonSageAnalyzerApp",
             exclude: ["Info.plist"]
         ),
         .testTarget(
             name: "RoonSageCoreTests",
-            dependencies: ["RoonSageCore", "RoonSageUI", "AudioAnalysis", "CLAPEngine", "AnalyzerCore", "RoonSageWebApp"]
+            dependencies: ["RoonSageCore", "RoonSageLocalization", "RoonSageUI", "AudioAnalysis", "CLAPEngine", "AnalyzerCore", "RoonSageWebApp"]
         ),
     ]
 )

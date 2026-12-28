@@ -49,8 +49,10 @@ function draw() {
   if (state === drawn || (bar.contains(document.activeElement) && document.activeElement.matches('input, select'))) return;
   drawn = state;
   bar.classList.toggle('playing', Boolean(on));
+  document.body.classList.add('has-roon-bar');
   if (!connected || !z) {
     bar.innerHTML = `<div class="np"><span class="cover"></span><div><b>${esc(t('roon.notConnected'))}</b><small>${esc(t('roon.stillWorks'))}</small></div></div>`;
+    document.documentElement.style.setProperty('--player-h', `${Math.max(bar.offsetHeight || 68, 68)}px`);
     return;
   }
   const glowStyle = np?.album_key ? `style="background-image:url('/api/art/${encodeURIComponent(np.album_key)}')"` : '';

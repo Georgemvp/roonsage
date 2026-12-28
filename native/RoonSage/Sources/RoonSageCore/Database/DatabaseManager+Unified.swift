@@ -90,7 +90,7 @@ extension DatabaseManager {
                 """, arguments: [artist, title])
             }
             return nil
-        }) ?? nil
+        })
     }
 
     private static let trackMetaSelect = """
@@ -190,7 +190,7 @@ extension DatabaseManager {
         return (try? await pool.read { db in
             try Row.fetchOne(db, sql: Self.trackMetaSelect + " WHERE t.match_key = ? ORDER BY t.id LIKE 'plex::%' DESC LIMIT 1",
                              arguments: [key]).map(Self.trackMeta)
-        }) ?? nil
+        })
     }
 
     public func albumTracks(artist: String, album: String) async -> [UnifiedTrackMeta] {

@@ -40,8 +40,7 @@ extension RoonClient {
     public func saveRadioConfig(_ config: RadioConfig) async -> Bool {
         if isRemote { return await postRadioConfig(config) }
         guard let db = database else { return false }
-        do { try await db.upsertRadioConfig(config); return true }
-        catch { return false }
+        do { try await db.upsertRadioConfig(config); return true } catch { return false }
     }
 
     public func deleteRadioConfig(id: String) async {
@@ -345,7 +344,7 @@ extension RoonClient {
             } else { tracks = capped }
         } else { tracks = capped }
 
-        var img: String? = nil
+        var img: String?
         for t in tracks { if let k = byId[t.id]?.imageKey, !k.isEmpty { img = k; break } }
 
         // AI title + description — same grounding machinery as the AI radios,
@@ -578,7 +577,7 @@ extension RoonClient {
             reportError("Geen passende tracks gevonden voor deze radio — verruim de selectie of analyseer meer muziek.")
             return
         }
-        var img: String? = nil
+        var img: String?
         let byId = Dictionary(lib.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for id in seedIds { if let k = byId[id]?.imageKey, !k.isEmpty { img = k; break } }
         let radio = SonicRadio(id: cfg.radioID, artist: cfg.name, imageKey: img,

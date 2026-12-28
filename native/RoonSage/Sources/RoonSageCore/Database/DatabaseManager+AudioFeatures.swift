@@ -63,7 +63,7 @@ extension DatabaseManager {
             if let t = r["tags"] as String?, let d = t.data(using: .utf8),
                let arr = try? JSONSerialization.jsonObject(with: d) as? [Any] { tags = arr.compactMap { $0 as? String } }
             return (r["bpm"] ?? 0, r["camelot"] ?? "", tags)
-        }) ?? nil
+        })
     }
 
     /// A similarity *seed* built straight from one audio-feature row — no join
@@ -103,7 +103,7 @@ extension DatabaseManager {
                 rmsEnergy: r["energy"], tags: tags, embedding: embedding, moods: moods,
                 attributes: attributes, loudness: r["loudness"],
                 tagsAreCLAP: (r["tags_model"] as String?)?.isEmpty == false)
-        }) ?? nil
+        })
     }
 
     /// The full feature row for one track — feeds the track-info sheet.
@@ -124,7 +124,7 @@ extension DatabaseManager {
                 isrc: r["isrc"], recordingMbid: r["recording_mbid"],
                 albumUpc: r["album_upc"], label: r["label"], releaseDate: r["release_date"],
                 explicit: (r["explicit"] as Int?).map { $0 != 0 })
-        }) ?? nil
+        })
     }
 
     /// CLAP attribute scores for one track by content match key (for Now Playing).

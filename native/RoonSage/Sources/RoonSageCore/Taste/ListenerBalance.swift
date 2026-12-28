@@ -70,9 +70,7 @@ public enum ListenerBalance {
             let sk = "\(a)|\(TrackIdentity.normalise(l.title))"
             if l.timestamp >= since {
                 let g: String
-                if songs.contains(sk) { g = heard }
-                else if (artists[a] ?? 0) >= knownArtistThreshold { g = artist }
-                else { g = new }
+                if songs.contains(sk) { g = heard } else if (artists[a] ?? 0) >= knownArtistThreshold { g = artist } else { g = new }
                 mixCounts[g, default: 0] += 1
             }
             songs.insert(sk)

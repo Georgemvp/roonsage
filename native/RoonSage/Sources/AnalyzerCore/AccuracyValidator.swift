@@ -128,17 +128,14 @@ public enum AccuracyValidator {
         var cur = ""
         var inQuotes = false
         var it = line.makeIterator()
-        var pending: Character? = nil
+        var pending: Character?
         func next() -> Character? { if let p = pending { pending = nil; return p }; return it.next() }
         while let c = next() {
             if inQuotes {
                 if c == "\"" {
-                    if let n = it.next() { if n == "\"" { cur.append("\"") } else { inQuotes = false; pending = n } }
-                    else { inQuotes = false }
+                    if let n = it.next() { if n == "\"" { cur.append("\"") } else { inQuotes = false; pending = n } } else { inQuotes = false }
                 } else { cur.append(c) }
-            } else if c == "\"" { inQuotes = true }
-            else if c == "," { fields.append(cur); cur = "" }
-            else { cur.append(c) }
+            } else if c == "\"" { inQuotes = true } else if c == "," { fields.append(cur); cur = "" } else { cur.append(c) }
         }
         fields.append(cur)
         return fields

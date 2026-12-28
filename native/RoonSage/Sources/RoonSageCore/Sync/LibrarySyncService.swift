@@ -255,7 +255,7 @@ actor LibrarySyncService {
     static func parseSubtitle(_ subtitle: String?) -> (artist: String?, year: Int?) {
         guard let subtitle, !subtitle.isEmpty else { return (nil, nil) }
         let parts = subtitle.components(separatedBy: "•").map { $0.trimmingCharacters(in: .whitespaces) }
-        let artist = parts.first.map { $0.isEmpty ? nil : $0 } ?? nil
+        let artist = parts.first.flatMap { $0.isEmpty ? nil : $0 }
         let year = parts.dropFirst().first.flatMap { Int($0.filter(\.isNumber)) }
         return (artist, year)
     }

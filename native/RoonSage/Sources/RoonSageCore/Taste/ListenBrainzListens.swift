@@ -67,7 +67,7 @@ extension DatabaseManager {
             try String.fetchOne(db, sql: """
                 SELECT MAX(played_at) FROM listening_history WHERE source IN ('listenbrainz', 'mediasage')
                 """)
-        }) ?? nil
+        })
         return text.flatMap { ISO8601DateFormatter().date(from: $0) }
     }
 }

@@ -27,7 +27,7 @@ extension DatabaseManager {
                 .flatMap { $0.data(using: .utf8) }
                 .flatMap { try? JSONDecoder().decode([LyricLine].self, from: $0) }
             return Lyrics(plain: plain, synced: synced, isInstrumental: (instrumental ?? 0) == 1)
-        }) ?? nil
+        })
     }
 
     /// Insert or replace the lyrics for a `match_key`. Passing `nil` records a

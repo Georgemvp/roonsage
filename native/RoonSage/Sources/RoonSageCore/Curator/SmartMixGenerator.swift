@@ -103,7 +103,7 @@ public enum SmartMixGenerator {
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             func get<T: Decodable>(_ type: T.Type, _ key: CodingKeys) -> T? {
-                (try? c.decodeIfPresent(type, forKey: key)) ?? nil
+                (try? c.decodeIfPresent(type, forKey: key))
             }
             self.init(
                 prompt: get(String.self, .prompt), seedTrackID: get(String.self, .seedTrackID),
@@ -323,7 +323,7 @@ public enum SmartMixGenerator {
         let seasonText = DutchSeasons.context(for: targetDay, mode: seasonalMode)
         let daypartText = Dayparts.context(weekday: resolvedMoment.weekday, daypart: resolvedMoment.daypart)
         var weatherText = ""
-        if (request.useWeather ?? true), WeatherService.isEnabled {
+        if request.useWeather ?? true, WeatherService.isEnabled {
             if let dp = resolvedMoment.daypart, let def = Dayparts.definitions[dp] {
                 weatherText = await WeatherService.shared.forMoment(
                     day: targetDay, startHour: def.startHour, endHour: def.endHour,

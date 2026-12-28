@@ -205,9 +205,7 @@ public actor LastfmClient {
 
         // "track" is een array, maar bij precies één resultaat een los object.
         let raw: [[String: Any]]
-        if let arr = rt["track"] as? [[String: Any]] { raw = arr }
-        else if let one = rt["track"] as? [String: Any] { raw = [one] }
-        else { raw = [] }
+        if let arr = rt["track"] as? [[String: Any]] { raw = arr } else if let one = rt["track"] as? [String: Any] { raw = [one] } else { raw = [] }
 
         let scrobbles: [Scrobble] = raw.compactMap { t in
             guard let dateObj = t["date"] as? [String: Any],

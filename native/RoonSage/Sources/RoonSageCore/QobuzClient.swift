@@ -875,8 +875,7 @@ public actor QobuzClient {
             guard let tracks = json["tracks"] as? [String: Any],
                   let items = tracks["items"] as? [[String: Any]], !items.isEmpty else { break }
             for item in items {
-                if let pt = item["playlist_track_id"] as? Int { ids.append(String(pt)) }
-                else if let pt = item["playlist_track_id"] as? String { ids.append(pt) }
+                if let pt = item["playlist_track_id"] as? Int { ids.append(String(pt)) } else if let pt = item["playlist_track_id"] as? String { ids.append(pt) }
             }
             if items.count < pageSize { break }
             offset += pageSize
@@ -1267,8 +1266,7 @@ extension QobuzClient {
         var artistConfirmed = false, artistExact = false
         let wantA = artistForm(wantArtist), candA = artistForm(qobuzArtist)
         if !wantA.isEmpty, !candA.isEmpty {
-            if candA == wantA { artistConfirmed = true; artistExact = true }
-            else if min(candA.count, wantA.count) >= minSubstringArtist,
+            if candA == wantA { artistConfirmed = true; artistExact = true } else if min(candA.count, wantA.count) >= minSubstringArtist,
                     candA.contains(wantA) || wantA.contains(candA) { artistConfirmed = true }
         }
         // Loosened for collaborations / "feat." credits / compilations: also

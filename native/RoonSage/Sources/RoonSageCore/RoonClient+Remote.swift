@@ -79,7 +79,7 @@ extension RoonClient {
         }
         var coreName: String?
         if case let .connected(name) = connectionState { coreName = name }
-        let lastSync = (try? database?.syncStateValue(forKey: "last_sync")) ?? nil
+        let lastSync = (try? database?.syncStateValue(forKey: "last_sync"))
         // featuresRevision is a CACHED in-memory string (set by the analyzer app
         // when it starts serving) — NOT a per-poll DB query, which previously
         // stalled this MainActor path. It changes when analyses change, so
@@ -484,7 +484,7 @@ extension RoonClient {
         let storedRev = UserDefaults.standard.string(forKey: "imported_library_revision")
         let storedVer = UserDefaults.standard.string(forKey: "imported_app_version")
         if let rev = snap.libraryRevision,
-           (rev != storedRev || Self.appVersion != storedVer),
+           rev != storedRev || Self.appVersion != storedVer,
            !isSyncing, !isImportingFromServer {
             isImportingFromServer = true
             Task { [weak self] in await self?.refreshLibraryFromServer(base: base, revision: rev) }

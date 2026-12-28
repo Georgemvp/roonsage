@@ -54,7 +54,7 @@ extension DatabaseManager {
         }
     }
 
-    public func trackCount() async throws ->Int {
+    public func trackCount() async throws -> Int {
         try await pool.read { db in
             try TrackRecord.fetchCount(db)
         }
@@ -62,7 +62,7 @@ extension DatabaseManager {
 
     /// True if any track row has a NULL match_key — signals that a library
     /// re-sync is needed to repopulate keys in the current format.
-    public func hasNullMatchKeys() async throws ->Bool {
+    public func hasNullMatchKeys() async throws -> Bool {
         try await pool.read { db in
             let n = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tracks WHERE match_key IS NULL LIMIT 1") ?? 0
             return n > 0
@@ -118,7 +118,7 @@ extension DatabaseManager {
          .replacingOccurrences(of: "_", with: "\\_")
     }
 
-    public func searchTracks(query: String, limit: Int = 200) async throws ->[TrackRecord] {
+    public func searchTracks(query: String, limit: Int = 200) async throws -> [TrackRecord] {
         try await pool.read { db in
             guard let match = Self.ftsQuery(query) else {
                 return try TrackRecord
@@ -183,7 +183,7 @@ extension DatabaseManager {
         }
     }
 
-    public func genreCount() async throws ->Int {
+    public func genreCount() async throws -> Int {
         try await pool.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(DISTINCT genre) FROM track_genres") ?? 0
         }
@@ -203,7 +203,7 @@ extension DatabaseManager {
     }
 
     /// Returns a mapping of albumKey → [genre] for the given album keys.
-    public func genresForAlbumKeys(_ keys: [String]) async throws ->[String: [String]] {
+    public func genresForAlbumKeys(_ keys: [String]) async throws -> [String: [String]] {
         guard !keys.isEmpty else { return [:] }
         return try await pool.read { db in
             let ph = keys.map { _ in "?" }.joined(separator: ",")

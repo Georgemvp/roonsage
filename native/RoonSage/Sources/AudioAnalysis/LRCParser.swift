@@ -36,8 +36,7 @@ public enum LRCParser {
             while s.first == "[" {
                 guard let close = s.firstIndex(of: "]") else { break }
                 let tag = s[s.index(after: s.startIndex)..<close]
-                if let secs = parseStamp(String(tag)) { stamps.append(secs) }
-                else if !stamps.isEmpty { break }   // stop at a non-time tag once we've seen times
+                if let secs = parseStamp(String(tag)) { stamps.append(secs) } else if !stamps.isEmpty { break }   // stop at a non-time tag once we've seen times
                 s = s[s.index(after: close)...]
             }
             guard !stamps.isEmpty else { continue }

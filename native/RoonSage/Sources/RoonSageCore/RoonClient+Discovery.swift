@@ -574,8 +574,7 @@ extension RoonClient {
     private func advanceWatchlistWatermarks(_ watchlist: [WatchlistArtist], musicBrainz: MusicBrainzDiscoveryClient, db: DatabaseManager) async {
         for artist in watchlist {
             let mbid: String?
-            if let existing = artist.artistMbid, !existing.isEmpty { mbid = existing }
-            else { mbid = await musicBrainz.resolveArtist(name: artist.displayName)?.mbid }
+            if let existing = artist.artistMbid, !existing.isEmpty { mbid = existing } else { mbid = await musicBrainz.resolveArtist(name: artist.displayName)?.mbid }
             guard let mbid, let newest = await musicBrainz.studioAlbums(artistMbid: mbid).first else { continue }
             try? await db.updateWatchlistSeenRG(artist: artist.displayName, releaseGroup: newest.mbid)
         }
@@ -736,12 +735,10 @@ extension RoonClient {
         var req = URLRequest(url: url); req.timeoutInterval = timeout
         authorizeShareRequest(&req)
         let data: Data, resp: URLResponse
-        do { (data, resp) = try await URLSession.shared.data(for: req) }
-        catch { throw DiscoveryFetchError.transport(error.localizedDescription) }
+        do { (data, resp) = try await URLSession.shared.data(for: req) } catch { throw DiscoveryFetchError.transport(error.localizedDescription) }
         guard let http = resp as? HTTPURLResponse else { throw DiscoveryFetchError.decode }
         guard http.statusCode == 200 else { throw DiscoveryFetchError.server(http.statusCode) }
-        do { return try JSONDecoder().decode(T.self, from: data) }
-        catch { throw DiscoveryFetchError.decode }
+        do { return try JSONDecoder().decode(T.self, from: data) } catch { throw DiscoveryFetchError.decode }
     }
 
     /// The recommendation feed, but surfacing fetch failures (for the feed view's

@@ -2,7 +2,7 @@ import AnalyzerCore
 import AppKit
 import Foundation
 import Observation
-import RoonSageUI
+import RoonSageLocalization
 import Security
 
 /// Self-updater for RoonSage Analyzer. Checks GitHub Releases across pages for

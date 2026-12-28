@@ -35,7 +35,7 @@ extension UnifiedAPIRouter {
             let (syncing, problem) = await MainActor.run {
                 (RoonClient.shared.isSyncing || RoonClient.shared.plexSyncRunning, RoonClient.shared.plexLastSyncMessage)
             }
-            let last = ["plex_synced_at", "last_sync"].compactMap { (try? database.syncStateValue(forKey: $0)) ?? nil }.first
+            let last = ["plex_synced_at", "last_sync"].compactMap { (try? database.syncStateValue(forKey: $0))}.first
             return Self.jsonResponse([
                 "track_count": numbers.plexTracks, "is_syncing": syncing,
                 "synced_at": Self.orNull(last),
@@ -87,8 +87,7 @@ extension UnifiedAPIRouter {
             await MainActor.run {
                 let c = RoonClient.shared
                 // The server reads Plex's own key on this Mac, so "linked" (a sign-in on a phone) is not the question here.
-                if LibraryMode.current.usesPlex && (c.plexSyncEnabled || c.plexLinked) { Task { await c.runPlexSync() } }
-                else { c.startSync() }
+                if LibraryMode.current.usesPlex && (c.plexSyncEnabled || c.plexLinked) { Task { await c.runPlexSync() } } else { c.startSync() }
             }
             return Self.jsonResponse(["started": true])
         }

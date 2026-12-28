@@ -165,7 +165,7 @@ extension RoonClient {
             }
 
             await service.register(id: "sync", title: "Bibliotheeksync") { [weak self] in
-                let raw = await self?.database.flatMap { try? $0.syncStateValue(forKey: "last_sync") } ?? nil
+                let raw = await self?.database.flatMap { try? $0.syncStateValue(forKey: "last_sync") }
                 return HealthChecks.syncAge(lastSync: raw.flatMap(DatabaseManager.isoFormatter.date(from:)))
             }
 
@@ -195,7 +195,7 @@ extension RoonClient {
                 guard let db = await self?.database else {
                     return HealthChecks.discoveryHealth(lastBatchDegraded: nil)
                 }
-                let degraded = (try? await db.lastBatchDegraded()) ?? nil
+                let degraded = (try? await db.lastBatchDegraded())
                 return HealthChecks.discoveryHealth(lastBatchDegraded: degraded)
             }
         }

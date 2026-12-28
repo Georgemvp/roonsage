@@ -14,7 +14,7 @@ extension DatabaseManager {
         }
     }
 
-    public func totalListens() async throws ->Int {
+    public func totalListens() async throws -> Int {
         try await pool.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM listening_history") ?? 0
         }
@@ -74,7 +74,7 @@ extension DatabaseManager {
         }
     }
 
-    public func recentListens(limit: Int = 50) async throws ->[ListenEntry] {
+    public func recentListens(limit: Int = 50) async throws -> [ListenEntry] {
         try await pool.read { db in
             let rows = try Row.fetchAll(db, sql: """
                 SELECT title, artist, album, zone_name, played_at
@@ -82,9 +82,9 @@ extension DatabaseManager {
             """, arguments: [limit])
             return rows.map {
                 ListenEntry(
-                    title:    $0["title"]     as String? ?? "",
-                    artist:   $0["artist"],
-                    album:    $0["album"],
+                    title: $0["title"]     as String? ?? "",
+                    artist: $0["artist"],
+                    album: $0["album"],
                     zoneName: $0["zone_name"],
                     playedAt: $0["played_at"] as String? ?? ""
                 )
@@ -127,10 +127,10 @@ extension DatabaseManager {
             """, arguments: [monthDay, thisYear, limit])
             return rows.map {
                 OnThisDayEntry(
-                    year:     $0["yr"]     as Int? ?? 0,
-                    title:    $0["title"]  as String? ?? "",
-                    artist:   $0["artist"],
-                    album:    $0["album"],
+                    year: $0["yr"]     as Int? ?? 0,
+                    title: $0["title"]  as String? ?? "",
+                    artist: $0["artist"],
+                    album: $0["album"],
                     playedAt: $0["played_at"] as String? ?? "")
             }
         }
@@ -193,7 +193,7 @@ extension DatabaseManager {
     /// Vroegste `played_at` van listens die NIET uit de opgegeven bron komen.
     /// Wordt als bovengrens gebruikt zodat de import de gaten vóór de lokale
     /// logging vult zonder de eigen Roon-listens te dupliceren.
-    public func earliestListen(excludingSource source: String) async throws ->String? {
+    public func earliestListen(excludingSource source: String) async throws -> String? {
         try await pool.read { db in
             try String.fetchOne(db, sql: """
                 SELECT MIN(played_at) FROM listening_history WHERE source <> ?
@@ -262,7 +262,7 @@ extension DatabaseManager {
         }
     }
 
-    public func importedListenCount(source: String) async throws ->Int {
+    public func importedListenCount(source: String) async throws -> Int {
         try await pool.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM listening_history WHERE source = ?", arguments: [source]) ?? 0
         }
@@ -306,7 +306,7 @@ extension DatabaseManager {
         }
     }
 
-    public func topArtistsListened(limit: Int = 20) async throws ->[(artist: String, count: Int)] {
+    public func topArtistsListened(limit: Int = 20) async throws -> [(artist: String, count: Int)] {
         try await pool.read { db in
             let rows = try Row.fetchAll(db, sql: """
                 SELECT artist, COUNT(*) as cnt FROM listening_history
@@ -326,7 +326,7 @@ extension DatabaseManager {
         public var tracksByDecade: [(decade: String, count: Int)]
     }
 
-    public func libraryStats() async throws ->LibraryStats {
+    public func libraryStats() async throws -> LibraryStats {
         try await pool.read { db in
             let totalTracks  = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tracks") ?? 0
             let totalArtists = try Int.fetchOne(db, sql: "SELECT COUNT(DISTINCT artist) FROM tracks WHERE artist IS NOT NULL") ?? 0
@@ -359,7 +359,7 @@ extension DatabaseManager {
     /// `libraryStats().topGenres` (capped at 20) this is the full vocabulary, so
     /// niche genres (jazz sub-styles, world, classical sub-genres) stay
     /// selectable when mapping a request to filters.
-    public func allGenres(limit: Int = 200) async throws ->[String] {
+    public func allGenres(limit: Int = 200) async throws -> [String] {
         try await pool.read { db in
             try String.fetchAll(db, sql: """
                 SELECT genre FROM track_genres
@@ -378,7 +378,7 @@ extension DatabaseManager {
     }
 
     @discardableResult
-    public func saveRecommendation(prompt: String, albums: [AlbumResult]) async throws ->Int64 {
+    public func saveRecommendation(prompt: String, albums: [AlbumResult]) async throws -> Int64 {
         try await pool.write { db in
             let iso = Self.isoFormatter.string(from: Date())
             try db.execute(sql: "INSERT INTO recommendation_history (prompt, created_at) VALUES (?, ?)", arguments: [prompt, iso])
@@ -393,7 +393,7 @@ extension DatabaseManager {
         }
     }
 
-    public func listRecommendations(limit: Int = 20) async throws ->[RecommendationSummary] {
+    public func listRecommendations(limit: Int = 20) async throws -> [RecommendationSummary] {
         try await pool.read { db in
             let rows = try Row.fetchAll(db, sql: """
                 SELECT h.id, h.prompt, h.created_at, COUNT(a.position) AS cnt
@@ -403,16 +403,16 @@ extension DatabaseManager {
             """, arguments: [limit])
             return rows.map {
                 RecommendationSummary(
-                    id:         $0["id"]         as Int64? ?? 0,
-                    prompt:     $0["prompt"]      as String? ?? "",
+                    id: $0["id"]         as Int64? ?? 0,
+                    prompt: $0["prompt"]      as String? ?? "",
                     albumCount: $0["cnt"]         as Int? ?? 0,
-                    createdAt:  $0["created_at"]  as String? ?? ""
+                    createdAt: $0["created_at"]  as String? ?? ""
                 )
             }
         }
     }
 
-    public func recommendationAlbums(id: Int64) async throws ->[AlbumResult] {
+    public func recommendationAlbums(id: Int64) async throws -> [AlbumResult] {
         try await pool.read { db in
             let rows = try Row.fetchAll(db, sql: """
                 SELECT album_key, album, artist, year, image_key
@@ -420,12 +420,12 @@ extension DatabaseManager {
             """, arguments: [id])
             return rows.map {
                 AlbumResult(
-                    albumKey:   $0["album_key"] as String? ?? "",
-                    album:      $0["album"]     as String? ?? "",
-                    artist:     $0["artist"],
-                    year:       $0["year"],
+                    albumKey: $0["album_key"] as String? ?? "",
+                    album: $0["album"]     as String? ?? "",
+                    artist: $0["artist"],
+                    year: $0["year"],
                     trackCount: 0,
-                    imageKey:   $0["image_key"]
+                    imageKey: $0["image_key"]
                 )
             }
         }
@@ -468,7 +468,7 @@ extension DatabaseManager {
         public var longestStreak: Int       // consecutive days with at least 1 listen
     }
 
-    public func yearInReview(year: Int) async throws ->YearStats {
+    public func yearInReview(year: Int) async throws -> YearStats {
         try await pool.read { db in
             let yearStr = "\(year)"
             let nextStr = "\(year + 1)"
@@ -600,7 +600,7 @@ extension DatabaseManager {
         }
     }
 
-    public func searchAlbums(query: String, limit: Int = 100, offset: Int = 0) async throws ->[AlbumResult] {
+    public func searchAlbums(query: String, limit: Int = 100, offset: Int = 0) async throws -> [AlbumResult] {
         try await pool.read { db in
             let sql: String
             let args: StatementArguments
@@ -625,19 +625,19 @@ extension DatabaseManager {
             let rows = try Row.fetchAll(db, sql: sql, arguments: args)
             return rows.map {
                 AlbumResult(
-                    albumKey:   $0["album_key"]   as String? ?? "",
-                    album:      $0["album"]        as String? ?? "",
-                    artist:     $0["artist"],
-                    year:       $0["year"],
+                    albumKey: $0["album_key"]   as String? ?? "",
+                    album: $0["album"]        as String? ?? "",
+                    artist: $0["artist"],
+                    year: $0["year"],
                     trackCount: $0["track_count"]  as Int? ?? 0,
-                    imageKey:   $0["image_key"]
+                    imageKey: $0["image_key"]
                 )
             }
         }
     }
 
     /// Every album by one exact artist, newest releases first.
-    public func albumsByArtist(_ name: String, limit: Int = 200) async throws ->[AlbumResult] {
+    public func albumsByArtist(_ name: String, limit: Int = 200) async throws -> [AlbumResult] {
         try await pool.read { db in
             let sql = """
                 SELECT album_key, album, artist, year, COUNT(*) as track_count, MAX(image_key) as image_key
@@ -650,12 +650,12 @@ extension DatabaseManager {
                 arguments: StatementArguments([name, limit] as [DatabaseValueConvertible]))
             return rows.map {
                 AlbumResult(
-                    albumKey:   $0["album_key"]   as String? ?? "",
-                    album:      $0["album"]        as String? ?? "",
-                    artist:     $0["artist"],
-                    year:       $0["year"],
+                    albumKey: $0["album_key"]   as String? ?? "",
+                    album: $0["album"]        as String? ?? "",
+                    artist: $0["artist"],
+                    year: $0["year"],
                     trackCount: $0["track_count"]  as Int? ?? 0,
-                    imageKey:   $0["image_key"]
+                    imageKey: $0["image_key"]
                 )
             }
         }
@@ -679,7 +679,7 @@ extension DatabaseManager {
     }
 
     /// Distinct library artists with track/album counts and a representative cover.
-    public func searchArtists(query: String, limit: Int = 200, offset: Int = 0) async throws ->[ArtistResult] {
+    public func searchArtists(query: String, limit: Int = 200, offset: Int = 0) async throws -> [ArtistResult] {
         try await pool.read { db in
             let base = """
                 SELECT artist,
@@ -702,10 +702,10 @@ extension DatabaseManager {
             let rows = try Row.fetchAll(db, sql: sql, arguments: args)
             return rows.map {
                 ArtistResult(
-                    name:       $0["artist"]      as String? ?? "",
+                    name: $0["artist"]      as String? ?? "",
                     trackCount: $0["track_count"] as Int? ?? 0,
                     albumCount: $0["album_count"] as Int? ?? 0,
-                    imageKey:   $0["image_key"]
+                    imageKey: $0["image_key"]
                 )
             }
         }

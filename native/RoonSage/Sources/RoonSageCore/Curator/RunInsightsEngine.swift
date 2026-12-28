@@ -151,7 +151,7 @@ public enum RunInsightsEngine {
         for fb in feedback {
             guard let rid = fb["run_id"] as? String,
                   let run = byRun[rid],
-                  (fb["in_order"] as? Bool ?? true) else { continue }
+                  fb["in_order"] as? Bool ?? true else { continue }
             joined += 1
             // Lines taken over from MediaSage have bare Plex numbers, new ones library ids.
             let heard = Set(((fb["heard_keys"] as? [String]) ?? []).map(TrackKey.internalID))

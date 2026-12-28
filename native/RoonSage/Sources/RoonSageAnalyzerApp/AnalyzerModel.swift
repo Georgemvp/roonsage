@@ -7,7 +7,7 @@ import Foundation
 import Observation
 import os
 import RoonSageCore
-import RoonSageUI
+import RoonSageLocalization
 import RoonSageWebApp
 import ServiceManagement
 
@@ -100,6 +100,8 @@ final class AnalyzerModel {
     private(set) var isWatchingFolder: Bool = false
     private(set) var localAddresses: [String] = []
     private(set) var isPausedAll: Bool = false
+    private(set) var llmConfigured: Bool = false
+    private(set) var llmModelLabel: String = ""
 
     private(set) var analyze: AnalyzeProgress?
     private(set) var isAnalyzing = false
@@ -425,13 +427,32 @@ final class AnalyzerModel {
         memoryUsageMB = Self.currentMemoryFootprintMB()
         localAddresses = Self.detectLocalIPv4Addresses()
         diagnostics = AnalyzerDiagnostics.shared.snapshot()
+        refreshLLMSummary()
         guard let store else { return }
-        let statsMaxAge: TimeInterval = isAnyWorkerActive ? 5 : 30
+        let statsMaxAge: TimeInterval = PipelineCoordinator.statsMaxAge(isActive: isAnyWorkerActive)
         Task { [weak self] in
             let s = await Task.detached(priority: .utility) { store.stats(maxAge: statsMaxAge) }.value
             guard let self else { return }
             self.stats = s
             self.publishFeatureRevision()
+        }
+    }
+
+    func refreshLLMSummary() {
+        guard !isDemoMode else {
+            llmConfigured = true
+            llmModelLabel = "Mistral 5 Flash"
+            return
+        }
+        Task { [weak self] in
+            let summary = await Task.detached(priority: .utility) { () -> (Bool, String) in
+                let llm = LLMConfigStore.load()
+                let configured = llm.provider == .ollama || !llm.apiKey.isEmpty
+                return (configured, llm.effectiveModel)
+            }.value
+            guard let self else { return }
+            self.llmConfigured = summary.0
+            self.llmModelLabel = summary.1
         }
     }
 
@@ -450,20 +471,24 @@ final class AnalyzerModel {
         diagnostics = AnalyzerDiagnostics.shared.snapshot()
     }
 
+    var stageFlags: PipelineCoordinator.StageFlags {
+        PipelineCoordinator.StageFlags(
+            audio: isAnalyzing,
+            loudness: isLoudnessBackfilling,
+            keys: isKeyBackfilling,
+            identity: isIdentityBackfilling,
+            lyrics: isLyricsBackfilling,
+            attributes: isBackfilling,
+            tags: isTagging,
+            mbGenres: isEnriching,
+            deezerGenres: isDeezerGenreEnriching,
+            popularity: isPopularityEnriching,
+            calibration: isCalibrating
+        )
+    }
+
     func activeStageNames() -> [String] {
-        var names: [String] = []
-        if isAnalyzing { names.append("audio") }
-        if isLoudnessBackfilling { names.append("loudness") }
-        if isKeyBackfilling { names.append("keys") }
-        if isIdentityBackfilling { names.append("identity") }
-        if isLyricsBackfilling { names.append("lyrics") }
-        if isBackfilling { names.append("attributes") }
-        if isTagging { names.append("tags") }
-        if isEnriching { names.append("mb_genres") }
-        if isDeezerGenreEnriching { names.append("deezer_genres") }
-        if isPopularityEnriching { names.append("popularity") }
-        if isCalibrating { names.append("calibration") }
-        return names
+        stageFlags.activeNames
     }
 
     private func startWatchdog() {
@@ -1522,7 +1547,7 @@ final class AnalyzerModel {
         let startedAt = ContinuousClock.now
         var hadError = false
         let existingCount = (try? await db.audioFeatureCount()) ?? 0
-        let storedCursor = (try? db.syncStateValue(forKey: "local_feature_sync_at")) ?? nil
+        let storedCursor = (try? db.syncStateValue(forKey: "local_feature_sync_at"))
         let since: String? = (existingCount > 0 && !(storedCursor ?? "").isEmpty) ? storedCursor : nil
 
         let diag = await Task.detached(priority: .utility) { () -> (DatabaseManager.AudioFeatureDiagnostic?, Bool, String?) in
@@ -2075,13 +2100,18 @@ private final class CLAPBox: @unchecked Sendable {
 
 /// Measures main-thread scheduling latency every 500 ms from a background timer
 /// and reports hitches >= 150 ms directly to `AnalyzerDiagnostics`.
+/// Uses `SuspendingClock` and a wake-jump guard so macOS sleep / App Nap never
+/// creates false multi-second UI freeze alerts.
 final class MainThreadWatchdog: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.roonsage.analyzer.watchdog", qos: .utility)
     private let activeStages: @MainActor @Sendable () -> [String]
     private var timer: (any DispatchSourceTimer)?
-    /// When the ping that is still waiting for the main thread was sent; nil when none is. Read and written on the
-    /// timer's queue and on the main thread.
-    private let sentPing = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
+    private struct PingState {
+        var sentPing: SuspendingClock.Instant?
+        var lastTick: SuspendingClock.Instant?
+    }
+    /// Read and written on the timer's queue and on the main thread.
+    private let state = OSAllocatedUnfairLock<PingState>(initialState: PingState())
 
     init(activeStages: @escaping @MainActor @Sendable () -> [String]) {
         self.activeStages = activeStages
@@ -2101,22 +2131,39 @@ final class MainThreadWatchdog: @unchecked Sendable {
     func stop() {
         timer?.cancel()
         timer = nil
-        sentPing.withLock { $0 = nil }
+        state.withLock { $0 = PingState() }
     }
 
     private func tick() {
-        let sentAt = ContinuousClock.now
-        let waitingSince = sentPing.withLock { ping -> ContinuousClock.Instant? in
-            if ping == nil { ping = sentAt; return nil }
-            return ping
+        let sentAt = SuspendingClock.now
+        let (waitingSince, wakeJump) = state.withLock { st -> (SuspendingClock.Instant?, Bool) in
+            let jumped: Bool
+            if let prev = st.lastTick {
+                let dt = prev.duration(to: sentAt)
+                let gapMs = Double(dt.components.seconds) * 1_000.0 + Double(dt.components.attoseconds) / 1e15
+                jumped = gapMs > 1_500
+            } else {
+                jumped = false
+            }
+            st.lastTick = sentAt
+            if jumped {
+                st.sentPing = nil
+                return (nil, true)
+            }
+            if st.sentPing == nil {
+                st.sentPing = sentAt
+                return (nil, false)
+            }
+            return (st.sentPing, false)
         }
+        if wakeJump { return }
         if let waitingSince {
             // Previous ping still blocked on the main thread — wait until it drains
             // or log once if it has already stalled >= 1500 ms.
             let d = waitingSince.duration(to: sentAt)
             let ms = Double(d.components.seconds) * 1_000.0 + Double(d.components.attoseconds) / 1e15
             if ms >= 1_500 {
-                sentPing.withLock { if $0 != nil { $0 = sentAt } }
+                state.withLock { if $0.sentPing != nil { $0.sentPing = sentAt } }
                 AnalyzerDiagnostics.shared.recordUIHitch(durationMs: ms, activeStages: ["main-thread-blocked"])
             }
             return
@@ -2125,7 +2172,7 @@ final class MainThreadWatchdog: @unchecked Sendable {
         DispatchQueue.main.async { [weak self] in
             let d = sentAt.duration(to: .now)
             let ms = Double(d.components.seconds) * 1_000.0 + Double(d.components.attoseconds) / 1e15
-            self?.sentPing.withLock { $0 = nil }
+            self?.state.withLock { $0.sentPing = nil }
             if ms >= 150 {
                 let stages = MainActor.assumeIsolated { stagesProvider() }
                 AnalyzerDiagnostics.shared.recordUIHitch(durationMs: ms, activeStages: stages)

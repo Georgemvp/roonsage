@@ -187,7 +187,7 @@ public final class UnifiedAPIRouter: Sendable {
                 if let lb = d["listenbrainz_user"] as? String { UserDefaults.standard.set(lb, forKey: "listenbrainz_user") }
                 var llm = LLMConfigStore.load()
                 var llmChanged = false
-                if let pStr = d["llm_provider"] as? String, 
+                if let pStr = d["llm_provider"] as? String,
                    let prov = LLMConfig.Provider.allCases.first(where: { $0.rawValue.lowercased() == pStr.lowercased() }) {
                     llm.provider = prov; llmChanged = true
                 }

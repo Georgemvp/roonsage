@@ -1,7 +1,7 @@
 import AnalyzerCore
 import AppKit
 import CoreImage.CIFilterBuiltins
-import RoonSageUI
+import RoonSageLocalization
 import SwiftUI
 
 /// Uniform translucent card container used across all Analyzer v2 screens.
@@ -113,7 +113,7 @@ struct PipelineRow: View {
                 Spacer(minLength: 12)
 
                 VStack(alignment: .trailing, spacing: 1) {
-                    Text("\(done) / \(total)")
+                    Text("\(AnalyzerFormatters.number(done)) / \(AnalyzerFormatters.number(total))")
                         .font(.caption.monospacedDigit().weight(.medium))
                     Text("\(Int((fraction * 100).rounded()))%")
                         .font(.caption2.monospacedDigit())
@@ -121,7 +121,10 @@ struct PipelineRow: View {
                 }
 
                 if let actionLabel, let action {
-                    Button(actionLabel, action: action)
+                    let label = (!isActive && fraction >= 0.999 && total > 0 && actionLabel == LS("analyzer.action.run"))
+                        ? LS("analyzer.action.recheck")
+                        : actionLabel
+                    Button(label, action: action)
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         .disabled(actionDisabled)
@@ -206,15 +209,44 @@ struct CopyButton: View {
 }
 
 enum AnalyzerFormatters {
+    private static func activeLocale() -> Locale {
+        LocalePreference.current.locale ?? .current
+    }
+
+    static func number(_ value: Int) -> String {
+        let f = NumberFormatter()
+        f.locale = activeLocale()
+        f.numberStyle = .decimal
+        return f.string(from: NSNumber(value: value)) ?? "\(value)"
+    }
+
     static func bytes(_ bytes: Int64) -> String {
-        let f = ByteCountFormatter()
-        f.countStyle = .file
-        return f.string(fromByteCount: max(0, bytes))
+        let clamped = max(0, bytes)
+        return clamped.formatted(.byteCount(style: .file).locale(activeLocale()))
+    }
+
+    static func localTime(_ isoString: String) -> String {
+        let isoFrac = ISO8601DateFormatter()
+        isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let isoPlain = ISO8601DateFormatter()
+        isoPlain.formatOptions = [.withInternetDateTime]
+        guard let date = isoFrac.date(from: isoString) ?? isoPlain.date(from: isoString) else {
+            return isoString
+        }
+        let cal = Calendar.current
+        let f = DateFormatter()
+        f.locale = activeLocale()
+        if cal.isDateInToday(date) {
+            f.dateFormat = "HH:mm:ss"
+        } else {
+            f.dateFormat = "MMM d, HH:mm"
+        }
+        return f.string(from: date)
     }
 
     static func tracksPerHour(_ filesPerSecond: Double) -> String {
         let perHour = Int((filesPerSecond * 3600).rounded())
-        return "\(perHour)"
+        return number(perHour)
     }
 
     /// Progress of a round. In a library that is already analysed only the number of files looked at moves.

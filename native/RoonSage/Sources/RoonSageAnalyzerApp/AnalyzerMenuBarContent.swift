@@ -1,11 +1,11 @@
 import AppKit
 import RoonSageCore
-import RoonSageUI
+import RoonSageLocalization
 import SwiftUI
 
 @MainActor
 struct AnalyzerMenuBarContent: View {
-    var onOpenMain: (() -> Void)? = nil
+    var onOpenMain: (() -> Void)?
     @Environment(AnalyzerModel.self) private var model
     @Environment(AnalyzerUpdater.self) private var updater
     @Environment(RoonClient.self) private var client

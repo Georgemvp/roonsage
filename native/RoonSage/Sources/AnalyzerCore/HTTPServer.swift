@@ -483,10 +483,21 @@ public final class HTTPServer: @unchecked Sendable {
 
     // MARK: - Response writers
 
+    private static let securityHeaders: [String: String] = [
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "X-Frame-Options": "DENY",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    ]
+
     private func sendRaw(_ conn: NWConnection, status: String, headers: [String: String],
                          body: Data, headOnly: Bool = false) {
         var header = "HTTP/1.1 \(status)\r\n"
         for (k, v) in headers { header += "\(k): \(v)\r\n" }
+        for (k, v) in Self.securityHeaders where headers[k] == nil {
+            header += "\(k): \(v)\r\n"
+        }
         header += "Content-Length: \(body.count)\r\n"
         header += "Connection: close\r\n\r\n"
         var out = Data(header.utf8)
@@ -517,6 +528,9 @@ public final class HTTPServer: @unchecked Sendable {
 
         var header = "HTTP/1.1 \(status)\r\n"
         for (k, v) in headers { header += "\(k): \(v)\r\n" }
+        for (k, v) in Self.securityHeaders where headers[k] == nil {
+            header += "\(k): \(v)\r\n"
+        }
         header += "Content-Length: \(totalLength)\r\n"
         header += "Connection: close\r\n\r\n"
 

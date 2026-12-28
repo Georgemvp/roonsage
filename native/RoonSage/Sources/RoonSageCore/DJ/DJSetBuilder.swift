@@ -89,13 +89,11 @@ public struct DJSetBuilder {
 
         let artist = c.artist ?? ""
         var artistPen = 0.0
-        if recentArtists.suffix(3).contains(artist) { artistPen = 0.6 }
-        else if recentArtists.contains(artist) { artistPen = 0.2 }
+        if recentArtists.suffix(3).contains(artist) { artistPen = 0.6 } else if recentArtists.contains(artist) { artistPen = 0.2 }
 
         var harmonic = 0.0
         if let prev = prevCamelot, !c.camelot.isEmpty {
-            if c.camelot == prev { harmonic = -0.05 }
-            else if Camelot.compatible(prev).contains(c.camelot) { harmonic = -0.25 }
+            if c.camelot == prev { harmonic = -0.05 } else if Camelot.compatible(prev).contains(c.camelot) { harmonic = -0.25 }
         }
 
         // Loudness continuity (F3): a SMALL nudge away from big perceived-level jumps

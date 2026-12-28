@@ -60,8 +60,8 @@ private final class BundleToken {}
 /// (now fixed in build-release.sh). We replicate SwiftPM's own search but fall back
 /// to `.main` so a missing/misplaced bundle degrades to the base (Dutch) strings
 /// instead of a SIGTRAP at launch.
-let uiBundle: Bundle = {
-    let bundleName = "RoonSage_RoonSageUI"
+public let uiBundle: Bundle = {
+    let bundleNames = ["RoonSage_RoonSageLocalization", "RoonSage_RoonSageUI"]
     let candidates = [
         Bundle.main.resourceURL,                                   // .app/Contents/Resources
         Bundle(for: BundleToken.self).resourceURL,
@@ -71,9 +71,11 @@ let uiBundle: Bundle = {
         Bundle(for: BundleToken.self).resourceURL?.deletingLastPathComponent(),
         Bundle(for: BundleToken.self).bundleURL.deletingLastPathComponent(),   // next to the .xctest
     ]
-    for base in candidates.compactMap({ $0 }) {
-        if let bundle = Bundle(url: base.appendingPathComponent("\(bundleName).bundle")) {
-            return bundle
+    for bundleName in bundleNames {
+        for base in candidates.compactMap({ $0 }) {
+            if let bundle = Bundle(url: base.appendingPathComponent("\(bundleName).bundle")) {
+                return bundle
+            }
         }
     }
     return .main

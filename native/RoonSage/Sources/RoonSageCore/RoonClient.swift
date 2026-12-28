@@ -924,8 +924,7 @@ public final class RoonClient {
     /// connection (and thus a controllable zone list) is available.
     public func ensureConnected(timeout: TimeInterval = 6) async -> Bool {
         if connectionState.isConnected { return true }
-        if isRemote { await startServerMode() }
-        else {
+        if isRemote { await startServerMode() } else {
             guard let host = savedHost else { return false }
             await connect(host: host, port: savedPort)
         }
@@ -1300,9 +1299,7 @@ public final class RoonClient {
             for s in seeks {
                 guard let zid = s["zone_id"] as? String else { continue }
                 let seekPos: Double?
-                if let pos = s["seek_position"] as? Double { seekPos = pos }
-                else if let pos = s["seek_position"] as? Int { seekPos = Double(pos) }
-                else { seekPos = nil }
+                if let pos = s["seek_position"] as? Double { seekPos = pos } else if let pos = s["seek_position"] as? Int { seekPos = Double(pos) } else { seekPos = nil }
                 if let seekPos {
                     liveSeek[zid] = seekPos
                     if let zone = zoneMap[zid], let np = zone.nowPlaying {
@@ -1404,4 +1401,3 @@ public final class RoonClient {
         }
     }
 }
-

@@ -200,8 +200,7 @@ public final class LibraryWalker {
                 let key = TrackIdentity.matchKey(artist: meta.artist, album: meta.album, title: meta.title)
                 let row = store.rowState(matchKey: key)
                 if Self.isMoved(row: row, path: url.path) {
-                    do { try store.relink(matchKey: key, path: url.path, mtime: mtime); relinked += 1 }
-                    catch { AnalyzerIssues.shared.record("write", "new path \(url.path): \(error)") }
+                    do { try store.relink(matchKey: key, path: url.path, mtime: mtime); relinked += 1 } catch { AnalyzerIssues.shared.record("write", "new path \(url.path): \(error)") }
                 }
                 guard case .analyze(let mode) = Self.decide(row: row,
                                                             path: url.path, mtime: mtime,

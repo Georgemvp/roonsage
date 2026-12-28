@@ -220,7 +220,7 @@ extension RoonClient {
                 guard let self else { return .skipped }
                 let url = await self.analyzerURL.trimmingCharacters(in: .whitespaces)
                 let rev = await self.featuresRevision
-                let lastRev = await (try? self.database?.syncStateValue(forKey: "features_synced_revision")) ?? nil
+                let lastRev = await (try? self.database?.syncStateValue(forKey: "features_synced_revision"))
                 let tracks = await self.trackCount
 
                 var settled = false
@@ -268,7 +268,7 @@ extension RoonClient {
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return }
         let db = database
-        _ = await Task.detached { () -> Void in
+        _ = await Task.detached { () in
             guard let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
             let nodes: [(genre: String, parent: String?, mbid: String?)] = arr.compactMap { o in
                 guard let g = o["genre"] as? String, !g.isEmpty else { return nil }
@@ -435,9 +435,7 @@ extension RoonClient {
             func rank(_ c: DatabaseManager.DJCandidate) -> Double {
                 let bpmPen = abs(c.bpm - bpm) / 4.0
                 let harm: Double
-                if !camelot.isEmpty, c.camelot == camelot { harm = 0.2 }
-                else if compatible.contains(c.camelot) { harm = 0.0 }
-                else { harm = 1.0 }
+                if !camelot.isEmpty, c.camelot == camelot { harm = 0.2 } else if compatible.contains(c.camelot) { harm = 0.0 } else { harm = 1.0 }
                 return bpmPen + harm - c.energy * 0.1
             }
             return cands.filter { $0.id != excludeID }

@@ -613,8 +613,8 @@ extension RoonClient {
     // with real genres, calibrated moods, confidence-gated tempo, key mode and
     // period; bumping the keys regenerates every cached title/desc under it.
     // (`v2` bump history: prompt steered toward the sonic profile.)
-    private static func titleKey(_ id: String) -> String  { "artistradio.title.v3.\(id)" }
-    private static func descKey(_ id: String) -> String   { "artistradio.desc.v3.\(id)" }
+    private static func titleKey(_ id: String) -> String { "artistradio.title.v3.\(id)" }
+    private static func descKey(_ id: String) -> String { "artistradio.desc.v3.\(id)" }
     private static func descSigKey(_ id: String) -> String { "artistradio.descsig.v3.\(id)" }
     /// The sonic-profile signature the cached TITLE was generated for. When the
     /// station's measured character drifts past this band-fingerprint, the title
@@ -625,7 +625,7 @@ extension RoonClient {
     /// overhaul). Earlier bump (`v2`): claims only had to clear 0.45 and
     /// `clampTitle` didn't peel Dutch connectors yet.
     private static func titleSigKey(_ id: String) -> String { "artistradio.titlesig.v3.\(id)" }
-    static func qobuzIDKey(_ id: String) -> String        { "artistradio.qobuzid.\(id)" }
+    static func qobuzIDKey(_ id: String) -> String { "artistradio.qobuzid.\(id)" }
 
     /// The cached AI title for a radio id, or nil when none has been generated yet
     /// (so the management list falls back to the display label).
@@ -754,7 +754,6 @@ extension RoonClient {
         return (usable ? cached! : plan.fallback.title,
                 (plan.cachedDesc?.isEmpty == false) ? plan.cachedDesc! : plan.fallback.description)
     }
-
 
     /// A compact Dutch summary of the selection's sonic character — dominant
     /// tags/genres, top moods, energy band and tempo — fed to the title prompt so
@@ -886,8 +885,7 @@ extension RoonClient {
         }
         if modes.count >= 4 {
             let minorShare = Double(modes.filter { $0 }.count) / Double(modes.count)
-            if minorShare >= 0.65 { parts.append("overwegend mineur") }
-            else if minorShare <= 0.35 { parts.append("overwegend majeur") }
+            if minorShare >= 0.65 { parts.append("overwegend mineur") } else if minorShare <= 0.35 { parts.append("overwegend majeur") }
         }
 
         // Period: p10–p90 of the (sanity-clamped) release years, when enough

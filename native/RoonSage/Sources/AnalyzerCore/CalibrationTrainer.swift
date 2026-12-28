@@ -79,10 +79,7 @@ public enum CalibrationTrainer {
 
         init(from decoder: Decoder) throws {
             let c = try decoder.singleValueContainer()
-            if c.decodeNil() { self = .null }
-            else if let d = try? c.decode(Double.self) { self = .number(d) }
-            else if let s = try? c.decode(String.self) { self = .string(s) }
-            else { self = .null }
+            if c.decodeNil() { self = .null } else if let d = try? c.decode(Double.self) { self = .number(d) } else if let s = try? c.decode(String.self) { self = .string(s) } else { self = .null }
         }
 
         func encode(to encoder: Encoder) throws {

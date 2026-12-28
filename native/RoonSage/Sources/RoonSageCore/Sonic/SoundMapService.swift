@@ -93,7 +93,7 @@ extension DatabaseManager {
                 data.withUnsafeBytes { flat.append(contentsOf: $0.bindMemory(to: Float.self)) }
             }
             return keys.isEmpty ? nil : FeatureVectors(keys: keys, flat: flat, dim: dim)
-        }) ?? nil
+        })
     }
 
     func setSoundMapVersion(_ version: String) async throws {

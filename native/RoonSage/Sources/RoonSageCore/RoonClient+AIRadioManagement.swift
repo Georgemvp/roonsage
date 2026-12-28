@@ -104,8 +104,7 @@ extension RoonClient {
 
     /// Hide/show one AI radio on the main Radio's screen (server-of-record).
     public func setAIRadioHidden(_ id: String, _ on: Bool) async {
-        if isRemote { await postAIRadioChange(.init(id: id, hidden: on)) }
-        else { setRadioHidden(id, on) }
+        if isRemote { await postAIRadioChange(.init(id: id, hidden: on)) } else { setRadioHidden(id, on) }
         // Nudge the main Radio's screen to re-filter on return (both paths: local
         // set, or the remote POST whose result the next /radio-hidden fetch reads).
         radioVisibilityRevision &+= 1

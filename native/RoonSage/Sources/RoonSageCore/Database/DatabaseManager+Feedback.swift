@@ -50,9 +50,9 @@ extension DatabaseManager {
             return rows.map {
                 FeedbackEntry(
                     matchKey: $0["match_key"] as String? ?? "",
-                    title:    $0["title"],
-                    artist:   $0["artist"],
-                    kind:     $0["kind"] as String? ?? ""
+                    title: $0["title"],
+                    artist: $0["artist"],
+                    kind: $0["kind"] as String? ?? ""
                 )
             }
         }

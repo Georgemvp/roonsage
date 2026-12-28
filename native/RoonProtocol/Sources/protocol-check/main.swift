@@ -135,14 +135,12 @@ do {
 section("SOOD rejects bad input")
 do {
     var badPrefix = false
-    do { _ = try SOODMessage(parsing: Data("NOPE".utf8)) }
-    catch { badPrefix = (error as? SOODMessage.ParseError) == .badPrefix }
+    do { _ = try SOODMessage(parsing: Data("NOPE".utf8)) } catch { badPrefix = (error as? SOODMessage.ParseError) == .badPrefix }
     expect(badPrefix, "bad prefix throws .badPrefix")
 
     var truncated = false
     let t = Data([0x53, 0x4F, 0x4F, 0x44, 0x02, 0x52, 0x04, 0x6E, 0x61, 0x6D, 0x65, 0x00, 0x10])
-    do { _ = try SOODMessage(parsing: t) }
-    catch { truncated = (error as? SOODMessage.ParseError) == .truncated }
+    do { _ = try SOODMessage(parsing: t) } catch { truncated = (error as? SOODMessage.ParseError) == .truncated }
     expect(truncated, "truncated value throws .truncated")
 }
 

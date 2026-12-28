@@ -41,7 +41,7 @@ extension DatabaseManager {
                 if let v = r["artist"] as String? { o["a"] = v }
                 if let v = r["album"] as String? { o["al"] = v }
                 if let v = r["year"] as Int? { o["y"] = v }
-                if (r["is_live"] as Bool? ?? false) { o["l"] = 1 }
+                if r["is_live"] as Bool? ?? false { o["l"] = 1 }
                 if let v = r["match_key"] as String? { o["mk"] = v }
                 if let v = r["image_key"] as String? { o["ik"] = v }
                 // Album fingerprint groups tracks into albums on the importing
