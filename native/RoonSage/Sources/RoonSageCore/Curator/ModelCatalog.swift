@@ -94,6 +94,12 @@ public enum ModelCatalog {
         return known.first { host == $0.key || host.hasSuffix("." + $0.key) }?.value ?? "custom"
     }
 
+    /// The model to ask when `config`'s model thinks without end; nil when there is no need or no known choice.
+    static func withoutReasoning(_ config: LLMConfig) -> String? {
+        guard reasoningEffort(model: config.effectiveModel) != nil, vendor(of: config) == "mistral" else { return nil }
+        return "mistral-small-latest"
+    }
+
     static func reasoningEffort(model: String) -> String? {
         entries.first { $0.model == model }?.effort
     }

@@ -79,6 +79,9 @@ public enum LLMConfigStore {
         d.set(c.model, forKey: "llm_model")
         if !c.apiKey.isEmpty {
             KeychainStore.save(key: "llm_apikey_\(c.provider.rawValue)", value: c.apiKey)
+            if c.provider == .custom, let origin = LLMKeyBinding.origin(c.baseURL) {
+                LLMKeyBinding.origins = (LLMKeyBinding.origins ?? []).union([origin])
+            }
         }
     }
 
@@ -390,7 +393,14 @@ public actor LLMClient {
         var totalCompletion = 0
         var retried = false
         for attempt in 0..<2 {
-            let cap = attempt == 0 ? maxTokens : max(maxTokens * 2, 8192)
+            var cap = attempt == 0 ? maxTokens : max(maxTokens * 2, 8192)
+            var config = config
+            // A model that thought until its room was gone does it again: ask one that does not think.
+            if attempt == 1, let fallback = ModelCatalog.withoutReasoning(config) {
+                Log.warning("LLM: \(config.effectiveModel) ran out of room while thinking; asking \(fallback)", category: .network)
+                config.model = fallback
+                cap = max(maxTokens, 8192)
+            }
             let res = try await completeOnceWithUsage(
                 system: system, user: user, config: config,
                 jsonMode: jsonMode, temperature: temperature, maxTokens: cap, timeout: timeout, purpose: purpose
@@ -672,9 +682,10 @@ public actor LLMClient {
         return body
     }
 
-    /// Output room for a reasoning model: thinking counts towards `max_tokens`, and a 25-track mix has
-    /// used 17,300 tokens. A normal cap ends the answer before it starts.
-    static let reasoningMaxTokens = 32_000
+    /// Output room for a reasoning model: thinking counts towards `max_tokens` (this is what the model writes,
+    /// not the context it reads). Of 90 mixes the longest good answer was 22,913 tokens; the ones that went
+    /// past that never finished, so more room only means waiting longer.
+    static let reasoningMaxTokens = 24_000
 
     /// Temperature and output cap for an OpenAI-shaped request. Mistral's reasoning models steer with
     /// `reasoning_effort` instead and answer a `temperature` with HTTP 400.

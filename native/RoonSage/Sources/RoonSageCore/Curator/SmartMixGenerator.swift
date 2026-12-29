@@ -585,8 +585,8 @@ public enum SmartMixGenerator {
         if VarietyEngine.wantsNoVocals(prompt) { parts.append("Only instrumental tracks: no vocals or singing.") }
         if let quota {
             parts.append("Aim for about \(quota[ListenerBalance.heard] ?? 0) heard, \(quota[ListenerBalance.artist] ?? 0) artist "
-                + "and \(quota[ListenerBalance.new] ?? 0) new tracks: count the notes in [brackets]. Every part has to be there, "
-                + "the new ones too.")
+                + "and \(quota[ListenerBalance.new] ?? 0) new tracks, by the notes in [brackets]. An estimate is enough, do not count: "
+                + "the balance is settled afterwards. Every part has to be there, the new ones too.")
         }
         if !pinnedTracks.isEmpty {
             parts.append("The listener keeps these tracks. Do not pick them again; choose what sits well next to them:\n"
@@ -596,12 +596,15 @@ public enum SmartMixGenerator {
         let system = curatorPrompt(picks: oversample, onePerArtist: !artistsAreFilter, dutch: isDutch)
         let user = parts.joined(separator: "\n\n")
 
+        // Thinking grows with the number of picks; other models only need room for the answer.
+        let room = ModelCatalog.reasoningEffort(model: llmConfig.effectiveModel) == nil ? 8192 : min(max(8192, oversample * 600), 40_000)
+
         var best = MixSelection.Outcome()
         var received = 0
         for attempt in 1...2 {
             let reply: LLMClient.CompletionWithUsage
             do {
-                reply = try await askAI(system, user, 8192)
+                reply = try await askAI(system, user, room)
             } catch {
                 throw MixError.aiFailed(error.localizedDescription)
             }
