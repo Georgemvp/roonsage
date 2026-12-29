@@ -21,6 +21,12 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-29, branch `feat/audit-upgrade-3.8`: analyzer 3.12.0 — vernieuwde glazen DJ-hostkaart die automatisch rouleert door verschillende gecategoriseerde feitjes.**
+- **Gecategoriseerde feit- & triviakaarten (`LibraryEnrichment.swift`, `DJHost.swift`):** `EnrichedFactCard` / `factCards(dutch:)` / `triviaCards(dutch:)` splitsen MusicBrainz, Genius, Discogs, Deezer, Last.fm en TheAudioDB in aparte gelabelde kaartjes (*Artiest*, *Opname*, *Credits*, *Verband*, *Album*, *Uitgave*, *Albumcredits*, *Bezetting*, *Sfeer & stijl*, *Populariteit*, *Verhaal*, *Over het album*, *Biografie*). `DJHost.buildCards` combineert die met de AI-DJ-intro, *Jouw bibliotheek* en (ook gecachete) Wikipedia-kaartjes (max. 8 unieke kaarten; cache-versie `v5`).
+- **API (`Routes+ListeningRoom.swift`):** `GET /api/dj/host` levert nu naast `text`/`ai` ook `cards` (`tag`, `source`, `text`, `ai`).
+- **Glazen carrouselkaart (`nowplaying.js`, `style.css`, `i18n.js`, `index.html`):** compacte frosted-glass kaart met categorie- en bronbadge, `‹ / ›`-knoppen, teller (`1/7`), klikbare puntjes, subtiele voortgangsbalk (18 s voor AI-verhaal, 13 s per feitje), klik-om-door-te-gaan, automatisch pauzeren bij hover/focus, shimmer-skeleton tijdens AI-denken en `prefers-reduced-motion`-respect. Voorlezen spreekt alleen kaart 1 uit. Cache-buster `/style.css?v=3.12.0`.
+- **Bewijs:** `node --check` OK, `i18n.js` 3/3 nieuwe EN/NL-sleutels, `check-localization.sh --strict` 0/0/0 op 1.633 keys, SwiftLint 0 waarschuwingen, `swift build -Xswiftc -strict-concurrency=complete` groen, `ListeningRoomTests` + `UnifiedAPITests` + `EditorialClientTests` + `MaintenanceTests`: **63/63** (1 opt-in skip, 0 fouten; incl. `testDJHostReturnsMultipleCategorizedCardsForRotation`).
+
 **2026-12-29, branch `feat/audit-upgrade-3.8`: analyzer 3.11.3 — directe afspeelknoppen in Klank-AI (`▶ Speel alles af`, `Open in AI Studio`, en `▶` per nummer).**
 - **Afspeelknop per nummer (`ui.js`, `app.js`):** nieuwe `setTrackPlay`-hook + compacte `▶`-knop (`track-play`) op elke nummerrij met `rating_key`, naast `♡` en `…`.
 - **Resultaatbalk in Klank-AI (`search.js`):** boven de resultaten van *Op klank*, *Op naam*, *Klinkt als* en *Wat past hierna?* staan nu **`▶ Speel alles af`** en **`Open in AI Studio`**.

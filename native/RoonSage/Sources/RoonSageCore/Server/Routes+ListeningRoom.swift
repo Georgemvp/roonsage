@@ -32,7 +32,10 @@ extension UnifiedAPIRouter {
             guard let resolved = track else { return Self.jsonResponse(["text": NSNull(), "ai": false]) }
             let style = query["style"].flatMap(DJHost.Style.init) ?? .facts
             let line = await host.line(for: resolved, after: byID[ids[1]], style: style, dutch: query["lang"] == "nl", database: database)
-            return Self.jsonResponse(["text": Self.orNull(line?.text), "ai": line?.ai ?? false])
+            let cards: [[String: Any]] = line?.cards.map { c in
+                ["tag": c.tag, "source": Self.orNull(c.source), "text": c.text, "ai": c.ai]
+            } ?? []
+            return Self.jsonResponse(["text": Self.orNull(line?.text), "ai": line?.ai ?? false, "cards": cards])
         }
 
         if method == "GET", path == "/api/enrichment/status" {

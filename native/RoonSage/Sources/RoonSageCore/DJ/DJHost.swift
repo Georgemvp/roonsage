@@ -22,10 +22,13 @@ public actor DJHost {
         public var artistNote: String?
         public var factSentences: [String] = []
         public var extraNotes: [String] = []
+        public var factCards: [EnrichedFactCard] = []
+        public var triviaCards: [EnrichedFactCard] = []
 
         public init(label: String? = nil, genres: [String] = [], songNote: String? = nil,
                     albumNote: String? = nil, artistNote: String? = nil,
-                    factSentences: [String] = [], extraNotes: [String] = []) {
+                    factSentences: [String] = [], extraNotes: [String] = [],
+                    factCards: [EnrichedFactCard] = [], triviaCards: [EnrichedFactCard] = []) {
             self.label = label
             self.genres = genres
             self.songNote = songNote
@@ -33,6 +36,8 @@ public actor DJHost {
             self.artistNote = artistNote
             self.factSentences = factSentences
             self.extraNotes = extraNotes
+            self.factCards = factCards
+            self.triviaCards = triviaCards
         }
 
         public var notes: [String] {
@@ -56,9 +61,30 @@ public actor DJHost {
         var names: [String] = []
     }
 
+    public struct Card: Sendable, Equatable {
+        public let tag: String
+        public let source: String?
+        public let text: String
+        public let ai: Bool
+
+        public init(tag: String, source: String?, text: String, ai: Bool) {
+            self.tag = tag
+            self.source = source
+            self.text = text
+            self.ai = ai
+        }
+    }
+
     public struct Line: Sendable, Equatable {
         public let text: String
         public let ai: Bool
+        public let cards: [Card]
+
+        public init(text: String, ai: Bool, cards: [Card] = []) {
+            self.text = text
+            self.ai = ai
+            self.cards = cards
+        }
     }
 
     typealias Ask = @Sendable (_ system: String, _ user: String) async -> String?
@@ -96,34 +122,38 @@ public actor DJHost {
 
         async let enrichedTask = LibraryEnricher.enrich(track: track, dutch: dutch, database: database, config: cfg, interactive: true)
 
-        let wantWiki = style != .facts && cfg.mode != .off && cfg.wikipediaEnabled
-        async let songNote: String? = wantWiki ? cachedWikiNote(
+        let fetchWiki = style != .facts && cfg.mode != .off && cfg.wikipediaEnabled
+        let readCachedWiki = cfg.mode != .off && cfg.wikipediaEnabled
+        async let songNote: String? = readCachedWiki ? cachedWikiNote(
             entityType: "dj_song",
             entityKey: "\(artist.lowercased())|\(cleanSong.lowercased())",
             kind: kind,
             database: database,
             maxAgeDays: cfg.ttlDays,
-            skip: cleanSong.isEmpty || artist.isEmpty
+            skip: cleanSong.isEmpty || artist.isEmpty,
+            cacheOnly: !fetchWiki
         ) {
             await fetchSongSummary(song: cleanSong, artist: artist, dutch: dutch)
         } : nil
-        async let albumNote: String? = wantWiki ? cachedWikiNote(
+        async let albumNote: String? = readCachedWiki ? cachedWikiNote(
             entityType: "dj_album",
             entityKey: "\(artist.lowercased())|\(cleanAlbum.lowercased())",
             kind: kind,
             database: database,
             maxAgeDays: cfg.ttlDays,
-            skip: cleanAlbum.isEmpty || artist.isEmpty || OriginalYears.isCollection(track.album)
+            skip: cleanAlbum.isEmpty || artist.isEmpty || OriginalYears.isCollection(track.album),
+            cacheOnly: !fetchWiki
         ) {
             await fetchAlbumSummary(album: cleanAlbum, artist: artist, dutch: dutch)
         } : nil
-        async let artistNote: String? = wantWiki ? cachedWikiNote(
+        async let artistNote: String? = readCachedWiki ? cachedWikiNote(
             entityType: "dj_artist",
             entityKey: artist.lowercased(),
             kind: kind,
             database: database,
             maxAgeDays: cfg.ttlDays,
-            skip: artist.isEmpty
+            skip: artist.isEmpty,
+            cacheOnly: !fetchWiki
         ) {
             await fetchArtistSummary(artist: artist, dutch: dutch)
         } : nil
@@ -136,7 +166,9 @@ public actor DJHost {
             albumNote: await albumNote,
             artistNote: await artistNote,
             factSentences: bundle.factSentences(dutch: dutch),
-            extraNotes: bundle.backgroundNotes(includeBio: style != .facts, dutch: dutch)
+            extraNotes: bundle.backgroundNotes(includeBio: style != .facts, dutch: dutch),
+            factCards: bundle.factCards(dutch: dutch),
+            triviaCards: bundle.triviaCards(dutch: dutch)
         )
     }
 
@@ -179,6 +211,7 @@ public actor DJHost {
         database: DatabaseManager,
         maxAgeDays: Int,
         skip: Bool,
+        cacheOnly: Bool = false,
         fetch: @Sendable () async -> String?
     ) async -> String? {
         guard !skip, !entityKey.isEmpty else { return nil }
@@ -186,7 +219,7 @@ public actor DJHost {
         case .fresh(let editorial):
             return editorial?.body
         case .stale, .missing:
-            break
+            if cacheOnly { return nil }
         }
         let body = await fetch().map { trimExtract($0) }
         let editorial = body.flatMap { $0.isEmpty ? nil : Editorial(body: $0, source: "Wikipedia") }
@@ -300,7 +333,7 @@ public actor DJHost {
         let day = Int(now.timeIntervalSince1970 / 86_400)
         let tag = EnrichmentConfig.load().cacheTag
         let hostCfgTag = (LLMConfigStore.loadFeatureSettings()[.host] ?? LLMFeatureSetting()).cacheTag
-        let key = [track.id, previous?.id ?? "", style.rawValue, dutch ? "nl" : "en", String(day), "v4", tag, hostCfgTag].joined(separator: "|")
+        let key = [track.id, previous?.id ?? "", style.rawValue, dutch ? "nl" : "en", String(day), "v5", tag, hostCfgTag].joined(separator: "|")
         if let known = lines[key] { return known }
         if let running = asking[key] { return await running.value }
         let ask = self.ask
@@ -312,21 +345,26 @@ public actor DJHost {
             let ctx = await fetchContext(track, style, dutch, database)
             facts.notes = ctx.notes
             if let label = ctx.label, !label.isEmpty { facts.names.append(label) }
-            guard !facts.sentences.isEmpty || !facts.notes.isEmpty || !ctx.factSentences.isEmpty else { return nil }
+            guard !facts.sentences.isEmpty || !facts.notes.isEmpty || !ctx.factSentences.isEmpty || !ctx.factCards.isEmpty else { return nil }
+            var aiLine: String?
             if style != .facts {
                 let prompt = Self.prompt(facts, track: track, style: style, dutch: dutch)
                 if let said = await ask(prompt.system, prompt.user).map(Self.tidy), Self.isTrue(said, to: facts) {
-                    return Line(text: said, ai: true)
+                    aiLine = said
                 }
+            }
+            let cards = Self.buildCards(aiLine: aiLine, style: style, facts: facts, ctx: ctx, dutch: dutch)
+            if let aiLine {
+                return Line(text: aiLine, ai: true, cards: cards)
             }
             if !ctx.factSentences.isEmpty {
                 let combined = Array(facts.sentences.prefix(1)) + Array(ctx.factSentences.prefix(2))
-                return Line(text: combined.joined(separator: " "), ai: false)
+                return Line(text: combined.joined(separator: " "), ai: false, cards: cards)
             }
             let fallback = !facts.sentences.isEmpty
                 ? facts.sentences.prefix(2).joined(separator: " ")
                 : facts.notes.prefix(1).joined(separator: " ")
-            return Line(text: fallback, ai: false)
+            return Line(text: fallback, ai: false, cards: cards)
         }
         asking[key] = task
         let line = await task.value
@@ -334,6 +372,64 @@ public actor DJHost {
         if lines.count > 500 { lines.removeAll() }
         lines[key] = line
         return line
+    }
+
+    private static func styleLabel(_ style: Style, dutch nl: Bool) -> String {
+        switch style {
+        case .facts: nl ? "Feiten" : "Facts"
+        case .warm: nl ? "Warm" : "Warm"
+        case .expert: nl ? "Verzamelaar" : "Collector"
+        case .night: nl ? "Nachtradio" : "Late night"
+        }
+    }
+
+    static func buildCards(aiLine: String?, style: Style, facts: Facts, ctx: TrackContext, dutch nl: Bool) -> [Card] {
+        var candidates: [Card] = []
+        if let aiLine, !aiLine.isEmpty {
+            candidates.append(Card(tag: styleLabel(style, dutch: nl), source: "AI DJ", text: aiLine, ai: true))
+        }
+        if !facts.sentences.isEmpty {
+            candidates.append(Card(
+                tag: nl ? "Jouw bibliotheek" : "Your library",
+                source: "RoonSage",
+                text: facts.sentences.prefix(2).joined(separator: " "),
+                ai: false
+            ))
+        }
+        if !ctx.factCards.isEmpty {
+            for fc in ctx.factCards {
+                candidates.append(Card(tag: fc.tag, source: fc.source, text: fc.text, ai: false))
+            }
+        } else {
+            for s in ctx.factSentences {
+                candidates.append(Card(tag: nl ? "Muziekfeit" : "Music fact", source: nil, text: s, ai: false))
+            }
+        }
+        if let songNote = ctx.songNote, !songNote.isEmpty {
+            candidates.append(Card(tag: nl ? "Over het nummer" : "About the song", source: "Wikipedia",
+                                   text: Self.trimExtract(songNote, maxChars: 220), ai: false))
+        }
+        if let albumNote = ctx.albumNote, !albumNote.isEmpty {
+            candidates.append(Card(tag: nl ? "Over het album" : "About the album", source: "Wikipedia",
+                                   text: Self.trimExtract(albumNote, maxChars: 220), ai: false))
+        }
+        if let artistNote = ctx.artistNote, !artistNote.isEmpty {
+            candidates.append(Card(tag: nl ? "Over de artiest" : "About the artist", source: "Wikipedia",
+                                   text: Self.trimExtract(artistNote, maxChars: 220), ai: false))
+        }
+        for tc in ctx.triviaCards {
+            candidates.append(Card(tag: tc.tag, source: tc.source, text: tc.text, ai: false))
+        }
+
+        var seen = Set<String>()
+        var out: [Card] = []
+        for card in candidates {
+            let trimmed = card.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted else { continue }
+            out.append(Card(tag: card.tag, source: card.source, text: trimmed, ai: card.ai))
+            if out.count >= 8 { break }
+        }
+        return out
     }
 
     // MARK: - Facts

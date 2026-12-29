@@ -27,6 +27,7 @@ let trackMeta = { bpm: 110, energy: 0.55, camelot: '', year: null };
 let colors = { vibrant: [123, 108, 246], average: [72, 62, 130] };
 let washFront = 0, lastSlot = -1;
 let driftGl = null, glassPtr = null;
+let hostCards = [], hostIdx = 0, hostTimer = null, hostPaused = false;
 const boothLog = [];
 
 const same = (a, b) => Boolean(a && b) && a.title === b.title && a.artist === b.artist && a.zone_id === b.zone_id;
@@ -52,6 +53,7 @@ export function openStage() {
 export function closeStage() {
   if (!el?.open) return;
   stop?.();
+  stopHostCycle();
   clearInterval(poll);
   clearTimeout(idle);
   cancelAnimationFrame(frame);
@@ -68,7 +70,11 @@ const leave = () => { location.hash = '#maken'; };
 async function awake() {
   try { lock = await navigator.wakeLock?.request('screen'); } catch (_) { lock = null; }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && el?.open) awake(); });
+document.addEventListener('visibilitychange', () => {
+  if (!el?.open) return;
+  if (document.hidden) stopHostCycle();
+  else { awake(); scheduleHostNext(); }
+});
 
 function wake() {
   if (!el) return;
@@ -145,7 +151,7 @@ function build() {
       <div class="st-left">
         <div class="st-art"></div>
         <div class="st-words"><h2 class="st-title"></h2><p class="st-artist"></p><p class="st-sound mono"></p></div>
-        <p class="st-host" aria-live="polite"></p>
+        <div class="st-host" aria-live="polite" hidden></div>
       </div>
       <div class="st-lyrics" tabindex="0" aria-label="${esc(t('stage.lyrics'))}"></div>
     </main>
@@ -208,9 +214,38 @@ function build() {
     aloud = !aloud;
     keep('aloud', aloud ? 'yes' : 'no');
     e.currentTarget.setAttribute('aria-pressed', String(aloud));
-    const text = $('.st-host').textContent;
-    if (aloud && text && text !== '…') say(text); else window.speechSynthesis.cancel();
+    const text = hostCards[hostIdx]?.text || '';
+    if (aloud && text) say(text); else window.speechSynthesis.cancel();
   };
+  const hostBox = $('.st-host');
+  hostBox.onclick = (e) => {
+    if (hostCards.length <= 1) return;
+    const step = e.target.closest('[data-h]');
+    if (step) {
+      hostIdx = (hostIdx + Number(step.dataset.h) + hostCards.length) % hostCards.length;
+      renderHostCard(true);
+      scheduleHostNext();
+      return;
+    }
+    const dot = e.target.closest('[data-hi]');
+    if (dot) {
+      hostIdx = Number(dot.dataset.hi);
+      renderHostCard(true);
+      scheduleHostNext();
+      return;
+    }
+    if (e.target.closest('.st-host-body')) {
+      hostIdx = (hostIdx + 1) % hostCards.length;
+      renderHostCard(true);
+      scheduleHostNext();
+    }
+  };
+  const pauseHost = () => { hostPaused = true; hostBox.classList.add('paused'); stopHostCycle(); };
+  const resumeHost = () => { hostPaused = false; hostBox.classList.remove('paused'); scheduleHostNext(); };
+  hostBox.addEventListener('pointerenter', pauseHost);
+  hostBox.addEventListener('focusin', pauseHost);
+  hostBox.addEventListener('pointerleave', resumeHost);
+  hostBox.addEventListener('focusout', resumeHost);
 }
 
 function update() {
@@ -593,12 +628,73 @@ async function loadSound(mine) {
   } catch (_) { /* extra information only */ }
 }
 
+function stopHostCycle() {
+  clearTimeout(hostTimer);
+  hostTimer = null;
+}
+
+function scheduleHostNext() {
+  stopHostCycle();
+  if (hostCards.length <= 1 || hostPaused || document.hidden || !el?.open) return;
+  const ms = hostCards[hostIdx]?.ai ? 18000 : 13000;
+  hostTimer = setTimeout(() => {
+    if (!el?.open || hostCards.length <= 1 || hostPaused || document.hidden) return;
+    hostIdx = (hostIdx + 1) % hostCards.length;
+    renderHostCard(true);
+    scheduleHostNext();
+  }, ms);
+}
+
+function renderHostCard(animate = false) {
+  const box = $('.st-host');
+  if (!box) return;
+  if (!hostCards.length) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  box.hidden = false;
+  const card = hostCards[hostIdx];
+  const multi = hostCards.length > 1;
+  const durSec = card.ai ? 18 : 13;
+  box.innerHTML = `
+    <div class="st-host-head">
+      <div class="st-host-badges">
+        <span class="st-host-tag${card.ai ? ' is-ai' : ''}">${card.ai ? '✦' : '♪'} ${esc(card.tag || t('stage.voice'))}</span>
+        ${card.source ? `<span class="st-host-src">${esc(card.source)}</span>` : ''}
+      </div>
+      ${multi ? `<div class="st-host-nav">
+        <button type="button" class="st-host-btn" data-h="-1" aria-label="${esc(t('stage.prevFact'))}">‹</button>
+        <span class="st-host-cnt mono">${hostIdx + 1}/${hostCards.length}</span>
+        <button type="button" class="st-host-btn" data-h="1" aria-label="${esc(t('stage.nextFact'))}">›</button>
+      </div>` : ''}
+    </div>
+    <p class="st-host-body${animate ? ' swap' : ''}"${multi ? ` title="${esc(t('stage.nextFact'))}"` : ''}>${esc(card.text)}</p>
+    ${multi ? `<div class="st-host-foot">
+      <div class="st-host-dots">${hostCards.map((_, i) => `<button type="button" data-hi="${i}" class="${i === hostIdx ? 'on' : ''}" aria-label="${i + 1} / ${hostCards.length}"></button>`).join('')}</div>
+      <span class="st-host-prog" aria-hidden="true"><i style="animation-duration:${durSec}s"></i></span>
+    </div>` : ''}`;
+}
+
 async function host() {
   const box = $('.st-host'), mine = track, asked = voice;
-  box.textContent = '';
+  stopHostCycle();
+  hostCards = [];
+  hostIdx = 0;
   window.speechSynthesis?.cancel();
-  if (voice === 'off' || (!track?.rating_key && !track?.title)) return;
-  if (voice !== 'facts') box.textContent = '…';
+  if (voice === 'off' || (!track?.rating_key && !track?.title)) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  if (voice !== 'facts') {
+    box.hidden = false;
+    box.innerHTML = `<div class="st-host-head"><div class="st-host-badges"><span class="st-host-tag is-ai">✦ ${esc(t('stage.hostThinking'))}</span></div></div>
+      <div class="st-host-shimmer" aria-hidden="true"><i></i><i></i></div>`;
+  } else {
+    box.hidden = true;
+    box.innerHTML = '';
+  }
   const q = new URLSearchParams({ style: voice, lang: lang() });
   if (track.rating_key) q.set('key', track.rating_key);
   if (track.title) q.set('title', track.title);
@@ -608,12 +704,25 @@ async function host() {
   try {
     const d = await apiGet(`/api/dj/host?${q}`);
     if (mine !== track || asked !== voice || !el.open) return;
-    if (!d.text) { box.textContent = ''; return; }
-    box.textContent = d.text;
-    pushBooth({ track: `${track.artist || ''} — ${track.title}`, text: d.text });
-    if (aloud) say(d.text);
+    const rawCards = Array.isArray(d.cards) && d.cards.length
+      ? d.cards
+      : (d.text ? [{ tag: t(`stage.voice.${voice}`), source: d.ai ? 'AI DJ' : null, text: d.text, ai: Boolean(d.ai) }] : []);
+    if (!rawCards.length) {
+      box.hidden = true;
+      box.innerHTML = '';
+      return;
+    }
+    hostCards = rawCards;
+    hostIdx = 0;
+    renderHostCard(true);
+    scheduleHostNext();
+    pushBooth({ track: `${track.artist || ''} — ${track.title}`, text: hostCards[0].text });
+    if (aloud) say(hostCards[0].text);
   } catch (_) {
-    if (mine === track && asked === voice) box.textContent = '';
+    if (mine === track && asked === voice) {
+      box.hidden = true;
+      box.innerHTML = '';
+    }
   }
 }
 

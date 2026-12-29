@@ -856,6 +856,49 @@ final class ListeningRoomTests: XCTestCase {
         }
     }
 
+    func testDJHostReturnsMultipleCategorizedCardsForRotation() async throws {
+        try await withSavedEnrichmentDefaults {
+            let prevGenius = KeychainStore.load(key: "genius_token")
+            defer {
+                if let prevGenius { KeychainStore.save(key: "genius_token", value: prevGenius) }
+                else { KeychainStore.delete(key: "genius_token") }
+            }
+            KeychainStore.save(key: "genius_token", value: "test-token")
+            EnrichmentConfig.save(EnrichmentConfig(
+                mode: .onDemand, scope: .all, ttlDays: 0,
+                wikipediaEnabled: false, musicBrainzEnabled: true,
+                discogsEnabled: false, lastfmEnabled: false,
+                deezerEnabled: true, audioDBEnabled: false, geniusEnabled: true
+            ))
+            await db.upsertArtistEnrichment(ArtistEnrichment(
+                artistKey: "dire straits", artistName: "Dire Straits",
+                country: "GB", area: "Deptford", beginYear: 1977, endYear: 1995,
+                mbFetchedAt: "2026-12-29T10:00:00Z",
+                deezerFans: 2_338_000, deezerSimilar: ["Supertramp"], deezerFetchedAt: "2026-12-29T10:00:00Z"
+            ))
+            await db.upsertSongEnrichment(SongEnrichment(
+                songKey: "dire straits|so far away", artistName: "Dire Straits", songTitle: "So Far Away",
+                geniusSongID: 127931, geniusRecordingLocation: "AIR Montserrat",
+                geniusProducers: ["Mark Knopfler"], geniusWriters: ["Mark Knopfler"],
+                geniusFetchedAt: "2026-12-29T10:00:00Z"
+            ))
+
+            let res = try await call(
+                "GET",
+                "/api/dj/host?style=facts&lang=nl&title=So%20Far%20Away&artist=Dire%20Straits&album=Brothers%20In%20Arms"
+            )
+            XCTAssertFalse(((res["text"] as? String) ?? "").isEmpty)
+            XCTAssertEqual(res["ai"] as? Bool, false)
+            let cards = try XCTUnwrap(res["cards"] as? [[String: Any]])
+            XCTAssertGreaterThanOrEqual(cards.count, 4)
+            let tags = Set(cards.compactMap { $0["tag"] as? String })
+            XCTAssertTrue(tags.contains("Jouw bibliotheek"))
+            XCTAssertTrue(tags.contains("Artiest"))
+            XCTAssertTrue(tags.contains("Opname"))
+            XCTAssertTrue(tags.contains("Populariteit"))
+        }
+    }
+
     // MARK: - Starting by itself
 
     func testOnlyAScheduleWithAZoneStartsTheMusic() {
