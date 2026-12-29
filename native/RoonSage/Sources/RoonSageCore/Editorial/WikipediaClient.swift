@@ -15,22 +15,22 @@ public actor WikipediaClient {
         public let lang: String
     }
 
-    public func summary(title: String, langs: [String] = ["nl", "en"]) async -> Summary? {
+    public func summary(title: String, langs: [String] = ["nl", "en"], timeout: TimeInterval = 15) async -> Summary? {
         for lang in langs {
-            if let text = await fetch(title: title, lang: lang), !text.isEmpty {
+            if let text = await fetch(title: title, lang: lang, timeout: timeout), !text.isEmpty {
                 return Summary(text: text, lang: lang)
             }
         }
         return nil
     }
 
-    private func fetch(title: String, lang: String) async -> String? {
+    private func fetch(title: String, lang: String, timeout: TimeInterval) async -> String? {
         // Wikipedia expects spaces as underscores; percent-encode the rest of the path.
         let path = title.replacingOccurrences(of: " ", with: "_")
         guard let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let url = URL(string: "https://\(lang).wikipedia.org/api/rest_v1/page/summary/\(encoded)")
         else { return nil }
-        var req = URLRequest(url: url, timeoutInterval: 15)
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.setValue("RoonSage/2.0 ( https://github.com/georgemvp/roonsage )", forHTTPHeaderField: "User-Agent")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         guard let (data, resp) = try? await URLSession.shared.data(for: req),

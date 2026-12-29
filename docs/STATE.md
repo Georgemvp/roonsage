@@ -21,6 +21,12 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-29, branch `feat/audit-upgrade-3.8`: analyzer 3.8.4 — inhoudelijkere AI DJ-host (Wikipedia-achtergrond + lokaal label/genres).**
+- **Achtergrondfeiten (`DJHost.liveContext`):** AI-stijlen (`Warm`, `Expert`, `Night`) halen naast de eigen bibliotheekfeiten nu parallel Wikipedia-samenvattingen op voor nummer, album (niet bij compilaties) en artiest (5 s timeout via `WikipediaClient`, 30 dagen cache incl. negative cache in `editorial_cache` als `dj_song`/`dj_album`/`dj_artist`), aangevuld met `track_audio_features.label` en top 3 genres (`track_genres` → `track_mb_genres` → `track_deezer_genres`). Disambiguatie- en relevantie-checks (`summaryLooksMusical`, `summaryMentionsArtist`, `trimExtract`) weren verkeerde artikelen.
+- **Verhaal & vangnet:** Met achtergrondnotities vragen `Warm`/`Expert`/`Night` nu om 2–3 natuurlijke zinnen (~35–65 woorden) rond het interessantste echte feit, zonder verzinsels. `isTrue(_:to:)` verruimt de lengte naar 15–520 tekens, blijft elk getal hard afdwingen tegen feiten + notities, en laat de strikte hoofdlettercheck alleen vallen wanneer vertaalde Wikipedia-notities aanwezig zijn. Cache-key bevat `"v2"`.
+- **Webapp:** `nowplaying.js` toont `'…'` tijdens het laden (en leest `'…'` niet voor) en `style.css` geeft `.st-host` iets meer ruimte (`54ch`).
+- **Bewijs:** `node --check` OK, `check-localization.sh --strict` 0 missend op 1.597 keys, SwiftLint 0 waarschuwingen, `swift build -Xswiftc -strict-concurrency=complete` groen, `ListeningRoomTests` + `UnifiedAPITests` + `EditorialClientTests`: **38/38** (1 opt-in skip, 0 fouten; incl. 2 nieuwe tests).
+
 **2026-12-29, branch `feat/audit-upgrade-3.8`: analyzer 3.8.3 — 4 audit-verbeteringen (duo-artiesten & cooldown, strakkere `build`-boog, remix-filter & eigen-bibliotheek jaartallen, `runs.jsonl` momenttitel).**
 - **Artiest-spreiding & duo's:** `TrackIdentity.creditedArtists(_:)` splitst samenwerkingen (`feat.`, `&`, `+`, `and`, `,`, `;`, `/`, `×`) en laat begeleidingsbands (`& His ...`, `and the ...`, `+ The ...`) heel. `ListenerBalance`, `VarietyEngine` (`artistPenaltyPerRun` `0.6 → 1.0`, `artistPenaltyMax` `2.0 → 4.0`, `artistOlderFactor` `0.5 → 0.6`, nieuwe `recentArtists(from:withinHours:)`) en `MixSelection` gebruiken nu alle gecrediteerde artiesten; geplande mixen krijgen een zachte 24-uurs artiest-cooldown (met `wantCount * 8`-vangnet).
 - **Song-level `avoid` & `recentlyHeard`:** compilatiekopieën (`songKey`) omzeilen niet langer `leaveOutKeys` of de 14-daagse luisterhistorie.
@@ -310,6 +316,7 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 - CLAPEngine mag NOOIT een dependency van RoonSageCore/RoonSageUI worden: dat blaast elke client weer op met ~746 MB
 
 ## Decisions
+- DECISION: de AI DJ-host (`Warm`/`Expert`/`Night`) mag naast bibliotheekfeiten ook gecachete Wikipedia-samenvattingen (nummer, album, artiest) en lokaal label/genres gebruiken voor een inhoudelijk miniverhaal van 2–3 zinnen; elk getal blijft hard gecontroleerd (user: "Ik wil de Ai Dj-host inhoudelijker hebben. Het is super leuk om allemaal feiten over artietsen en nummers en albums te horen", 2026-12-29).
 - DECISION: een Plex-nummer zonder analyse krijgt de sleutel van het bestand (`tracks.match_key`), geen kopie van de analyse — zelfde aanpak als `reconcileFeatureMatches`, en Roon gebruikt ook de naam uit het bestand (2026-12-28).
 - DECISION: mixvolgorde weegt passing met factor 0,6 tegen energie 2,0 — op 55 echte mixen ging de passing van 1,5 naar 2,2 van 5 zonder de energieboog te schaden (2026-12-28).
 - DECISION: een AI-zin van de DJ met een getal of naam buiten de feiten wordt vervangen door de feitzin (voorstel "alleen gecontroleerde feiten", user: "Doe echt alles", 2026-12-27).

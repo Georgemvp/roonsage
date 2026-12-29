@@ -16,7 +16,7 @@ public final class UnifiedAPIRouter: Sendable {
     public let runLog: RunLogStore
     let cache = ResponseCache()
     let soundMap = SoundMapService()
-    let host = DJHost()
+    let host = DJHost(fetchContext: DJHost.liveContext)
 
     /// Where Plex is. Replaceable, so a test can never reach the real server.
     let plexClient: @Sendable () async -> PlexClient?

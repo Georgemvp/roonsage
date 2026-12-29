@@ -1,9 +1,10 @@
+import AudioAnalysis
 import Foundation
 import GRDB
 
-/// Says one line about the song that plays. Everything in it comes from this library: when the song first came out, how
-/// often it was heard, how much of the artist is here and how it follows the song before it. The idea of a host between
-/// the songs comes from SUB/WAVE (github.com/perminder-klair/subwave, MIT).
+/// Tells a short story about the song that plays. Combines library facts (year, play count, artist count, tempo/key
+/// transition) with cached Wikipedia summaries (song, album, artist) and local label/genre metadata. The idea of a
+/// host between the songs comes from SUB/WAVE (github.com/perminder-klair/subwave, MIT).
 public actor DJHost {
 
     public enum Style: String, Sendable, CaseIterable {
@@ -12,9 +13,39 @@ public actor DJHost {
         case warm, expert, night
     }
 
+    /// Background context gathered for the host: local label/genres plus cached Wikipedia notes.
+    public struct TrackContext: Sendable, Equatable {
+        public var label: String?
+        public var genres: [String] = []
+        public var songNote: String?
+        public var albumNote: String?
+        public var artistNote: String?
+
+        public init(label: String? = nil, genres: [String] = [], songNote: String? = nil,
+                    albumNote: String? = nil, artistNote: String? = nil) {
+            self.label = label
+            self.genres = genres
+            self.songNote = songNote
+            self.albumNote = albumNote
+            self.artistNote = artistNote
+        }
+
+        public var notes: [String] {
+            var out: [String] = []
+            if let songNote, !songNote.isEmpty { out.append("Song: \(songNote)") }
+            if let albumNote, !albumNote.isEmpty { out.append("Album: \(albumNote)") }
+            if let artistNote, !artistNote.isEmpty { out.append("Artist: \(artistNote)") }
+            if let label, !label.isEmpty { out.append("Label: \(label)") }
+            if !genres.isEmpty { out.append("Genres: \(genres.joined(separator: ", "))") }
+            return out
+        }
+    }
+
     /// What is known, each as a sentence that can stand on its own. The most telling comes first.
     struct Facts: Sendable, Equatable {
         var sentences: [String] = []
+        /// Editorial background notes (Wikipedia summaries, label, genres) used by AI host styles.
+        var notes: [String] = []
         /// Names that may appear in a line besides what the sentences hold.
         var names: [String] = []
     }
@@ -25,11 +56,19 @@ public actor DJHost {
     }
 
     typealias Ask = @Sendable (_ system: String, _ user: String) async -> String?
+    typealias FetchContext = @Sendable (_ track: UnifiedTrackMeta, _ dutch: Bool, _ database: DatabaseManager) async -> TrackContext
+
     private let ask: Ask
+    private let fetchContext: FetchContext
     private var lines: [String: Line] = [:]
     private var asking: [String: Task<Line?, Never>] = [:]
 
-    init(ask: @escaping Ask = DJHost.askLLM) { self.ask = ask }
+    static let noContext: FetchContext = { _, _, _ in TrackContext() }
+
+    init(ask: @escaping Ask = DJHost.askLLM, fetchContext: @escaping FetchContext = DJHost.noContext) {
+        self.ask = ask
+        self.fetchContext = fetchContext
+    }
 
     static let askLLM: Ask = { system, user in
         let config = LLMConfigStore.load()
@@ -37,25 +76,200 @@ public actor DJHost {
         return try? await LLMClient.shared.complete(system: system, user: user, config: config, temperature: 0.8, maxTokens: 1200, purpose: .host)
     }
 
+    static let liveContext: FetchContext = { track, dutch, database in
+        let meta = await database.trackHostMeta(track)
+        let artist = TrackIdentity.primaryArtist(track.artist).trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanSong = TrackIdentity.cleanTitle(track.title).trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanAlbum = TrackIdentity.cleanTitle(track.album).trimmingCharacters(in: .whitespacesAndNewlines)
+        let kind = dutch ? "nl" : "en"
+
+        async let songNote = cachedWikiNote(
+            entityType: "dj_song",
+            entityKey: "\(artist.lowercased())|\(cleanSong.lowercased())",
+            kind: kind,
+            database: database,
+            skip: cleanSong.isEmpty || artist.isEmpty
+        ) {
+            await fetchSongSummary(song: cleanSong, artist: artist, dutch: dutch)
+        }
+        async let albumNote = cachedWikiNote(
+            entityType: "dj_album",
+            entityKey: "\(artist.lowercased())|\(cleanAlbum.lowercased())",
+            kind: kind,
+            database: database,
+            skip: cleanAlbum.isEmpty || artist.isEmpty || OriginalYears.isCollection(track.album)
+        ) {
+            await fetchAlbumSummary(album: cleanAlbum, artist: artist, dutch: dutch)
+        }
+        async let artistNote = cachedWikiNote(
+            entityType: "dj_artist",
+            entityKey: artist.lowercased(),
+            kind: kind,
+            database: database,
+            skip: artist.isEmpty
+        ) {
+            await fetchArtistSummary(artist: artist, dutch: dutch)
+        }
+
+        return TrackContext(
+            label: meta.label,
+            genres: meta.genres,
+            songNote: await songNote,
+            albumNote: await albumNote,
+            artistNote: await artistNote
+        )
+    }
+
+    private static func cachedWikiNote(
+        entityType: String,
+        entityKey: String,
+        kind: String,
+        database: DatabaseManager,
+        skip: Bool,
+        fetch: @Sendable () async -> String?
+    ) async -> String? {
+        guard !skip, !entityKey.isEmpty else { return nil }
+        switch await database.cachedEditorial(entityType: entityType, entityKey: entityKey, kind: kind, maxAgeDays: 30) {
+        case .fresh(let editorial):
+            return editorial?.body
+        case .stale, .missing:
+            break
+        }
+        let body = await fetch().map { trimExtract($0) }
+        let editorial = body.flatMap { $0.isEmpty ? nil : Editorial(body: $0, source: "Wikipedia") }
+        await database.saveEditorial(entityType: entityType, entityKey: entityKey, kind: kind, editorial: editorial)
+        return editorial?.body
+    }
+
+    private static func fetchSongSummary(song: String, artist: String, dutch: Bool) async -> String? {
+        let wiki = WikipediaClient.shared
+        if let hit = await wiki.summary(title: "\(song) (\(artist) song)", langs: ["en"], timeout: 5) {
+            return hit.text
+        }
+        if dutch, let hit = await wiki.summary(title: "\(song) (\(artist))", langs: ["nl"], timeout: 5),
+           summaryLooksMusical(hit.text) {
+            return hit.text
+        }
+        if let hit = await wiki.summary(title: "\(song) (song)", langs: ["en"], timeout: 5),
+           summaryMentionsArtist(hit.text, artist: artist) {
+            return hit.text
+        }
+        if dutch, let hit = await wiki.summary(title: "\(song) (nummer)", langs: ["nl"], timeout: 5),
+           summaryMentionsArtist(hit.text, artist: artist) {
+            return hit.text
+        }
+        return nil
+    }
+
+    private static func fetchAlbumSummary(album: String, artist: String, dutch: Bool) async -> String? {
+        let wiki = WikipediaClient.shared
+        if dutch, let hit = await wiki.summary(title: "\(album) (album)", langs: ["nl"], timeout: 5),
+           summaryMentionsArtist(hit.text, artist: artist) {
+            return hit.text
+        }
+        if let hit = await wiki.summary(title: "\(album) (\(artist) album)", langs: ["en"], timeout: 5) {
+            return hit.text
+        }
+        if let hit = await wiki.summary(title: "\(album) (album)", langs: ["en"], timeout: 5),
+           summaryMentionsArtist(hit.text, artist: artist) {
+            return hit.text
+        }
+        if let hit = await wiki.summary(title: album, langs: ["en"], timeout: 5),
+           summaryMentionsArtist(hit.text, artist: artist), summaryLooksMusical(hit.text) {
+            return hit.text
+        }
+        return nil
+    }
+
+    private static func fetchArtistSummary(artist: String, dutch: Bool) async -> String? {
+        let wiki = WikipediaClient.shared
+        let langs = dutch ? ["nl", "en"] : ["en", "nl"]
+        if let hit = await wiki.summary(title: artist, langs: langs, timeout: 5),
+           summaryLooksMusical(hit.text) {
+            return hit.text
+        }
+        let candidates: [(String, String)] = dutch
+            ? [("band", "nl"), ("band", "en"), ("zanger", "nl"), ("muzikant", "nl"), ("musician", "en"), ("singer", "en")]
+            : [("band", "en"), ("musician", "en"), ("singer", "en")]
+        for (suffix, lang) in candidates {
+            if let hit = await wiki.summary(title: "\(artist) (\(suffix))", langs: [lang], timeout: 5),
+               summaryLooksMusical(hit.text) {
+                return hit.text
+            }
+        }
+        return nil
+    }
+
+    static func trimExtract(_ text: String, maxChars: Int = 450) -> String {
+        let compact = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+        guard compact.count > maxChars else { return compact }
+        let limit = compact.index(compact.startIndex, offsetBy: maxChars)
+        let prefix = compact[..<limit]
+        for marker in [". ", "! ", "? "] {
+            if let range = prefix.range(of: marker, options: .backwards) {
+                let candidate = String(prefix[..<range.lowerBound]) + marker.trimmingCharacters(in: .whitespaces)
+                if candidate.count >= 80 { return candidate }
+            }
+        }
+        if let space = prefix.lastIndex(of: " ") {
+            return String(prefix[..<space]) + "…"
+        }
+        return String(prefix) + "…"
+    }
+
+    static func summaryMentionsArtist(_ summary: String, artist: String) -> Bool {
+        let fold: (String) -> String = {
+            $0.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US"))
+        }
+        let haystack = fold(summary)
+        let needle = fold(artist).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return false }
+        if haystack.contains(needle) { return true }
+        let tokens = needle.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count >= 3 && $0 != "the" }
+        guard tokens.count >= 2 else { return false }
+        return tokens.allSatisfy { haystack.contains($0) }
+    }
+
+    static func summaryLooksMusical(_ summary: String) -> Bool {
+        let lower = summary.lowercased()
+        let markers = [
+            "song", "single", "album", "band", "rock", "pop", "jazz", "soul", "funk", "hip hop", "hip-hop",
+            "musician", "singer", "songwriter", "guitarist", "pianist", "drummer", "composer", "producer",
+            "record", "recording", "music", "track", "lp", "ep", "chart", "billboard", "grammy",
+            "nummer", "lied", "muzikant", "zanger", "zangeres", "componist", "gitarist", "muziek",
+            "platenlabel", "muziekgroep", "popgroep", "rockband", "debuutalbum", "studioalbum", "hitlijst",
+        ]
+        return markers.contains { lower.contains($0) }
+    }
+
     func line(for track: UnifiedTrackMeta, after previous: UnifiedTrackMeta?, style: Style, dutch: Bool,
               database: DatabaseManager, now: Date = Date()) async -> Line? {
         let day = Int(now.timeIntervalSince1970 / 86_400)
-        let key = [track.id, previous?.id ?? "", style.rawValue, dutch ? "nl" : "en", String(day)].joined(separator: "|")
+        let key = [track.id, previous?.id ?? "", style.rawValue, dutch ? "nl" : "en", String(day), "v2"].joined(separator: "|")
         if let known = lines[key] { return known }
         if let running = asking[key] { return await running.value }
         let ask = self.ask
+        let fetchContext = self.fetchContext
         let task = Task<Line?, Never> {
             let heard = await database.timesHeard(track, before: now.addingTimeInterval(-3600))
             let owned = await database.trackCount(artist: track.artist)
-            let facts = Self.facts(track, after: previous, plays: heard.count, last: heard.last, ownedByArtist: owned, dutch: dutch, now: now)
-            guard !facts.sentences.isEmpty else { return nil }
+            var facts = Self.facts(track, after: previous, plays: heard.count, last: heard.last, ownedByArtist: owned, dutch: dutch, now: now)
+            if style != .facts {
+                let ctx = await fetchContext(track, dutch, database)
+                facts.notes = ctx.notes
+                if let label = ctx.label, !label.isEmpty { facts.names.append(label) }
+            }
+            guard !facts.sentences.isEmpty || !facts.notes.isEmpty else { return nil }
             if style != .facts {
                 let prompt = Self.prompt(facts, track: track, style: style, dutch: dutch)
                 if let said = await ask(prompt.system, prompt.user).map(Self.tidy), Self.isTrue(said, to: facts) {
                     return Line(text: said, ai: true)
                 }
             }
-            return Line(text: facts.sentences.prefix(2).joined(separator: " "), ai: false)
+            let fallback = !facts.sentences.isEmpty
+                ? facts.sentences.prefix(2).joined(separator: " ")
+                : facts.notes.prefix(1).joined(separator: " ")
+            return Line(text: fallback, ai: false)
         }
         asking[key] = task
         let line = await task.value
@@ -124,29 +338,51 @@ public actor DJHost {
     static func prompt(_ facts: Facts, track: UnifiedTrackMeta, style: Style, dutch: Bool) -> (system: String, user: String) {
         let voice = switch style {
         case .facts: ""
-        case .warm: "Warm and personal, like a friend who picked this song for the listener."
-        case .expert: "Dry and precise, like a record collector who never shows off."
-        case .night: "Quiet and slow, like a presenter on late-night radio."
+        case .warm: "Warm, enthusiastic and personal, like a knowledgeable music-loving friend telling a cool story behind the record."
+        case .expert: "Sharp, insightful and precise, like a seasoned music historian or vinyl collector sharing crisp trivia without showing off."
+        case .night: "Quiet, atmospheric and unhurried, like a late-night radio host sharing one intriguing detail before letting the music breathe."
         }
-        return ("""
-            You are a radio host who says one short line at the start of a song. Voice: \(voice)
-            Write in \(dutch ? "Dutch, and address the listener with \"je\"" : "English"). One sentence, at most 30 words. No greeting, no emoji, no quotation marks.
-            Use only the facts you get. Never add anything you know about the song, the artist, its lyrics, its sound or its history.
-            Write every number in digits, exactly as given. Leave out facts that do not help the line.
-            """,
-            "Song: \(track.title)\nArtist: \(track.artist)\nFacts:\n" + facts.sentences.map { "- \($0)" }.joined(separator: "\n"))
+        let hasNotes = !facts.notes.isEmpty
+        let lang = dutch ? "Dutch, and address the listener with \"je\"" : "English"
+        let system: String
+        var user = "Song: \(track.title)\nArtist: \(track.artist)\n"
+        if !track.album.isEmpty { user += "Album: \(track.album)\n" }
+        if hasNotes {
+            system = """
+                You are a radio host introducing a song with a vivid, factual mini-story. Voice: \(voice)
+                Write in \(lang). Write 2 to 3 natural sentences (roughly 35 to 65 words). No greeting, no emoji, no quotation marks.
+                Lead with the most interesting real fact from Background notes (about the song, the album, the artist or the label), and optionally weave in one Listener library fact if it adds warmth or context.
+                Use ONLY the facts provided below. Never invent years, chart positions, sales figures, studio locations, people or trivia that are not in the notes.
+                Write every number in digits, exactly as given.
+                """
+            user += "Background notes:\n" + facts.notes.map { "- \($0)" }.joined(separator: "\n")
+            if !facts.sentences.isEmpty {
+                user += "\nListener library facts:\n" + facts.sentences.map { "- \($0)" }.joined(separator: "\n")
+            }
+        } else {
+            system = """
+                You are a radio host who says one or two short lines at the start of a song. Voice: \(voice)
+                Write in \(lang). One or two sentences, at most 35 words. No greeting, no emoji, no quotation marks.
+                Use only the facts you get. Never add anything you know about the song, the artist, its lyrics, its sound or its history.
+                Write every number in digits, exactly as given. Leave out facts that do not help the line.
+                """
+            user += "Facts:\n" + facts.sentences.map { "- \($0)" }.joined(separator: "\n")
+        }
+        return (system, user)
     }
 
     static func tidy(_ s: String) -> String {
         s.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"“”„")))
     }
 
-    /// Whether a line stays with the facts, as far as that can be checked: every number and every name in it has to be there.
+    /// Whether a line stays with the facts, as far as that can be checked: every number has to be grounded,
+    /// and when there are no editorial background notes every capitalized name has to be present verbatim too.
     static func isTrue(_ line: String, to facts: Facts) -> Bool {
-        guard (15...260).contains(line.count) else { return false }
-        let source = (facts.sentences + facts.names).joined(separator: " ")
+        guard (15...520).contains(line.count) else { return false }
+        let source = (facts.sentences + facts.notes + facts.names).joined(separator: " ")
         func numbers(_ s: String) -> Set<String> { Set(s.split { !$0.isNumber }.map(String.init)) }
         guard numbers(line).isSubset(of: numbers(source)) else { return false }
+        guard facts.notes.isEmpty else { return true }
         func words(_ s: String) -> [String] { s.split { !$0.isLetter && !$0.isNumber }.map(String.init) }
         let known = Set(words(source).map { $0.lowercased() })
         for sentence in line.split(whereSeparator: { ".!?:".contains($0) }) {
@@ -160,6 +396,30 @@ public actor DJHost {
 }
 
 extension DatabaseManager {
+    /// Local label and top genres for the DJ host's background context.
+    func trackHostMeta(_ track: UnifiedTrackMeta) async -> (label: String?, genres: [String]) {
+        (try? await pool.read { db in
+            let row = try Row.fetchOne(db, sql: """
+                SELECT t.match_key, f.label
+                FROM tracks t
+                LEFT JOIN track_audio_features f ON f.match_key = t.match_key
+                WHERE t.id = ?
+                """, arguments: [track.id])
+            let matchKey = (row?["match_key"] as String?) ?? ""
+            let rawLabel = (row?["label"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = (rawLabel?.isEmpty == false) ? rawLabel : nil
+
+            var genres = try String.fetchAll(db, sql: "SELECT genre FROM track_genres WHERE track_id = ? LIMIT 3", arguments: [track.id])
+            if genres.isEmpty, !matchKey.isEmpty {
+                genres = try String.fetchAll(db, sql: "SELECT genre FROM track_mb_genres WHERE match_key = ? LIMIT 3", arguments: [matchKey])
+            }
+            if genres.isEmpty, !matchKey.isEmpty {
+                genres = try String.fetchAll(db, sql: "SELECT genre FROM track_deezer_genres WHERE match_key = ? LIMIT 3", arguments: [matchKey])
+            }
+            return (label, genres.filter { !$0.isEmpty })
+        }) ?? (nil, [])
+    }
+
     /// How often a song was heard and when last, not counting what plays now.
     func timesHeard(_ t: UnifiedTrackMeta, before: Date) async -> (count: Int, last: Date?) {
         (try? await pool.read { db in

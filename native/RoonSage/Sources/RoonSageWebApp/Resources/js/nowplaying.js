@@ -208,7 +208,8 @@ function build() {
     aloud = !aloud;
     keep('aloud', aloud ? 'yes' : 'no');
     e.currentTarget.setAttribute('aria-pressed', String(aloud));
-    if (aloud) say($('.st-host').textContent); else window.speechSynthesis.cancel();
+    const text = $('.st-host').textContent;
+    if (aloud && text && text !== '…') say(text); else window.speechSynthesis.cancel();
   };
 }
 
@@ -586,15 +587,19 @@ async function host() {
   box.textContent = '';
   window.speechSynthesis?.cancel();
   if (voice === 'off' || !track?.rating_key) return;
+  if (voice !== 'facts') box.textContent = '…';
   const q = new URLSearchParams({ key: track.rating_key, style: voice, lang: lang() });
   if (last?.rating_key && last.zone_id === track.zone_id) q.set('previous', last.rating_key);
   try {
     const d = await apiGet(`/api/dj/host?${q}`);
-    if (mine !== track || asked !== voice || !el.open || !d.text) return;
+    if (mine !== track || asked !== voice || !el.open) return;
+    if (!d.text) { box.textContent = ''; return; }
     box.textContent = d.text;
     pushBooth({ track: `${track.artist || ''} — ${track.title}`, text: d.text });
     if (aloud) say(d.text);
-  } catch (_) { /* the music goes on without it */ }
+  } catch (_) {
+    if (mine === track && asked === voice) box.textContent = '';
+  }
 }
 
 function say(text) {

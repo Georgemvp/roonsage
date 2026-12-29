@@ -1408,7 +1408,7 @@ html:has(.stage[open]) { overflow: hidden; }
 .st-title { font-size: clamp(24px, 3.4vw, 46px); line-height: 1.1; text-wrap: balance; overflow-wrap: anywhere; }
 .st-artist { font-size: clamp(15px, 1.5vw, 21px); opacity: .8; }
 .st-sound { font-size: 12.5px; opacity: .6; min-height: 1.5em; }
-.st-host { max-width: 46ch; min-height: 3em; font-size: clamp(15px, 1.35vw, 19px); line-height: 1.5; color: var(--st-acc); text-wrap: pretty; }
+.st-host { max-width: 54ch; min-height: 3em; font-size: clamp(14px, 1.25vw, 17.5px); line-height: 1.5; color: var(--st-acc); text-wrap: pretty; }
 .st-lyrics { position: relative; height: 100%; overflow-y: auto; scrollbar-width: none; padding: 30vh 0; outline: none; mask-image: linear-gradient(transparent, #000 18% 78%, transparent); }
 .st-lyrics:not(.synced) { padding: 12vh 0; }
 .st-lyrics::-webkit-scrollbar { display: none; }

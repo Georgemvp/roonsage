@@ -331,6 +331,53 @@ final class ListeningRoomTests: XCTestCase {
         XCTAssertEqual(count, 1)
     }
 
+    func testHostUsesEditorialNotesAndStillRejectsInventedNumbers() async throws {
+        let context = DJHost.TrackContext(
+            label: "Harvest Records",
+            genres: ["Progressive Rock"],
+            songNote: "Dogs is a 1977 song by the British rock band Pink Floyd from the album Animals.",
+            albumNote: "Animals was recorded at Britannia Row Studios in London and turns heads for its biting satire."
+        )
+        // Dutch translation introduces capitalized words ("Britse", "Londen") not verbatim in English notes: allowed with notes.
+        let goodHost = DJHost(
+            ask: { _, user in
+                XCTAssertTrue(user.contains("Background notes:"))
+                XCTAssertTrue(user.contains("Harvest Records"))
+                return "Dogs van de Britse band Pink Floyd werd opgenomen in Londen en verscheen in 1977 op Harvest Records. Dit jaar bestaat deze muziek 50 jaar."
+            },
+            fetchContext: { _, _, _ in context }
+        )
+        let good = await goodHost.line(for: song, after: nil, style: .warm, dutch: true, database: db, now: now)
+        XCTAssertEqual(good?.ai, true)
+        XCTAssertTrue(good?.text.contains("Londen") == true)
+
+        // Fabricated chart number must still be rejected even when editorial notes are present.
+        let badHost = DJHost(
+            ask: { _, _ in "Dogs stond in 1977 op nummer 4 in de Britse hitlijst en verscheen op Harvest Records." },
+            fetchContext: { _, _, _ in context }
+        )
+        let bad = await badHost.line(for: song, after: nil, style: .expert, dutch: true, database: db, now: now)
+        XCTAssertEqual(bad?.ai, false)
+        XCTAssertEqual(bad?.text.hasPrefix("Deze muziek uit 1977 bestaat dit jaar 50 jaar."), true)
+    }
+
+    func testWikipediaGuardsFilterWrongArticlesAndTrimCleanly() {
+        XCTAssertTrue(DJHost.summaryLooksMusical("So Far Away is a song by the British rock band Dire Straits."))
+        XCTAssertTrue(DJHost.summaryLooksMusical("Dire Straits is een Britse rockband uit Londen."))
+        XCTAssertFalse(DJHost.summaryLooksMusical("So Far Away is a 2020 American drama film directed by Jane Doe."))
+
+        XCTAssertTrue(DJHost.summaryMentionsArtist("Brothers in Arms is the fifth studio album by British rock band Dire Straits.", artist: "Dire Straits"))
+        XCTAssertFalse(DJHost.summaryMentionsArtist("Brothers in Arms is a tactical first-person shooter video game.", artist: "Dire Straits"))
+
+        let longText = "First sentence introduces the song and its origin cleanly. "
+            + "Second sentence explains the recording session in detail with extra background context that keeps the story rich and engaging. "
+            + "Third sentence goes far past the limit and should be trimmed neatly at a sentence boundary rather than chopped mid-word."
+        let trimmed = DJHost.trimExtract(longText, maxChars: 200)
+        XCTAssertLessThanOrEqual(trimmed.count, 200)
+        XCTAssertTrue(trimmed.hasSuffix("."))
+        XCTAssertFalse(trimmed.contains("Third sentence"))
+    }
+
     // MARK: - Starting by itself
 
     func testOnlyAScheduleWithAZoneStartsTheMusic() {
