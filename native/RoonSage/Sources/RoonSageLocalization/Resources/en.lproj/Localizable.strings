@@ -1681,6 +1681,12 @@
 "analyzer.unified.m3uDir" = "Roon M3U8 folder";
 "analyzer.unified.lbUser" = "ListenBrainz username";
 "analyzer.unified.weather" = "Use weather for daypart mixes";
+"analyzer.enrichment.title" = "Music Facts & Enrichment";
+"analyzer.enrichment.mode" = "Mode";
+"analyzer.enrichment.off" = "Off (library facts only)";
+"analyzer.enrichment.onDemand" = "On demand while playing (cached)";
+"analyzer.enrichment.background" = "On demand + background";
+"analyzer.enrichment.help" = "Used in both AI DJ-host stories and non-AI Facts mode. Discogs and Last.fm use the keys configured above.";
 "unified.tabMixes" = "Mixes";
 "unified.searchSonicTab" = "By sound";
 "unified.noServerTitle" = "Plex-only mode active";

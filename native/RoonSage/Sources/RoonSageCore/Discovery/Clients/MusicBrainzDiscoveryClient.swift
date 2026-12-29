@@ -65,6 +65,72 @@ public actor MusicBrainzDiscoveryClient {
         public var forward: Bool
     }
 
+    public struct MBArtistProfile: Sendable, Equatable {
+        public var mbid: String
+        public var name: String
+        public var type: String?               // "Group", "Person", etc.
+        public var country: String?
+        public var area: String?
+        public var beginYear: Int?
+        public var endYear: Int?
+        public var disambiguation: String?
+        public var members: [String] = []
+    }
+
+    /// True when MusicBrainz is currently in a ProviderGate cooldown window.
+    public func isPaused() async -> Bool {
+        ((await ProviderGate.shared.status(for: "musicbrainz").disabledUntil) ?? .distantPast) > Date()
+    }
+
+    /// Detailed artist metadata (origin, lifespan, type, band members) cached persistently.
+    /// When `allowWait` is false, returns nil immediately if MusicBrainz is in a cooldown window.
+    public func artistProfile(name: String, allowWait: Bool = true) async -> MBArtistProfile? {
+        if !allowWait, await isPaused() { return nil }
+        guard let match = await resolveArtist(name: name) else { return nil }
+        if !allowWait, await isPaused() { return nil }
+        guard let url = url("/artist/\(match.mbid)", query: ["inc": "artist-rels"]),
+              let json = await cachedJSON(url, key: "mb.profile.\(match.mbid)", ttl: TTL.artist) else {
+            return nil
+        }
+        let type = json["type"] as? String
+        let country = (json["country"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let beginArea = (json["begin-area"] as? [String: Any])?["name"] as? String
+        let areaName = (json["area"] as? [String: Any])?["name"] as? String
+        let area = (beginArea?.isEmpty == false ? beginArea : areaName)
+        let lifeSpan = json["life-span"] as? [String: Any]
+        let beginYear = (lifeSpan?["begin"] as? String).flatMap { Int($0.prefix(4)) }
+        let endYear = (lifeSpan?["end"] as? String).flatMap { Int($0.prefix(4)) }
+        let disambiguation = (json["disambiguation"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+
+        var members: [String] = []
+        var seen = Set<String>()
+        if let rels = json["relations"] as? [[String: Any]] {
+            let wantDirection = (type == "Person") ? "forward" : "backward"
+            for rel in rels {
+                guard (rel["type"] as? String) == "member of band",
+                      (rel["direction"] as? String) == wantDirection,
+                      let artist = rel["artist"] as? [String: Any],
+                      let memberName = artist["name"] as? String,
+                      !memberName.isEmpty,
+                      seen.insert(memberName.lowercased()).inserted else { continue }
+                members.append(memberName)
+                if members.count >= 6 { break }
+            }
+        }
+
+        return MBArtistProfile(
+            mbid: match.mbid,
+            name: (json["name"] as? String) ?? match.name,
+            type: type,
+            country: country,
+            area: area,
+            beginYear: beginYear,
+            endYear: endYear,
+            disambiguation: disambiguation,
+            members: members
+        )
+    }
+
     // MARK: - Artist resolution (validation + dedup + hallucination kill)
 
     /// Resolve a free-text artist name to its canonical MB name + MBID. Accepts the

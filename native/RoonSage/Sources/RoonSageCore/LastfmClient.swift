@@ -141,6 +141,56 @@ public actor LastfmClient {
 
     // MARK: - Artist info (biografie voor de artiestpagina)
 
+    public struct LastfmArtistInfo: Sendable, Equatable {
+        public let listeners: Int?
+        public let bio: String?
+        public let similar: [String]
+    }
+
+    /// Fetches artist popularity (global listener count), bio summary, and similar artists via `artist.getinfo`.
+    public func getArtistDetails(artist: String, apiKey: String, dutch: Bool) async -> LastfmArtistInfo? {
+        func fetch(lang: String?) async -> [String: Any]? {
+            var params = [
+                "method": "artist.getinfo", "artist": artist,
+                "api_key": apiKey, "format": "json", "autocorrect": "1",
+            ]
+            if let lang { params["lang"] = lang }
+            return await get(params)?["artist"] as? [String: Any]
+        }
+        guard let first = await fetch(lang: dutch ? "nl" : nil) else { return nil }
+        let primaryBio = Self.cleanLastfmBio(((first["bio"] as? [String: Any])?["summary"] as? String) ?? "")
+        var bio = primaryBio
+        if bio == nil, dutch, let fallback = await fetch(lang: nil) {
+            bio = Self.cleanLastfmBio(((fallback["bio"] as? [String: Any])?["summary"] as? String) ?? "")
+        }
+        let stats = first["stats"] as? [String: Any]
+        let listeners: Int?
+        if let s = stats?["listeners"] as? String, let n = Int(s) {
+            listeners = n
+        } else if let n = stats?["listeners"] as? Int {
+            listeners = n
+        } else {
+            listeners = nil
+        }
+        let simArray = ((first["similar"] as? [String: Any])?["artist"] as? [[String: Any]]) ?? []
+        let similar = simArray.compactMap { ($0["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } }.prefix(10)
+        return LastfmArtistInfo(listeners: listeners, bio: bio, similar: Array(similar))
+    }
+
+    private nonisolated static func cleanLastfmBio(_ raw: String) -> String? {
+        var cleaned = stripHTML(raw)
+        for marker in ["Read more on Last.fm", "Lees meer op Last.fm"] {
+            if let range = cleaned.range(of: marker, options: .caseInsensitive) {
+                cleaned = String(cleaned[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        while cleaned.hasSuffix(".") && cleaned.hasSuffix("..") {
+            cleaned.removeLast()
+        }
+        let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.count >= 40 ? trimmed : nil
+    }
+
     /// Korte artiestbiografie via `artist.getinfo` (alleen api_key nodig).
     /// Vraagt eerst Nederlands; valt terug op de default (Engels) wanneer de
     /// NL-bio ontbreekt. De "Read more"-linktag en resthtml worden gestript.

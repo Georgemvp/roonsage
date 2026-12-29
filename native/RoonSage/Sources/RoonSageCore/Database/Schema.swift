@@ -1068,6 +1068,45 @@ enum Schema {
             try db.execute(sql: "DELETE FROM sync_state WHERE key = 'features_synced_revision'")
         }
 
+        // Structured, per-source cached enrichment from MusicBrainz, Discogs, and Last.fm.
+        migrator.registerMigration("v61_library_enrichment") { db in
+            try db.create(table: "artist_enrichment", ifNotExists: true) { t in
+                t.primaryKey("artist_key", .text)
+                t.column("artist_name", .text).notNull()
+                t.column("mbid", .text)
+                t.column("country", .text)
+                t.column("area", .text)
+                t.column("artist_type", .text)
+                t.column("begin_year", .integer)
+                t.column("end_year", .integer)
+                t.column("disambiguation", .text)
+                t.column("members_json", .text)
+                t.column("studio_album_count", .integer)
+                t.column("lastfm_listeners", .integer)
+                t.column("lastfm_bio", .text)
+                t.column("similar_json", .text)
+                t.column("mb_fetched_at", .text)
+                t.column("lastfm_fetched_at", .text)
+            }
+            try db.create(table: "album_enrichment", ifNotExists: true) { t in
+                t.primaryKey("album_key", .text)
+                t.column("artist_name", .text).notNull()
+                t.column("album_title", .text).notNull()
+                t.column("first_release_date", .text)
+                t.column("studio_album_number", .integer)
+                t.column("studio_album_total", .integer)
+                t.column("mb_rg_mbid", .text)
+                t.column("discogs_release_id", .integer)
+                t.column("discogs_label", .text)
+                t.column("discogs_country", .text)
+                t.column("discogs_styles_json", .text)
+                t.column("discogs_credits_json", .text)
+                t.column("discogs_notes", .text)
+                t.column("mb_fetched_at", .text)
+                t.column("discogs_fetched_at", .text)
+            }
+        }
+
         try migrator.migrate(db)
     }
 }

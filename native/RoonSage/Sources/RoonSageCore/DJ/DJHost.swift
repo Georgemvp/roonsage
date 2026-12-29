@@ -13,21 +13,26 @@ public actor DJHost {
         case warm, expert, night
     }
 
-    /// Background context gathered for the host: local label/genres plus cached Wikipedia notes.
+    /// Background context gathered for the host: local label/genres, cached Wikipedia notes, and optional enrichment.
     public struct TrackContext: Sendable, Equatable {
         public var label: String?
         public var genres: [String] = []
         public var songNote: String?
         public var albumNote: String?
         public var artistNote: String?
+        public var factSentences: [String] = []
+        public var extraNotes: [String] = []
 
         public init(label: String? = nil, genres: [String] = [], songNote: String? = nil,
-                    albumNote: String? = nil, artistNote: String? = nil) {
+                    albumNote: String? = nil, artistNote: String? = nil,
+                    factSentences: [String] = [], extraNotes: [String] = []) {
             self.label = label
             self.genres = genres
             self.songNote = songNote
             self.albumNote = albumNote
             self.artistNote = artistNote
+            self.factSentences = factSentences
+            self.extraNotes = extraNotes
         }
 
         public var notes: [String] {
@@ -35,6 +40,7 @@ public actor DJHost {
             if let songNote, !songNote.isEmpty { out.append("Song: \(songNote)") }
             if let albumNote, !albumNote.isEmpty { out.append("Album: \(albumNote)") }
             if let artistNote, !artistNote.isEmpty { out.append("Artist: \(artistNote)") }
+            out.append(contentsOf: extraNotes)
             if let label, !label.isEmpty { out.append("Label: \(label)") }
             if !genres.isEmpty { out.append("Genres: \(genres.joined(separator: ", "))") }
             return out
@@ -56,14 +62,18 @@ public actor DJHost {
     }
 
     typealias Ask = @Sendable (_ system: String, _ user: String) async -> String?
-    typealias FetchContext = @Sendable (_ track: UnifiedTrackMeta, _ dutch: Bool, _ database: DatabaseManager) async -> TrackContext
+    typealias FetchContext = @Sendable (_ track: UnifiedTrackMeta, _ style: Style, _ dutch: Bool, _ database: DatabaseManager) async -> TrackContext
 
     private let ask: Ask
     private let fetchContext: FetchContext
     private var lines: [String: Line] = [:]
     private var asking: [String: Task<Line?, Never>] = [:]
 
-    static let noContext: FetchContext = { _, _, _ in TrackContext() }
+    static let noContext: FetchContext = { _, _, _, _ in TrackContext() }
+
+    public func clearCache() {
+        lines.removeAll()
+    }
 
     init(ask: @escaping Ask = DJHost.askLLM, fetchContext: @escaping FetchContext = DJHost.noContext) {
         self.ask = ask
@@ -76,14 +86,18 @@ public actor DJHost {
         return try? await LLMClient.shared.complete(system: system, user: user, config: config, temperature: 0.8, maxTokens: 1200, purpose: .host)
     }
 
-    static let liveContext: FetchContext = { track, dutch, database in
+    static let liveContext: FetchContext = { track, style, dutch, database in
+        let cfg = EnrichmentConfig.load()
         let meta = await database.trackHostMeta(track)
         let artist = TrackIdentity.primaryArtist(track.artist).trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanSong = TrackIdentity.cleanTitle(track.title).trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanAlbum = TrackIdentity.cleanTitle(track.album).trimmingCharacters(in: .whitespacesAndNewlines)
         let kind = dutch ? "nl" : "en"
 
-        async let songNote = cachedWikiNote(
+        async let enrichedTask = LibraryEnricher.enrich(track: track, dutch: dutch, database: database, config: cfg, interactive: true)
+
+        let wantWiki = style != .facts && cfg.mode != .off && cfg.wikipediaEnabled
+        async let songNote: String? = wantWiki ? cachedWikiNote(
             entityType: "dj_song",
             entityKey: "\(artist.lowercased())|\(cleanSong.lowercased())",
             kind: kind,
@@ -91,8 +105,8 @@ public actor DJHost {
             skip: cleanSong.isEmpty || artist.isEmpty
         ) {
             await fetchSongSummary(song: cleanSong, artist: artist, dutch: dutch)
-        }
-        async let albumNote = cachedWikiNote(
+        } : nil
+        async let albumNote: String? = wantWiki ? cachedWikiNote(
             entityType: "dj_album",
             entityKey: "\(artist.lowercased())|\(cleanAlbum.lowercased())",
             kind: kind,
@@ -100,8 +114,8 @@ public actor DJHost {
             skip: cleanAlbum.isEmpty || artist.isEmpty || OriginalYears.isCollection(track.album)
         ) {
             await fetchAlbumSummary(album: cleanAlbum, artist: artist, dutch: dutch)
-        }
-        async let artistNote = cachedWikiNote(
+        } : nil
+        async let artistNote: String? = wantWiki ? cachedWikiNote(
             entityType: "dj_artist",
             entityKey: artist.lowercased(),
             kind: kind,
@@ -109,14 +123,17 @@ public actor DJHost {
             skip: artist.isEmpty
         ) {
             await fetchArtistSummary(artist: artist, dutch: dutch)
-        }
+        } : nil
 
+        let bundle = await enrichedTask
         return TrackContext(
-            label: meta.label,
+            label: meta.label ?? bundle.album?.discogsLabel,
             genres: meta.genres,
             songNote: await songNote,
             albumNote: await albumNote,
-            artistNote: await artistNote
+            artistNote: await artistNote,
+            factSentences: bundle.factSentences(dutch: dutch),
+            extraNotes: bundle.backgroundNotes(includeBio: style != .facts)
         )
     }
 
@@ -245,7 +262,8 @@ public actor DJHost {
     func line(for track: UnifiedTrackMeta, after previous: UnifiedTrackMeta?, style: Style, dutch: Bool,
               database: DatabaseManager, now: Date = Date()) async -> Line? {
         let day = Int(now.timeIntervalSince1970 / 86_400)
-        let key = [track.id, previous?.id ?? "", style.rawValue, dutch ? "nl" : "en", String(day), "v2"].joined(separator: "|")
+        let tag = EnrichmentConfig.load().cacheTag
+        let key = [track.id, previous?.id ?? "", style.rawValue, dutch ? "nl" : "en", String(day), "v3", tag].joined(separator: "|")
         if let known = lines[key] { return known }
         if let running = asking[key] { return await running.value }
         let ask = self.ask
@@ -254,17 +272,19 @@ public actor DJHost {
             let heard = await database.timesHeard(track, before: now.addingTimeInterval(-3600))
             let owned = await database.trackCount(artist: track.artist)
             var facts = Self.facts(track, after: previous, plays: heard.count, last: heard.last, ownedByArtist: owned, dutch: dutch, now: now)
-            if style != .facts {
-                let ctx = await fetchContext(track, dutch, database)
-                facts.notes = ctx.notes
-                if let label = ctx.label, !label.isEmpty { facts.names.append(label) }
-            }
-            guard !facts.sentences.isEmpty || !facts.notes.isEmpty else { return nil }
+            let ctx = await fetchContext(track, style, dutch, database)
+            facts.notes = ctx.notes
+            if let label = ctx.label, !label.isEmpty { facts.names.append(label) }
+            guard !facts.sentences.isEmpty || !facts.notes.isEmpty || !ctx.factSentences.isEmpty else { return nil }
             if style != .facts {
                 let prompt = Self.prompt(facts, track: track, style: style, dutch: dutch)
                 if let said = await ask(prompt.system, prompt.user).map(Self.tidy), Self.isTrue(said, to: facts) {
                     return Line(text: said, ai: true)
                 }
+            }
+            if !ctx.factSentences.isEmpty {
+                let combined = Array(facts.sentences.prefix(1)) + Array(ctx.factSentences.prefix(2))
+                return Line(text: combined.joined(separator: " "), ai: false)
             }
             let fallback = !facts.sentences.isEmpty
                 ? facts.sentences.prefix(2).joined(separator: " ")

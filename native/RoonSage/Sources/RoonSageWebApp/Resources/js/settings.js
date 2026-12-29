@@ -20,12 +20,14 @@ export function initSettings(opts = {}) {
     <section class="card"><h2>${esc(t('set.maintenance'))}</h2><div class="jobs">
       <div><b>${esc(t('set.library'))}</b><p class="muted" id="i-lib"></p><button class="btn sm" id="i-sync">${esc(t('set.resyncLocal'))}</button></div>
       <div id="i-moods-row" hidden><b>${esc(t('set.moods'))}</b><p class="muted">${esc(t('set.moodsDesc'))}</p><button class="btn sm" id="i-moods">${esc(t('set.fetchMoods'))}</button></div>
+      <div><b>${esc(t('set.enrichTitle'))}</b><p class="muted" id="i-enrich-status"></p><button class="btn sm" id="i-enrich-run">${esc(t('set.enrichRun'))}</button></div>
       <div><b>${esc(t('set.calTitle'))}</b><p class="muted" id="i-cal"></p><button class="btn sm" id="i-calibrate">${esc(t('set.calBtn'))}</button></div></div></section>
     <details class="card" id="i-tech"><summary>${esc(t('set.techAlerts'))}</summary><div></div></details>`;
   renderThemeGrid($('#i-themes', root), { inline: true });
   $('#i-theme-auto', root).onclick = () => { applyTheme('auto'); toast(t('theme.switched', { name: t('theme.system') })); };
   $('#i-sync').onclick = (e) => busy(e.target, async () => { await apiPost('/api/library/sync'); toast(t('set.syncStarted')); setTimeout(status, 1500); });
   $('#i-moods').onclick = (e) => busy(e.target, async () => { const r = await apiPost('/api/moods/sync'); toast(t('set.moodsFetched', { n: num(r.moods) })); });
+  $('#i-enrich-run').onclick = (e) => busy(e.target, async () => { await apiPost('/api/enrichment/run'); toast(t('set.enrichStarted')); });
   $('#i-calibrate').onclick = (e) => busy(e.target, async () => { await apiPost('/api/analyzer/calibrate'); toast(t('set.calDone')); status(); });
   $('#i-form').onsubmit = (e) => { e.preventDefault(); busy($('#i-form .primary'), save); };
 }
@@ -69,6 +71,7 @@ async function status() {
   $('#i-sync').textContent = usesPlex ? t('set.resyncPlex') : t('set.resyncLocal');
   $('#i-moods-row').hidden = !usesPlex;
   $('#i-lib').textContent = lib?.is_syncing ? t('set.syncing') : lib?.error || (lib?.synced_at ? t('set.lastSync', { when: when(lib.synced_at) }) : '');
+  $('#i-enrich-status').textContent = t('set.enrichCounts', { a: num(cfg?.enrichment_artists_count || 0), b: num(cfg?.enrichment_albums_count || 0) });
   $('#i-cal').textContent = cal.calibrated ? t('set.calStatus', { n: num(cal.labelled_count), when: when(cal.updated_at) }) : t('set.calNone');
   const alerts = diag?.activeAlerts || [];
   $('#i-tech div').innerHTML = `<p class="muted mono" style="font-size:12px">RoonSage ${esc(cfg?.version || '')}</p>${alerts.length ? `<ul class="lines">${alerts.map(x => `<li><b>${esc(x.title)}</b> ${esc(x.detail)}</li>`).join('')}</ul>` : `<p>${esc(t('set.noAlerts'))}</p>`}`;
@@ -173,6 +176,18 @@ function form() {
     <h2>${esc(t('set.sectionWeather'))}</h2><div class="fields"><label class="check wide"><input type="checkbox" name="weather_enabled" ${c.weather_enabled ? 'checked' : ''}> ${esc(t('set.weatherOn'))}</label>
     <label class="field">${esc(t('set.lat'))}<input name="weather_lat" inputmode="decimal" placeholder="52.37" value="${zeroCoords ? '' : coord(c.weather_lat)}"></label>
     <label class="field">${esc(t('set.lon'))}<input name="weather_lon" inputmode="decimal" placeholder="4.90" value="${zeroCoords ? '' : coord(c.weather_lon)}"></label></div>
+    <h2>${esc(t('set.sectionEnrich'))}</h2><div class="fields">
+    <label class="field wide">${esc(t('set.enrichMode'))}<select name="enrichment_mode">
+      ${opt('off', t('set.enrichOff'), c.enrichment_mode || 'onDemand')}
+      ${opt('onDemand', t('set.enrichOnDemand'), c.enrichment_mode || 'onDemand')}
+      ${opt('background', t('set.enrichBackground'), c.enrichment_mode || 'onDemand')}
+    </select></label>
+    <label class="check"><input type="checkbox" name="enrichment_wikipedia" ${c.enrichment_wikipedia !== false ? 'checked' : ''}> Wikipedia</label>
+    <label class="check"><input type="checkbox" name="enrichment_musicbrainz" ${c.enrichment_musicbrainz !== false ? 'checked' : ''}> MusicBrainz</label>
+    <label class="check"><input type="checkbox" name="enrichment_discogs" ${c.enrichment_discogs ? 'checked' : ''}> Discogs</label>
+    <label class="check"><input type="checkbox" name="enrichment_lastfm" ${c.enrichment_lastfm ? 'checked' : ''}> Last.fm</label>
+    <label class="field">${esc(t('set.discogsToken'))}<input name="discogs_token" type="password" autocomplete="new-password" placeholder="${esc(c.has_discogs_token ? t('set.keySet') : t('set.keyEmpty'))}"></label>
+    <label class="field">${esc(t('set.lastfmKey'))}<input name="lastfm_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_lastfm_api_key ? t('set.keySet') : t('set.keyEmpty'))}"></label></div>
     <h2>AI</h2><div class="fields"><label class="field">${esc(t('set.provider'))}<select name="llm_provider">${(c.llm_providers || []).map(p => opt(p, p === 'Custom' ? t('set.custom') : p, c.llm_provider)).join('')}</select></label>
     <label class="field">${esc(t('set.model'))}<input name="llm_model" value="${esc(c.llm_model)}" list="i-models" autocapitalize="off" autocomplete="off"><datalist id="i-models"></datalist></label>
     <label class="field wide" id="i-url">${esc(t('set.baseUrl'))}<input name="llm_base_url" value="${esc(c.llm_base_url)}" inputmode="url" autocapitalize="off"></label>
@@ -198,6 +213,10 @@ const coord = (v) => {
 async function save() {
   const f = new FormData($('#i-form')), body = Object.fromEntries(f);
   body.weather_enabled = f.has('weather_enabled');
+  body.enrichment_wikipedia = f.has('enrichment_wikipedia');
+  body.enrichment_musicbrainz = f.has('enrichment_musicbrainz');
+  body.enrichment_discogs = f.has('enrichment_discogs');
+  body.enrichment_lastfm = f.has('enrichment_lastfm');
   for (const [k, max] of [['weather_lat', 90], ['weather_lon', 180]]) {
     const raw = String(body[k] ?? '').trim();
     if (raw === '') { delete body[k]; continue; }
@@ -206,6 +225,8 @@ async function save() {
     body[k] = v;
   }
   if (!body.llm_api_key) delete body.llm_api_key;
+  if (!body.discogs_token) delete body.discogs_token;
+  if (!body.lastfm_api_key) delete body.lastfm_api_key;
   await apiPost('/api/config', body);
   toast(t('common.saved'));
   onConfigChanged();

@@ -152,6 +152,8 @@ public final class UnifiedAPIRouter: Sendable {
             if method == "GET" {
                 let llm = LLMConfigStore.load()
                 let plexOK = await plexConnected()
+                let enrich = EnrichmentConfig.load()
+                let counts = await database.enrichmentCounts()
                 return Self.jsonResponse([
                     "version": Self.appVersion,
                     "llm_provider": llm.provider.rawValue,
@@ -169,6 +171,15 @@ public final class UnifiedAPIRouter: Sendable {
                     "weather_lat": WeatherService.latitude,
                     "weather_lon": WeatherService.longitude,
                     "listenbrainz_user": UserDefaults.standard.string(forKey: "listenbrainz_user") ?? "",
+                    "enrichment_mode": enrich.mode.rawValue,
+                    "enrichment_wikipedia": enrich.wikipediaEnabled,
+                    "enrichment_musicbrainz": enrich.musicBrainzEnabled,
+                    "enrichment_discogs": enrich.discogsEnabled,
+                    "enrichment_lastfm": enrich.lastfmEnabled,
+                    "has_discogs_token": EnrichmentConfig.hasDiscogsToken,
+                    "has_lastfm_api_key": EnrichmentConfig.hasLastfmApiKey,
+                    "enrichment_artists_count": counts.artists,
+                    "enrichment_albums_count": counts.albums,
                 ])
             }
             if method == "POST" {
@@ -185,6 +196,29 @@ public final class UnifiedAPIRouter: Sendable {
                 if let lat = d["weather_lat"] as? Double { UserDefaults.standard.set(lat, forKey: "weather_lat") }
                 if let lon = d["weather_lon"] as? Double { UserDefaults.standard.set(lon, forKey: "weather_lon") }
                 if let lb = d["listenbrainz_user"] as? String { UserDefaults.standard.set(lb, forKey: "listenbrainz_user") }
+
+                var enrich = EnrichmentConfig.load()
+                var enrichChanged = false
+                if let mStr = d["enrichment_mode"] as? String, let m = EnrichmentConfig.Mode(rawValue: mStr) {
+                    enrich.mode = m; enrichChanged = true
+                }
+                if let w = d["enrichment_wikipedia"] as? Bool { enrich.wikipediaEnabled = w; enrichChanged = true }
+                if let mb = d["enrichment_musicbrainz"] as? Bool { enrich.musicBrainzEnabled = mb; enrichChanged = true }
+                if let dc = d["enrichment_discogs"] as? Bool { enrich.discogsEnabled = dc; enrichChanged = true }
+                if let lf = d["enrichment_lastfm"] as? Bool { enrich.lastfmEnabled = lf; enrichChanged = true }
+                if let tok = d["discogs_token"] as? String {
+                    let trimmed = tok.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { KeychainStore.save(key: "discogs_token", value: trimmed); enrichChanged = true }
+                }
+                if let key = d["lastfm_api_key"] as? String {
+                    let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { KeychainStore.save(key: "lastfm_api_key", value: trimmed); enrichChanged = true }
+                }
+                if enrichChanged {
+                    EnrichmentConfig.save(enrich)
+                    await host.clearCache()
+                }
+
                 var llm = LLMConfigStore.load()
                 var llmChanged = false
                 if let pStr = d["llm_provider"] as? String,

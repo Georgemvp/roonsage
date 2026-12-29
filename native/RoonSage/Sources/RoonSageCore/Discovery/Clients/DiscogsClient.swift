@@ -48,6 +48,100 @@ public actor DiscogsClient {
         public var year: Int?
     }
 
+    public struct DiscogsAlbumInfo: Sendable, Equatable {
+        public var releaseID: Int
+        public var label: String?
+        public var country: String?
+        public var year: Int?
+        public var styles: [String] = []
+        public var credits: [String] = []
+        public var notes: String?
+    }
+
+    // MARK: - Album metadata & credits
+
+    /// Looks up release info (primary label, country, styles, key credits, liner notes) for an album.
+    /// Prefers the Discogs master's `main_release`, falling back to a direct release search.
+    public func albumInfo(artist: String, album: String, token: String) async -> DiscogsAlbumInfo? {
+        let a = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let b = album.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !a.isEmpty, !b.isEmpty, !token.isEmpty else { return nil }
+
+        var releaseID: Int?
+        if let groupSearchURL = url("/database/search", query: ["artist": a, "release_title": b, "type": "master", "per_page": "3"]),
+           let json = await getJSON(groupSearchURL, token: token),
+           let results = json["results"] as? [[String: Any]],
+           let groupID = results.first?["id"] as? Int,
+           let groupURL = url("/masters/\(groupID)", query: [:]),
+           let groupJSON = await getJSON(groupURL, token: token),
+           let mainID = groupJSON["main_release"] as? Int, mainID > 0 {
+            releaseID = mainID
+        }
+        if releaseID == nil,
+           let relURL = url("/database/search", query: ["artist": a, "release_title": b, "type": "release", "per_page": "3"]),
+           let json = await getJSON(relURL, token: token),
+           let results = json["results"] as? [[String: Any]],
+           let foundID = results.first?["id"] as? Int {
+            releaseID = foundID
+        }
+        guard let releaseID,
+              let detailURL = url("/releases/\(releaseID)", query: [:]),
+              let detail = await getJSON(detailURL, token: token) else { return nil }
+
+        let labels = detail["labels"] as? [[String: Any]] ?? []
+        let primaryLabel = (labels.first { ($0["entity_type"] as? String) == "1" } ?? labels.first)?["name"] as? String
+        let country = (detail["country"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let year = (detail["year"] as? Int).flatMap { $0 > 1900 ? $0 : nil }
+        let styles = Array(((detail["styles"] as? [String]) ?? []).filter { !$0.isEmpty }.prefix(5))
+
+        let allowedRoles = ["producer", "co-producer", "mixed by", "recorded by", "engineer", "written-by"]
+        var credits: [String] = []
+        var seenCredits = Set<String>()
+        for entry in (detail["extraartists"] as? [[String: Any]]) ?? [] {
+            guard let name = entry["name"] as? String, !name.isEmpty,
+                  let role = entry["role"] as? String, !role.isEmpty else { continue }
+            let lowerRole = role.lowercased()
+            guard allowedRoles.contains(where: { lowerRole.contains($0) }) else { continue }
+            let line = "\(role): \(name)"
+            if seenCredits.insert(line.lowercased()).inserted {
+                credits.append(line)
+                if credits.count >= 5 { break }
+            }
+        }
+
+        let notes = Self.cleanNotes(detail["notes"] as? String)
+        return DiscogsAlbumInfo(
+            releaseID: releaseID,
+            label: primaryLabel?.isEmpty == false ? primaryLabel : nil,
+            country: country,
+            year: year,
+            styles: styles,
+            credits: credits,
+            notes: notes
+        )
+    }
+
+    private nonisolated static func cleanNotes(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let lines = raw.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let boilerplate = ["barcode", "matrix", "runout", "lacquer cut", "rights society", "pressing plant", "made in "]
+        let kept = lines.filter { line in
+            let lower = line.lowercased()
+            return !boilerplate.contains(where: { lower.contains($0) })
+        }
+        let joined = kept.joined(separator: " ")
+        guard joined.count >= 25 else { return nil }
+        if joined.count <= 350 { return joined }
+        let limit = joined.index(joined.startIndex, offsetBy: 350)
+        let prefix = joined[..<limit]
+        if let space = prefix.lastIndex(of: " ") {
+            return String(prefix[..<space]) + "…"
+        }
+        return String(prefix) + "…"
+    }
+
     // MARK: - Primary label for a seed artist
 
     /// The primary label behind ONE release by `artist`, found via a release

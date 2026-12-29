@@ -23,6 +23,11 @@ struct AnalyzerSettingsView: View {
     @State private var weatherLatText = "52.37"
     @State private var weatherLonText = "4.90"
     @State private var unifiedSaved = false
+    @State private var enrichMode: EnrichmentConfig.Mode = .onDemand
+    @State private var enrichWikipedia = true
+    @State private var enrichMusicBrainz = true
+    @State private var enrichDiscogs = false
+    @State private var enrichLastfm = false
 
     // Plex
     @State private var plexPinCode: String?
@@ -467,6 +472,24 @@ struct AnalyzerSettingsView: View {
             }
         }
 
+        Section(LS("analyzer.enrichment.title")) {
+            Picker(LS("analyzer.enrichment.mode"), selection: $enrichMode) {
+                Text(LS("analyzer.enrichment.off")).tag(EnrichmentConfig.Mode.off)
+                Text(LS("analyzer.enrichment.onDemand")).tag(EnrichmentConfig.Mode.onDemand)
+                Text(LS("analyzer.enrichment.background")).tag(EnrichmentConfig.Mode.background)
+            }
+            Toggle("Wikipedia", isOn: $enrichWikipedia)
+            Toggle("MusicBrainz", isOn: $enrichMusicBrainz)
+            Toggle("Discogs", isOn: $enrichDiscogs)
+            Toggle("Last.fm", isOn: $enrichLastfm)
+            Text(LS("analyzer.enrichment.help")).font(.caption).foregroundStyle(.secondary)
+            .onChange(of: enrichMode) { _, _ in saveEnrichment() }
+            .onChange(of: enrichWikipedia) { _, _ in saveEnrichment() }
+            .onChange(of: enrichMusicBrainz) { _, _ in saveEnrichment() }
+            .onChange(of: enrichDiscogs) { _, _ in saveEnrichment() }
+            .onChange(of: enrichLastfm) { _, _ in saveEnrichment() }
+        }
+
         Section(LS("analyzer.settings.dataset")) {
             Text(String(format: LS("analyzer.settings.datasetHelp"), model.stats.isrc, model.stats.total))
                 .font(.caption).foregroundStyle(.secondary)
@@ -659,6 +682,22 @@ struct AnalyzerSettingsView: View {
         weatherEnabled = WeatherService.isEnabled
         weatherLatText = String(format: "%.2f", WeatherService.latitude)
         weatherLonText = String(format: "%.2f", WeatherService.longitude)
+        let enrich = EnrichmentConfig.load()
+        enrichMode = enrich.mode
+        enrichWikipedia = enrich.wikipediaEnabled
+        enrichMusicBrainz = enrich.musicBrainzEnabled
+        enrichDiscogs = enrich.discogsEnabled
+        enrichLastfm = enrich.lastfmEnabled
+    }
+
+    private func saveEnrichment() {
+        EnrichmentConfig.save(EnrichmentConfig(
+            mode: enrichMode,
+            wikipediaEnabled: enrichWikipedia,
+            musicBrainzEnabled: enrichMusicBrainz,
+            discogsEnabled: enrichDiscogs,
+            lastfmEnabled: enrichLastfm
+        ))
     }
 
     private func lfStartAuth() async {

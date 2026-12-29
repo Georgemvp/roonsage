@@ -1681,6 +1681,12 @@
 "analyzer.unified.m3uDir" = "Roon M3U8-map";
 "analyzer.unified.lbUser" = "ListenBrainz-gebruikersnaam";
 "analyzer.unified.weather" = "Weer gebruiken voor dagdeelmixen";
+"analyzer.enrichment.title" = "Muziekfeiten & verrijking";
+"analyzer.enrichment.mode" = "Modus";
+"analyzer.enrichment.off" = "Uit (alleen eigen bibliotheekfeiten)";
+"analyzer.enrichment.onDemand" = "Bij afspelen ophalen (gecachet)";
+"analyzer.enrichment.background" = "Bij afspelen + achtergrond";
+"analyzer.enrichment.help" = "Gebruikt in zowel de AI DJ-host als de Feiten-modus zonder AI. Discogs en Last.fm gebruiken de sleutels hierboven.";
 "unified.tabMixes" = "Mixen";
 "unified.searchSonicTab" = "Op klank";
 "unified.noServerTitle" = "Plex-modus actief";

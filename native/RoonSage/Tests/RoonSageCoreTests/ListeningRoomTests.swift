@@ -345,7 +345,7 @@ final class ListeningRoomTests: XCTestCase {
                 XCTAssertTrue(user.contains("Harvest Records"))
                 return "Dogs van de Britse band Pink Floyd werd opgenomen in Londen en verscheen in 1977 op Harvest Records. Dit jaar bestaat deze muziek 50 jaar."
             },
-            fetchContext: { _, _, _ in context }
+            fetchContext: { _, _, _, _ in context }
         )
         let good = await goodHost.line(for: song, after: nil, style: .warm, dutch: true, database: db, now: now)
         XCTAssertEqual(good?.ai, true)
@@ -354,7 +354,7 @@ final class ListeningRoomTests: XCTestCase {
         // Fabricated chart number must still be rejected even when editorial notes are present.
         let badHost = DJHost(
             ask: { _, _ in "Dogs stond in 1977 op nummer 4 in de Britse hitlijst en verscheen op Harvest Records." },
-            fetchContext: { _, _, _ in context }
+            fetchContext: { _, _, _, _ in context }
         )
         let bad = await badHost.line(for: song, after: nil, style: .expert, dutch: true, database: db, now: now)
         XCTAssertEqual(bad?.ai, false)
@@ -376,6 +376,150 @@ final class ListeningRoomTests: XCTestCase {
         XCTAssertLessThanOrEqual(trimmed.count, 200)
         XCTAssertTrue(trimmed.hasSuffix("."))
         XCTAssertFalse(trimmed.contains("Third sentence"))
+    }
+
+    private func withSavedEnrichmentDefaults(_ body: () async throws -> Void) async rethrows {
+        let keys = ["enrichment_mode", "enrichment_wikipedia", "enrichment_musicbrainz", "enrichment_discogs", "enrichment_lastfm"]
+        let d = UserDefaults.standard
+        let saved = Dictionary(uniqueKeysWithValues: keys.map { ($0, d.object(forKey: $0)) })
+        defer {
+            for (k, v) in saved {
+                if let v { d.set(v, forKey: k) } else { d.removeObject(forKey: k) }
+            }
+        }
+        try await body()
+    }
+
+    func testEnrichmentConfigSavesAndLoadsUserChoices() async {
+        await withSavedEnrichmentDefaults {
+            let custom = EnrichmentConfig(
+                mode: .background,
+                wikipediaEnabled: false,
+                musicBrainzEnabled: true,
+                discogsEnabled: true,
+                lastfmEnabled: false
+            )
+            EnrichmentConfig.save(custom)
+            let loaded = EnrichmentConfig.load()
+            XCTAssertEqual(loaded, custom)
+            XCTAssertNotEqual(loaded.cacheTag, EnrichmentConfig(mode: .onDemand).cacheTag)
+        }
+    }
+
+    func testEnrichmentCacheAndFactsWorkWithoutAI() async throws {
+        try await add(1, artist: "Dire Straits", album: "Brothers in Arms", year: 1985)
+        try await add(2, artist: "Mark Knopfler", album: "Sailing to Philadelphia", year: 2000)
+
+        // First write populates MusicBrainz fields only.
+        await db.upsertArtistEnrichment(ArtistEnrichment(
+            artistKey: "dire straits",
+            artistName: "Dire Straits",
+            mbid: "mbid-ds",
+            country: "GB",
+            area: "London",
+            artistType: "Group",
+            beginYear: 1977,
+            endYear: 1995,
+            members: ["Mark Knopfler", "John Illsley"],
+            studioAlbumCount: 6,
+            mbFetchedAt: "2026-12-29T10:00:00Z"
+        ))
+        // Second write populates Last.fm fields only; MusicBrainz fields must remain intact.
+        await db.upsertArtistEnrichment(ArtistEnrichment(
+            artistKey: "dire straits",
+            artistName: "Dire Straits",
+            lastfmListeners: 2_100_000,
+            lastfmBio: "British rock band formed in London.",
+            similar: ["Mark Knopfler", "Unknown Act"],
+            lastfmFetchedAt: "2026-12-29T10:05:00Z"
+        ))
+        await db.upsertAlbumEnrichment(AlbumEnrichment(
+            albumKey: "dire straits|brothers in arms",
+            artistName: "Dire Straits",
+            albumTitle: "Brothers in Arms",
+            firstReleaseDate: "1985-05-17",
+            studioAlbumNumber: 5,
+            studioAlbumTotal: 6,
+            mbFetchedAt: "2026-12-29T10:00:00Z"
+        ))
+        await db.upsertAlbumEnrichment(AlbumEnrichment(
+            albumKey: "dire straits|brothers in arms",
+            artistName: "Dire Straits",
+            albumTitle: "Brothers in Arms",
+            discogsReleaseID: 123,
+            discogsLabel: "Vertigo Records",
+            discogsCountry: "UK",
+            discogsStyles: ["Pop Rock", "Classic Rock"],
+            discogsCredits: ["Producer: Neil Dorfsman"],
+            discogsFetchedAt: "2026-12-29T10:06:00Z"
+        ))
+
+        let artistRow = await db.artistEnrichment(artistKey: "dire straits")
+        let artist = try XCTUnwrap(artistRow)
+        XCTAssertEqual(artist.area, "London")
+        XCTAssertEqual(artist.lastfmListeners, 2_100_000)
+        XCTAssertEqual(artist.members, ["Mark Knopfler", "John Illsley"])
+
+        let albumRow = await db.albumEnrichment(albumKey: "dire straits|brothers in arms")
+        let album = try XCTUnwrap(albumRow)
+        XCTAssertEqual(album.studioAlbumNumber, 5)
+        XCTAssertEqual(album.discogsLabel, "Vertigo Records")
+
+        let similar = await db.matchingArtistsInLibrary(artist.similar)
+        XCTAssertEqual(similar, ["Mark Knopfler"])
+
+        let counts = await db.enrichmentCounts()
+        XCTAssertEqual(counts.artists, 1)
+        XCTAssertEqual(counts.albums, 1)
+
+        let bundle = EnrichedFactBundle(artist: artist, album: album, similarInLibrary: similar)
+        let nlFacts = bundle.factSentences(dutch: true)
+        let enFacts = bundle.factSentences(dutch: false)
+        XCTAssertTrue(nlFacts.joined(separator: " ").contains("London"))
+        XCTAssertTrue(nlFacts.joined(separator: " ").contains("17 mei 1985"))
+        XCTAssertTrue(nlFacts.joined(separator: " ").contains("Vertigo Records"))
+        XCTAssertTrue(nlFacts.joined(separator: " ").contains("2,1 mln"))
+        XCTAssertTrue(nlFacts.joined(separator: " ").contains("Mark Knopfler"))
+        XCTAssertTrue(enFacts.joined(separator: " ").contains("5th of 6 studio albums"))
+
+        // Facts mode must return enriched facts with ai == false and zero LLM calls.
+        let asked = Asked()
+        let host = DJHost(
+            ask: { _, _ in await asked.add("called"); return "Should not be called" },
+            fetchContext: { _, _, dutch, _ in DJHost.TrackContext(factSentences: bundle.factSentences(dutch: dutch)) }
+        )
+        let dsTrack = UnifiedTrackMeta(id: "plex::1", title: "So Far Away", artist: "Dire Straits", album: "Brothers in Arms", year: 1985)
+        let line = await host.line(for: dsTrack, after: nil, style: .facts, dutch: true, database: db, now: now)
+        XCTAssertEqual(line?.ai, false)
+        XCTAssertTrue(line?.text.contains("London") == true)
+        let calls = await asked.albums.count
+        XCTAssertEqual(calls, 0)
+    }
+
+    func testConfigRouteUpdatesEnrichmentSettings() async throws {
+        try await withSavedEnrichmentDefaults {
+            let res = try await call("POST", "/api/config", [
+                "enrichment_mode": "background",
+                "enrichment_wikipedia": false,
+                "enrichment_musicbrainz": true,
+                "enrichment_discogs": true,
+                "enrichment_lastfm": false,
+            ])
+            XCTAssertEqual(res["ok"] as? Bool, true)
+
+            let cfg = try await call("GET", "/api/config")
+            XCTAssertEqual(cfg["enrichment_mode"] as? String, "background")
+            XCTAssertEqual(cfg["enrichment_wikipedia"] as? Bool, false)
+            XCTAssertEqual(cfg["enrichment_musicbrainz"] as? Bool, true)
+            XCTAssertEqual(cfg["enrichment_discogs"] as? Bool, true)
+            XCTAssertEqual(cfg["enrichment_lastfm"] as? Bool, false)
+            XCTAssertNil(cfg["discogs_token"])
+            XCTAssertNil(cfg["lastfm_api_key"])
+            XCTAssertNotNil(cfg["has_discogs_token"])
+            XCTAssertNotNil(cfg["has_lastfm_api_key"])
+            XCTAssertNotNil(cfg["enrichment_artists_count"])
+            XCTAssertNotNil(cfg["enrichment_albums_count"])
+        }
     }
 
     // MARK: - Starting by itself

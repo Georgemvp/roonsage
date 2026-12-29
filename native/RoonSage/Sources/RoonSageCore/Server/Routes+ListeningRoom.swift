@@ -20,6 +20,12 @@ extension UnifiedAPIRouter {
             return Self.jsonResponse(["text": Self.orNull(line?.text), "ai": line?.ai ?? false])
         }
 
+        if method == "POST", path == "/api/enrichment/run" {
+            let db = self.database
+            Task { _ = await LibraryEnricher.enrichBatch(database: db, limit: 25, force: true) }
+            return Self.jsonResponse(["ok": true])
+        }
+
         if method == "GET", path == "/api/sonic/galaxy" {
             // Making the map takes minutes on a large library, so the page gets what there is and asks again later.
             let database = self.database, cache = self.cache
