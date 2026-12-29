@@ -21,6 +21,14 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-29: analyzer 3.15.0 live op de mini — "Dit apparaat", controle van kapotte bestanden, willekeurige klanksferen.**
+- `js/device.js` speelt in de browser en is in `roon.js` een zone (`device`), ook zonder Roon. Server: `/api/player/queue` en `/api/player/listen`. Niet in de zonekeuze van schema's (`roonZones`). Een `<audio>` kan geen token sturen: werkt dus alleen op het thuisnetwerk en Tailscale. Niet getest op een echte iPhone.
+- `UnreadableCheck` leest de lijst opnieuw; `AudioDecodeError` geeft de reden ("Damaged after N%"). Eerste ronde: 101 bestanden, 26 goed, 75 kapot.
+- `/api/sonic/scenes/mix` trekt per klik 25 andere nummers. `VarietyEngine.distinctSongs` haalt dubbele versies uit elke speellijst; een gekozen album blijft heel.
+- Fout opgelost: na een 404 op `/api/audio` gaf de server 401 op de rest van die verbinding (`LibraryShareServer.startAudioStream`).
+- Bewijs: 1436 tests, 10 overgeslagen, 0 fouten; `check-local.sh` groen op `f898970`; live 8 sferen x 3 mixen, 0 dubbel; afspelen gezien in headless Chromium. NIET gepusht, geen tag.
+- CI-run 52595568126: SwiftLint en tests nooit gestart, GitHub had geen macOS-runner.
+
 **2026-12-29: analyzer 3.14.2 live op de mini — een beschadigde `library.db` komt terug uit de nieuwste goede back-up.**
 - `DatabaseManager.open` begon na schade leeg; nu zet hij de nieuwste gecontroleerde back-up terug. Een back-up telt pas na controle; `/health/detail` heeft een controle `backup`.
 - Grens: schade die pas bij `quick_check` blijkt staat als fout in het log; terugzetten is dan handwerk.
