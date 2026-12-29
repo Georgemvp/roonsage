@@ -585,8 +585,8 @@ public enum SmartMixGenerator {
         if VarietyEngine.wantsNoVocals(prompt) { parts.append("Only instrumental tracks: no vocals or singing.") }
         if let quota {
             parts.append("Aim for about \(quota[ListenerBalance.heard] ?? 0) heard, \(quota[ListenerBalance.artist] ?? 0) artist "
-                + "and \(quota[ListenerBalance.new] ?? 0) new tracks, by the notes in [brackets]. An estimate is enough, do not count: "
-                + "the balance is settled afterwards. Every part has to be there, the new ones too.")
+                + "and \(quota[ListenerBalance.new] ?? 0) new tracks: count the notes in [brackets]. Every part has to be there, "
+                + "the new ones too.")
         }
         if !pinnedTracks.isEmpty {
             parts.append("The listener keeps these tracks. Do not pick them again; choose what sits well next to them:\n"

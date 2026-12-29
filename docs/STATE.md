@@ -21,6 +21,13 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-29: analyzer 3.12.4 live op de mini — audit punt 1 en 2.**
+- Sleutel: `LLMKeyBinding` onthoudt naar welke adressen de Custom-sleutel mag; een nieuw adres zonder sleutel geeft 400 (`UnifiedAPIRouter.aiSettings`). Schrijven naar `/api/config`, `/api/analyzer/action` en `/api/analyzer/devices/*` vraagt op het thuisnetwerk een token (`isManagement`); via loopback (MacStatus, Tailscale Serve) niet. Live gezien: 400, 401, 200.
+- Mix: `reasoningMaxTokens` 32.000 → 24.000 (langste goede antwoord van 90: 22.913) en de tweede poging gaat naar `mistral-small-latest`. Live gezien: vangnet slaagt 3/3, ~20 s extra.
+- GEMETEN, niet opnieuw proberen: "schat, niet tellen" in de quotumzin en 800 i.p.v. 2.000 kandidaten hielpen niet (samen 3 van 6 liepen vol; oude tekst met 2.000: 0 van 4).
+- CLAP v2-rijen zijn geen achterstand: alle bestanden die nog bestaan hebben een v3-rij, zijn een bekend dubbel exemplaar (372) of onleesbaar (2).
+- Bewijs: 1421 tests, 10 overgeslagen, 0 fouten.
+
 **2026-12-29: analyzer 3.12.2 live op de mini — zoeklijst van de nummerkiezer (Muzikale reis) viel achter de knop en werd afgekapt.**
 - Oorzaak: `.glow-aan > *` gaf alles in de kaart dezelfde `z-index`, en `.ai-hero` had `overflow: hidden`. Nu: open `.found` tilt zijn kaart op, en alleen de gloed wordt geknipt (`.hero-clip` in `mixes.js`).
 - Bewijs: headless browser op de live webapp, desktop en mobiel, lijst 78/78 meetpunten zichtbaar (was 12/78 en 51/78). Vorige app: `.bak-3.12.1-*`. Client-app NIET gedeployd.
@@ -345,10 +352,9 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 `sqlite3 "file:$HOME/Library/Application Support/RoonSage/library.db?mode=ro" "SELECT source, COUNT(*) FROM tracks GROUP BY source;"`
 
 ## Next
-**Audit 2026-12-29 (3.12.2), nog niets gebouwd, wacht op keuze van Casper:**
-- A1. `POST /api/config`: `llm_base_url` / `llm_features.*.base_url` wijzigen moet de sleutel opnieuw vragen (provider Custom stuurt hem naar elk adres); beheer-POSTs niet meer open voor elk thuisapparaat.
-- A2. Mix: stap `match` loopt soms tot 32.000 tokens en begint dan opnieuw met dezelfde grens (`completeWithUsage` + `reasoningMaxTokens`); 2 van 90, vandaag 327 s.
-- A3. 10.882 nummers staan nog op CLAP v2, 73.998 op v3; oorzaak UNVERIFIED.
+**Audit 2026-12-29, wat nog open staat:**
+- Mixtijd: Flash schrijft ~10-16k tokens (vooral denkwerk), het antwoord zelf ~2,4k. `mistral-small-latest` denkt niet: ~30 s per keuze. Keuze van model is aan Casper.
+- `analyzer.db`: ~15.000 rijen van verdwenen bestanden (plus 6.478 Deezer-previews, die horen er wel); opruimen alleen na akkoord, en de rijen die `tracks.match_key` nog gebruikt overslaan.
 - B. `swift test` schrijft in het echte log; mobiel afgekapte teksten; labels `host`/`prompt`/`Scanning music folder` onvertaald; CI op PR #58 rood (oorzaak UNVERIFIED).
 
 0. **AudioMuse-pariteit (gevraagd door Casper, 2026-12-10)** — eigen implementaties,
