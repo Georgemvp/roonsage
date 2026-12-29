@@ -21,6 +21,9 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-29, branch `feat/audit-upgrade-3.8`: analyzer 3.12.1 — overlapfix voor lange titels & DJ-hostkaart achter de voortgangsbalk.**
+- **Verticale stage-overflow opgelost (`style.css`, `index.html`):** `.st-main` (`overflow: hidden; padding: 16px … 16px`), `.st-left` (flex-kolom met `height: 100%; overflow: hidden`), compactere `.st-art` (`min(100%, 33dvh, 360px)`), `.st-title` en `.st-artist` afgekapt op max. 2 regels (`-webkit-line-clamp: 2`) en `.st-sound:empty { display: none; }`. Cache-buster `/style.css?v=3.12.1`.
+
 **2026-12-29, branch `feat/audit-upgrade-3.8`: analyzer 3.12.0 — vernieuwde glazen DJ-hostkaart die automatisch rouleert door verschillende gecategoriseerde feitjes.**
 - **Gecategoriseerde feit- & triviakaarten (`LibraryEnrichment.swift`, `DJHost.swift`):** `EnrichedFactCard` / `factCards(dutch:)` / `triviaCards(dutch:)` splitsen MusicBrainz, Genius, Discogs, Deezer, Last.fm en TheAudioDB in aparte gelabelde kaartjes (*Artiest*, *Opname*, *Credits*, *Verband*, *Album*, *Uitgave*, *Albumcredits*, *Bezetting*, *Sfeer & stijl*, *Populariteit*, *Verhaal*, *Over het album*, *Biografie*). `DJHost.buildCards` combineert die met de AI-DJ-intro, *Jouw bibliotheek* en (ook gecachete) Wikipedia-kaartjes (max. 8 unieke kaarten; cache-versie `v5`).
 - **API (`Routes+ListeningRoom.swift`):** `GET /api/dj/host` levert nu naast `text`/`ai` ook `cards` (`tag`, `source`, `text`, `ai`).
