@@ -380,7 +380,9 @@ async function save() {
   });
   body.llm_features = llmFeatures;
   if (Object.keys(extraKeys).length) body.llm_provider_api_keys = extraKeys;
-  await apiPost('/api/config', body);
+  await apiPost('/api/config', body).catch((e) => {
+    throw /API key again/.test(e.message) ? new Error(t('set.keyAgain')) : e;
+  });
   toast(t('common.saved'));
   onConfigChanged();
   loadSettings();

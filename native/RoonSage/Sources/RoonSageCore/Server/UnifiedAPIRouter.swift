@@ -218,6 +218,10 @@ public final class UnifiedAPIRouter: Sendable {
             }
             if method == "POST" {
                 let d = Self.parseJSONBody(body)
+                // Checked before anything is written, so a refused request changes nothing.
+                guard let ai = Self.aiSettings(from: d) else {
+                    return Self.errorResponse("400 Bad Request", "Enter the API key again to use another AI server address.")
+                }
                 if let lang = d["playlist_language"] as? String, !lang.isEmpty { SmartMixGenerator.playlistLanguage = lang }
                 if let modeRaw = d["library_mode"] as? String, let mode = LibraryMode(rawValue: modeRaw) {
                     LibraryMode.current = mode
@@ -286,35 +290,11 @@ public final class UnifiedAPIRouter: Sendable {
                     }
                 }
 
-                var llm = LLMConfigStore.load()
-                var llmChanged = false
-                if let pStr = d["llm_provider"] as? String,
-                   let prov = LLMConfig.Provider.allCases.first(where: { $0.rawValue.lowercased() == pStr.lowercased() }) {
-                    llm.provider = prov; llmChanged = true
-                }
-                if let m = d["llm_model"] as? String { llm.model = m; llmChanged = true }
-                if let b = d["llm_base_url"] as? String { llm.baseURL = b; llmChanged = true }
-                if let k = d["llm_api_key"] as? String, !k.isEmpty { llm.apiKey = k; llmChanged = true }
-                if llmChanged { LLMConfigStore.save(llm) }
-                if let extraKeys = d["llm_provider_api_keys"] as? [String: String] {
-                    for (pName, key) in extraKeys {
-                        if let prov = LLMConfig.Provider.allCases.first(where: { $0.rawValue.lowercased() == pName.lowercased() }) {
-                            LLMConfigStore.saveAPIKey(key, for: prov)
-                        }
-                    }
-                }
-                if let rawFeatures = d["llm_features"] as? [String: [String: Any]] {
-                    var current = LLMConfigStore.loadFeatureSettings()
-                    for (key, obj) in rawFeatures {
-                        guard let feature = LLMFeature(rawValue: key) else { continue }
-                        var setting = current[feature] ?? LLMFeatureSetting()
-                        if let en = obj["enabled"] as? Bool { setting.enabled = en }
-                        if let prov = obj["provider"] as? String { setting.provider = prov.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        if let mdl = obj["model"] as? String { setting.model = mdl.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        if let url = obj["base_url"] as? String { setting.baseURL = url.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        current[feature] = setting
-                    }
-                    LLMConfigStore.saveFeatureSettings(current)
+                if let llm = ai.llm { LLMConfigStore.save(llm) }
+                for (provider, key) in ai.keys { LLMConfigStore.saveAPIKey(key, for: provider) }
+                if let origins = ai.origins { LLMKeyBinding.origins = origins }
+                if let features = ai.features {
+                    LLMConfigStore.saveFeatureSettings(features)
                     await host.clearCache()
                 }
                 return Self.jsonResponse(["ok": true])
@@ -331,6 +311,63 @@ public final class UnifiedAPIRouter: Sendable {
         if let res = await handleSonicAndDJRoutes(method: method, path: path, query: query, body: body) { return res }
 
         return Self.errorResponse("404 Not Found", "Unknown API route: \(method) \(path)")
+    }
+
+    struct AISettings {
+        /// Changed connection; `apiKey` is empty unless this request brought a new one.
+        var llm: LLMConfig?
+        var keys: [LLMConfig.Provider: String] = [:]
+        var features: [LLMFeature: LLMFeatureSetting]?
+        var origins: Set<String>?
+    }
+
+    /// The AI part of `POST /api/config`; nil when it would send the stored custom key to a new address.
+    static func aiSettings(
+        from d: [String: Any], current: LLMConfig = LLMConfigStore.load(),
+        currentFeatures: [LLMFeature: LLMFeatureSetting] = LLMConfigStore.loadFeatureSettings(),
+        known: Set<String>? = LLMKeyBinding.origins,
+        hasCustomKey: Bool = LLMConfigStore.hasAPIKey(for: .custom)
+    ) -> AISettings? {
+        func provider(_ name: String) -> LLMConfig.Provider? {
+            LLMConfig.Provider.allCases.first { $0.rawValue.lowercased() == name.lowercased() }
+        }
+        var out = AISettings()
+        var llm = current
+        llm.apiKey = ""
+        var changed = false
+        if let name = d["llm_provider"] as? String, let p = provider(name) { llm.provider = p; changed = true }
+        if let m = d["llm_model"] as? String { llm.model = m; changed = true }
+        if let b = d["llm_base_url"] as? String { llm.baseURL = b; changed = true }
+        if let k = d["llm_api_key"] as? String, !k.isEmpty { llm.apiKey = k; changed = true }
+        if changed { out.llm = llm }
+        for (name, key) in d["llm_provider_api_keys"] as? [String: String] ?? [:] {
+            let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let p = provider(name), !trimmed.isEmpty { out.keys[p] = trimmed }
+        }
+        var features = currentFeatures
+        if let raw = d["llm_features"] as? [String: [String: Any]] {
+            for (key, obj) in raw {
+                guard let feature = LLMFeature(rawValue: key) else { continue }
+                var setting = features[feature] ?? LLMFeatureSetting()
+                if let en = obj["enabled"] as? Bool { setting.enabled = en }
+                if let prov = obj["provider"] as? String { setting.provider = prov.trimmingCharacters(in: .whitespacesAndNewlines) }
+                if let mdl = obj["model"] as? String { setting.model = mdl.trimmingCharacters(in: .whitespacesAndNewlines) }
+                if let url = obj["base_url"] as? String { setting.baseURL = url.trimmingCharacters(in: .whitespacesAndNewlines) }
+                features[feature] = setting
+            }
+            out.features = features
+        }
+
+        let after = LLMKeyBinding.destinations(base: llm, features: features)
+        let bringsKey = out.keys[.custom] != nil || (llm.provider == .custom && !llm.apiKey.isEmpty)
+        if bringsKey {
+            out.origins = after
+        } else if hasCustomKey {
+            let allowed = known ?? LLMKeyBinding.destinations(base: current, features: currentFeatures)
+            guard after.isSubset(of: allowed) else { return nil }
+            out.origins = allowed
+        }
+        return out
     }
 
     /// Formats one Server-Sent Event frame.

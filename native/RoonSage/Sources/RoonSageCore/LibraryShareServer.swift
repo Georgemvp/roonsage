@@ -1170,6 +1170,11 @@ public final class LibraryShareServer: @unchecked Sendable {
         return parts.count == 5 && route.hasPrefix("/system/tasks/") && !parts[3].isEmpty && parts[4] == "run" ? route : nil
     }
 
+    static func isManagement(method: String, path: String) -> Bool {
+        guard method != "GET", method != "HEAD" else { return false }
+        return path == "/api/config" || path == "/api/analyzer/action" || path.hasPrefix("/api/analyzer/devices/")
+    }
+
     /// The token gate, shared by `route` and the `/events` stream (which cannot go
     /// through `route` — it never returns a single body). Returns the response to
     /// send when the request must be rejected, or nil when it may proceed.
@@ -1227,7 +1232,9 @@ public final class LibraryShareServer: @unchecked Sendable {
         // step was the hardest part of using RoonSage at home and protected nothing a
         // stranger could reach. See TrustedNetwork. Secrets in /settings still only go
         // to a caller with a valid token (the route checks that separately).
-        if local, !loopback, TrustedNetwork.isTrusted(peerIP) { return nil }
+        // Managing the server (settings, devices, analyzer actions) does ask for one: a guest on the wifi may play
+        // music, not let devices in or move files.
+        if local, !loopback, !isManagement(method: method, path: path), TrustedNetwork.isTrusted(peerIP) { return nil }
 
         // Allow loopback /api/* mutations when the owner explicitly enabled TrustedNetwork
         // (required for local MacStatus dashboard & Tailscale Serve reverse-proxying :5765 -> 127.0.0.1:5765).
