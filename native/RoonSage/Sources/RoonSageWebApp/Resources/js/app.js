@@ -3,7 +3,7 @@ import { t, applyStatic } from './i18n.js';
 import { initTheme } from './theme.js';
 import { initMotion, animatePanel, startViewTurn } from './motion.js';
 import { initPalette } from './palette.js';
-import { $, $$, esc, num, setTrackActions } from './ui.js';
+import { $, $$, esc, num, setTrackActions, setTrackPlay } from './ui.js';
 import { initRoon, play, canPlay, zoneName } from './roon.js';
 import { initMixes, startFrom, promptAndRun } from './mixes.js';
 import { initDiscover, loadDiscover } from './discover.js';
@@ -117,6 +117,8 @@ async function refreshChromeStatus() {
 }
 
 const mixLike = (tr) => { location.hash = '#maken'; startFrom(tr); };
+
+setTrackPlay(tr => play({ title: tr.title, track_keys: [tr.rating_key] }));
 
 setTrackActions(tr => [
   ...(canPlay() ? [

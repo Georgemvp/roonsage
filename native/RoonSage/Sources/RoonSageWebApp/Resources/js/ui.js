@@ -310,7 +310,9 @@ export function energyLine(tracks) {
 
 const GROUP_TONES = { new: 'new', artist: 'artist', heard: 'heard' };
 let trackActions = () => [];
+let trackPlay = null;
 export function setTrackActions(fn) { trackActions = fn; }
+export function setTrackPlay(fn) { trackPlay = fn; }
 
 export function trackList(el, tracks, { numbered = false, extra = () => [], mark = () => '', schedule = null } = {}) {
   el.innerHTML = tracks.map((tr, i) => {
@@ -330,6 +332,7 @@ export function trackList(el, tracks, { numbered = false, extra = () => [], mark
         ${group ? `<span class="pill ${tone}">${esc(group)}</span>` : ''}
         ${(sound || energyPct != null) ? `<span class="track-sound">${esc(sound)}${energyPct != null ? `<span class="energy-mini" aria-hidden="true"><i style="width:${energyPct}%"></i></span>` : ''}</span>` : ''}
       </div>
+      ${trackPlay && tr.rating_key ? `<button class="icon-btn track-play" data-act="play" aria-label="${esc(t('common.playFor', { title: tr.title }))}" title="${esc(t('common.play'))}"><svg class="ico-fill" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>` : ''}
       <button class="icon-btn heart ${tr.favourite ? 'on' : ''}" data-act="heart" aria-pressed="${Boolean(tr.favourite)}" aria-label="${esc(t('common.favFor', { title: tr.title }))}"><svg class="ico" viewBox="0 0 24 24"><path d="M12 20S4 15 4 9.3A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 8 2.3C20 15 12 20 12 20z"/></svg></button>
       <button class="icon-btn" data-act="more" aria-label="${esc(t('common.moreFor', { title: tr.title }))}"><svg class="ico-fill" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18" cy="12" r="1.8"/></svg></button>
     </li>`;
@@ -339,6 +342,10 @@ export function trackList(el, tracks, { numbered = false, extra = () => [], mark
     const button = e.target.closest('[data-act]');
     if (!button) return;
     const tr = tracks[Number(button.closest('.track').dataset.i)];
+    if (button.dataset.act === 'play' && trackPlay) {
+      busy(button, () => trackPlay(tr));
+      return;
+    }
     if (button.dataset.act === 'heart') {
       busy(button, async () => {
         const on = !tr.favourite;

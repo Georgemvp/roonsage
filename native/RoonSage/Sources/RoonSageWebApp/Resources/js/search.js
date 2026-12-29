@@ -1,6 +1,6 @@
 import { apiGet, apiPost } from './api.js';
 import { t } from './i18n.js';
-import { playAlbum } from './roon.js';
+import { play, playAlbum } from './roon.js';
 import { show } from './mixes.js';
 import { initGalaxy, loadGalaxy } from './galaxy.js';
 import { $, $$, esc, toast, busy, loading, empty, problem, plural, cover, trackList, trackPicker, segments } from './ui.js';
@@ -87,12 +87,18 @@ export function initSearch() {
   $('[data-mode=sound]').onsubmit = (e) => {
     e.preventDefault();
     const query = $('#z-sound').value.trim();
-    if (query) find($('[data-mode=sound] button.primary'), () => apiPost('/api/sonic/search', { query, limit: 30 }).then(d => d.tracks));
+    if (query) {
+      find($('[data-mode=sound] button.primary'),
+        () => apiPost('/api/sonic/search', { query, limit: 30 }).then(d => d.tracks),
+        { title: query, story: t('search.soundStory', { q: query }) });
+    }
   };
   $('[data-mode=mix]').onsubmit = (e) => {
     e.preventDefault();
     if (!plus.keys().length) { toast(t('search.needPlus'), { bad: true }); return; }
-    find($('[data-mode=mix] .primary'), () => apiPost('/api/sonic/alchemy', { plus: plus.keys(), minus: minus.keys(), limit: 30 }).then(d => d.tracks));
+    find($('[data-mode=mix] .primary'),
+      () => apiPost('/api/sonic/alchemy', { plus: plus.keys(), minus: minus.keys(), limit: 30 }).then(d => d.tracks),
+      { title: plus.tracks().map(x => x.title).join(' + ') || t('search.mode.mix'), story: t('search.mixStory') });
   };
   $('[data-mode=dj]').onsubmit = (e) => {
     e.preventDefault();
@@ -105,25 +111,49 @@ export function initSearch() {
   };
   $('#z-next').onclick = () => {
     if (!start.keys().length) { toast(t('search.needSeed'), { bad: true }); return; }
-    find($('#z-next'), () => apiGet(`/api/dj/live?key=${encodeURIComponent(start.keys()[0])}`).then(d => d.suggestions));
+    find($('#z-next'),
+      () => apiGet(`/api/dj/live?key=${encodeURIComponent(start.keys()[0])}`).then(d => d.suggestions),
+      { title: t('search.djTitle', { title: start.tracks()[0]?.title || '' }), story: t('search.djStory') });
   };
   initGalaxy($('#z-galaxy'));
 }
 
 function clear() { turn += 1; $('#z-status').innerHTML = ''; $('#z-list').innerHTML = ''; }
 
-function results(tracks) {
-  const n = tracks?.length || 0;
-  $('#z-status').innerHTML = n ? `<p class="muted mono" style="font-size:12px">${plural(n, t('mix.trackOne'), t('mix.trackMany'))}</p>` : empty(t('common.nothingFound'));
-  trackList($('#z-list'), tracks || []);
+function results(tracks, meta = {}) {
+  const list = tracks || [];
+  const n = list.length;
+  const statusEl = $('#z-status');
+  if (!n) {
+    statusEl.innerHTML = empty(t('common.nothingFound'));
+    trackList($('#z-list'), []);
+    return;
+  }
+  const playableKeys = list.map(tr => tr.rating_key).filter(Boolean);
+  statusEl.innerHTML = `<div class="search-results-bar">
+    <p class="muted mono" style="font-size:12px">${plural(n, t('mix.trackOne'), t('mix.trackMany'))}</p>
+    <div class="row">
+      ${playableKeys.length ? `<button type="button" class="btn primary sm" id="z-play-all">▶ ${esc(t('search.playAll'))}</button>` : ''}
+      <button type="button" class="btn sm" id="z-open-mix">${esc(t('search.openAsMix'))}</button>
+    </div>
+  </div>`;
+  const playAllBtn = $('#z-play-all');
+  if (playAllBtn) {
+    playAllBtn.onclick = () => busy(playAllBtn, () => play({ title: meta.title || t('search.heading'), track_keys: playableKeys }));
+  }
+  $('#z-open-mix').onclick = () => {
+    location.hash = '#maken';
+    show({ title: meta.title || t('search.heading'), story: meta.story || '', tracks: list });
+  };
+  trackList($('#z-list'), list);
 }
 
-function find(button, work) {
+function find(button, work, meta = {}) {
   clear();
   const mine = turn;
   $('#z-status').innerHTML = loading(t('search.searching'));
   busy(button, async () => {
-    try { const tracks = await work(); if (mine === turn) results(tracks); } catch (e) { if (mine === turn) $('#z-status').innerHTML = problem(e); }
+    try { const tracks = await work(); if (mine === turn) results(tracks, meta); } catch (e) { if (mine === turn) $('#z-status').innerHTML = problem(e); }
   });
 }
 
@@ -134,7 +164,7 @@ async function byName() {
   const mine = ++turn;
   try {
     const tracks = await apiGet(`/api/library/search?q=${encodeURIComponent(q)}&limit=60`);
-    if (mine === turn) results(tracks);
+    if (mine === turn) results(tracks, { title: q, story: '' });
   } catch (e) { if (mine === turn) $('#z-status').innerHTML = problem(e); }
 }
 

@@ -757,6 +757,9 @@ input.title:hover, input.title:focus { border-color: var(--rand) !important; bac
 .heart svg { fill: none; stroke: currentColor; stroke-width: 1.9; }
 .heart.on { color: var(--acc-licht); }
 .heart.on svg { fill: currentColor; }
+.search-results-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 6px 0 10px; }
+.search-results-bar p { margin: 0; }
+.track-play:hover { color: var(--acc-licht); }
 
 /* ---- Track Picker ---- */
 .picker { position: relative; }

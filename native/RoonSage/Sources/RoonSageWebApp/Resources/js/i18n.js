@@ -36,6 +36,7 @@ const EN = {
   'common.delete': 'Delete',
   'common.deleted': 'Deleted.',
   'common.play': 'Play',
+  'common.playFor': 'Play {title}',
   'common.nothingFound': 'Nothing found.',
   'common.undo': 'Undo',
   'common.restored': 'Restored.',
@@ -266,6 +267,10 @@ const EN = {
   'search.playMany': 'plays',
   'search.drawingMap': 'Drawing map…',
   'search.noMapData': 'No tracks have been analyzed for sound yet.',
+  'search.playAll': 'Play all',
+  'search.openAsMix': 'Open in AI Studio',
+  'search.soundStory': 'Found by sound: “{q}”.',
+  'search.mixStory': 'Blended by sonic similarity.',
 
   // Taste tab
   'taste.heading': 'Your taste',
@@ -809,6 +814,7 @@ const NL = {
   'common.delete': 'Verwijder',
   'common.deleted': 'Verwijderd.',
   'common.play': 'Speel',
+  'common.playFor': 'Speel {title} af',
   'common.nothingFound': 'Niets gevonden.',
   'common.undo': 'Ongedaan maken',
   'common.restored': 'Teruggezet.',
@@ -1032,6 +1038,10 @@ const NL = {
   'search.playMany': 'keer',
   'search.drawingMap': 'Kaart tekenen…',
   'search.noMapData': 'Er is nog geen muziek op klank geanalyseerd.',
+  'search.playAll': 'Speel alles af',
+  'search.openAsMix': 'Open in AI Studio',
+  'search.soundStory': 'Gevonden op klank: “{q}”.',
+  'search.mixStory': 'Samengesteld op klankgelijkenis.',
 
   'taste.heading': 'Jouw smaak',
   'taste.weekListens': 'nummers deze week',

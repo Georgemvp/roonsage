@@ -21,6 +21,12 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-29, branch `feat/audit-upgrade-3.8`: analyzer 3.11.3 — directe afspeelknoppen in Klank-AI (`▶ Speel alles af`, `Open in AI Studio`, en `▶` per nummer).**
+- **Afspeelknop per nummer (`ui.js`, `app.js`):** nieuwe `setTrackPlay`-hook + compacte `▶`-knop (`track-play`) op elke nummerrij met `rating_key`, naast `♡` en `…`.
+- **Resultaatbalk in Klank-AI (`search.js`):** boven de resultaten van *Op klank*, *Op naam*, *Klinkt als* en *Wat past hierna?* staan nu **`▶ Speel alles af`** en **`Open in AI Studio`**.
+- **Vertalingen & styling (`i18n.js`, `style.css`, `index.html`):** 5 nieuwe EN/NL-sleutels, `.search-results-bar` / `.track-play:hover` en cache-buster `/style.css?v=3.11.3`.
+- **Bewijs:** `node --check` OK (4 JS-bestanden), `i18n.js` 5/5 EN/NL, `check-localization.sh --strict` 0/0/0 op 1.633 keys, `UnifiedAPITests` **10/10** groen.
+
 **2026-12-29, branch `feat/audit-upgrade-3.8`: analyzer 3.11.2 — artwork en DJ-host werken nu ook tijdens Roon Autoplay / Roon Radio (niet-bibliotheeknummers).**
 - **Roon-artworkproxy (`Routes+RoonAndLibrary.swift`):** `GET /api/roon/now` geeft nu `image_key` en `art_key` (`album_key` of fallback `roon-img::<np.imageKey>`) terug. `GET /api/art/roon-img::<key>` proxyt rechtstreeks naar Roon Core's `/api/image/<key>` (strikte ASCII allowlist tegen path traversal, 5 s timeout, maat `64–1200`) en fungeert ook als laatste fallback voor `track.imageKey`.
 - **DJ-host zonder `rating_key` (`Routes+ListeningRoom.swift`):** `GET /api/dj/host` valt terug op `title`/`artist`/`album` (eerst `libraryTrack`, anders synthetische `UnifiedTrackMeta` met `live::...`), zodat verrijking (Wikipedia, MusicBrainz, Discogs, Deezer, TheAudioDB, Genius) en `listening_history` ook werken bij Roon Radio/Qobuz-nummers buiten `library.db`.
