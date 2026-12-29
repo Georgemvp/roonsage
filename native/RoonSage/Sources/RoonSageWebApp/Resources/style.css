@@ -386,6 +386,9 @@ main { width: 100%; max-width: 1220px; margin: 0 auto; padding: 6px 28px calc(va
   background: radial-gradient(300px circle at var(--mx, 50%) var(--my, 50%), color-mix(in oklab, var(--acc) 12%, transparent), transparent 65%);
 }
 .glow-aan > * { position: relative; z-index: 1; }
+/* An open picker list stays above the rest of its card, and its card above what follows. */
+.glow-aan > :has(.found:not([hidden])) { z-index: 2; }
+.card:has(.found:not([hidden])), .ai-hero:has(.found:not([hidden])) { z-index: 10; }
 @media (hover: hover) {
   .card:hover, .kpi:hover, .discover-card:hover { border-color: var(--rand-sterk); }
   .kpi:hover { transform: translateY(-2px); }
@@ -610,19 +613,20 @@ details[open] > summary { margin-bottom: 12px; color: var(--tekst); }
 
 /* ---- AI Studio Hero Composer ---- */
 .ai-hero {
-  overflow: hidden; isolation: isolate;
+  isolation: isolate; /* no overflow: hidden, that cuts off the picker list */
   padding: 20px 24px;
   border-radius: var(--r-xl);
   display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr);
 }
 .ai-hero::before {
-  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; border-radius: inherit;
   background:
     radial-gradient(120% 140% at 0% 0%, color-mix(in oklab, var(--acc) 22%, transparent), transparent 56%),
     radial-gradient(90% 110% at 100% 100%, color-mix(in oklab, var(--ok) 9%, transparent), transparent 55%);
 }
+.hero-clip { position: absolute; inset: 0; z-index: -2; overflow: hidden; border-radius: inherit; pointer-events: none; }
 .hero-glow {
-  position: absolute; inset: -15%; z-index: -2; display: flex;
+  position: absolute; inset: -15%; display: flex;
   opacity: .30; filter: blur(52px) saturate(1.45); pointer-events: none;
 }
 .hero-glow img { flex: 1; min-width: 0; width: 100%; height: 100%; object-fit: cover; }

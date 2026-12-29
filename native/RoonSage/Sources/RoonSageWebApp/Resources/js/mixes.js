@@ -16,7 +16,7 @@ export function initMixes() {
   root = $('#tab-maken');
   root.innerHTML = `
     <div class="ai-hero" id="m-hero">
-      <div class="hero-glow" id="m-hero-glow" aria-hidden="true"></div>
+      <div class="hero-clip" aria-hidden="true"><div class="hero-glow" id="m-hero-glow"></div></div>
       <div class="ai-hero-top">
         <div>
           <h1 class="ai-hero-title">${esc(t('mix.heading'))}</h1>
