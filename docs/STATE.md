@@ -21,6 +21,11 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-29: analyzer 3.16.0 live op de mini — webapp op iPhone opnieuw vormgegeven, alle 9 pagina's. NIET gepusht, geen tag.**
+- Alles staat in één blok onderaan `style.css` ("v3.16.0 · iPhone redesign"), telefoon = `max-width: 820px`. Lange lijsten beginnen ingeklapt via `foldClass`/`foldMore` in `ui.js`.
+- Fouten opgelost: songtekst had op telefoons hoogte 0 (`body.has-roon-bar main` raakte ook `.st-main`, nu `#main`); × bij smaak-uitsluitingen deed niets (`dataset.delExcl`); ruwe vertaalsleutels in activiteiten en Instellingen; HTML-codes in nieuwstitels; Jouw Jaar was 785 px breed op een scherm van 393.
+- Bewijs: commit `46c566b`, `check-local.sh` groen; WebKit op 320/375/393 px in EN en NL zonder horizontaal scrollen, ook tegen de live versie; bekeken in Safari in de iOS-simulator (6 pagina's). Niet getest op een echte iPhone.
+
 **2026-12-29: analyzer 3.15.0 live op de mini — "Dit apparaat", controle van kapotte bestanden, willekeurige klanksferen.**
 - `js/device.js` speelt in de browser en is in `roon.js` een zone (`device`), ook zonder Roon. Server: `/api/player/queue` en `/api/player/listen`. Niet in de zonekeuze van schema's (`roonZones`). Een `<audio>` kan geen token sturen: werkt dus alleen op het thuisnetwerk en Tailscale. Niet getest op een echte iPhone.
 - `UnreadableCheck` leest de lijst opnieuw; `AudioDecodeError` geeft de reden ("Damaged after N%"). Eerste ronde: 101 bestanden, 26 goed, 75 kapot.
@@ -398,7 +403,7 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 **Audit 2026-12-29, wat nog open staat:**
 - Mixtijd: Flash schrijft ~10-16k tokens (vooral denkwerk), het antwoord zelf ~2,4k. `mistral-small-latest` denkt niet: ~30 s per keuze. Keuze van model is aan Casper.
 - `analyzer.db` opgeruimd (2026-12-29, akkoord Casper): 6.431 rijen van verdwenen bestanden weg, 78.588 over. De overige rijen zonder bestand blijven staan, want de bibliotheek gebruikt ze nog via `match_key`; previews horen er ook. Back-up: `/Volumes/8tbDrive/Extra's/Backups/mac-mini-20261229/RoonSageAnalyzer/backups/analyzer-voor-opruimen-20261229.db`.
-- B. `swift test` schrijft in het echte log; mobiel afgekapte teksten; labels `host`/`prompt`/`Scanning music folder` onvertaald; CI op PR #58 rood (oorzaak UNVERIFIED).
+- B. `swift test` schrijft in het echte log; `Scanning music folder` komt in het Engels van de server; CI op PR #58 rood (oorzaak UNVERIFIED).
 
 0. **AudioMuse-pariteit (gevraagd door Casper, 2026-12-10)** — eigen implementaties,
    géén AudioMuse-code of DCLAP-gewichten (AGPL-3.0; RoonSage is MIT). Volgorde:
