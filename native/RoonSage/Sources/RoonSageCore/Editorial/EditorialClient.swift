@@ -28,9 +28,11 @@ extension DatabaseManager {
                 SELECT body, source, fetched_at FROM editorial_cache
                 WHERE entity_type = ? AND entity_key = ? AND kind = ?
                 """, arguments: [entityType, entityKey, kind]) else { return .missing }
-            let fetched = (row["fetched_at"] as String?).flatMap { Self.isoFormatter.date(from: $0) }
-            let age = fetched.map { Date().timeIntervalSince($0) } ?? .infinity
-            guard age < Double(maxAgeDays) * 86_400 else { return .stale }
+            if maxAgeDays > 0 {
+                let fetched = (row["fetched_at"] as String?).flatMap { Self.isoFormatter.date(from: $0) }
+                let age = fetched.map { Date().timeIntervalSince($0) } ?? .infinity
+                guard age < Double(maxAgeDays) * 86_400 else { return .stale }
+            }
             if let body = row["body"] as String? {
                 return .fresh(Editorial(body: body, source: (row["source"] as String?) ?? ""))
             }

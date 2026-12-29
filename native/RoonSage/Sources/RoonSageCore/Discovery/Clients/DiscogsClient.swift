@@ -58,35 +58,77 @@ public actor DiscogsClient {
         public var notes: String?
     }
 
+    public enum DiscogsLookupResult: Sendable, Equatable {
+        case found(DiscogsAlbumInfo)
+        case notFound
+        case unavailable(String?)
+    }
+
     // MARK: - Album metadata & credits
 
     /// Looks up release info (primary label, country, styles, key credits, liner notes) for an album.
     /// Prefers the Discogs master's `main_release`, falling back to a direct release search.
     public func albumInfo(artist: String, album: String, token: String) async -> DiscogsAlbumInfo? {
+        if case let .found(info) = await lookupAlbumInfo(artist: artist, album: album, token: token) {
+            return info
+        }
+        return nil
+    }
+
+    /// Distinguishes confirmed misses (`.notFound`) from transient/auth failures (`.unavailable`) so background
+    /// enrichment advances past albums that are not on Discogs without losing retryable errors.
+    public func lookupAlbumInfo(artist: String, album: String, token: String) async -> DiscogsLookupResult {
         let a = artist.trimmingCharacters(in: .whitespacesAndNewlines)
         let b = album.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !a.isEmpty, !b.isEmpty, !token.isEmpty else { return nil }
+        guard !a.isEmpty, !b.isEmpty, !token.isEmpty else { return .unavailable(nil) }
 
         var releaseID: Int?
-        if let groupSearchURL = url("/database/search", query: ["artist": a, "release_title": b, "type": "master", "per_page": "3"]),
-           let json = await getJSON(groupSearchURL, token: token),
-           let results = json["results"] as? [[String: Any]],
-           let groupID = results.first?["id"] as? Int,
-           let groupURL = url("/masters/\(groupID)", query: [:]),
-           let groupJSON = await getJSON(groupURL, token: token),
-           let mainID = groupJSON["main_release"] as? Int, mainID > 0 {
-            releaseID = mainID
+        var sawSearchResponse = false
+
+        if let groupSearchURL = url("/database/search", query: ["artist": a, "release_title": b, "type": "master", "per_page": "3"]) {
+            switch await getJSONOutcome(groupSearchURL, token: token) {
+            case let .ok(json):
+                sawSearchResponse = true
+                if let results = json["results"] as? [[String: Any]],
+                   let groupID = results.first?["id"] as? Int,
+                   let groupURL = url("/masters/\(groupID)", query: [:]),
+                   case let .ok(groupJSON) = await getJSONOutcome(groupURL, token: token),
+                   let mainID = groupJSON["main_release"] as? Int, mainID > 0 {
+                    releaseID = mainID
+                }
+            case let .failed(code):
+                if code == 401 || code == 403 { return .unavailable("Discogs HTTP \(code)") }
+                if code != 404 { return .unavailable("Discogs HTTP \(code)") }
+                sawSearchResponse = true
+            }
         }
         if releaseID == nil,
-           let relURL = url("/database/search", query: ["artist": a, "release_title": b, "type": "release", "per_page": "3"]),
-           let json = await getJSON(relURL, token: token),
-           let results = json["results"] as? [[String: Any]],
-           let foundID = results.first?["id"] as? Int {
-            releaseID = foundID
+           let relURL = url("/database/search", query: ["artist": a, "release_title": b, "type": "release", "per_page": "3"]) {
+            switch await getJSONOutcome(relURL, token: token) {
+            case let .ok(json):
+                sawSearchResponse = true
+                if let results = json["results"] as? [[String: Any]],
+                   let foundID = results.first?["id"] as? Int {
+                    releaseID = foundID
+                }
+            case let .failed(code):
+                if code == 401 || code == 403 { return .unavailable("Discogs HTTP \(code)") }
+                if code != 404 { return .unavailable("Discogs HTTP \(code)") }
+                sawSearchResponse = true
+            }
         }
-        guard let releaseID,
-              let detailURL = url("/releases/\(releaseID)", query: [:]),
-              let detail = await getJSON(detailURL, token: token) else { return nil }
+        guard let releaseID else {
+            return sawSearchResponse ? .notFound : .unavailable("Discogs request failed")
+        }
+        guard let detailURL = url("/releases/\(releaseID)", query: [:]) else {
+            return .unavailable("Invalid Discogs URL")
+        }
+        let detail: [String: Any]
+        switch await getJSONOutcome(detailURL, token: token) {
+        case let .ok(json): detail = json
+        case let .failed(code):
+            return code == 404 ? .notFound : .unavailable("Discogs HTTP \(code)")
+        }
 
         let labels = detail["labels"] as? [[String: Any]] ?? []
         let primaryLabel = (labels.first { ($0["entity_type"] as? String) == "1" } ?? labels.first)?["name"] as? String
@@ -110,7 +152,7 @@ public actor DiscogsClient {
         }
 
         let notes = Self.cleanNotes(detail["notes"] as? String)
-        return DiscogsAlbumInfo(
+        return .found(DiscogsAlbumInfo(
             releaseID: releaseID,
             label: primaryLabel?.isEmpty == false ? primaryLabel : nil,
             country: country,
@@ -118,7 +160,7 @@ public actor DiscogsClient {
             styles: styles,
             credits: credits,
             notes: notes
-        )
+        ))
     }
 
     private nonisolated static func cleanNotes(_ raw: String?) -> String? {
@@ -199,21 +241,34 @@ public actor DiscogsClient {
 
     // MARK: - HTTP (mirrors MusicBrainzDiscoveryClient's shape)
 
+    private enum FetchOutcome {
+        case ok([String: Any])
+        case failed(Int)
+    }
+
     private func getJSON(_ url: URL, token: String) async -> [String: Any]? {
+        if case let .ok(json) = await getJSONOutcome(url, token: token) { return json }
+        return nil
+    }
+
+    private func getJSONOutcome(_ url: URL, token: String) async -> FetchOutcome {
         for attempt in 0..<2 {
             await awaitSlot()
             var req = URLRequest(url: url, timeoutInterval: 30)
             req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
             req.setValue("Discogs token=\(token)", forHTTPHeaderField: "Authorization")
             req.setValue("application/json", forHTTPHeaderField: "Accept")
-            guard let (data, resp) = try? await URLSession.shared.data(for: req) else { return nil }
+            guard let (data, resp) = try? await URLSession.shared.data(for: req) else { return .failed(0) }
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if code == 200 { return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] }
+            if code == 200 {
+                if let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] { return .ok(json) }
+                return .failed(0)
+            }
             // 429 = Discogs's rate-limit-exceeded; 503 = transient — both worth one retry.
             if code == 429 || code == 503, attempt == 0 { try? await Task.sleep(nanoseconds: 2_000_000_000); continue }
-            return nil
+            return .failed(code)
         }
-        return nil
+        return .failed(0)
     }
 
     private func awaitSlot() async {

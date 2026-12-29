@@ -83,7 +83,7 @@ public actor DJHost {
     static let askLLM: Ask = { system, user in
         let config = LLMConfigStore.load()
         guard config.provider == .ollama || !config.apiKey.isEmpty else { return nil }
-        return try? await LLMClient.shared.complete(system: system, user: user, config: config, temperature: 0.8, maxTokens: 1200, purpose: .host)
+        return try? await LLMClient.shared.complete(system: system, user: user, config: config, temperature: 0.8, maxTokens: 2200, purpose: .host)
     }
 
     static let liveContext: FetchContext = { track, style, dutch, database in
@@ -102,6 +102,7 @@ public actor DJHost {
             entityKey: "\(artist.lowercased())|\(cleanSong.lowercased())",
             kind: kind,
             database: database,
+            maxAgeDays: cfg.ttlDays,
             skip: cleanSong.isEmpty || artist.isEmpty
         ) {
             await fetchSongSummary(song: cleanSong, artist: artist, dutch: dutch)
@@ -111,6 +112,7 @@ public actor DJHost {
             entityKey: "\(artist.lowercased())|\(cleanAlbum.lowercased())",
             kind: kind,
             database: database,
+            maxAgeDays: cfg.ttlDays,
             skip: cleanAlbum.isEmpty || artist.isEmpty || OriginalYears.isCollection(track.album)
         ) {
             await fetchAlbumSummary(album: cleanAlbum, artist: artist, dutch: dutch)
@@ -120,6 +122,7 @@ public actor DJHost {
             entityKey: artist.lowercased(),
             kind: kind,
             database: database,
+            maxAgeDays: cfg.ttlDays,
             skip: artist.isEmpty
         ) {
             await fetchArtistSummary(artist: artist, dutch: dutch)
@@ -137,16 +140,49 @@ public actor DJHost {
         )
     }
 
+    /// Pre-warms Wikipedia artist and album summaries into the same `editorial_cache` keys used by `DJHost`.
+    static func warmWikipedia(artist: String, album: String, dutch: Bool, database: DatabaseManager, maxAgeDays: Int) async -> Bool {
+        let primary = TrackIdentity.primaryArtist(artist).trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanAlbum = TrackIdentity.cleanTitle(album).trimmingCharacters(in: .whitespacesAndNewlines)
+        let kind = dutch ? "nl" : "en"
+        guard !primary.isEmpty else { return false }
+
+        async let artistHit = cachedWikiNote(
+            entityType: "dj_artist",
+            entityKey: primary.lowercased(),
+            kind: kind,
+            database: database,
+            maxAgeDays: maxAgeDays,
+            skip: false
+        ) {
+            await fetchArtistSummary(artist: primary, dutch: dutch)
+        }
+        async let albumHit = cachedWikiNote(
+            entityType: "dj_album",
+            entityKey: "\(primary.lowercased())|\(cleanAlbum.lowercased())",
+            kind: kind,
+            database: database,
+            maxAgeDays: maxAgeDays,
+            skip: cleanAlbum.isEmpty || OriginalYears.isCollection(album)
+        ) {
+            await fetchAlbumSummary(album: cleanAlbum, artist: primary, dutch: dutch)
+        }
+        let a = await artistHit
+        let b = await albumHit
+        return a != nil || b != nil
+    }
+
     private static func cachedWikiNote(
         entityType: String,
         entityKey: String,
         kind: String,
         database: DatabaseManager,
+        maxAgeDays: Int,
         skip: Bool,
         fetch: @Sendable () async -> String?
     ) async -> String? {
         guard !skip, !entityKey.isEmpty else { return nil }
-        switch await database.cachedEditorial(entityType: entityType, entityKey: entityKey, kind: kind, maxAgeDays: 30) {
+        switch await database.cachedEditorial(entityType: entityType, entityKey: entityKey, kind: kind, maxAgeDays: maxAgeDays) {
         case .fresh(let editorial):
             return editorial?.body
         case .stale, .missing:
@@ -373,7 +409,7 @@ public actor DJHost {
                 Write in \(lang). Write 2 to 3 natural sentences (roughly 35 to 65 words). No greeting, no emoji, no quotation marks.
                 Lead with the most interesting real fact from Background notes (about the song, the album, the artist or the label), and optionally weave in one Listener library fact if it adds warmth or context.
                 Use ONLY the facts provided below. Never invent years, chart positions, sales figures, studio locations, people or trivia that are not in the notes.
-                Write every number in digits, exactly as given.
+                Only write numbers as digits if those exact digits appear in the notes; keep written-out ordinals like fifth/fourth as words (e.g. vijfde/vierde).
                 """
             user += "Background notes:\n" + facts.notes.map { "- \($0)" }.joined(separator: "\n")
             if !facts.sentences.isEmpty {

@@ -379,7 +379,10 @@ final class ListeningRoomTests: XCTestCase {
     }
 
     private func withSavedEnrichmentDefaults(_ body: () async throws -> Void) async rethrows {
-        let keys = ["enrichment_mode", "enrichment_wikipedia", "enrichment_musicbrainz", "enrichment_discogs", "enrichment_lastfm"]
+        let keys = [
+            "enrichment_mode", "enrichment_scope", "enrichment_ttl_days",
+            "enrichment_wikipedia", "enrichment_musicbrainz", "enrichment_discogs", "enrichment_lastfm",
+        ]
         let d = UserDefaults.standard
         let saved = Dictionary(uniqueKeysWithValues: keys.map { ($0, d.object(forKey: $0)) })
         defer {
@@ -394,6 +397,8 @@ final class ListeningRoomTests: XCTestCase {
         await withSavedEnrichmentDefaults {
             let custom = EnrichmentConfig(
                 mode: .background,
+                scope: .favorites,
+                ttlDays: 0,
                 wikipediaEnabled: false,
                 musicBrainzEnabled: true,
                 discogsEnabled: true,
@@ -402,7 +407,7 @@ final class ListeningRoomTests: XCTestCase {
             EnrichmentConfig.save(custom)
             let loaded = EnrichmentConfig.load()
             XCTAssertEqual(loaded, custom)
-            XCTAssertNotEqual(loaded.cacheTag, EnrichmentConfig(mode: .onDemand).cacheTag)
+            XCTAssertNotEqual(loaded.cacheTag, EnrichmentConfig(mode: .onDemand, scope: .all, ttlDays: 90).cacheTag)
         }
     }
 
@@ -520,6 +525,69 @@ final class ListeningRoomTests: XCTestCase {
             XCTAssertNotNil(cfg["enrichment_artists_count"])
             XCTAssertNotNil(cfg["enrichment_albums_count"])
         }
+    }
+
+    func testUnlimitedTTLAndFullLibraryTargetsHaveNo120Cap() async throws {
+        // Insert 135 distinct artist/album pairs and mark the first 125 as already enriched.
+        try await db.pool.write { db in
+            for i in 1...135 {
+                let artist = "Artist \(String(format: "%03d", i))"
+                let album = "Album \(String(format: "%03d", i))"
+                try db.execute(sql: """
+                    INSERT INTO tracks (id, title, artist, album, album_key, year, is_live, match_key, source)
+                    VALUES (?, ?, ?, ?, ?, 2000, 0, ?, 'plex')
+                    """, arguments: ["plex::\(i)", "Track \(i)", artist, album, "plex::a\(i)", "mk-\(i)"])
+                if i <= 125 {
+                    let aKey = "artist \(String(format: "%03d", i))"
+                    let bKey = "\(aKey)|album \(String(format: "%03d", i))"
+                    try db.execute(sql: """
+                        INSERT INTO artist_enrichment (artist_key, artist_name, mb_fetched_at)
+                        VALUES (?, ?, '2020-01-01T00:00:00Z')
+                        """, arguments: [aKey, artist])
+                    try db.execute(sql: """
+                        INSERT INTO album_enrichment (album_key, artist_name, album_title, mb_fetched_at)
+                        VALUES (?, ?, ?, '2020-01-01T00:00:00Z')
+                        """, arguments: [bKey, artist, album])
+                }
+            }
+            try db.execute(sql: """
+                INSERT INTO editorial_cache (entity_type, entity_key, kind, body, source, fetched_at)
+                VALUES ('dj_artist', 'old artist', 'nl', 'Still valid forever.', 'Wikipedia', '2020-01-01T00:00:00Z')
+                """)
+        }
+
+        // Unlimited TTL (maxAgeDays: 0) must keep even a 6-year-old entry fresh.
+        let cached = await db.cachedEditorial(entityType: "dj_artist", entityKey: "old artist", kind: "nl", maxAgeDays: 0)
+        if case let .fresh(editorial) = cached {
+            XCTAssertEqual(editorial?.body, "Still valid forever.")
+        } else {
+            XCTFail("Expected unlimited TTL entry to stay .fresh")
+        }
+
+        // Scope .all with ttlDays == 0 must skip all 125 enriched rows and return the remaining 10.
+        let cfg = EnrichmentConfig(mode: .background, scope: .all, ttlDays: 0,
+                                   wikipediaEnabled: false, musicBrainzEnabled: true,
+                                   discogsEnabled: false, lastfmEnabled: false)
+        let targets = await db.topUnenrichedTargets(config: cfg, limit: 25)
+        XCTAssertEqual(targets.count, 10)
+        XCTAssertTrue(targets.contains { $0.artist == "Artist 135" })
+    }
+
+    func testEnrichmentStatusRouteReportsLiveOverviewAndCounts() async throws {
+        try await add(1, artist: "Pink Floyd", album: "Animals", year: 1977)
+        await db.upsertArtistEnrichment(ArtistEnrichment(
+            artistKey: "pink floyd", artistName: "Pink Floyd", mbid: "mbid-pf", mbFetchedAt: "2026-12-29T10:00:00Z"
+        ))
+        await db.upsertAlbumEnrichment(AlbumEnrichment(
+            albumKey: "pink floyd|animals", artistName: "Pink Floyd", albumTitle: "Animals",
+            discogsReleaseID: 42, discogsLabel: "Harvest", discogsFetchedAt: "2026-12-29T10:00:00Z"
+        ))
+        let status = try await call("GET", "/api/enrichment/status")
+        XCTAssertEqual(status["artists_total"] as? Int, 1)
+        XCTAssertEqual(status["albums_total"] as? Int, 1)
+        XCTAssertEqual(status["mb_artists"] as? Int, 1)
+        XCTAssertEqual(status["discogs_albums"] as? Int, 1)
+        XCTAssertNotNil(status["recent_log"] as? [[String: Any]])
     }
 
     // MARK: - Starting by itself

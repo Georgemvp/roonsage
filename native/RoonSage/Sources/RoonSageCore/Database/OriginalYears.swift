@@ -216,9 +216,9 @@ public enum ListeningRoomJobs {
                 guard let (db, router) = await current(), let measure = router.bridge.measureEnding else { return .skipped }
                 return await listenToEndings(db, measure: measure) ? .retry(after: 600) : .retry(after: 6 * 3600)
             }
-            await TaskScheduler.shared.register(name: "library-enrichment", title: "Muziekfeiten verrijken", interval: 6 * 3600, initialDelay: 1500) {
+            await TaskScheduler.shared.register(name: "library-enrichment", title: "Muziekfeiten verrijken", interval: 6 * 3600, initialDelay: 60) {
                 guard let (db, _) = await current(), EnrichmentConfig.load().mode == .background else { return .skipped }
-                return await LibraryEnricher.enrichBatch(database: db, limit: 20) > 0 ? .retry(after: 900) : .retry(after: 6 * 3600)
+                return await LibraryEnricher.enrichBatch(database: db, limit: 25) > 0 ? .retry(after: 120) : .retry(after: 6 * 3600)
             }
         }
     }

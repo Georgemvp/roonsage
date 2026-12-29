@@ -1686,7 +1686,14 @@
 "analyzer.enrichment.off" = "Off (library facts only)";
 "analyzer.enrichment.onDemand" = "On demand while playing (cached)";
 "analyzer.enrichment.background" = "On demand + background";
-"analyzer.enrichment.help" = "Used in both AI DJ-host stories and non-AI Facts mode. Discogs and Last.fm use the keys configured above.";
+"analyzer.enrichment.scope" = "Scope";
+"analyzer.enrichment.scopeAll" = "Entire library (unlimited)";
+"analyzer.enrichment.scopeFavorites" = "Favorites & most-played (top 250)";
+"analyzer.enrichment.ttl" = "Cache retention";
+"analyzer.enrichment.ttlUnlimited" = "Unlimited (never expire)";
+"analyzer.enrichment.ttl90" = "90 days";
+"analyzer.enrichment.ttl365" = "1 year";
+"analyzer.enrichment.help" = "Used in both AI DJ-host stories and non-AI Facts mode. Discogs and Last.fm Pro use the keys configured above.";
 "unified.tabMixes" = "Mixes";
 "unified.searchSonicTab" = "By sound";
 "unified.noServerTitle" = "Plex-only mode active";

@@ -11,15 +11,26 @@ public struct EnrichmentConfig: Sendable, Equatable {
         case background
     }
 
+    public enum Scope: String, Sendable, CaseIterable {
+        case all
+        case favorites
+    }
+
     public var mode: Mode
+    public var scope: Scope
+    /// Days before cached entries are re-fetched; `<= 0` means unlimited (never expire).
+    public var ttlDays: Int
     public var wikipediaEnabled: Bool
     public var musicBrainzEnabled: Bool
     public var discogsEnabled: Bool
     public var lastfmEnabled: Bool
 
-    public init(mode: Mode = .onDemand, wikipediaEnabled: Bool = true, musicBrainzEnabled: Bool = true,
+    public init(mode: Mode = .onDemand, scope: Scope = .all, ttlDays: Int = 0,
+                wikipediaEnabled: Bool = true, musicBrainzEnabled: Bool = true,
                 discogsEnabled: Bool = false, lastfmEnabled: Bool = false) {
         self.mode = mode
+        self.scope = scope
+        self.ttlDays = max(0, ttlDays)
         self.wikipediaEnabled = wikipediaEnabled
         self.musicBrainzEnabled = musicBrainzEnabled
         self.discogsEnabled = discogsEnabled
@@ -37,17 +48,22 @@ public struct EnrichmentConfig: Sendable, Equatable {
     public static func load() -> EnrichmentConfig {
         let d = UserDefaults.standard
         let mode = d.string(forKey: "enrichment_mode").flatMap(Mode.init) ?? .onDemand
+        let scope = d.string(forKey: "enrichment_scope").flatMap(Scope.init) ?? .all
+        let ttlDays = d.object(forKey: "enrichment_ttl_days") != nil ? max(0, d.integer(forKey: "enrichment_ttl_days")) : 0
         let wiki = d.object(forKey: "enrichment_wikipedia") as? Bool ?? true
         let mb = d.object(forKey: "enrichment_musicbrainz") as? Bool ?? true
         let discogs = d.object(forKey: "enrichment_discogs") as? Bool ?? hasDiscogsToken
         let lastfm = d.object(forKey: "enrichment_lastfm") as? Bool ?? hasLastfmApiKey
-        return EnrichmentConfig(mode: mode, wikipediaEnabled: wiki, musicBrainzEnabled: mb,
+        return EnrichmentConfig(mode: mode, scope: scope, ttlDays: ttlDays,
+                                wikipediaEnabled: wiki, musicBrainzEnabled: mb,
                                 discogsEnabled: discogs, lastfmEnabled: lastfm)
     }
 
     public static func save(_ config: EnrichmentConfig) {
         let d = UserDefaults.standard
         d.set(config.mode.rawValue, forKey: "enrichment_mode")
+        d.set(config.scope.rawValue, forKey: "enrichment_scope")
+        d.set(max(0, config.ttlDays), forKey: "enrichment_ttl_days")
         d.set(config.wikipediaEnabled, forKey: "enrichment_wikipedia")
         d.set(config.musicBrainzEnabled, forKey: "enrichment_musicbrainz")
         d.set(config.discogsEnabled, forKey: "enrichment_discogs")
@@ -58,12 +74,99 @@ public struct EnrichmentConfig: Sendable, Equatable {
     public var cacheTag: String {
         [
             mode.rawValue,
+            scope.rawValue,
+            String(ttlDays),
             wikipediaEnabled ? "w" : "-",
             musicBrainzEnabled ? "m" : "-",
             discogsEnabled ? "d" : "-",
             lastfmEnabled ? "l" : "-"
         ].joined(separator: "")
     }
+}
+
+// MARK: - Live background status tracker
+
+public actor LibraryEnricherStatus {
+    public static let shared = LibraryEnricherStatus()
+
+    public struct LogEntry: Sendable, Equatable {
+        public let target: String
+        public let sources: [String]
+        public let at: String
+    }
+
+    public struct Snapshot: Sendable, Equatable {
+        public let running: Bool
+        public let currentTarget: String?
+        public let lastCompleted: String?
+        public let lastRunAt: Date?
+        public let sessionCompleted: Int
+        public let lastError: String?
+        public let recentLog: [LogEntry]
+    }
+
+    private var running = false
+    private var currentTarget: String?
+    private var lastCompleted: String?
+    private var lastRunAt: Date?
+    private var sessionCompleted = 0
+    private var lastError: String?
+    private var recentLog: [LogEntry] = []
+
+    public func tryBegin() -> Bool {
+        guard !running else { return false }
+        running = true
+        lastError = nil
+        return true
+    }
+
+    public func setCurrent(_ target: String) {
+        currentTarget = target
+    }
+
+    public func recordError(_ message: String) {
+        lastError = message
+    }
+
+    public func recordCompleted(target: String, sources: [String]) {
+        let now = Date()
+        lastCompleted = target
+        lastRunAt = now
+        sessionCompleted += 1
+        let iso = DatabaseManager.isoFormatter.string(from: now)
+        recentLog.insert(LogEntry(target: target, sources: sources, at: iso), at: 0)
+        if recentLog.count > 10 { recentLog.removeLast(recentLog.count - 10) }
+    }
+
+    public func finish() {
+        running = false
+        currentTarget = nil
+        lastRunAt = Date()
+    }
+
+    public func snapshot() -> Snapshot {
+        Snapshot(
+            running: running,
+            currentTarget: currentTarget,
+            lastCompleted: lastCompleted,
+            lastRunAt: lastRunAt,
+            sessionCompleted: sessionCompleted,
+            lastError: lastError,
+            recentLog: recentLog
+        )
+    }
+}
+
+public struct EnrichmentOverview: Sendable, Equatable {
+    public var artistsEnriched = 0
+    public var artistsTotal = 0
+    public var albumsEnriched = 0
+    public var albumsTotal = 0
+    public var mbArtists = 0
+    public var mbAlbums = 0
+    public var discogsAlbums = 0
+    public var lastfmArtists = 0
+    public var wikiEntries = 0
 }
 
 // MARK: - Cached enrichment records
@@ -465,6 +568,32 @@ extension DatabaseManager {
         }) ?? (0, 0)
     }
 
+    public func enrichmentOverview() async -> EnrichmentOverview {
+        (try? await pool.read { db in
+            var out = EnrichmentOverview()
+            out.artistsEnriched = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM artist_enrichment") ?? 0
+            out.albumsEnriched = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment") ?? 0
+            out.mbArtists = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM artist_enrichment WHERE mb_fetched_at IS NOT NULL") ?? 0
+            out.mbAlbums = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment WHERE mb_fetched_at IS NOT NULL") ?? 0
+            out.discogsAlbums = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment WHERE discogs_release_id IS NOT NULL") ?? 0
+            out.lastfmArtists = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM artist_enrichment WHERE lastfm_listeners IS NOT NULL") ?? 0
+            out.wikiEntries = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM editorial_cache WHERE entity_type LIKE 'dj_%' AND body IS NOT NULL") ?? 0
+            out.artistsTotal = try Int.fetchOne(db, sql: """
+                SELECT COUNT(DISTINCT LOWER(artist)) FROM tracks
+                WHERE artist IS NOT NULL AND artist != '' AND LOWER(artist) != 'various artists'
+                """) ?? 0
+            out.albumsTotal = try Int.fetchOne(db, sql: """
+                SELECT COUNT(*) FROM (
+                    SELECT 1 FROM tracks
+                    WHERE artist IS NOT NULL AND artist != '' AND LOWER(artist) != 'various artists'
+                      AND album IS NOT NULL AND album != ''
+                    GROUP BY LOWER(artist), LOWER(album)
+                )
+                """) ?? 0
+            return out
+        }) ?? EnrichmentOverview()
+    }
+
     /// Returns up to 3 candidate artist names that exist in the user's library.
     public func matchingArtistsInLibrary(_ names: [String]) async -> [String] {
         let trimmed = names.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
@@ -483,62 +612,105 @@ extension DatabaseManager {
         }) ?? []
     }
 
-    /// Picks the most-played (then largest) artist+album pairs that are missing or stale for any enabled source.
-    func topUnenrichedTargets(config: EnrichmentConfig, limit: Int) async -> [(artist: String, album: String)] {
-        let cutoff = Self.isoFormatter.string(from: Date().addingTimeInterval(-Double(LibraryEnricher.ttlDays) * 86_400))
-        let rows: [(String, String)] = (try? await pool.read { db in
-            let fetched = try Row.fetchAll(db, sql: """
-                SELECT t.artist, t.album,
-                       COUNT(DISTINCT t.match_key) AS track_n,
-                       COALESCE(h.plays, 0) AS plays
-                FROM tracks t
-                LEFT JOIN (
-                    SELECT LOWER(artist) AS a, COUNT(*) AS plays FROM listening_history GROUP BY LOWER(artist)
-                ) h ON h.a = LOWER(t.artist)
-                WHERE t.artist IS NOT NULL AND t.artist != '' AND LOWER(t.artist) != 'various artists'
-                  AND t.album IS NOT NULL AND t.album != ''
-                GROUP BY t.artist, t.album
-                ORDER BY plays DESC, track_n DESC
-                LIMIT ?
-                """, arguments: [max(limit * 6, 120)])
-            return fetched.compactMap { r in
-                guard let a = r["artist"] as String?, let b = r["album"] as String? else { return nil }
-                return (a, b)
-            }
-        }) ?? []
-
-        var out: [(artist: String, album: String)] = []
+    /// Picks artist+album pairs that are missing or stale for any enabled source, ordered by play count then size.
+    /// Uses no row limit when `config.scope == .all`, and limits to the top 250 pairs for `.favorites`.
+    func topUnenrichedTargets(config: EnrichmentConfig, limit: Int, dutch: Bool = false) async -> [(artist: String, album: String)] {
+        let cutoff: String? = config.ttlDays > 0
+            ? Self.isoFormatter.string(from: Date().addingTimeInterval(-Double(config.ttlDays) * 86_400))
+            : nil
         let wantMB = config.musicBrainzEnabled
         let wantDiscogs = config.discogsEnabled && EnrichmentConfig.hasDiscogsToken
         let wantLastfm = config.lastfmEnabled && EnrichmentConfig.hasLastfmApiKey
-        for (artist, album) in rows {
-            if OriginalYears.isCollection(album) { continue }
-            let primary = TrackIdentity.primaryArtist(artist)
-            let cleanAlbum = TrackIdentity.cleanTitle(album).trimmingCharacters(in: .whitespacesAndNewlines)
-            let aKey = TrackIdentity.normalise(primary)
-            let bKey = "\(aKey)|\(TrackIdentity.normalise(cleanAlbum))"
-            let aRow = await artistEnrichment(artistKey: aKey)
-            let bRow = await albumEnrichment(albumKey: bKey)
-            let needsMB = wantMB && (!LibraryEnricher.isFresh(aRow?.mbFetchedAt, cutoff: cutoff)
-                                     || !LibraryEnricher.isFresh(bRow?.mbFetchedAt, cutoff: cutoff))
-            let needsLastfm = wantLastfm && !LibraryEnricher.isFresh(aRow?.lastfmFetchedAt, cutoff: cutoff)
-            let needsDiscogs = wantDiscogs && !LibraryEnricher.isFresh(bRow?.discogsFetchedAt, cutoff: cutoff)
-            if needsMB || needsLastfm || needsDiscogs {
-                out.append((artist, album))
-                if out.count >= limit { break }
+        let wantWiki = config.wikipediaEnabled
+        let wikiKind = dutch ? "nl" : "en"
+
+        guard wantMB || wantDiscogs || wantLastfm || wantWiki else { return [] }
+
+        return (try? await pool.read { db -> [(String, String)] in
+            var artistCache: [String: (mb: String?, lf: String?)] = [:]
+            for r in try Row.fetchAll(db, sql: "SELECT artist_key, mb_fetched_at, lastfm_fetched_at FROM artist_enrichment") {
+                if let k = r["artist_key"] as String? {
+                    artistCache[k] = (r["mb_fetched_at"], r["lastfm_fetched_at"])
+                }
             }
-        }
-        return out
+            var albumCache: [String: (mb: String?, dc: String?)] = [:]
+            for r in try Row.fetchAll(db, sql: "SELECT album_key, mb_fetched_at, discogs_fetched_at FROM album_enrichment") {
+                if let k = r["album_key"] as String? {
+                    albumCache[k] = (r["mb_fetched_at"], r["discogs_fetched_at"])
+                }
+            }
+            var wikiArtistCache: [String: String] = [:]
+            if wantWiki {
+                for r in try Row.fetchAll(db, sql: "SELECT entity_key, fetched_at FROM editorial_cache WHERE entity_type = 'dj_artist' AND kind = ?", arguments: [wikiKind]) {
+                    if let k = r["entity_key"] as String?, let f = r["fetched_at"] as String? {
+                        wikiArtistCache[k] = f
+                    }
+                }
+            }
+
+            let sql = config.scope == .favorites
+                ? """
+                    SELECT t.artist, t.album,
+                           COUNT(DISTINCT t.match_key) AS track_n,
+                           COALESCE(h.plays, 0) AS plays
+                    FROM tracks t
+                    LEFT JOIN (
+                        SELECT LOWER(artist) AS a, COUNT(*) AS plays FROM listening_history GROUP BY LOWER(artist)
+                    ) h ON h.a = LOWER(t.artist)
+                    WHERE t.artist IS NOT NULL AND t.artist != '' AND LOWER(t.artist) != 'various artists'
+                      AND t.album IS NOT NULL AND t.album != ''
+                    GROUP BY t.artist, t.album
+                    ORDER BY plays DESC, track_n DESC
+                    LIMIT 250
+                    """
+                : """
+                    SELECT t.artist, t.album,
+                           COUNT(DISTINCT t.match_key) AS track_n,
+                           COALESCE(h.plays, 0) AS plays
+                    FROM tracks t
+                    LEFT JOIN (
+                        SELECT LOWER(artist) AS a, COUNT(*) AS plays FROM listening_history GROUP BY LOWER(artist)
+                    ) h ON h.a = LOWER(t.artist)
+                    WHERE t.artist IS NOT NULL AND t.artist != '' AND LOWER(t.artist) != 'various artists'
+                      AND t.album IS NOT NULL AND t.album != ''
+                    GROUP BY t.artist, t.album
+                    ORDER BY plays DESC, track_n DESC
+                    """
+
+            var out: [(String, String)] = []
+            let cursor = try Row.fetchCursor(db, sql: sql)
+            while let r = try cursor.next() {
+                guard let artist = r["artist"] as String?, let album = r["album"] as String? else { continue }
+                if OriginalYears.isCollection(album) { continue }
+                let primary = TrackIdentity.primaryArtist(artist).trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleanAlbum = TrackIdentity.cleanTitle(album).trimmingCharacters(in: .whitespacesAndNewlines)
+                let aKey = TrackIdentity.normalise(primary)
+                let bKey = "\(aKey)|\(TrackIdentity.normalise(cleanAlbum))"
+                guard !aKey.isEmpty, !cleanAlbum.isEmpty else { continue }
+
+                let aRow = artistCache[aKey]
+                let bRow = albumCache[bKey]
+                let needsMB = wantMB && (!LibraryEnricher.isFresh(aRow?.mb, cutoff: cutoff)
+                                         || !LibraryEnricher.isFresh(bRow?.mb, cutoff: cutoff))
+                let needsLastfm = wantLastfm && !LibraryEnricher.isFresh(aRow?.lf, cutoff: cutoff)
+                let needsDiscogs = wantDiscogs && !LibraryEnricher.isFresh(bRow?.dc, cutoff: cutoff)
+                let needsWiki = wantWiki && !LibraryEnricher.isFresh(wikiArtistCache[primary.lowercased()], cutoff: cutoff)
+                if needsMB || needsLastfm || needsDiscogs || needsWiki {
+                    out.append((artist, album))
+                    if out.count >= limit { break }
+                }
+            }
+            return out
+        }) ?? []
     }
 }
 
 // MARK: - Orchestrator
 
 public enum LibraryEnricher {
-    public static let ttlDays = 90
-
-    static func isFresh(_ timestamp: String?, cutoff: String) -> Bool {
+    static func isFresh(_ timestamp: String?, cutoff: String?) -> Bool {
         guard let timestamp, !timestamp.isEmpty else { return false }
+        guard let cutoff else { return true }
         return timestamp >= cutoff
     }
 
@@ -549,6 +721,16 @@ public enum LibraryEnricher {
         config: EnrichmentConfig = .load(),
         interactive: Bool = true
     ) async -> EnrichedFactBundle {
+        await enrichWithSources(track: track, dutch: dutch, database: database, config: config, interactive: interactive).bundle
+    }
+
+    public static func enrichWithSources(
+        track: UnifiedTrackMeta,
+        dutch: Bool,
+        database: DatabaseManager,
+        config: EnrichmentConfig = .load(),
+        interactive: Bool = true
+    ) async -> (bundle: EnrichedFactBundle, sources: [String]) {
         let primary = TrackIdentity.primaryArtist(track.artist).trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanAlbum = TrackIdentity.cleanTitle(track.album).trimmingCharacters(in: .whitespacesAndNewlines)
         let isCollection = OriginalYears.isCollection(track.album)
@@ -557,14 +739,17 @@ public enum LibraryEnricher {
             ? "\(artistKey)|\(TrackIdentity.normalise(cleanAlbum))"
             : ""
 
-        guard !artistKey.isEmpty else { return EnrichedFactBundle() }
+        guard !artistKey.isEmpty else { return (EnrichedFactBundle(), []) }
 
         var artistRow = await database.artistEnrichment(artistKey: artistKey)
         var albumRow = albumKey.isEmpty ? nil : await database.albumEnrichment(albumKey: albumKey)
+        var touchedSources: [String] = []
 
         if config.mode != .off {
             let nowISO = DatabaseManager.isoFormatter.string(from: Date())
-            let cutoff = DatabaseManager.isoFormatter.string(from: Date().addingTimeInterval(-Double(ttlDays) * 86_400))
+            let cutoff: String? = config.ttlDays > 0
+                ? DatabaseManager.isoFormatter.string(from: Date().addingTimeInterval(-Double(config.ttlDays) * 86_400))
+                : nil
 
             let needMBArtist = config.musicBrainzEnabled && !isFresh(artistRow?.mbFetchedAt, cutoff: cutoff)
             let needMBAlbum = config.musicBrainzEnabled && !albumKey.isEmpty && !isFresh(albumRow?.mbFetchedAt, cutoff: cutoff)
@@ -578,14 +763,18 @@ public enum LibraryEnricher {
                 let lfKey = KeychainStore.load(key: "lastfm_api_key") ?? ""
                 let discogsToken = KeychainStore.load(key: "discogs_token") ?? ""
 
-                async let mbTask: (MusicBrainzDiscoveryClient.MBArtistProfile?, [MusicBrainzDiscoveryClient.MBReleaseGroup])? = {
-                    guard needMB else { return nil }
-                    if interactive, await MusicBrainzDiscoveryClient.shared.isPaused() { return nil }
+                async let mbTask: (ran: Bool, profile: MusicBrainzDiscoveryClient.MBArtistProfile?, studios: [MusicBrainzDiscoveryClient.MBReleaseGroup]) = {
+                    guard needMB else { return (false, nil, []) }
+                    if await MusicBrainzDiscoveryClient.shared.isPaused() {
+                        if interactive { return (false, nil, []) }
+                        return (false, nil, [])
+                    }
                     guard let profile = await MusicBrainzDiscoveryClient.shared.artistProfile(name: primary, allowWait: !interactive) else {
-                        return nil
+                        let paused = await MusicBrainzDiscoveryClient.shared.isPaused()
+                        return (!paused, nil, [])
                     }
                     let studios = await MusicBrainzDiscoveryClient.shared.studioAlbums(artistMbid: profile.mbid)
-                    return (profile, studios)
+                    return (true, profile, studios)
                 }()
 
                 async let lfTask: LastfmClient.LastfmArtistInfo? = {
@@ -593,52 +782,64 @@ public enum LibraryEnricher {
                     return await LastfmClient.shared.getArtistDetails(artist: primary, apiKey: lfKey, dutch: dutch)
                 }()
 
-                async let dcTask: DiscogsClient.DiscogsAlbumInfo? = {
+                async let dcTask: DiscogsClient.DiscogsLookupResult? = {
                     guard needDiscogs, !discogsToken.isEmpty else { return nil }
-                    return await DiscogsClient.shared.albumInfo(artist: primary, album: cleanAlbum, token: discogsToken)
+                    return await DiscogsClient.shared.lookupAlbumInfo(artist: primary, album: cleanAlbum, token: discogsToken)
                 }()
 
                 let mbResult = await mbTask
                 let lfResult = await lfTask
                 let dcResult = await dcTask
 
-                if let (profile, studios) = mbResult, let profile {
-                    let ordered = studios.sorted { ($0.firstReleaseDate ?? "9999") < ($1.firstReleaseDate ?? "9999") }
-                    let updatedArtist = ArtistEnrichment(
-                        artistKey: artistKey,
-                        artistName: primary,
-                        mbid: profile.mbid,
-                        country: profile.country,
-                        area: profile.area,
-                        artistType: profile.type,
-                        beginYear: profile.beginYear,
-                        endYear: profile.endYear,
-                        disambiguation: profile.disambiguation,
-                        members: profile.members,
-                        studioAlbumCount: ordered.isEmpty ? nil : ordered.count,
-                        mbFetchedAt: nowISO
-                    )
-                    await database.upsertArtistEnrichment(updatedArtist)
-                    artistRow = await database.artistEnrichment(artistKey: artistKey)
-
-                    if !albumKey.isEmpty {
-                        let targetNorm = TrackIdentity.normalise(cleanAlbum)
-                        let idx = ordered.firstIndex {
-                            TrackIdentity.normalise(TrackIdentity.cleanTitle($0.title)) == targetNorm
-                        }
-                        let matched = idx.map { ordered[$0] }
-                        let updatedAlbum = AlbumEnrichment(
-                            albumKey: albumKey,
+                if mbResult.ran {
+                    if let profile = mbResult.profile {
+                        let ordered = mbResult.studios.sorted { ($0.firstReleaseDate ?? "9999") < ($1.firstReleaseDate ?? "9999") }
+                        let updatedArtist = ArtistEnrichment(
+                            artistKey: artistKey,
                             artistName: primary,
-                            albumTitle: cleanAlbum,
-                            firstReleaseDate: matched?.firstReleaseDate,
-                            studioAlbumNumber: idx.map { $0 + 1 },
-                            studioAlbumTotal: matched != nil ? ordered.count : nil,
-                            mbReleaseGroupMBID: matched?.mbid,
+                            mbid: profile.mbid,
+                            country: profile.country,
+                            area: profile.area,
+                            artistType: profile.type,
+                            beginYear: profile.beginYear,
+                            endYear: profile.endYear,
+                            disambiguation: profile.disambiguation,
+                            members: profile.members,
+                            studioAlbumCount: ordered.isEmpty ? nil : ordered.count,
                             mbFetchedAt: nowISO
                         )
-                        await database.upsertAlbumEnrichment(updatedAlbum)
-                        albumRow = await database.albumEnrichment(albumKey: albumKey)
+                        await database.upsertArtistEnrichment(updatedArtist)
+                        artistRow = await database.artistEnrichment(artistKey: artistKey)
+
+                        if !albumKey.isEmpty {
+                            let targetNorm = TrackIdentity.normalise(cleanAlbum)
+                            let idx = ordered.firstIndex {
+                                TrackIdentity.normalise(TrackIdentity.cleanTitle($0.title)) == targetNorm
+                            }
+                            let matched = idx.map { ordered[$0] }
+                            let updatedAlbum = AlbumEnrichment(
+                                albumKey: albumKey,
+                                artistName: primary,
+                                albumTitle: cleanAlbum,
+                                firstReleaseDate: matched?.firstReleaseDate,
+                                studioAlbumNumber: idx.map { $0 + 1 },
+                                studioAlbumTotal: matched != nil ? ordered.count : nil,
+                                mbReleaseGroupMBID: matched?.mbid,
+                                mbFetchedAt: nowISO
+                            )
+                            await database.upsertAlbumEnrichment(updatedAlbum)
+                            albumRow = await database.albumEnrichment(albumKey: albumKey)
+                        }
+                        touchedSources.append("MB")
+                    } else {
+                        // Confirmed miss: stamp timestamp so background batches advance past unfound artists/albums.
+                        await database.upsertArtistEnrichment(ArtistEnrichment(artistKey: artistKey, artistName: primary, mbFetchedAt: nowISO))
+                        artistRow = await database.artistEnrichment(artistKey: artistKey)
+                        if !albumKey.isEmpty {
+                            await database.upsertAlbumEnrichment(AlbumEnrichment(albumKey: albumKey, artistName: primary, albumTitle: cleanAlbum, mbFetchedAt: nowISO))
+                            albumRow = await database.albumEnrichment(albumKey: albumKey)
+                        }
+                        touchedSources.append("MB:miss")
                     }
                 }
 
@@ -653,29 +854,44 @@ public enum LibraryEnricher {
                     )
                     await database.upsertArtistEnrichment(updated)
                     artistRow = await database.artistEnrichment(artistKey: artistKey)
+                    touchedSources.append("Last.fm")
                 }
 
                 if let dcResult, !albumKey.isEmpty {
-                    let updated = AlbumEnrichment(
-                        albumKey: albumKey,
-                        artistName: primary,
-                        albumTitle: cleanAlbum,
-                        discogsReleaseID: dcResult.releaseID,
-                        discogsLabel: dcResult.label,
-                        discogsCountry: dcResult.country,
-                        discogsStyles: dcResult.styles,
-                        discogsCredits: dcResult.credits,
-                        discogsNotes: dcResult.notes,
-                        discogsFetchedAt: nowISO
-                    )
-                    await database.upsertAlbumEnrichment(updated)
-                    albumRow = await database.albumEnrichment(albumKey: albumKey)
+                    switch dcResult {
+                    case let .found(info):
+                        let updated = AlbumEnrichment(
+                            albumKey: albumKey,
+                            artistName: primary,
+                            albumTitle: cleanAlbum,
+                            discogsReleaseID: info.releaseID,
+                            discogsLabel: info.label,
+                            discogsCountry: info.country,
+                            discogsStyles: info.styles,
+                            discogsCredits: info.credits,
+                            discogsNotes: info.notes,
+                            discogsFetchedAt: nowISO
+                        )
+                        await database.upsertAlbumEnrichment(updated)
+                        albumRow = await database.albumEnrichment(albumKey: albumKey)
+                        touchedSources.append("Discogs")
+                    case .notFound:
+                        await database.upsertAlbumEnrichment(AlbumEnrichment(
+                            albumKey: albumKey, artistName: primary, albumTitle: cleanAlbum, discogsFetchedAt: nowISO
+                        ))
+                        albumRow = await database.albumEnrichment(albumKey: albumKey)
+                        touchedSources.append("Discogs:miss")
+                    case let .unavailable(err):
+                        if let err, !err.isEmpty {
+                            await LibraryEnricherStatus.shared.recordError(err)
+                        }
+                    }
                 }
             }
         }
 
         // Filter output to currently enabled sources so turning a source OFF takes effect immediately.
-        if config.mode == .off { return EnrichedFactBundle() }
+        if config.mode == .off { return (EnrichedFactBundle(), touchedSources) }
 
         var filteredArtist = artistRow
         if !config.musicBrainzEnabled {
@@ -714,32 +930,47 @@ public enum LibraryEnricher {
         let similarInLibrary = config.lastfmEnabled
             ? await database.matchingArtistsInLibrary(filteredArtist?.similar ?? [])
             : []
-        return EnrichedFactBundle(artist: filteredArtist, album: filteredAlbum, similarInLibrary: similarInLibrary)
+        return (EnrichedFactBundle(artist: filteredArtist, album: filteredAlbum, similarInLibrary: similarInLibrary), touchedSources)
     }
 
     /// Background enrichment pass prioritized by play count and library size.
     public static func enrichBatch(
         database: DatabaseManager,
-        limit: Int = 20,
+        limit: Int = 25,
         config: EnrichmentConfig = .load(),
         force: Bool = false
     ) async -> Int {
         guard force || config.mode == .background else { return 0 }
+        guard await LibraryEnricherStatus.shared.tryBegin() else { return 0 }
         let activeConfig = force && config.mode == .off
-            ? EnrichmentConfig(mode: .background, wikipediaEnabled: config.wikipediaEnabled,
+            ? EnrichmentConfig(mode: .background, scope: config.scope, ttlDays: config.ttlDays,
+                               wikipediaEnabled: config.wikipediaEnabled,
                                musicBrainzEnabled: config.musicBrainzEnabled,
                                discogsEnabled: config.discogsEnabled, lastfmEnabled: config.lastfmEnabled)
             : config
-        let targets = await database.topUnenrichedTargets(config: activeConfig, limit: limit)
-        guard !targets.isEmpty else { return 0 }
+        let dutch = SmartMixGenerator.playlistLanguage == "dutch"
+        let targets = await database.topUnenrichedTargets(config: activeConfig, limit: limit, dutch: dutch)
+        guard !targets.isEmpty else {
+            await LibraryEnricherStatus.shared.finish()
+            return 0
+        }
         var done = 0
         for (artist, album) in targets {
             if Task.isCancelled { break }
+            let label = "\(artist) — \(album)"
+            await LibraryEnricherStatus.shared.setCurrent(label)
             let dummy = UnifiedTrackMeta(id: "", title: "", artist: artist, album: album)
-            _ = await enrich(track: dummy, dutch: SmartMixGenerator.playlistLanguage == "dutch",
-                             database: database, config: activeConfig, interactive: false)
+            var sources = await enrichWithSources(track: dummy, dutch: dutch, database: database,
+                                                  config: activeConfig, interactive: false).sources
+            if activeConfig.wikipediaEnabled {
+                let gotWiki = await DJHost.warmWikipedia(artist: artist, album: album, dutch: dutch,
+                                                         database: database, maxAgeDays: activeConfig.ttlDays)
+                if gotWiki { sources.append("Wiki") }
+            }
+            await LibraryEnricherStatus.shared.recordCompleted(target: label, sources: sources)
             done += 1
         }
+        await LibraryEnricherStatus.shared.finish()
         return done
     }
 }

@@ -20,10 +20,52 @@ extension UnifiedAPIRouter {
             return Self.jsonResponse(["text": Self.orNull(line?.text), "ai": line?.ai ?? false])
         }
 
+        if method == "GET", path == "/api/enrichment/status" {
+            let snap = await LibraryEnricherStatus.shared.snapshot()
+            let overview = await database.enrichmentOverview()
+            let cfg = EnrichmentConfig.load()
+            let task = await TaskScheduler.shared.info().first { $0.name == "library-enrichment" }
+            let iso = DatabaseManager.isoFormatter
+            let recent: [[String: Any]] = snap.recentLog.map { entry in
+                ["target": entry.target, "sources": entry.sources, "at": entry.at]
+            }
+            return Self.jsonResponse([
+                "running": snap.running || (task?.isRunning ?? false),
+                "mode": cfg.mode.rawValue,
+                "scope": cfg.scope.rawValue,
+                "ttl_days": cfg.ttlDays,
+                "current_target": Self.orNull(snap.currentTarget),
+                "last_completed": Self.orNull(snap.lastCompleted),
+                "last_run_at": Self.orNull(snap.lastRunAt.map { iso.string(from: $0) }),
+                "session_completed": snap.sessionCompleted,
+                "last_error": Self.orNull(snap.lastError),
+                "recent_log": recent,
+                "artists_enriched": overview.artistsEnriched,
+                "artists_total": overview.artistsTotal,
+                "albums_enriched": overview.albumsEnriched,
+                "albums_total": overview.albumsTotal,
+                "mb_artists": overview.mbArtists,
+                "mb_albums": overview.mbAlbums,
+                "discogs_albums": overview.discogsAlbums,
+                "lastfm_artists": overview.lastfmArtists,
+                "wiki_entries": overview.wikiEntries,
+                "task_running": task?.isRunning ?? false,
+                "task_run_count": task?.runCount ?? 0,
+                "task_last_status": Self.orNull(task?.lastStatus),
+                "task_last_execution": Self.orNull(task?.lastExecution.map { iso.string(from: $0) }),
+                "task_next_execution": Self.orNull(task?.nextExecution.map { iso.string(from: $0) }),
+            ])
+        }
+
         if method == "POST", path == "/api/enrichment/run" {
             let db = self.database
-            Task { _ = await LibraryEnricher.enrichBatch(database: db, limit: 25, force: true) }
-            return Self.jsonResponse(["ok": true])
+            let startedByScheduler = EnrichmentConfig.load().mode == .background
+                ? await TaskScheduler.shared.runNow("library-enrichment")
+                : false
+            if !startedByScheduler {
+                Task { _ = await LibraryEnricher.enrichBatch(database: db, limit: 25, force: true) }
+            }
+            return Self.jsonResponse(["ok": true, "running": true])
         }
 
         if method == "GET", path == "/api/sonic/galaxy" {

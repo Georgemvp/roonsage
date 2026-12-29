@@ -24,6 +24,8 @@ struct AnalyzerSettingsView: View {
     @State private var weatherLonText = "4.90"
     @State private var unifiedSaved = false
     @State private var enrichMode: EnrichmentConfig.Mode = .onDemand
+    @State private var enrichScope: EnrichmentConfig.Scope = .all
+    @State private var enrichTTLDays = 0
     @State private var enrichWikipedia = true
     @State private var enrichMusicBrainz = true
     @State private var enrichDiscogs = false
@@ -478,12 +480,23 @@ struct AnalyzerSettingsView: View {
                 Text(LS("analyzer.enrichment.onDemand")).tag(EnrichmentConfig.Mode.onDemand)
                 Text(LS("analyzer.enrichment.background")).tag(EnrichmentConfig.Mode.background)
             }
+            Picker(LS("analyzer.enrichment.scope"), selection: $enrichScope) {
+                Text(LS("analyzer.enrichment.scopeAll")).tag(EnrichmentConfig.Scope.all)
+                Text(LS("analyzer.enrichment.scopeFavorites")).tag(EnrichmentConfig.Scope.favorites)
+            }
+            Picker(LS("analyzer.enrichment.ttl"), selection: $enrichTTLDays) {
+                Text(LS("analyzer.enrichment.ttlUnlimited")).tag(0)
+                Text(LS("analyzer.enrichment.ttl90")).tag(90)
+                Text(LS("analyzer.enrichment.ttl365")).tag(365)
+            }
             Toggle("Wikipedia", isOn: $enrichWikipedia)
             Toggle("MusicBrainz", isOn: $enrichMusicBrainz)
             Toggle("Discogs", isOn: $enrichDiscogs)
-            Toggle("Last.fm", isOn: $enrichLastfm)
+            Toggle("Last.fm (Pro)", isOn: $enrichLastfm)
             Text(LS("analyzer.enrichment.help")).font(.caption).foregroundStyle(.secondary)
             .onChange(of: enrichMode) { _, _ in saveEnrichment() }
+            .onChange(of: enrichScope) { _, _ in saveEnrichment() }
+            .onChange(of: enrichTTLDays) { _, _ in saveEnrichment() }
             .onChange(of: enrichWikipedia) { _, _ in saveEnrichment() }
             .onChange(of: enrichMusicBrainz) { _, _ in saveEnrichment() }
             .onChange(of: enrichDiscogs) { _, _ in saveEnrichment() }
@@ -684,6 +697,8 @@ struct AnalyzerSettingsView: View {
         weatherLonText = String(format: "%.2f", WeatherService.longitude)
         let enrich = EnrichmentConfig.load()
         enrichMode = enrich.mode
+        enrichScope = enrich.scope
+        enrichTTLDays = enrich.ttlDays
         enrichWikipedia = enrich.wikipediaEnabled
         enrichMusicBrainz = enrich.musicBrainzEnabled
         enrichDiscogs = enrich.discogsEnabled
@@ -693,6 +708,8 @@ struct AnalyzerSettingsView: View {
     private func saveEnrichment() {
         EnrichmentConfig.save(EnrichmentConfig(
             mode: enrichMode,
+            scope: enrichScope,
+            ttlDays: enrichTTLDays,
             wikipediaEnabled: enrichWikipedia,
             musicBrainzEnabled: enrichMusicBrainz,
             discogsEnabled: enrichDiscogs,

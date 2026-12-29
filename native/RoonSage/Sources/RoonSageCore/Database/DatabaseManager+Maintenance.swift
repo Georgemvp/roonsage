@@ -105,9 +105,15 @@ extension DatabaseManager {
         // captured `var`: mutating a captured variable inside the @Sendable
         // closure compiles on some toolchains and is a hard error on others (it
         // broke CI on macos-14 while passing locally on Swift 6.3).
+        let keepDJForever = EnrichmentConfig.load().ttlDays <= 0
         let counts = try await pool.write { db -> (editorial: Int, items: Int, batches: Int) in
-            try db.execute(sql: "DELETE FROM editorial_cache WHERE fetched_at < ?",
-                           arguments: [editorialCutoff])
+            if keepDJForever {
+                try db.execute(sql: "DELETE FROM editorial_cache WHERE fetched_at < ? AND entity_type NOT LIKE 'dj_%'",
+                               arguments: [editorialCutoff])
+            } else {
+                try db.execute(sql: "DELETE FROM editorial_cache WHERE fetched_at < ?",
+                               arguments: [editorialCutoff])
+            }
             let editorial = db.changesCount
 
             // Items first: they reference the batch.

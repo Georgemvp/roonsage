@@ -1686,7 +1686,14 @@
 "analyzer.enrichment.off" = "Uit (alleen eigen bibliotheekfeiten)";
 "analyzer.enrichment.onDemand" = "Bij afspelen ophalen (gecachet)";
 "analyzer.enrichment.background" = "Bij afspelen + achtergrond";
-"analyzer.enrichment.help" = "Gebruikt in zowel de AI DJ-host als de Feiten-modus zonder AI. Discogs en Last.fm gebruiken de sleutels hierboven.";
+"analyzer.enrichment.scope" = "Bereik";
+"analyzer.enrichment.scopeAll" = "Hele bibliotheek (onbeperkt)";
+"analyzer.enrichment.scopeFavorites" = "Favorieten & meest gespeeld (top 250)";
+"analyzer.enrichment.ttl" = "Bewaartermijn";
+"analyzer.enrichment.ttlUnlimited" = "Onbeperkt (verloopt nooit)";
+"analyzer.enrichment.ttl90" = "90 dagen";
+"analyzer.enrichment.ttl365" = "1 jaar";
+"analyzer.enrichment.help" = "Gebruikt in zowel de AI DJ-host als de Feiten-modus zonder AI. Discogs en Last.fm Pro gebruiken de sleutels hierboven.";
 "unified.tabMixes" = "Mixen";
 "unified.searchSonicTab" = "Op klank";
 "unified.noServerTitle" = "Plex-modus actief";

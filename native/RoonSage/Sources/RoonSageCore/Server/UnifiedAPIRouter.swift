@@ -172,6 +172,8 @@ public final class UnifiedAPIRouter: Sendable {
                     "weather_lon": WeatherService.longitude,
                     "listenbrainz_user": UserDefaults.standard.string(forKey: "listenbrainz_user") ?? "",
                     "enrichment_mode": enrich.mode.rawValue,
+                    "enrichment_scope": enrich.scope.rawValue,
+                    "enrichment_ttl_days": enrich.ttlDays,
                     "enrichment_wikipedia": enrich.wikipediaEnabled,
                     "enrichment_musicbrainz": enrich.musicBrainzEnabled,
                     "enrichment_discogs": enrich.discogsEnabled,
@@ -202,6 +204,12 @@ public final class UnifiedAPIRouter: Sendable {
                 if let mStr = d["enrichment_mode"] as? String, let m = EnrichmentConfig.Mode(rawValue: mStr) {
                     enrich.mode = m; enrichChanged = true
                 }
+                if let sStr = d["enrichment_scope"] as? String, let s = EnrichmentConfig.Scope(rawValue: sStr) {
+                    enrich.scope = s; enrichChanged = true
+                }
+                if let ttl = d["enrichment_ttl_days"] as? Int, ttl >= 0 {
+                    enrich.ttlDays = ttl; enrichChanged = true
+                }
                 if let w = d["enrichment_wikipedia"] as? Bool { enrich.wikipediaEnabled = w; enrichChanged = true }
                 if let mb = d["enrichment_musicbrainz"] as? Bool { enrich.musicBrainzEnabled = mb; enrichChanged = true }
                 if let dc = d["enrichment_discogs"] as? Bool { enrich.discogsEnabled = dc; enrichChanged = true }
@@ -217,6 +225,9 @@ public final class UnifiedAPIRouter: Sendable {
                 if enrichChanged {
                     EnrichmentConfig.save(enrich)
                     await host.clearCache()
+                    if enrich.mode == .background {
+                        _ = await TaskScheduler.shared.runNow("library-enrichment")
+                    }
                 }
 
                 var llm = LLMConfigStore.load()
