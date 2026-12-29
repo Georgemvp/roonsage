@@ -129,4 +129,45 @@ final class SoulSyncFeaturesTests: XCTestCase {
         XCTAssertEqual(apBody["total_plays"] as? Int, 1)
         XCTAssertEqual(apBody["rank"] as? Int, 1)
     }
+
+    /// Every tap on a scene is another draw, and never two versions of one song.
+    func testSceneMixIsRandomAndHasEverySongOnce() async throws {
+        let (router, db) = try await makeRouter()
+        try await db.pool.write { d in
+            for i in 0..<120 {
+                for (copy, title) in ["Song \(i)", "Song \(i) (2012 Remaster)", "Song \(i) - Single Version"].enumerated() {
+                    let id = "plex::\(i)-\(copy)", key = "mk-\(i)-\(copy)"
+                    try d.execute(sql: """
+                        INSERT INTO tracks (id, title, artist, album, album_key, year, is_live, match_key, source)
+                        VALUES (?, ?, ?, ?, ?, 1987, 0, ?, 'plex')
+                        """, arguments: [id, title, "Artist \(i % 30)", "Album \(copy)", "plex::a\(copy)", key])
+                    try d.execute(sql: "INSERT INTO track_audio_features (match_key, bpm, camelot, energy) VALUES (?, 120, '8A', 0.9)", arguments: [key])
+                    try d.execute(sql: "INSERT INTO track_genres (track_id, genre) VALUES (?, 'Pop')", arguments: [id])
+                }
+            }
+        }
+        let (_, cards) = try await call(router, "GET", "/api/sonic/scenes")
+        let card = try XCTUnwrap((cards["scenes"] as? [[String: Any]])?.first)
+        XCTAssertEqual(card["track_count"] as? Int, 120, "three versions count as one song")
+        let id = try XCTUnwrap(card["id"] as? String)
+
+        var draws: [[String]] = []
+        for _ in 0..<3 {
+            let (status, mix) = try await call(router, "POST", "/api/sonic/scenes/mix", body: ["id": id])
+            XCTAssertEqual(status, "200 OK")
+            let tracks = try XCTUnwrap(mix["tracks"] as? [[String: Any]])
+            let songs = tracks.map { VarietyEngine.songKey(artist: $0["artist"] as? String ?? "", title: $0["title"] as? String ?? "") }
+            XCTAssertEqual(songs.count, 25)
+            XCTAssertEqual(Set(songs).count, 25)
+            XCTAssertLessThanOrEqual(Dictionary(grouping: tracks) { $0["artist"] as? String ?? "" }.values.map(\.count).max() ?? 0, 2)
+            draws.append(songs)
+        }
+        XCTAssertEqual(Set(draws).count, 3)
+        let (unknown, _) = try await call(router, "POST", "/api/sonic/scenes/mix", body: ["id": "nope"])
+        XCTAssertEqual(unknown, "404 Not Found")
+
+        // A list that is put together elsewhere loses its doubles when it is played or shown.
+        let bad = ["Bad (2012 Remaster)", "Bad", "Beat It"].map { UnifiedTrackMeta(id: $0, title: $0, artist: "Michael Jackson") }
+        XCTAssertEqual(VarietyEngine.distinctSongs(bad).map(\.id), ["Bad (2012 Remaster)", "Beat It"])
+    }
 }

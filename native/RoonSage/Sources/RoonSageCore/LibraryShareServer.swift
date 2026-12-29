@@ -664,12 +664,7 @@ public final class LibraryShareServer: @unchecked Sendable {
             let qParams = UnifiedAPIRouter.queryParams(from: req.target)
             let format = qParams["format"]?.lowercased()
             let bitrate = Int(qParams["bitrate"] ?? "") ?? (format == "opus" ? 128 : 192)
-            let id = TrackKey.internalID(rawID)
-            let track = await database.unifiedTracks(ids: [id])[id]
-            let resolvedPath: String? = track?.filePath.flatMap { $0.isEmpty ? nil : $0 }
-                ?? track?.matchKey.flatMap { unifiedRouter.bridge.audioFilePath?($0) }
-                ?? unifiedRouter.bridge.audioFilePath?(rawID)
-            guard let sourcePath = resolvedPath, !sourcePath.isEmpty else {
+            guard let sourcePath = await unifiedRouter.audioPath(rawID: rawID) else {
                 return .response(status: "404 Not Found", contentType: "application/json", headers: [:], body: Data("{\"detail\":\"Audio file not found\"}".utf8), headOnly: headOnly)
             }
             var finalPath = sourcePath
@@ -881,7 +876,8 @@ public final class LibraryShareServer: @unchecked Sendable {
         let (method, path, target) = Self.requestTarget(header)
         if let denial = Self.authorize(method: method, path: path, header: header,
                                        loopback: loopback, peerIP: peerIP) {
-            send(conn, status: denial.0, body: denial.1, ctype: denial.2, requestHeader: header)
+            send(conn, status: denial.0, body: denial.1, ctype: denial.2, requestHeader: header,
+                 loopback: loopback, peerIP: peerIP)
             return
         }
         let zone = Self.queryValue("zone", in: target)
@@ -1039,13 +1035,14 @@ public final class LibraryShareServer: @unchecked Sendable {
                                   header: String, loopback: Bool, peerIP: String) {
         if let denial = Self.authorize(method: method, path: path, header: header,
                                        loopback: loopback, peerIP: peerIP) {
-            send(conn, status: denial.0, body: denial.1, ctype: denial.2, requestHeader: header)
+            send(conn, status: denial.0, body: denial.1, ctype: denial.2, requestHeader: header,
+                 loopback: loopback, peerIP: peerIP)
             return
         }
         let rawID = String(path.dropFirst("/api/audio/".count)).removingPercentEncoding ?? ""
         guard !rawID.isEmpty, !rawID.contains(".."), !rawID.contains("\0") else {
             send(conn, status: "400 Bad Request", body: Data("{\"detail\":\"Invalid track ID\"}".utf8),
-                 ctype: "application/json", requestHeader: header)
+                 ctype: "application/json", requestHeader: header, loopback: loopback, peerIP: peerIP)
             return
         }
         let qParams = UnifiedAPIRouter.queryParams(from: target)
@@ -1055,14 +1052,9 @@ public final class LibraryShareServer: @unchecked Sendable {
         let rangeHeader = Self.headerValue("Range", in: header)
 
         Task {
-            let id = TrackKey.internalID(rawID)
-            let track = await self.database.unifiedTracks(ids: [id])[id]
-            let resolvedPath: String? = track?.filePath.flatMap { $0.isEmpty ? nil : $0 }
-                ?? track?.matchKey.flatMap { self.unifiedRouter.bridge.audioFilePath?($0) }
-                ?? self.unifiedRouter.bridge.audioFilePath?(rawID)
-            guard let sourcePath = resolvedPath, !sourcePath.isEmpty else {
+            guard let sourcePath = await self.unifiedRouter.audioPath(rawID: rawID) else {
                 self.send(conn, status: "404 Not Found", body: Data("{\"detail\":\"Audio file not found\"}".utf8),
-                          ctype: "application/json", requestHeader: header)
+                          ctype: "application/json", requestHeader: header, loopback: loopback, peerIP: peerIP)
                 return
             }
             var finalPath = sourcePath
@@ -1078,7 +1070,7 @@ public final class LibraryShareServer: @unchecked Sendable {
                   let attrs = try? FileManager.default.attributesOfItem(atPath: finalPath),
                   let fileSize = attrs[.size] as? Int, fileSize > 0 else {
                 self.send(conn, status: "404 Not Found", body: Data("{\"detail\":\"Audio file unreadable\"}".utf8),
-                          ctype: "application/json", requestHeader: header)
+                          ctype: "application/json", requestHeader: header, loopback: loopback, peerIP: peerIP)
                 return
             }
             let start: Int

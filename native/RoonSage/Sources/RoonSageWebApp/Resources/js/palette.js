@@ -1,7 +1,7 @@
 import { apiGet, apiPost } from './api.js';
 import { t } from './i18n.js';
 import { THEMES, applyTheme, isLiteMode, setLiteMode } from './theme.js';
-import { play, canPlay, zoneName, zoneList, chooseZone } from './roon.js';
+import { play, canPlay, zoneName, zoneList, chooseZone, control } from './roon.js';
 import { looksLikeMusicURL, resolveAndShowLink } from './artist.js';
 import { $, $$, esc, failed, toast, wireDialogDismiss, closeDialog } from './ui.js';
 
@@ -90,19 +90,22 @@ function baseItems() {
     { group: t('nav.analyzer'), icon: '❚❚', label: t('an.pauseAll'), sub: 'Analyzer', run: () => apiPost('/api/analyzer/action', { action: 'pause_all' }).then(() => handlers.onNavigate('analyzer')).catch(failed) },
   ];
   const roon = canPlay() ? [
-    { group: 'Roon', icon: '⏯', label: t('roon.playPause'), sub: zoneName(), run: () => apiPost('/api/roon/control', { action: 'playpause' }).catch(failed) },
-    { group: 'Roon', icon: '⏭', label: t('roon.next'), sub: zoneName(), run: () => apiPost('/api/roon/control', { action: 'next' }).catch(failed) },
-    { group: 'Roon', icon: '⏮', label: t('roon.prev'), sub: zoneName(), run: () => apiPost('/api/roon/control', { action: 'previous' }).catch(failed) },
+    { group: t('roon.zone'), icon: '⏯', label: t('roon.playPause'), sub: zoneName(), run: () => control('playpause') },
+    { group: t('roon.zone'), icon: '⏭', label: t('roon.next'), sub: zoneName(), run: () => control('next') },
+    { group: t('roon.zone'), icon: '⏮', label: t('roon.prev'), sub: zoneName(), run: () => control('previous') },
+  ] : [];
+  const roonAndZones = [
+    ...roon,
     ...zoneList().map(z => ({
-      group: 'Roon', icon: '◉', label: `${t('cmd.switchZone')}: ${z.name}`, sub: z.name === zoneName() ? '●' : '',
+      group: t('roon.zone'), icon: '◉', label: `${t('cmd.switchZone')}: ${z.name}`, sub: z.name === zoneName() ? '●' : '',
       run: () => { chooseZone(z.id); toast(z.name); },
     })),
-  ] : [];
+  ];
   const themes = THEMES.map(th => ({
     group: t('theme.title'), icon: '◐', label: t(th.nameKey), sub: t(th.descKey),
     run: () => { applyTheme(th.id); toast(t('theme.switched', { name: t(th.nameKey) })); },
   }));
-  return [...quick, ...roon, ...nav, ...themes];
+  return [...quick, ...roonAndZones, ...nav, ...themes];
 }
 
 function render(query, tracks = []) {

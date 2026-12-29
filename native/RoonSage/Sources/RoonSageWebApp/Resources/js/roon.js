@@ -1,6 +1,7 @@
 import { apiGet, apiPost } from './api.js';
 import { t } from './i18n.js';
 import { $, esc, cover, toast, failed, openSheet, closeSheet } from './ui.js';
+import { DEVICE, deviceZone, deviceTrack, devicePlay, deviceControl, deviceVolume, onDevice } from './device.js';
 
 const KEY = 'roonsage_zone';
 let zones = [], playing = new Map(), connected = false, zoneID = '', drawn = '', likeThis = () => {}, polledAt = 0;
@@ -17,17 +18,24 @@ const ICONS = {
 };
 const icon = (name) => `<svg class="ico-fill" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 
-const zone = () => zones.find(z => z.id === zoneID);
+/// This device is always there; Roon's zones only while Roon is.
+const here = () => zoneID === DEVICE;
+const ready = () => here() || connected;
+const zone = () => (here() ? deviceZone() : zones.find(z => z.id === zoneID));
+const track = () => (here() ? deviceTrack() : playing.get(zoneID));
+const askedAt = () => (here() ? performance.now() : polledAt);
 export const zoneName = () => zone()?.name || '';
-export const canPlay = () => connected && Boolean(zone());
-export const zoneList = () => zones;
+export const canPlay = () => ready() && Boolean(zone());
+export const zoneList = () => [...zones, deviceZone()];
+/// For what the server starts by itself: it can't make a browser play.
+export const roonZones = () => zones;
 
 /// What the chosen zone does. `polledAt` belongs to `track.position`: the server is only asked now and then.
-export const nowPlaying = () => ({ connected, zone: zone(), track: playing.get(zoneID), on: zone()?.state === 'playing', polledAt });
+export const nowPlaying = () => ({ connected: ready(), zone: zone(), track: track(), on: zone()?.state === 'playing', polledAt: askedAt() });
 export function onRoon(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 export function chooseZone(id) { choose(id); drawn = ''; draw(); }
-export const control = (action) => command('/api/roon/control', { action });
-export const setVolume = (how, value) => command('/api/roon/volume', { how, value });
+export const control = (action) => (here() ? deviceControl(action) : command('/api/roon/control', { action }));
+export const setVolume = (how, value) => (here() ? deviceVolume(how, value) : command('/api/roon/volume', { how, value }));
 
 function choose(id) {
   zoneID = id;
@@ -51,31 +59,32 @@ const artKeyOf = (np) => np?.art_key || np?.album_key || (np?.image_key ? `roon-
 function syncProgress() {
   const bar = $('#roon-bar'), fill = bar?.querySelector('.roon-bar-prog i');
   if (!fill) return;
-  const z = zone(), np = playing.get(zoneID), on = z?.state === 'playing';
+  const z = zone(), np = track(), on = z?.state === 'playing';
   if (!np?.length) { fill.style.width = '0%'; return; }
-  const pos = (np.position || 0) + (on ? (performance.now() - polledAt) / 1000 : 0);
+  const pos = (np.position || 0) + (on ? (performance.now() - askedAt()) / 1000 : 0);
   const pct = Math.max(0, Math.min(100, (pos / np.length) * 100));
   fill.style.width = `${pct.toFixed(1)}%`;
 }
 
 function draw() {
   listeners.forEach(fn => fn());
-  const bar = $('#roon-bar'), z = zone(), np = playing.get(zoneID), on = z?.state === 'playing';
+  const bar = $('#roon-bar'), z = zone(), np = track(), on = z?.state === 'playing';
   const artKey = artKeyOf(np);
   const v = z?.volume;
   const isFav = Boolean(np?.rating_key && np.rating_key === favKey ? favOn : np?.favourite);
   if (np?.rating_key && np.rating_key !== favKey) { favKey = np.rating_key; favOn = Boolean(np?.favourite); }
-  const state = JSON.stringify([connected, zoneID, np?.title, np?.artist, np?.rating_key, artKey, on, v?.value, isFav, zones.map(x => x.name)]);
+  const state = JSON.stringify([ready(), zoneID, np?.title, np?.artist, np?.rating_key, artKey, on, v?.value, isFav, zoneList().map(x => x.name)]);
   if (state === drawn || (bar.contains(document.activeElement) && document.activeElement.matches('input, select'))) {
     syncProgress();
     return;
   }
   drawn = state;
   bar.classList.toggle('playing', Boolean(on));
-  bar.classList.toggle('disconnected', !connected || !z);
+  bar.classList.toggle('disconnected', !ready() || !z);
   document.body.classList.add('has-roon-bar');
-  if (!connected || !z) {
-    bar.innerHTML = `<div class="np"><span class="cover"></span><div><b>${esc(t('roon.disconnectedShort'))}</b><small>${esc(t('roon.stillWorks'))}</small></div></div>`;
+  if (!ready() || !z) {
+    bar.innerHTML = `<div class="np"><span class="cover"></span><div><b>${esc(t('roon.disconnectedShort'))}</b><small>${esc(t('roon.stillWorks'))}</small></div></div>
+      <button type="button" class="btn sm" data-use-device>${esc(t('device.use'))}</button>`;
     document.documentElement.style.setProperty('--player-h', `${Math.max(bar.offsetHeight || 36, 36)}px`);
     return;
   }
@@ -98,7 +107,7 @@ function draw() {
       <button class="icon-btn np-mob-zone" data-open aria-label="${esc(t('roon.zoneSheet'))}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS.zone}"/></svg></button>
     </div>
     <div class="np-extra"><a class="icon-btn" href="#speelt" aria-label="${esc(t('stage.open'))}" title="${esc(t('stage.open'))}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></a>${volume(v)}
-      <select aria-label="${esc(t('roon.zone'))}">${zones.map(x => `<option value="${esc(x.id)}" ${x.id === zoneID ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+      <select aria-label="${esc(t('roon.zone'))}">${zoneList().map(x => `<option value="${esc(x.id)}" ${x.id === zoneID ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
     </div>`;
   document.documentElement.style.setProperty('--player-h', `${Math.max(bar.offsetHeight || 72, 64)}px`);
   syncProgress();
@@ -123,36 +132,37 @@ function wire(root) {
   root.onclick = (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.do) command('/api/roon/control', { action: b.dataset.do });
-    else if (b.dataset.step) command('/api/roon/volume', { how: 'relative', value: Number(b.dataset.step) });
+    if (b.dataset.do) control(b.dataset.do);
+    else if (b.dataset.step) setVolume('relative', Number(b.dataset.step));
+    else if ('useDevice' in b.dataset) chooseZone(DEVICE);
     else if ('npMain' in b.dataset) {
       if (matchMedia('(max-width: 820px)').matches) location.hash = '#speelt';
       else sheet();
     } else if ('fav' in b.dataset) {
-      const np = playing.get(zoneID);
+      const np = track();
       if (!np?.rating_key) return;
       const next = !favOn;
       apiPost('/api/feedback', { rating_key: np.rating_key, vote: next ? 'up' : 'clear' })
         .then(() => { favOn = next; np.favourite = next; drawn = ''; draw(); toast(t(next ? 'roon.favAdded' : 'roon.favRemoved')); })
         .catch(failed);
     } else if ('likeBar' in b.dataset) {
-      const np = playing.get(zoneID);
+      const np = track();
       if (np?.rating_key) likeThis(np);
     } else if ('open' in b.dataset) sheet();
-    else if ('like' in b.dataset) { closeSheet(); likeThis(playing.get(zoneID)); }
+    else if ('like' in b.dataset) { closeSheet(); likeThis(track()); }
   };
   root.onchange = (e) => {
     if (e.target.matches('select')) { choose(e.target.value); e.target.blur(); drawn = ''; draw(); if (root.matches('.sheet-body')) sheet(); }
-    if (e.target.matches('input[type=range]')) { command('/api/roon/volume', { how: 'absolute', value: Number(e.target.value) }); e.target.blur(); }
+    if (e.target.matches('input[type=range]')) { setVolume('absolute', Number(e.target.value)); e.target.blur(); }
   };
 }
 
 function sheet() {
-  const z = zone(), np = playing.get(zoneID);
+  const z = zone(), np = track();
   if (!z) return;
   const d = openSheet(`<div class="sheet-head">${cover(artKeyOf(np), 'big', np?.artist)}<div><h3>${esc(np?.title || t('roon.nothingPlaying'))}</h3>
     <p class="muted">${esc(np?.artist || '')}${np?.album ? `<br>${esc(np.album)}` : ''}</p></div></div>
-    <label class="field">${esc(t('roon.zone'))}<select>${zones.map(x => `<option value="${esc(x.id)}" ${x.id === zoneID ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+    <label class="field">${esc(t('roon.zone'))}<select>${zoneList().map(x => `<option value="${esc(x.id)}" ${x.id === zoneID ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
     ${volume(z.volume)}
     <div class="row"><button class="btn" data-do="previous">${esc(t('roon.prev'))}</button><button class="btn" data-do="playpause">${esc(t('roon.playPause'))}</button><button class="btn" data-do="next">${esc(t('roon.next'))}</button></div>
     <a class="btn" href="#speelt">${esc(t('stage.open'))}</a>
@@ -160,15 +170,25 @@ function sheet() {
   wire($('.sheet-body', d));
 }
 
+const notReady = () => new Error(connected ? t('roon.pickZone') : t('device.roonOff'));
+
+/// Must reach the player before anything is awaited: Safari only starts it inside the tap.
+async function playHere(what, title) {
+  const missing = await devicePlay(what);
+  toast(missing ? t('device.playingSome', { title, n: missing }) : t('roon.playingIn', { zone: zoneName(), title }));
+}
+
 export async function play(what) {
-  if (!canPlay()) throw new Error(connected ? t('roon.pickZone') : `${t('roon.notConnected')}.`);
+  if (here()) { await playHere(what, what.title); return; }
+  if (!canPlay()) throw notReady();
   await apiPost('/api/roon/play', { zone_id: zoneID, ...what });
   toast(t('roon.playingIn', { zone: zoneName(), title: what.title }));
   setTimeout(refreshRoon, 1200);
 }
 
 export async function playAlbum(artist, album) {
-  if (!canPlay()) throw new Error(connected ? t('roon.pickZone') : `${t('roon.notConnected')}.`);
+  if (here()) { await playHere({ artist, album }, album); return; }
+  if (!canPlay()) throw notReady();
   await apiPost('/api/roon/play-album', { zone_id: zoneID, artist, album });
   toast(t('roon.playingIn', { zone: zoneName(), title: album }));
   setTimeout(refreshRoon, 1200);
@@ -176,6 +196,7 @@ export async function playAlbum(artist, album) {
 
 export function initRoon(onLike) {
   likeThis = onLike;
+  onDevice(() => { if (here()) draw(); });
   wire($('#roon-bar'));
   refreshRoon();
   setInterval(() => { if (!document.hidden) refreshRoon(); }, 5000);

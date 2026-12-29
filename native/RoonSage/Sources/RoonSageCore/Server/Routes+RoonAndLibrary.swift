@@ -101,12 +101,7 @@ extension UnifiedAPIRouter {
             guard !rawID.isEmpty, !rawID.contains(".."), !rawID.contains("\0") else {
                 return Self.errorResponse("400 Bad Request", "Invalid track ID")
             }
-            let id = TrackKey.internalID(rawID)
-            let track = await database.unifiedTracks(ids: [id])[id]
-            let resolvedPath: String? = track?.filePath.flatMap { $0.isEmpty ? nil : $0 }
-                ?? track?.matchKey.flatMap { bridge.audioFilePath?($0) }
-                ?? bridge.audioFilePath?(rawID)
-            guard let filePath = resolvedPath, !filePath.isEmpty else {
+            guard let filePath = await audioPath(rawID: rawID) else {
                 return Self.errorResponse("404 Not Found", "Audio file not found")
             }
             var isDir: ObjCBool = false
@@ -148,7 +143,78 @@ extension UnifiedAPIRouter {
             return ("404 Not Found", Data(), "text/plain")
         }
 
+        if let res = await handlePlayerRoutes(method: method, path: path, body: body) { return res }
         return await handleRoonRoutes(method: method, path: path, query: query, body: body)
+    }
+
+    // MARK: - Playing in the browser itself
+
+    /// The file behind a track id. A moved file is found again through the analyzer.
+    func audioPath(rawID: String) async -> String? {
+        let id = TrackKey.internalID(rawID)
+        return audioPath(track: await database.unifiedTracks(ids: [id])[id], rawID: rawID)
+    }
+
+    private func audioPath(track: UnifiedTrackMeta?, rawID: String) -> String? {
+        let known = [track?.filePath, track?.matchKey.flatMap { bridge.audioFilePath?($0) }, bridge.audioFilePath?(rawID)]
+            .compactMap { $0 }.filter { !$0.isEmpty }
+        return known.first { FileManager.default.fileExists(atPath: $0) } ?? known.first
+    }
+
+    /// `/api/player/queue` turns what was chosen into tracks a browser can play; a Qobuz track without a file is only
+    /// counted. `/api/player/listen` records a play once the browser says that it was long enough.
+    private func handlePlayerRoutes(method: String, path: String, body: Data) async -> (String, Data, String)? {
+        guard method == "POST", path == "/api/player/queue" || path == "/api/player/listen" else { return nil }
+        let d = Self.parseJSONBody(body)
+
+        if path == "/api/player/listen" {
+            let id = TrackKey.internalID(d["rating_key"] as? String ?? "")
+            guard let track = await database.unifiedTracks(ids: [id])[id] else {
+                return Self.errorResponse("404 Not Found", "Unknown track")
+            }
+            let now = Int(Date().timeIntervalSince1970)
+            let startedAt = min(now, max(now - 86_400, (d["started_at"] as? NSNumber)?.intValue ?? now))
+            await ScrobbleCoordinator.finishedInBrowser(track, startedAt: startedAt, database: database)
+            return Self.jsonResponse(["ok": true])
+        }
+
+        var tracks: [UnifiedTrackMeta] = []
+        if let sid = d["schedule_id"] as? String {
+            let runs = await database.scheduleRuns(scheduleID: sid)
+            let ids = runs.lazy.compactMap { run -> [String]? in
+                let ids = try? JSONDecoder().decode([String].self, from: Data((run.trackIDsJSON ?? "").utf8))
+                return ids?.isEmpty == false ? ids : nil
+            }.first ?? []
+            tracks = await tracksInOrder(ids)
+        } else if let keys = d["track_keys"] as? [String], !keys.isEmpty {
+            tracks = await tracksInOrder(keys)
+        } else if let scene = d["scene"] as? String {
+            tracks = await sceneMix(scene)
+        } else {
+            tracks = await albumOrTrack(d)
+        }
+        guard !tracks.isEmpty else { return Self.errorResponse("404 Not Found", "Kies wat er moet spelen.") }
+        let playable = tracks.filter { t in
+            audioPath(track: t, rawID: t.id).map { FileManager.default.fileExists(atPath: $0) } ?? false
+        }
+        return Self.jsonResponse(["tracks": playable.map(Self.trackDict), "missing": tracks.count - playable.count])
+    }
+
+    /// What was asked for, every song once.
+    private func tracksInOrder(_ keys: [String]) async -> [UnifiedTrackMeta] {
+        let ids = keys.map(TrackKey.internalID)
+        let byID = await database.unifiedTracks(ids: ids)
+        return VarietyEngine.distinctSongs(ids.compactMap { byID[$0] })
+    }
+
+    /// `{artist, album}` is a whole album, `{artist, title}` one track.
+    private func albumOrTrack(_ d: [String: Any]) async -> [UnifiedTrackMeta] {
+        let artist = d["artist"] as? String ?? "", title = d["title"] as? String ?? ""
+        guard title.isEmpty else { return [await database.libraryTrack(artist: artist, title: title)].compactMap { $0 } }
+        // The same album can be there from Plex and from Roon: one copy of each song is enough.
+        var seen: Set<String> = []
+        return await database.albumTracks(artist: artist, album: d["album"] as? String ?? "")
+            .filter { seen.insert(TrackIdentity.normalise($0.title)).inserted }
     }
 
     private static func isSafeRoonImageKey(_ key: String) -> Bool {
@@ -258,12 +324,15 @@ extension UnifiedAPIRouter {
                     title = sched.playlistTitle
                 }
                 let shuffle = d["shuffle"] as? Bool ?? false
-                let keys = ((d["track_keys"] as? [String]) ?? []).map(TrackKey.internalID)
+                let keys = (d["track_keys"] as? [String]) ?? []
                 log["title"] = title
-                if !keys.isEmpty {
+                if let scene = d["scene"] as? String {
+                    let tracks = await sceneMix(scene)
+                    guard !tracks.isEmpty else { throw RoonControlError.notInLibrary(title) }
+                    try await RoonClient.shared.playInZone(tracks.map(Self.roonRecord), zoneID: zoneID)
+                } else if !keys.isEmpty {
                     // A mix that isn't saved: hand the tracks over one by one.
-                    let byID = await database.unifiedTracks(ids: keys)
-                    var tracks = keys.compactMap { byID[$0] }
+                    var tracks = await tracksInOrder(keys)
                     if shuffle { tracks.shuffle() }
                     try await RoonClient.shared.playInZone(tracks.map(Self.roonRecord), zoneID: zoneID)
                 } else {
@@ -286,15 +355,7 @@ extension UnifiedAPIRouter {
                 let artist = d["artist"] as? String ?? "", album = d["album"] as? String ?? "", title = d["title"] as? String ?? ""
                 let name = "\(artist) - \(title.isEmpty ? album : title)"
                 log["title"] = name
-                let tracks: [UnifiedTrackMeta]
-                if title.isEmpty {
-                    // The same album can be there from Plex and from Roon: one copy of each song is enough.
-                    var seen: Set<String> = []
-                    tracks = await database.albumTracks(artist: artist, album: album)
-                        .filter { seen.insert(TrackIdentity.normalise($0.title)).inserted }
-                } else {
-                    tracks = [await database.libraryTrack(artist: artist, title: title)].compactMap { $0 }
-                }
+                let tracks = await albumOrTrack(d)
                 guard !tracks.isEmpty else { throw RoonControlError.notInLibrary(name) }
                 try await RoonClient.shared.playInZone(tracks.map(Self.roonRecord), zoneID: zoneID)
                 answer["playing"] = name

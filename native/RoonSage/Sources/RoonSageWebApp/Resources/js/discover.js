@@ -1,5 +1,6 @@
 import { apiGet, apiPost } from './api.js';
 import { t } from './i18n.js';
+import { pauseDevice } from './device.js';
 import { searchSound } from './search.js';
 import { openArtistModal } from './artist.js';
 import { $, $$, esc, toast, busy, skeletonCards, empty, problem, initials, when } from './ui.js';
@@ -329,9 +330,12 @@ function stopPreview() {
   syncPreviewButtons();
 }
 
+document.addEventListener('device-play', () => { if (playState) stopPreview(); });
+
 async function togglePreview(id, btn) {
   if (playingID === id && playState) { stopPreview(); return; }
   stopPreview();
+  pauseDevice();
   playingID = id; playingTitle = items.find(x => x.id === id)?.artist || 'Preview'; playState = 'loading'; playPct = 0;
   syncPreviewButtons();
   try {

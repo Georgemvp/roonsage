@@ -53,6 +53,12 @@ public enum VarietyEngine {
         return "\(TrackIdentity.normalisedPrimaryArtist(artist))|\(finalTitle)"
     }
 
+    /// The same list with every song once: "Bad", "Bad (2012 Remaster)" and "Bad - Live" are one song. The first stays.
+    public static func distinctSongs(_ tracks: [UnifiedTrackMeta]) -> [UnifiedTrackMeta] {
+        var seen: Set<String> = []
+        return tracks.filter { seen.insert(songKey(artist: $0.artist, title: $0.title)).inserted }
+    }
+
     private static func matches(_ regex: NSRegularExpression, _ text: String) -> Bool {
         guard !text.isEmpty else { return false }
         return regex.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)) != nil

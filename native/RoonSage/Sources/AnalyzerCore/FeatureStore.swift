@@ -804,6 +804,13 @@ public final class FeatureStore {
         }) ?? []
     }
 
+    /// The attempts stay as they are: a check is not another round.
+    public func setUnreadableReason(path: String, reason: String) throws {
+        try dbWriter.write { db in
+            try db.execute(sql: "UPDATE unreadable_files SET last_error = ? WHERE path = ?", arguments: [reason, path])
+        }
+    }
+
     public func clearUnreadable(path: String) throws {
         try dbWriter.write { db in
             try db.execute(sql: "DELETE FROM unreadable_files WHERE path = ?", arguments: [path])

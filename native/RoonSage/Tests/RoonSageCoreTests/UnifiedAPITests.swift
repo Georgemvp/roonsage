@@ -51,6 +51,65 @@ final class UnifiedAPITests: XCTestCase {
         }
     }
 
+    /// "This device": only tracks with a file go to the browser, in the order that was asked for.
+    func testPlayerQueueAndListen() async throws {
+        try await seedSampleLibrary()
+        try Data("x".utf8).write(to: tempDir.appendingPathComponent("sample.flac"))
+        func post(_ path: String, _ body: [String: Any]) async throws -> (String, [String: Any]) {
+            let data = try JSONSerialization.data(withJSONObject: body)
+            let answer = await router.handle(method: "POST", path: path, target: path, body: data)
+            let res = try XCTUnwrap(answer)
+            return (res.0, try XCTUnwrap(JSONSerialization.jsonObject(with: res.1) as? [String: Any]))
+        }
+        func titles(_ d: [String: Any]) -> [String] { (d["tracks"] as? [[String: Any]] ?? []).compactMap { $0["title"] as? String } }
+
+        let mix = try await post("/api/player/queue", ["track_keys": ["plex::2", "plex::1"]])
+        XCTAssertEqual(mix.0, "200 OK")
+        XCTAssertEqual(titles(mix.1), ["Alpha"], "Beta has no file")
+        XCTAssertEqual(mix.1["missing"] as? Int, 1)
+
+        let album = try await post("/api/player/queue", ["artist": "Artist A", "album": "Album A"])
+        XCTAssertEqual(titles(album.1), ["Alpha"])
+
+        try await db.insertScheduleRun(ScheduleRunRecord(
+            id: "r1", scheduleID: "s1", ranAt: "2026-12-29T08:00:00Z", momentLabel: nil, narrative: nil,
+            trackIDsJSON: #"["plex::1"]"#, reasonsJSON: nil, featuresJSON: nil, cost: 0, durationSeconds: 0, outcome: "ok", error: nil))
+        let schedule = try await post("/api/player/queue", ["schedule_id": "s1", "title": "Ochtend"])
+        XCTAssertEqual(titles(schedule.1), ["Alpha"])
+        let nothing = try await post("/api/player/queue", ["schedule_id": "unknown"])
+        XCTAssertEqual(nothing.0, "404 Not Found")
+
+        let before = try await db.totalListens()
+        let listen = try await post("/api/player/listen", ["rating_key": "plex::1"])
+        XCTAssertEqual(listen.0, "200 OK")
+        let after = try await db.totalListens()
+        XCTAssertEqual(after, before + 1)
+        let unknown = try await post("/api/player/listen", ["rating_key": "plex::999"])
+        XCTAssertEqual(unknown.0, "404 Not Found")
+    }
+
+    /// A track without a file must not cost the player the rest of its connection: the next answers on it were 401.
+    func testConnectionStaysTrustedAfterAMissingFile() async throws {
+        // Otherwise the server asks this Mac for the real token.
+        let token = LibraryShareServer.cachedToken
+        LibraryShareServer.cachedToken = "test-token"
+        defer { LibraryShareServer.cachedToken = token }
+        let server = LibraryShareServer(port: 57682, webPort: 0, database: db, advertise: false)
+        try server.start()
+        defer { server.stop() }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpMaximumConnectionsPerHost = 1
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        var codes: [Int] = []
+        for path in ["/api/audio/none", "/api/library/search", "/api/audio/none"] {
+            let url = try XCTUnwrap(URL(string: "http://127.0.0.1:57682\(path)"))
+            let (_, response) = try await session.data(from: url)
+            codes.append((response as? HTTPURLResponse)?.statusCode ?? -1)
+        }
+        XCTAssertEqual(codes, [404, 200, 404])
+    }
+
     func testHealthAndLivezAndSeasonsAndDayparts() async throws {
         try await seedSampleLibrary()
 

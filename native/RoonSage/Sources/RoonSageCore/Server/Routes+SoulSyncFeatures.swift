@@ -105,12 +105,18 @@ extension UnifiedAPIRouter {
 
         // 6. Sounds of Your Library (Sonic Scenes)
         if method == "GET", path == "/api/sonic/scenes" {
-            let db = self.database
-            let data = await cache.value("sonic_scenes_v1", seconds: 1800, stale: 86_400) {
-                let scenes = await Self.buildSonicScenes(database: db)
-                return (try? JSONSerialization.data(withJSONObject: ["scenes": scenes])) ?? Data("{\"scenes\":[]}".utf8)
-            }
-            return ("200 OK", data, "application/json")
+            return Self.jsonResponse(["scenes": await sonicScenes().map { sc in
+                [
+                    "id": sc.id, "title": sc.title, "subtitle": "\(sc.trackIDs.count) tracks · \(sc.bpm) bpm",
+                    "track_count": sc.trackIDs.count, "avg_bpm": sc.bpm, "avg_energy": sc.energy, "art_keys": sc.artKeys,
+                ] as [String: Any]
+            }])
+        }
+        if method == "POST", path == "/api/sonic/scenes/mix" {
+            let id = Self.parseJSONBody(body)["id"] as? String ?? ""
+            let tracks = await sceneMix(id)
+            guard !tracks.isEmpty else { return Self.errorResponse("404 Not Found", "Unknown scene") }
+            return Self.jsonResponse(["tracks": tracks.map(Self.trackDict)])
         }
 
         // 7. Web Smart Playlists
@@ -411,43 +417,70 @@ extension UnifiedAPIRouter {
         return ("200 OK", data, "application/json")
     }
 
-    private static func buildSonicScenes(database: DatabaseManager) async -> [[String: Any]] {
-        let all = await database.unifiedTrackRows().filter { !$0.isLive && $0.energy != nil && $0.bpm != nil }
+    /// A mood and a genre with all its songs, one version of each. The card shows its best-known songs; every mix is
+    /// drawn from the whole of it.
+    struct SonicScene: Sendable {
+        let id: String
+        let title: String
+        let trackIDs: [String]
+        let bpm: Int
+        let energy: Double
+        let artKeys: [String]
+    }
+
+    private func sonicScenes() async -> [SonicScene] {
+        let db = database
+        return await cache.value("sonic_scenes_v2", seconds: 1800, stale: 86_400) { await Self.buildSonicScenes(database: db) }
+    }
+
+    static func buildSonicScenes(database: DatabaseManager) async -> [SonicScene] {
+        let all = MixSelection.playable(await database.unifiedTrackRows())
+            .filter { !$0.isLive && $0.energy != nil && $0.bpm != nil && !TrackIdentity.looksLikeOuttake(title: $0.title) }
         guard !all.isEmpty else { return [] }
         let genresByID = await database.trackGenresMap()
-        // Group library tracks into coherent mood/genre sonic scenes
+        let skipHoliday = HolidayFilter.isEnabled && !HolidayFilter.isInSeason()
         var buckets: [String: [UnifiedTrackMeta]] = [:]
         for t in all {
-            let primary = genresByID[t.id]?.sorted().first ?? ""
-            guard !primary.isEmpty else { continue }
+            let genres = genresByID[t.id]?.sorted() ?? []
+            guard let primary = genres.first, !primary.isEmpty else { continue }
+            if skipHoliday, HolidayFilter.looksLikeHoliday(title: t.title, album: t.album, genres: genres) { continue }
             let e = t.energy ?? 0.5
             let mood = e < 0.38 ? "Chill" : (e > 0.70 ? "High-Energy" : "Groove")
-            let key = "\(mood) \(primary)"
-            buckets[key, default: []].append(t)
+            buckets["\(mood) \(primary)", default: []].append(t)
         }
-        let chosen = buckets.values.filter { $0.count >= 12 }.sorted { $0.count > $1.count }.prefix(8)
-        return chosen.enumerated().map { idx, tracks in
+        var noScores: [String: Double] = [:]
+        let songs = buckets.mapValues { VarietyEngine.bestVersions(pool: $0, scores: &noScores).kept }
+        let chosen = songs.filter { $0.value.count >= 12 }
+            .sorted { ($0.value.count, $1.key) > ($1.value.count, $0.key) }.prefix(8)
+        return chosen.map { key, tracks in
             let sample = Array(tracks.sorted { ($0.popularity ?? 0) > ($1.popularity ?? 0) }.prefix(25))
             let primary = genresByID[sample[0].id]?.sorted().first ?? "Music"
-            let avgE = sample.compactMap(\.energy).reduce(0, +) / Double(max(1, sample.compactMap(\.energy).count))
-            let avgB = sample.compactMap(\.bpm).reduce(0, +) / Double(max(1, sample.compactMap(\.bpm).count))
+            let avgE = sample.compactMap(\.energy).reduce(0, +) / Double(sample.count)
+            let avgB = sample.compactMap(\.bpm).reduce(0, +) / Double(sample.count)
             let moodLabel = avgE < 0.38 ? "Late-Night" : (avgE > 0.70 ? "Peak-Time" : "Warm")
             var artKeys: [String] = []
             for t in sample {
                 if let ak = t.albumKey, !ak.isEmpty, !artKeys.contains(ak) { artKeys.append(ak) }
                 if artKeys.count >= 4 { break }
             }
-            return [
-                "id": "scene-\(idx)",
-                "title": "\(moodLabel) \(primary)",
-                "subtitle": "\(tracks.count) tracks · \(Int(avgB.rounded())) bpm",
-                "track_count": tracks.count,
-                "avg_bpm": Int(avgB.rounded()),
-                "avg_energy": (avgE * 100).rounded() / 100,
-                "art_keys": artKeys,
-                "track_keys": sample.map(\.id),
-            ] as [String: Any]
+            return SonicScene(id: key, title: "\(moodLabel) \(primary)", trackIDs: tracks.map(\.id),
+                              bpm: Int(avgB.rounded()), energy: (avgE * 100).rounded() / 100, artKeys: artKeys)
         }
+    }
+
+    /// Another draw on every call: `count` songs from the whole scene, at most two of one artist while there are others.
+    func sceneMix(_ id: String, count: Int = 25) async -> [UnifiedTrackMeta] {
+        guard let scene = await sonicScenes().first(where: { $0.id == id }) else { return [] }
+        let ids = Array(scene.trackIDs.shuffled().prefix(count * 12))
+        let byID = await database.unifiedTracks(ids: ids)
+        let drawn = VarietyEngine.distinctSongs(ids.compactMap { byID[$0] })
+        var perArtist: [String: Int] = [:]
+        var picked: [UnifiedTrackMeta] = [], spare: [UnifiedTrackMeta] = []
+        for t in drawn {
+            let artist = TrackIdentity.normalisedPrimaryArtist(t.artist)
+            if perArtist[artist, default: 0] < 2 { perArtist[artist, default: 0] += 1; picked.append(t) } else { spare.append(t) }
+        }
+        return Array((picked + spare).prefix(count))
     }
 
     private static func fetchConcerts(city: String, database: DatabaseManager) async -> [[String: Any]] {

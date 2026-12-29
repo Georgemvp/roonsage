@@ -510,6 +510,14 @@ actor HeadlessAnalyzerService {
             default: return ["ok": false, "error": "Stage cannot be cancelled: \(st)"]
             }
             return ["ok": true, "action": action, "stage": st]
+        case "check_unreadable":
+            guard payload["status"] as? Bool != true else { return UnreadableCheck.shared.progress.json }
+            return UnreadableCheck.shared.start(store: store) { healthy in
+                Task { [weak self] in
+                    await self?.refreshStats()
+                    if healthy > 0, await self?.isPausedAll == false { await self?.runFullPipeline() }
+                }
+            }.json
         case "retry_unreadable":
             if let p = payload["path"] as? String, !p.isEmpty { try? store.clearUnreadable(path: p) } else { try? store.clearAllUnreadable() }
             refreshStats()

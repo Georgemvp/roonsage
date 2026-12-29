@@ -2019,6 +2019,14 @@ final class AnalyzerModel {
                 return ["ok": false, "error": "Stage cannot be cancelled: \(stage)"]
             }
             return ["ok": true, "action": action, "stage": stage]
+        case "check_unreadable":
+            guard let store, payload["status"] as? Bool != true else { return UnreadableCheck.shared.progress.json }
+            return UnreadableCheck.shared.start(store: store) { healthy in
+                Task { @MainActor [weak self] in
+                    self?.refreshUnreadableFiles()
+                    if healthy > 0 { self?.requestPipeline() }
+                }
+            }.json
         case "retry_unreadable":
             if let path = payload["path"] as? String, !path.isEmpty {
                 retryUnreadable(path: path)

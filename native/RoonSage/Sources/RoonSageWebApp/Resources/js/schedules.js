@@ -1,6 +1,6 @@
 import { apiGet, apiPost, apiPatch, apiDelete } from './api.js';
 import { t, lang } from './i18n.js';
-import { play, zoneList } from './roon.js';
+import { play, roonZones } from './roon.js';
 import {
   $, $$, esc, toast, busy, loading, skeletonCards, empty, problem, ask, when, howOften, plural, money, mosaic, mixBalanceBar, trackList,
   energyLine, showFits, momentName, openSheet, closeSheet, dayNames,
@@ -103,7 +103,7 @@ const REFRESH = [23, 5, 11, 17];      // the daypart mix is made an hour before 
 const tone = (s) => `--h:${(265 + list.indexOf(s) * 67) % 360}`;
 /// "Dagdeelmix · avond" is the daypart mix; which part it is, is already said by the hour.
 const nameOf = (s) => (s.frequency === 'dayparts' ? s.playlist_title.split(' · ')[0] : s.playlist_title);
-const zoneOf = (s) => zoneList().find(z => z.id === s.request?.play_zone || z.name === s.request?.play_zone)?.name || s.request?.play_zone || '';
+const zoneOf = (s) => roonZones().find(z => z.id === s.request?.play_zone || z.name === s.request?.play_zone)?.name || s.request?.play_zone || '';
 
 /// Every moment in the week at which something is made: minutes since Monday 00:00.
 function moments() {
@@ -250,7 +250,7 @@ async function change(e) {
 
 /// The name is kept, not the id: Roon gives a zone another id when its speakers are grouped.
 function zoneField(s) {
-  const names = zoneList().map(z => z.name), now = zoneOf(s);
+  const names = roonZones().map(z => z.name), now = zoneOf(s);
   if (now && !names.includes(now)) names.push(now);
   if (!names.length) return '';
   return `<label class="field wide">${esc(t('week.startIn'))}<select id="e-zone"><option value="">${esc(t('week.startNowhere'))}</option>${names.map(n => `<option ${n === now ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select><small class="muted">${esc(t('week.startHint'))}</small></label>`;

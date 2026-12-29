@@ -253,7 +253,7 @@ extension DatabaseManager {
         } else {
             filtered.sort { ($0.popularity ?? 0) > ($1.popularity ?? 0) }
         }
-        return (total, Array(filtered.prefix(limit)))
+        return (total, Array(VarietyEngine.distinctSongs(filtered).prefix(limit)))
     }
 
     // MARK: - Artist Personal Profile ("Jij & deze artiest")

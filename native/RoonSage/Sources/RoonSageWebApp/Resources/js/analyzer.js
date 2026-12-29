@@ -13,6 +13,7 @@ let healthFocusIdx = 0;
 let devices = null;
 let diag = null;
 let problemFilter = '';
+let check = null, checkTimer = null;
 let eventFilter = 'all';
 let tuningOpen = false;
 let tuningDirty = false;
@@ -589,11 +590,58 @@ function renderPipeline() {
   });
 }
 
+/// The server stores the reason as an English sentence; one it doesn't know (an error of the system) is shown as it is.
+function reasonOf(f) {
+  const e = f.last_error || '';
+  const cut = e.match(/^Damaged after (\d+)%$/);
+  if (cut) return t('an.reasonDamaged', { n: cut[1] });
+  if (e === 'Empty file') return t('an.reasonEmpty');
+  if (e === 'Not a readable audio file') return t('an.reasonNotAudio');
+  return e || t('an.reasonUnknown');
+}
+
+/// Runs on the server; the page only asks how far it is, also after it was opened again.
+async function followCheck(answer) {
+  clearTimeout(checkTimer);
+  const before = check;
+  check = answer;
+  if (check.running) {
+    checkTimer = setTimeout(() => {
+      apiPost('/api/analyzer/action', { action: 'check_unreadable', status: true }).then(followCheck)
+        .catch((e) => { check = null; renderProblems(); failed(e); });
+    }, 2500);
+    const line = $('#an-check-state', root);
+    if (before?.running && line) { line.textContent = checkText(); return; }
+  } else if (before?.running) {
+    toast(t('an.checkDone', { good: check.healthy, bad: check.done - check.healthy }));
+    await fetchSubTabData('problems');
+    return;
+  }
+  renderProblems();
+}
+
+const checkText = () => t('an.checkBusy', { done: check.done, total: check.total });
+
+/// One row per file, for finding new copies. The folders are normally artist and album.
+function downloadReplacements() {
+  const cell = (v) => `"${String(v).replace(/^([=+\-@])/, "'$1").replaceAll('"', '""')}"`;
+  const rows = unreadable.map((f) => {
+    const parts = (f.path || '').split('/');
+    return [parts.at(-3) || '', parts.at(-2) || '', parts.at(-1) || '', reasonOf(f), f.path];
+  }).sort((a, b) => `${a[0]} ${a[1]} ${a[2]}`.localeCompare(`${b[0]} ${b[1]} ${b[2]}`));
+  const head = [t('an.listArtist'), t('an.listAlbum'), t('an.colFile'), t('an.colError'), t('an.listPath')];
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([`\ufeff${[head, ...rows].map(r => r.map(cell).join(';')).join('\r\n')}\r\n`], { type: 'text/csv' }));
+  a.download = 'roonsage-replace.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+}
+
 function renderProblems() {
   const panel = $('#an-panel-problems', root);
   const q = problemFilter.trim().toLowerCase();
   const list = q
-    ? unreadable.filter(f => `${f.path || ''} ${f.last_error || ''}`.toLowerCase().includes(q))
+    ? unreadable.filter(f => `${f.path || ''} ${reasonOf(f)}`.toLowerCase().includes(q))
     : unreadable;
 
   const tableRows = list.map((f, i) => `
@@ -602,7 +650,7 @@ function renderProblems() {
         <div class="an-file-name">${esc(basename(f.path))}</div>
         <div class="an-file-path mono">${esc(f.path)}</div>
       </th>
-      <td class="an-err-cell">${esc(f.last_error || '—')}</td>
+      <td class="an-err-cell">${esc(reasonOf(f))}</td>
       <td class="mono">${esc(num(f.attempts || 1))}</td>
       <td class="mono">${esc(when(f.last_at) || f.last_at || '—')}</td>
       <td><button type="button" class="btn sm" data-retry-idx="${i}">${esc(t('an.retry'))}</button></td>
@@ -615,8 +663,13 @@ function renderProblems() {
           <label class="sr" for="an-prob-search">${esc(t('an.probSearch'))}</label>
           <input id="an-prob-search" type="search" value="${esc(problemFilter)}" placeholder="${esc(t('an.probSearch'))}">
         </div>
-        <button type="button" class="btn sm danger" id="an-retry-all" ${unreadable.length === 0 ? 'disabled' : ''}>${esc(t('an.retryAll'))}</button>
+        <div class="row">
+          <button type="button" class="btn sm primary" id="an-check" ${unreadable.length === 0 || check?.running ? 'disabled' : ''}>${esc(t('an.check'))}</button>
+          <button type="button" class="btn sm" id="an-replace-list" ${unreadable.length === 0 ? 'disabled' : ''}>${esc(t('an.replaceList'))}</button>
+          <button type="button" class="btn sm danger" id="an-retry-all" ${unreadable.length === 0 ? 'disabled' : ''}>${esc(t('an.retryAll'))}</button>
+        </div>
       </div>
+      <p class="muted" id="an-check-state" role="status">${esc(check?.running ? checkText() : t('an.checkHint'))}</p>
       ${list.length === 0
         ? `<p class="empty">${esc(t('an.probEmpty'))}</p>`
         : `<div tabindex="0" role="region" aria-labelledby="an-prob-caption" class="table-wrapper">
@@ -641,6 +694,11 @@ function renderProblems() {
     const again = $('#an-prob-search', panel);
     if (again) { again.focus(); again.setSelectionRange(problemFilter.length, problemFilter.length); }
   });
+
+  $('#an-replace-list', panel)?.addEventListener('click', downloadReplacements);
+  $('#an-check', panel)?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    await followCheck(await apiPost('/api/analyzer/action', { action: 'check_unreadable' }));
+  }));
 
   $('#an-retry-all', panel)?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
     await apiPost('/api/analyzer/action', { action: 'retry_unreadable' });

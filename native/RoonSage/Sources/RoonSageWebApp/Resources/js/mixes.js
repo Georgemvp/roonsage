@@ -512,6 +512,12 @@ export async function loadHistory() {
   } catch (e) { el.innerHTML = problem(e); }
 }
 
+/// Another random mix from the scene on every tap.
+const sceneMix = (sc) => apiPost('/api/sonic/scenes/mix', { id: sc.id });
+
+/// The scene is handed over as it is while this device plays: Safari needs the player to start inside the tap.
+const playScene = (sc) => play({ title: sc.title, scene: sc.id });
+
 async function loadScenes() {
   const wrap = $('#m-scenes-wrap'), rail = $('#m-scenes');
   if (!wrap || !rail) return;
@@ -527,12 +533,12 @@ async function loadScenes() {
     </article>`).join('');
     rail.onclick = (e) => {
       const p = e.target.closest('[data-sc-play]');
-      if (p) { const sc = scenes[Number(p.dataset.scPlay)]; if (sc) busy(p, () => play({ title: sc.title, track_keys: sc.track_keys })); return; }
+      if (p) { const sc = scenes[Number(p.dataset.scPlay)]; if (sc) busy(p, () => playScene(sc)); return; }
       const o = e.target.closest('[data-sc-open]');
       if (o) {
         const sc = scenes[Number(o.dataset.scOpen)];
         if (sc) busy(o, async () => {
-          const { tracks } = await apiPost('/api/sonic/tracks', { track_keys: sc.track_keys });
+          const { tracks } = await sceneMix(sc);
           show({ title: sc.title, story: t('scenes.sub'), tracks: tracks || [] });
         });
       }

@@ -3,9 +3,32 @@ import AVFoundation
 #endif
 import Foundation
 
-public enum AudioDecodeError: Error {
+public enum AudioDecodeError: LocalizedError, Equatable {
     case formatFailed
     case converterFailed
+    /// No bytes, or only zeros: a download that never got its contents.
+    case empty
+    case notAudio
+    /// Playable up to this percentage of the track.
+    case damaged(percent: Int)
+
+    /// Stored with the file; the web app recognises these sentences to translate them.
+    public var errorDescription: String? {
+        switch self {
+        case .formatFailed: "Unsupported audio format"
+        case .converterFailed: "Audio conversion failed"
+        case .empty: "Empty file"
+        case .notAudio: "Not a readable audio file"
+        case .damaged(let percent): "Damaged after \(percent)%"
+        }
+    }
+
+    /// Why a file could not be opened, or nil when its first bytes can't be read either (a hiccup of the drive).
+    static func opening(_ url: URL) -> AudioDecodeError? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        do { return try (handle.read(upToCount: 4096) ?? Data()).contains { $0 != 0 } ? .notAudio : .empty } catch { return nil }
+    }
 }
 
 public struct DecodedAudio: Sendable {
@@ -234,7 +257,8 @@ public struct AudioDecoder {
         onEstimate: (_ estimatedOutputSamples: Int) -> Void = { _ in },
         onChunk: (_ chunk: UnsafeBufferPointer<Float>) throws -> Void
     ) throws -> Double {
-        let file = try AVAudioFile(forReading: url)
+        let file: AVAudioFile
+        do { file = try AVAudioFile(forReading: url) } catch { throw AudioDecodeError.opening(url) ?? error }
         let inFormat = file.processingFormat
         let totalFrames = AVAudioFrameCount(file.length)
         guard totalFrames > 0 else { return 0 }
@@ -296,7 +320,12 @@ public struct AudioDecoder {
                     do { try file.read(into: inBuf, frameCount: toRead) } catch {
                         // FLAC in a fragmented MP4 (downloads from streaming services): `length` counts up to one block too
                         // many, so the last read fails — without an NSError — with everything else already decoded.
-                        if isEndOfTrack(missing: remaining, of: framesToRead, sampleRate: inFormat.sampleRate) { remaining = 0 } else { readError = error }
+                        if isEndOfTrack(missing: remaining, of: framesToRead, sampleRate: inFormat.sampleRate) {
+                            remaining = 0
+                        } else {
+                            let good = Double(startFrame) + Double(framesToRead - remaining)
+                            readError = AudioDecodeError.damaged(percent: Int(good / Double(totalFrames) * 100))
+                        }
                         outStatus.pointee = .endOfStream
                         return nil
                     }

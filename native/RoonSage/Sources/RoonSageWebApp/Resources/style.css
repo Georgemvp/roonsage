@@ -1180,6 +1180,7 @@ dialog::backdrop {
   .roon-bar.disconnected .cover { display: none; }
   .roon-bar.disconnected .np b { font-size: 12px; }
   .roon-bar.disconnected .np small { display: none; }
+  .roon-bar.disconnected .btn { min-height: 32px; padding-block: 4px; }
   .np-mob-zone { display: grid; }
   .np-extra, .np-buttons .wide { display: none; }
   .bottom-nav {
@@ -2252,3 +2253,4 @@ html.lite .skel-line, html.lite .skel-art, html.lite .skel-thumb { animation: no
   .activity-drawer { top: auto; left: 10px; right: 10px; bottom: calc(var(--player-h, var(--bar)) + var(--mob-nav) + 12px); width: auto; max-height: 68vh; }
   .st-nerds-pop { left: 50%; translate: -50% 0; }
 }
+@media (min-width: 821px) { .an-prob-table .an-err-cell { min-width: 190px; overflow-wrap: normal; word-break: normal; } }
