@@ -82,6 +82,88 @@ public enum LLMConfigStore {
         }
     }
 
+    /// Save an API key for a specific provider (only writes when non-empty).
+    public static func saveAPIKey(_ apiKey: String, for provider: LLMConfig.Provider) {
+        let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        KeychainStore.save(key: "llm_apikey_\(provider.rawValue)", value: trimmed)
+    }
+
+    public static func hasAPIKey(for provider: LLMConfig.Provider) -> Bool {
+        !(KeychainStore.load(key: "llm_apikey_\(provider.rawValue)") ?? "").isEmpty
+    }
+
+    public static func configuredProviders() -> [String] {
+        LLMConfig.Provider.allCases.filter { !$0.needsAPIKey || hasAPIKey(for: $0) }.map(\.rawValue)
+    }
+
+    public static func loadFeatureSettings() -> [LLMFeature: LLMFeatureSetting] {
+        var out: [LLMFeature: LLMFeatureSetting] = [:]
+        for feature in LLMFeature.allCases { out[feature] = LLMFeatureSetting() }
+        guard let data = UserDefaults.standard.data(forKey: "llm_feature_settings"),
+              let decoded = try? JSONDecoder().decode([String: LLMFeatureSetting].self, from: data) else {
+            return out
+        }
+        for feature in LLMFeature.allCases {
+            if let saved = decoded[feature.rawValue] {
+                out[feature] = saved
+            }
+        }
+        return out
+    }
+
+    public static func saveFeatureSettings(_ settings: [LLMFeature: LLMFeatureSetting]) {
+        var encoded: [String: LLMFeatureSetting] = [:]
+        for feature in LLMFeature.allCases {
+            encoded[feature.rawValue] = settings[feature] ?? LLMFeatureSetting()
+        }
+        if let data = try? JSONEncoder().encode(encoded) {
+            UserDefaults.standard.set(data, forKey: "llm_feature_settings")
+        }
+    }
+
+    public static func isEnabled(for purpose: LLMUsage.Purpose) -> Bool {
+        guard let feature = LLMFeature.from(purpose: purpose) else { return true }
+        return loadFeatureSettings()[feature]?.enabled ?? true
+    }
+
+    /// Resolves the effective provider/model/key for a given purpose, returning `nil` if the user disabled that feature.
+    public static func resolve(for purpose: LLMUsage.Purpose, base: LLMConfig = load()) -> LLMConfig? {
+        guard let feature = LLMFeature.from(purpose: purpose) else { return base }
+        let setting = loadFeatureSettings()[feature] ?? LLMFeatureSetting()
+        guard setting.enabled else { return nil }
+        let provName = setting.provider.trimmingCharacters(in: .whitespacesAndNewlines)
+        let modelName = setting.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let urlOverride = setting.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !provName.isEmpty || !modelName.isEmpty || !urlOverride.isEmpty else {
+            return base
+        }
+        let provider = LLMConfig.Provider.allCases.first { $0.rawValue.lowercased() == provName.lowercased() } ?? base.provider
+        let apiKey = (provider == base.provider && !base.apiKey.isEmpty)
+            ? base.apiKey
+            : (KeychainStore.load(key: "llm_apikey_\(provider.rawValue)") ?? "")
+        let resolvedURL: String
+        if !urlOverride.isEmpty {
+            resolvedURL = urlOverride
+        } else if provider == .ollama {
+            resolvedURL = base.provider == .ollama && !base.baseURL.isEmpty ? base.baseURL : "http://localhost:11434"
+        } else if provider == .custom {
+            resolvedURL = base.baseURL
+        } else {
+            resolvedURL = ""
+        }
+        let resolvedModel: String
+        if !modelName.isEmpty {
+            resolvedModel = modelName
+        } else if provider == base.provider {
+            resolvedModel = base.model
+        } else {
+            resolvedModel = provider.defaultModel
+        }
+        return LLMConfig(provider: provider, baseURL: resolvedURL, model: resolvedModel, apiKey: apiKey)
+    }
+
     public static func fetchOllamaModels(baseURL: String) async -> [String] {
         guard let url = URL(string: "\(baseURL)/api/tags") else { return [] }
         guard let (data, _) = try? await URLSession.shared.data(from: url),
@@ -89,6 +171,50 @@ public enum LLMConfigStore {
               let models = json["models"] as? [[String: Any]]
         else { return [] }
         return models.compactMap { $0["name"] as? String }
+    }
+}
+
+// MARK: - Per-feature AI routing & cost control
+
+public enum LLMFeature: String, Sendable, CaseIterable, Codable {
+    case mix
+    case host
+    case prompt
+    case album
+    case discovery
+    case chat
+
+    public static func from(purpose: LLMUsage.Purpose) -> LLMFeature? {
+        switch purpose {
+        case .mix, .scheduled: .mix
+        case .host: .host
+        case .prompt: .prompt
+        case .album: .album
+        case .discovery: .discovery
+        case .chat: .chat
+        case .test, .other: nil
+        }
+    }
+}
+
+public struct LLMFeatureSetting: Sendable, Equatable, Codable {
+    public var enabled: Bool
+    /// Empty string inherits the main provider.
+    public var provider: String
+    /// Empty string inherits the main model (or the override provider's default model).
+    public var model: String
+    /// Optional base URL override (used for `Ollama` or `Custom`).
+    public var baseURL: String
+
+    public init(enabled: Bool = true, provider: String = "", model: String = "", baseURL: String = "") {
+        self.enabled = enabled
+        self.provider = provider
+        self.model = model
+        self.baseURL = baseURL
+    }
+
+    public var cacheTag: String {
+        "\(enabled ? "1" : "0"):\(provider):\(model):\(baseURL)"
     }
 }
 
@@ -220,6 +346,9 @@ public actor LLMClient {
         jsonMode: Bool = false, temperature: Double? = nil, maxTokens: Int = 1024,
         purpose: LLMUsage.Purpose = .other
     ) async throws -> String {
+        guard LLMConfigStore.isEnabled(for: purpose) else {
+            throw LLMError.featureDisabled(LLMFeature.from(purpose: purpose)?.rawValue ?? purpose.rawValue)
+        }
         switch config.provider {
         case .ollama:
             return try await ollamaChat(system: system, user: user, config: config,
@@ -253,6 +382,9 @@ public actor LLMClient {
         jsonMode: Bool = false, temperature: Double? = nil, maxTokens: Int = 4096,
         timeout: TimeInterval? = nil, purpose: LLMUsage.Purpose = .other
     ) async throws -> CompletionWithUsage {
+        guard LLMConfigStore.isEnabled(for: purpose) else {
+            throw LLMError.featureDisabled(LLMFeature.from(purpose: purpose)?.rawValue ?? purpose.rawValue)
+        }
         var totalPrompt = 0
         var totalCached = 0
         var totalCompletion = 0
@@ -495,6 +627,9 @@ public actor LLMClient {
         messages: [LLMChatMessage], tools: [LLMTool], config: LLMConfig,
         temperature: Double? = 0.3, maxTokens: Int = 1024, purpose: LLMUsage.Purpose = .chat
     ) async throws -> LLMChatReply {
+        guard LLMConfigStore.isEnabled(for: purpose) else {
+            throw LLMError.featureDisabled(LLMFeature.from(purpose: purpose)?.rawValue ?? purpose.rawValue)
+        }
         guard config.provider != .anthropic else { throw LLMError.toolsUnsupported(config.provider.rawValue) }
         guard let url = URL(string: Self.openAIEndpoint(for: config)) else { throw LLMError.badURL }
         let body = Self.chatRequestBody(messages: messages, tools: tools, model: config.effectiveModel,
@@ -709,9 +844,12 @@ public enum LLMError: LocalizedError {
     case toolsUnsupported(String)
     /// The model hit its output cap twice; the answer is incomplete.
     case truncated
+    case featureDisabled(String)
 
     public var errorDescription: String? {
         switch self {
+        case .featureDisabled(let name):
+            "AI is uitgeschakeld voor deze functie (\(name)) in Instellingen."
         case .badURL:
             "Ongeldige LLM-URL — controleer de Base URL bij Instellingen → LLM."
         case .invalidResponse:

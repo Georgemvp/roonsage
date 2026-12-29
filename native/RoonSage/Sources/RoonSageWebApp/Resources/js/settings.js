@@ -224,16 +224,80 @@ function form() {
     <label class="field">${esc(t('set.model'))}<input name="llm_model" value="${esc(c.llm_model)}" list="i-models" autocapitalize="off" autocomplete="off"><datalist id="i-models"></datalist></label>
     <label class="field wide" id="i-url">${esc(t('set.baseUrl'))}<input name="llm_base_url" value="${esc(c.llm_base_url)}" inputmode="url" autocapitalize="off"></label>
     <label class="field wide">${esc(t('set.apiKey'))}<input name="llm_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_api_key ? t('set.keySet') : t('set.keyEmpty'))}"></label></div>
+    <h2>${esc(t('set.aiFeaturesTitle'))}</h2>
+    <p class="ai-features-intro">${esc(t('set.aiFeaturesIntro'))}</p>
+    <div class="ai-features" id="i-ai-features"></div>
     <button class="btn primary" style="justify-self:start">${esc(t('common.save'))}</button>`;
   $('#i-ui-lang', root).onchange = (e) => { setLang(e.target.value); location.reload(); };
   const provider = $('[name=llm_provider]', root);
+  const catalogKey = (provName) => {
+    const p = provName || provider.value;
+    return p === 'Custom' && /mistral/.test(c.llm_base_url) ? 'mistral' : String(p).toLowerCase();
+  };
+  const modelOptions = (provName) => (models[catalogKey(provName)] || []).filter(m => !m.legacy)
+    .map(m => `<option value="${esc(m.id)}">${esc(m.label)}${m.output_cost != null ? ` · $${m.input_cost}/$${m.output_cost}` : ''}</option>`).join('');
   const suit = () => {
-    const custom = provider.value === 'Custom', key = custom && /mistral/.test(c.llm_base_url) ? 'mistral' : provider.value.toLowerCase();
+    const custom = provider.value === 'Custom';
     $('#i-url').hidden = !custom && provider.value !== 'Ollama';
-    $('#i-models').innerHTML = (models[key] || []).filter(m => !m.legacy).map(m => `<option value="${esc(m.id)}">${esc(m.label)}${m.output_cost != null ? ` · $${m.input_cost}/$${m.output_cost}` : ''}</option>`).join('');
+    $('#i-models').innerHTML = modelOptions(provider.value);
   };
   provider.onchange = () => { $('[name=llm_model]', root).value = ''; suit(); };
   suit();
+
+  const featuresBox = $('#i-ai-features', root);
+  const featureOrder = ['mix', 'host', 'prompt', 'album', 'discovery', 'chat'];
+  const savedFeatures = c.llm_features || {};
+  const provKeys = c.llm_provider_keys || {};
+  const allProvs = c.llm_providers || [];
+  featuresBox.innerHTML = featureOrder.map((fid) => {
+    const f = savedFeatures[fid] || { enabled: true, provider: '', model: '', base_url: '' };
+    const effectiveProv = f.provider || c.llm_provider || 'Ollama';
+    const altCloud = f.provider && f.provider !== c.llm_provider && f.provider !== 'Ollama';
+    const needsURL = f.provider === 'Ollama' || f.provider === 'Custom';
+    const hasAltKey = Boolean(provKeys[f.provider]);
+    return `<div class="ai-feature-row${f.enabled === false ? ' off' : ''}" data-ai-feature="${fid}">
+      <div class="ai-feature-head">
+        <label class="ai-feature-toggle"><input type="checkbox" data-f-enabled ${f.enabled !== false ? 'checked' : ''}> ${esc(t(`set.aiF.${fid}.title`))}</label>
+        <span class="ai-feature-badge">${esc(t(`set.aiF.${fid}.badge`))}</span>
+      </div>
+      <div class="ai-feature-desc">
+        <div><b>${esc(t('set.aiAsks'))}:</b> ${esc(t(`set.aiF.${fid}.asks`))}</div>
+        <div><b>${esc(t('set.aiNeeds'))}:</b> ${esc(t(`set.aiF.${fid}.needs`))}</div>
+      </div>
+      <div class="ai-feature-controls">
+        <label class="field">${esc(t('set.provider'))}<select data-f-provider>
+          ${opt('', t('set.aiInherit', { p: c.llm_provider || '—' }), f.provider || '')}
+          ${allProvs.map(p => opt(p, p === 'Custom' ? t('set.custom') : p, f.provider || '')).join('')}
+        </select></label>
+        <label class="field">${esc(t('set.model'))}<input data-f-model value="${esc(f.model || '')}" list="i-fm-${fid}" placeholder="${esc(t('set.aiInheritModel', { m: f.provider ? (f.provider === c.llm_provider ? (c.llm_model || '—') : t('set.aiDefault')) : (c.llm_model || '—') }))}" autocapitalize="off" autocomplete="off"><datalist id="i-fm-${fid}">${modelOptions(effectiveProv)}</datalist></label>
+        <label class="field wide" data-f-url-wrap ${needsURL ? '' : 'hidden'}>${esc(t('set.baseUrl'))}<input data-f-url value="${esc(f.base_url || '')}" placeholder="http://localhost:11434" inputmode="url" autocapitalize="off"></label>
+        <label class="field wide" data-f-key-wrap ${altCloud ? '' : 'hidden'}>${esc(t('set.aiAltKey', { p: f.provider || '' }))}<input data-f-key type="password" autocomplete="new-password" placeholder="${esc(hasAltKey ? t('set.keySet') : t('set.keyEmpty'))}"></label>
+      </div>
+    </div>`;
+  }).join('');
+
+  featuresBox.onchange = (e) => {
+    const row = e.target.closest('[data-ai-feature]');
+    if (!row) return;
+    if (e.target.matches('[data-f-enabled]')) {
+      row.classList.toggle('off', !e.target.checked);
+    }
+    if (e.target.matches('[data-f-provider]')) {
+      const p = e.target.value;
+      const fid = row.dataset.aiFeature;
+      const list = $(`#i-fm-${fid}`, row);
+      if (list) list.innerHTML = modelOptions(p || provider.value);
+      $('[data-f-url-wrap]', row).hidden = !(p === 'Ollama' || p === 'Custom');
+      const keyWrap = $('[data-f-key-wrap]', row);
+      const isAltCloud = Boolean(p && p !== provider.value && p !== 'Ollama');
+      keyWrap.hidden = !isAltCloud;
+      if (isAltCloud) {
+        keyWrap.firstChild.textContent = t('set.aiAltKey', { p });
+        $('[data-f-key]', keyWrap).placeholder = provKeys[p] ? t('set.keySet') : t('set.keyEmpty');
+      }
+      $('[data-f-model]', row).value = '';
+    }
+  };
 }
 
 const coord = (v) => {
@@ -261,6 +325,22 @@ async function save() {
   if (!body.llm_api_key) delete body.llm_api_key;
   if (!body.discogs_token) delete body.discogs_token;
   if (!body.lastfm_api_key) delete body.lastfm_api_key;
+  const llmFeatures = {};
+  const extraKeys = {};
+  root.querySelectorAll('[data-ai-feature]').forEach((row) => {
+    const fid = row.dataset.aiFeature;
+    const prov = row.querySelector('[data-f-provider]').value;
+    llmFeatures[fid] = {
+      enabled: row.querySelector('[data-f-enabled]').checked,
+      provider: prov,
+      model: row.querySelector('[data-f-model]').value.trim(),
+      base_url: row.querySelector('[data-f-url]').value.trim(),
+    };
+    const keyVal = row.querySelector('[data-f-key]')?.value.trim();
+    if (prov && keyVal) extraKeys[prov] = keyVal;
+  });
+  body.llm_features = llmFeatures;
+  if (Object.keys(extraKeys).length) body.llm_provider_api_keys = extraKeys;
   await apiPost('/api/config', body);
   toast(t('common.saved'));
   onConfigChanged();

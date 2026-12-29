@@ -81,7 +81,7 @@ public actor DJHost {
     }
 
     static let askLLM: Ask = { system, user in
-        let config = LLMConfigStore.load()
+        guard let config = LLMConfigStore.resolve(for: .host) else { return nil }
         guard config.provider == .ollama || !config.apiKey.isEmpty else { return nil }
         return try? await LLMClient.shared.complete(system: system, user: user, config: config, temperature: 0.8, maxTokens: 2200, purpose: .host)
     }
@@ -299,7 +299,8 @@ public actor DJHost {
               database: DatabaseManager, now: Date = Date()) async -> Line? {
         let day = Int(now.timeIntervalSince1970 / 86_400)
         let tag = EnrichmentConfig.load().cacheTag
-        let key = [track.id, previous?.id ?? "", style.rawValue, dutch ? "nl" : "en", String(day), "v3", tag].joined(separator: "|")
+        let hostCfgTag = (LLMConfigStore.loadFeatureSettings()[.host] ?? LLMFeatureSetting()).cacheTag
+        let key = [track.id, previous?.id ?? "", style.rawValue, dutch ? "nl" : "en", String(day), "v4", tag, hostCfgTag].joined(separator: "|")
         if let known = lines[key] { return known }
         if let running = asking[key] { return await running.value }
         let ask = self.ask

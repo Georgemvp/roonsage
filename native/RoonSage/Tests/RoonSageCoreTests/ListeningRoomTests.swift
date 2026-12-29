@@ -650,6 +650,54 @@ final class ListeningRoomTests: XCTestCase {
         }
     }
 
+    private func withSavedLLMFeatureDefaults(_ body: () async throws -> Void) async rethrows {
+        let d = UserDefaults.standard
+        let saved = d.object(forKey: "llm_feature_settings")
+        defer {
+            if let saved { d.set(saved, forKey: "llm_feature_settings") } else { d.removeObject(forKey: "llm_feature_settings") }
+        }
+        try await body()
+    }
+
+    func testLLMFeatureRoutingOverridesProviderModelAndDisablesCalls() async throws {
+        try await withSavedLLMFeatureDefaults {
+            let main = LLMConfig(provider: .mistral, baseURL: "https://api.mistral.ai", model: "mistral-5-flash", apiKey: "test-key")
+            var settings = LLMConfigStore.loadFeatureSettings()
+            settings[.host] = LLMFeatureSetting(enabled: true, provider: "Mistral", model: "mistral-5-nano", baseURL: "")
+            settings[.prompt] = LLMFeatureSetting(enabled: true, provider: "Ollama", model: "qwen3:8b", baseURL: "http://localhost:11434")
+            settings[.discovery] = LLMFeatureSetting(enabled: false)
+            LLMConfigStore.saveFeatureSettings(settings)
+
+            XCTAssertEqual(LLMConfigStore.resolve(for: .mix, base: main)?.effectiveModel, "mistral-5-flash")
+            XCTAssertEqual(LLMConfigStore.resolve(for: .host, base: main)?.effectiveModel, "mistral-5-nano")
+            let promptCfg = LLMConfigStore.resolve(for: .prompt, base: main)
+            XCTAssertEqual(promptCfg?.provider, .ollama)
+            XCTAssertEqual(promptCfg?.effectiveModel, "qwen3:8b")
+            XCTAssertNil(LLMConfigStore.resolve(for: .discovery, base: main))
+
+            // Hard cost guard must block disabled features without any network call.
+            do {
+                _ = try await LLMClient.shared.complete(system: "s", user: "u", config: main, purpose: .discovery)
+                XCTFail("Expected featureDisabled error")
+            } catch let error as LLMError {
+                guard case .featureDisabled = error else { return XCTFail("Wrong LLMError: \(error)") }
+            }
+
+            // Round-trip via /api/config without exposing raw API keys.
+            _ = try await call("POST", "/api/config", [
+                "llm_features": [
+                    "host": ["enabled": false, "provider": "Mistral", "model": "mistral-5-nano", "base_url": ""],
+                ],
+            ])
+            let cfg = try await call("GET", "/api/config")
+            let features = try XCTUnwrap(cfg["llm_features"] as? [String: [String: Any]])
+            XCTAssertEqual(features["host"]?["enabled"] as? Bool, false)
+            XCTAssertEqual(features["host"]?["model"] as? String, "mistral-5-nano")
+            XCTAssertNotNil(cfg["llm_provider_keys"] as? [String: Bool])
+            XCTAssertNil(cfg["llm_api_key"])
+        }
+    }
+
     // MARK: - Starting by itself
 
     func testOnlyAScheduleWithAZoneStartsTheMusic() {

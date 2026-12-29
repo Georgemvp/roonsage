@@ -454,11 +454,14 @@ extension RoonClient {
             return name.isEmpty ? nil : ListenBrainzCredentials(username: name)
         }()
         let discogsToken = KeychainStore.load(key: "discogs_token").flatMap { $0.isEmpty ? nil : $0 }
-        let llmConfig = LLMConfigStore.load()
+        let resolvedDiscoveryLLM = LLMConfigStore.resolve(for: .discovery)
+        let llmConfig = resolvedDiscoveryLLM ?? LLMConfigStore.load()
         // Warm a local Ollama model once up front so the AI-picks producer's first
         // call doesn't eat a cold-start timeout (matches buildRadioPlaylists).
-        // No-op for cloud providers.
-        await LLMClient.shared.warmUp(config: llmConfig)
+        // No-op for cloud providers or when discovery AI is disabled.
+        if let resolvedDiscoveryLLM {
+            await LLMClient.shared.warmUp(config: resolvedDiscoveryLLM)
+        }
         await DiscogsClient.shared.resetCache()
 
         let qobuz: (email: String, password: String)? = {

@@ -195,17 +195,22 @@ public enum SmartMixGenerator {
         let started = Date()
         let trace = MixTrace(started: started)
         do {
-            guard askAI != nil || llmConfig.provider == .ollama || !llmConfig.apiKey.isEmpty else {
+            let purpose: LLMUsage.Purpose = request.scheduleID == nil ? .mix : .scheduled
+            guard askAI != nil || LLMConfigStore.isEnabled(for: purpose) else {
+                throw LLMError.featureDisabled("mix")
+            }
+            let effectiveConfig = LLMConfigStore.resolve(for: purpose, base: llmConfig) ?? llmConfig
+            guard askAI != nil || effectiveConfig.provider == .ollama || !effectiveConfig.apiKey.isEmpty else {
                 throw MixError.aiNotConfigured
             }
             return try await build(
                 request: request, database: database, tasteModel: tasteModel, discoveryEngine: discoveryEngine,
-                runLog: runLog, llmConfig: llmConfig, textEmbed: textEmbed,
+                runLog: runLog, llmConfig: effectiveConfig, textEmbed: textEmbed,
                 askAI: askAI ?? { system, user, maxTokens in
                     try await LLMClient.shared.completeWithUsage(
-                        system: system, user: user, config: llmConfig, jsonMode: true,
+                        system: system, user: user, config: effectiveConfig, jsonMode: true,
                         temperature: 0.4, maxTokens: maxTokens, timeout: 300,
-                        purpose: request.scheduleID == nil ? .mix : .scheduled
+                        purpose: purpose
                     )
                 },
                 runID: runID, started: started, trace: trace, emit: emit

@@ -159,6 +159,21 @@ public final class UnifiedAPIRouter: Sendable {
                 let enrich = EnrichmentConfig.load()
                 let counts = await database.enrichmentCounts()
                 let storage = database.enrichmentStorageInfo()
+                let featureSettings = LLMConfigStore.loadFeatureSettings()
+                var featuresDict: [String: [String: Any]] = [:]
+                for feature in LLMFeature.allCases {
+                    let s = featureSettings[feature] ?? LLMFeatureSetting()
+                    featuresDict[feature.rawValue] = [
+                        "enabled": s.enabled,
+                        "provider": s.provider,
+                        "model": s.model,
+                        "base_url": s.baseURL,
+                    ]
+                }
+                var providerKeys: [String: Bool] = [:]
+                for prov in LLMConfig.Provider.allCases {
+                    providerKeys[prov.rawValue] = !prov.needsAPIKey || LLMConfigStore.hasAPIKey(for: prov)
+                }
                 return Self.jsonResponse([
                     "version": Self.appVersion,
                     "llm_provider": llm.provider.rawValue,
@@ -170,6 +185,8 @@ public final class UnifiedAPIRouter: Sendable {
                     "llm_model": llm.effectiveModel,
                     "llm_base_url": llm.baseURL,
                     "has_api_key": !llm.apiKey.isEmpty,
+                    "llm_features": featuresDict,
+                    "llm_provider_keys": providerKeys,
                     "playlist_language": SmartMixGenerator.playlistLanguage,
                     "roon_playlist_dir": RoonM3U8Exporter.playlistDirectory,
                     "weather_enabled": WeatherService.isEnabled,
@@ -261,6 +278,27 @@ public final class UnifiedAPIRouter: Sendable {
                 if let b = d["llm_base_url"] as? String { llm.baseURL = b; llmChanged = true }
                 if let k = d["llm_api_key"] as? String, !k.isEmpty { llm.apiKey = k; llmChanged = true }
                 if llmChanged { LLMConfigStore.save(llm) }
+                if let extraKeys = d["llm_provider_api_keys"] as? [String: String] {
+                    for (pName, key) in extraKeys {
+                        if let prov = LLMConfig.Provider.allCases.first(where: { $0.rawValue.lowercased() == pName.lowercased() }) {
+                            LLMConfigStore.saveAPIKey(key, for: prov)
+                        }
+                    }
+                }
+                if let rawFeatures = d["llm_features"] as? [String: [String: Any]] {
+                    var current = LLMConfigStore.loadFeatureSettings()
+                    for (key, obj) in rawFeatures {
+                        guard let feature = LLMFeature(rawValue: key) else { continue }
+                        var setting = current[feature] ?? LLMFeatureSetting()
+                        if let en = obj["enabled"] as? Bool { setting.enabled = en }
+                        if let prov = obj["provider"] as? String { setting.provider = prov.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        if let mdl = obj["model"] as? String { setting.model = mdl.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        if let url = obj["base_url"] as? String { setting.baseURL = url.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        current[feature] = setting
+                    }
+                    LLMConfigStore.saveFeatureSettings(current)
+                    await host.clearCache()
+                }
                 return Self.jsonResponse(["ok": true])
             }
         }

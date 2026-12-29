@@ -47,6 +47,7 @@ struct AnalyzerSettingsView: View {
     @State private var llmTestStatus: String?
     @State private var llmTestOK = false
     @State private var isTestingLLM = false
+    @State private var llmFeatures: [LLMFeature: LLMFeatureSetting] = [:]
 
     // ListenBrainz / Discogs / Last.fm
     @State private var lbToken = ""
@@ -389,6 +390,56 @@ struct AnalyzerSettingsView: View {
             }
         }
 
+        Section(LS("analyzer.llm.featuresTitle")) {
+            Text(LS("analyzer.llm.featuresIntro"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ForEach(LLMFeature.allCases, id: \.rawValue) { feature in
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(featureTitle(feature), isOn: Binding(
+                        get: { llmFeatures[feature]?.enabled ?? true },
+                        set: { value in
+                            var s = llmFeatures[feature] ?? LLMFeatureSetting()
+                            s.enabled = value
+                            llmFeatures[feature] = s
+                            saveLLMFeatures()
+                        }
+                    ))
+                    Text(featureHelp(feature))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Picker("", selection: Binding(
+                            get: { llmFeatures[feature]?.provider ?? "" },
+                            set: { value in
+                                var s = llmFeatures[feature] ?? LLMFeatureSetting()
+                                s.provider = value
+                                llmFeatures[feature] = s
+                                saveLLMFeatures()
+                            }
+                        )) {
+                            Text(LS("analyzer.llm.inherit")).tag("")
+                            ForEach(LLMConfig.Provider.allCases, id: \.rawValue) { prov in
+                                Text(prov.rawValue).tag(prov.rawValue)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 140)
+                        TextField(LS("analyzer.llm.modelPlaceholder"), text: Binding(
+                            get: { llmFeatures[feature]?.model ?? "" },
+                            set: { value in
+                                var s = llmFeatures[feature] ?? LLMFeatureSetting()
+                                s.model = value
+                                llmFeatures[feature] = s
+                                saveLLMFeatures()
+                            }
+                        ))
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+
         Section("ListenBrainz") {
             HStack {
                 SecureField(LS("settings.listenbrainzToken"), text: $lbToken)
@@ -705,6 +756,7 @@ struct AnalyzerSettingsView: View {
         llmBaseURL = cfg.baseURL
         llmModel = cfg.model
         llmApiKey = cfg.apiKey
+        llmFeatures = LLMConfigStore.loadFeatureSettings()
         dwEnabled = client.discoverWeeklyEnabled
         dwInterval = client.discoverWeeklyIntervalDays
         dwCount = client.discoverWeeklyTrackCount
@@ -762,6 +814,33 @@ struct AnalyzerSettingsView: View {
             await client.unifiedRouter?.clearHostCache()
         } catch {
             enrichStorageError = error.localizedDescription
+        }
+    }
+
+    private func saveLLMFeatures() {
+        LLMConfigStore.saveFeatureSettings(llmFeatures)
+        Task { await client.unifiedRouter?.clearHostCache() }
+    }
+
+    private func featureTitle(_ feature: LLMFeature) -> String {
+        switch feature {
+        case .mix: LS("analyzer.llm.feature.mix.title")
+        case .host: LS("analyzer.llm.feature.host.title")
+        case .prompt: LS("analyzer.llm.feature.prompt.title")
+        case .album: LS("analyzer.llm.feature.album.title")
+        case .discovery: LS("analyzer.llm.feature.discovery.title")
+        case .chat: LS("analyzer.llm.feature.chat.title")
+        }
+    }
+
+    private func featureHelp(_ feature: LLMFeature) -> String {
+        switch feature {
+        case .mix: LS("analyzer.llm.feature.mix.help")
+        case .host: LS("analyzer.llm.feature.host.help")
+        case .prompt: LS("analyzer.llm.feature.prompt.help")
+        case .album: LS("analyzer.llm.feature.album.help")
+        case .discovery: LS("analyzer.llm.feature.discovery.help")
+        case .chat: LS("analyzer.llm.feature.chat.help")
         }
     }
 

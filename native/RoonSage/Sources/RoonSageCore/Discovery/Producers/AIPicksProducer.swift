@@ -16,7 +16,9 @@ public struct AIPicksProducer: DiscoveryProducer {
 
     public init() {}
 
-    public func isEnabled(_ context: ProducerContext) -> Bool { true }
+    public func isEnabled(_ context: ProducerContext) -> Bool {
+        LLMConfigStore.isEnabled(for: .discovery)
+    }
 
     public func discover(seeds: DiscoverySeeds, context: ProducerContext) async -> [Candidate] {
         // Needs SOME taste signal to ground the prompt — an empty-history run
