@@ -26,7 +26,7 @@ en een gebundelde EN+NL ES6-webapp.
 - `UnreadableCheck` leest de lijst opnieuw; `AudioDecodeError` geeft de reden ("Damaged after N%"). Eerste ronde: 101 bestanden, 26 goed, 75 kapot.
 - `/api/sonic/scenes/mix` trekt per klik 25 andere nummers. `VarietyEngine.distinctSongs` haalt dubbele versies uit elke speellijst; een gekozen album blijft heel.
 - Fout opgelost: na een 404 op `/api/audio` gaf de server 401 op de rest van die verbinding (`LibraryShareServer.startAudioStream`).
-- Bewijs: 1436 tests, 10 overgeslagen, 0 fouten; `check-local.sh` groen op `f898970`; live 8 sferen x 3 mixen, 0 dubbel; afspelen gezien in headless Chromium. NIET gepusht, geen tag.
+- Bewijs: 1436 tests, 10 overgeslagen, 0 fouten; `check-local.sh` groen op `f898970`; live 8 sferen x 3 mixen, 0 dubbel; afspelen gezien in headless Chromium. Gepusht, tag `analyzer-v3.15.0` op `f898970`.
 - CI-run 52595568126: SwiftLint en tests nooit gestart, GitHub had geen macOS-runner.
 
 **2026-12-29: analyzer 3.14.2 live op de mini — een beschadigde `library.db` komt terug uit de nieuwste goede back-up.**
