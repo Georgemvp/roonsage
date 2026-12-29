@@ -24,6 +24,30 @@ public enum HealthChecks {
         return .init(checkID: "disk", title: "Schijfruimte", level: .ok, message: text)
     }
 
+    /// The backup runs daily, and it is what a damaged `library.db` is restored
+    /// from, so an old one is a problem before anything breaks. A quarantined
+    /// file means a restore (or a fresh start) already happened; it stays a
+    /// warning until someone has looked and removed the file.
+    public static func backup(newest: Date?, quarantined: [String], now: Date = Date()) -> HealthResult {
+        func result(_ level: HealthResult.Level, _ message: String, _ hint: String? = nil) -> HealthResult {
+            .init(checkID: "backup", title: "Databaseback-up", level: level, message: message, hint: hint)
+        }
+        guard let newest else {
+            return result(.warning, "nog geen back-up", "De eerste volgt vanzelf, tien minuten na het starten.")
+        }
+        let days = now.timeIntervalSince(newest) / 86_400
+        let text = String(format: "laatste back-up %.0f dagen geleden", days)
+        if days > 7 {
+            return result(.error, text, "De dagelijkse back-up lukt niet meer — kijk bij Geplande taken.")
+        }
+        if let file = quarantined.last {
+            return result(.warning, "beschadigde database apart gezet: \(file)",
+                          "Controleer je luistergeschiedenis en favorieten, en verwijder daarna dat bestand.")
+        }
+        if days > 2 { return result(.warning, text) }
+        return result(.ok, text)
+    }
+
     /// A library that stopped syncing looks identical to one that is simply
     /// quiet, until you notice new albums never appear.
     public static func syncAge(lastSync: Date?, now: Date = Date()) -> HealthResult {
