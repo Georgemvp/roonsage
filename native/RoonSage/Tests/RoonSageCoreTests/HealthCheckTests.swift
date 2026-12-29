@@ -46,6 +46,22 @@ final class HealthCheckTests: XCTestCase {
         XCTAssertNotNil(r.hint)
     }
 
+    // MARK: - Backup
+
+    func testBackupLevels() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func level(_ days: Double, _ quarantined: [String] = []) -> HealthResult.Level {
+            HealthChecks.backup(newest: now.addingTimeInterval(-days * 86_400), quarantined: quarantined, now: now).level
+        }
+        XCTAssertEqual(level(1), .ok)
+        XCTAssertEqual(level(2), .ok)
+        XCTAssertEqual(level(3), .warning)
+        XCTAssertEqual(level(8), .error)
+        XCTAssertEqual(level(1, ["library.db.corrupt-1"]), .warning)
+        XCTAssertEqual(level(8, ["library.db.corrupt-1"]), .error, "a missing backup outranks an old incident")
+        XCTAssertEqual(HealthChecks.backup(newest: nil, quarantined: [], now: now).level, .warning)
+    }
+
     // MARK: - Feature coverage
 
     func testFeatureCoverageLevels() {

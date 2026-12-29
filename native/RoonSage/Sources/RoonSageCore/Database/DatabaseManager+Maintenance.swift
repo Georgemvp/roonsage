@@ -20,14 +20,81 @@ extension DatabaseManager {
         databaseURL.deletingLastPathComponent().appendingPathComponent("backups", isDirectory: true)
     }
 
-    /// Timestamped backup filename. Sorts chronologically as a string, which is
-    /// what `prunableBackups` relies on.
-    static func backupFilename(at date: Date) -> String {
+    private static func backupDateFormatter() -> DateFormatter {
         let f = DateFormatter()
         f.dateFormat = "yyyyMMdd-HHmmss"
         f.timeZone = TimeZone(identifier: "UTC")
         f.locale = Locale(identifier: "en_US_POSIX")
-        return "library-\(f.string(from: date)).db"
+        return f
+    }
+
+    /// Timestamped backup filename. Sorts chronologically as a string, which is
+    /// what `prunableBackups` relies on.
+    static func backupFilename(at date: Date) -> String {
+        "library-\(backupDateFormatter().string(from: date)).db"
+    }
+
+    /// The moment in a backup's filename; nil for any other file.
+    static func backupDate(fromFilename name: String) -> Date? {
+        guard name.hasPrefix("library-"), name.hasSuffix(".db") else { return nil }
+        return backupDateFormatter().date(from: String(name.dropFirst("library-".count).dropLast(".db".count)))
+    }
+
+    /// Our own backups of `databaseURL`, newest first.
+    ///
+    /// Only `library.db` has backups. A client keeps `client-library.db` in the
+    /// same folder and must never pick up the server's copies.
+    static func backups(for databaseURL: URL) -> [URL] {
+        guard databaseURL.lastPathComponent == "library.db" else { return [] }
+        let dir = backupDirectory(for: databaseURL)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        return names.filter { backupDate(fromFilename: $0) != nil }
+            .sorted(by: >)
+            .map { dir.appendingPathComponent($0) }
+    }
+
+    /// When the newest backup was made; nil when there is none.
+    public static func newestBackupDate(for databaseURL: URL) -> Date? {
+        backups(for: databaseURL).first.flatMap { backupDate(fromFilename: $0.lastPathComponent) }
+    }
+
+    /// Damaged databases that `open(url:)` moved aside, without their sidecars.
+    public static func quarantinedDatabases(for databaseURL: URL) -> [String] {
+        let dir = databaseURL.deletingLastPathComponent().path
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
+        return names.filter {
+            $0.hasPrefix(databaseURL.lastPathComponent + ".corrupt-") && !$0.hasSuffix("-wal") && !$0.hasSuffix("-shm")
+        }.sorted()
+    }
+
+    /// Throws unless `url` is an undamaged RoonSage library. An empty or foreign
+    /// file opens without complaint in SQLite, so the tables are checked too.
+    static func verifyBackup(at url: URL) throws {
+        var config = Configuration()
+        config.readonly = true
+        let problem = try DatabaseQueue(path: url.path, configuration: config).read { db -> String? in
+            let tables = try Int.fetchOne(db, sql: """
+                SELECT COUNT(*) FROM sqlite_master
+                WHERE type = 'table' AND name IN ('grdb_migrations', 'tracks', 'listening_history')
+                """) ?? 0
+            guard tables == 3 else { return "not a RoonSage library" }
+            let verdict = try String.fetchOne(db, sql: "PRAGMA quick_check(1)") ?? "no verdict"
+            return verdict == "ok" ? nil : verdict
+        }
+        if let problem { throw DatabaseError(resultCode: .SQLITE_CORRUPT, message: problem) }
+    }
+
+    /// The newest backup that passes `verifyBackup`; damaged ones are skipped.
+    static func newestUsableBackup(for databaseURL: URL) -> URL? {
+        backups(for: databaseURL).first { url in
+            do {
+                try verifyBackup(at: url)
+                return true
+            } catch {
+                Log.error("back-up \(url.lastPathComponent) is onbruikbaar: \(error)", category: .db)
+                return false
+            }
+        }
     }
 
     /// Write a consistent copy to `url`. The destination must not exist —
@@ -57,6 +124,10 @@ extension DatabaseManager {
     /// database that went bad during the day overwrites the last good copy that
     /// same night. The second slot buys one day to notice. Each copy is ~700 MB,
     /// which is why this is not seven any more.
+    ///
+    /// The copy gets its real name only after it passes verification. Until then
+    /// it does not count, so a half-written or damaged copy never pushes a good
+    /// one out.
     @discardableResult
     public func runBackup(databaseURL: URL, keep: Int = 2, now: Date = Date()) async throws -> URL {
         let dir = Self.backupDirectory(for: databaseURL)
@@ -64,7 +135,17 @@ extension DatabaseManager {
         let target = dir.appendingPathComponent(Self.backupFilename(at: now))
         // A second run inside the same second would hit the no-overwrite rule.
         if FileManager.default.fileExists(atPath: target.path) { return target }
-        try await backup(to: target)
+        // Fixed name: what an interrupted run left behind is replaced, not piled up.
+        let partial = dir.appendingPathComponent("library.partial")
+        try? FileManager.default.removeItem(at: partial)
+        do {
+            try await backup(to: partial)
+            try Self.verifyBackup(at: partial)
+            try FileManager.default.moveItem(at: partial, to: target)
+        } catch {
+            try? FileManager.default.removeItem(at: partial)
+            throw error
+        }
 
         let existing = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         for name in Self.prunableBackups(existing, keep: keep) {
