@@ -354,7 +354,7 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 ## Next
 **Audit 2026-12-29, wat nog open staat:**
 - Mixtijd: Flash schrijft ~10-16k tokens (vooral denkwerk), het antwoord zelf ~2,4k. `mistral-small-latest` denkt niet: ~30 s per keuze. Keuze van model is aan Casper.
-- `analyzer.db`: ~15.000 rijen van verdwenen bestanden (plus 6.478 Deezer-previews, die horen er wel); opruimen alleen na akkoord, en de rijen die `tracks.match_key` nog gebruikt overslaan.
+- `analyzer.db` opgeruimd (2026-12-29, akkoord Casper): 6.431 rijen van verdwenen bestanden weg, 78.588 over. De overige rijen zonder bestand blijven staan, want de bibliotheek gebruikt ze nog via `match_key`; previews horen er ook. Back-up: `/Volumes/8tbDrive/Extra's/Backups/mac-mini-20261229/RoonSageAnalyzer/backups/analyzer-voor-opruimen-20261229.db`.
 - B. `swift test` schrijft in het echte log; mobiel afgekapte teksten; labels `host`/`prompt`/`Scanning music folder` onvertaald; CI op PR #58 rood (oorzaak UNVERIFIED).
 
 0. **AudioMuse-pariteit (gevraagd door Casper, 2026-12-10)** — eigen implementaties,
