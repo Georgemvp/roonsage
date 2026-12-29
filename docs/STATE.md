@@ -21,7 +21,7 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
-**2026-12-29: analyzer 3.16.0 live op de mini — webapp op iPhone opnieuw vormgegeven, alle 9 pagina's. NIET gepusht, geen tag.**
+**2026-12-29: analyzer 3.16.0 live op de mini — webapp op iPhone opnieuw vormgegeven, alle 9 pagina's. Gepusht (PR #59), tag `analyzer-v3.16.0` op `46c566b`; CI-uitslag nog niet bekeken.**
 - Alles staat in één blok onderaan `style.css` ("v3.16.0 · iPhone redesign"), telefoon = `max-width: 820px`. Lange lijsten beginnen ingeklapt via `foldClass`/`foldMore` in `ui.js`.
 - Fouten opgelost: songtekst had op telefoons hoogte 0 (`body.has-roon-bar main` raakte ook `.st-main`, nu `#main`); × bij smaak-uitsluitingen deed niets (`dataset.delExcl`); ruwe vertaalsleutels in activiteiten en Instellingen; HTML-codes in nieuwstitels; Jouw Jaar was 785 px breed op een scherm van 393.
 - Bewijs: commit `46c566b`, `check-local.sh` groen; WebKit op 320/375/393 px in EN en NL zonder horizontaal scrollen, ook tegen de live versie; bekeken in Safari in de iOS-simulator (6 pagina's). Niet getest op een echte iPhone.
