@@ -377,7 +377,11 @@ function form() {
     <label class="field wide">${esc(t('set.apiKey'))}<input name="llm_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_api_key ? t('set.keySet') : t('set.keyEmpty'))}"></label></div>
     <h2>${esc(t('set.aiFeaturesTitle'))}</h2>
     <p class="ai-features-intro">${esc(t('set.aiFeaturesIntro'))}</p>
-    <div class="ai-features" id="i-ai-features"></div>`;
+    <div class="ai-features" id="i-ai-features"></div>
+    <div class="card-sub-fields" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--lijn);display:grid;gap:10px">
+      <label class="field wide">${esc(t('set.djPersona'))}<input name="dj_host_persona" maxlength="240" value="${esc(c.dj_host_persona || '')}" placeholder="${esc(t('set.djPersonaHint'))}" autocomplete="off"></label>
+      <label class="check"><input type="checkbox" id="i-dj-whisper" ${(localStorage.getItem('roonsage_stage_whisper') ?? 'yes') !== 'no' ? 'checked' : ''}> ${esc(t('set.djWhisper'))}</label>
+    </div>`;
 
   $('#i-enrich-card').onchange = (e) => {
     const name = e.target?.name;
@@ -385,6 +389,12 @@ function form() {
     const keyWrap = $(`[data-key-for="${name}"]`, root);
     if (keyWrap) keyWrap.hidden = !e.target.checked;
   };
+  const whisperToggle = $('#i-dj-whisper', root);
+  if (whisperToggle) {
+    whisperToggle.onchange = () => {
+      try { localStorage.setItem('roonsage_stage_whisper', whisperToggle.checked ? 'yes' : 'no'); } catch (_) { /* session only */ }
+    };
+  }
   $('#i-ui-lang', root).onchange = (e) => { setLang(e.target.value); location.reload(); };
   const provider = $('[name=llm_provider]', root);
   const catalogKey = (provName) => {
@@ -477,6 +487,7 @@ async function save() {
   body.enrichment_genius = f.has('enrichment_genius');
   body.enrichment_ttl_days = Number(body.enrichment_ttl_days ?? 0);
   body.enrichment_storage_path = String(body.enrichment_storage_path ?? '').trim();
+  body.dj_host_persona = String(body.dj_host_persona ?? '').trim().slice(0, 240);
   for (const [k, max] of [['weather_lat', 90], ['weather_lon', 180]]) {
     const raw = String(body[k] ?? '').trim();
     if (raw === '') { delete body[k]; continue; }

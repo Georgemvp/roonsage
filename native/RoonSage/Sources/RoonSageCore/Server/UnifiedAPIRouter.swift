@@ -187,6 +187,7 @@ public final class UnifiedAPIRouter: Sendable {
                     "has_api_key": !llm.apiKey.isEmpty,
                     "llm_features": featuresDict,
                     "llm_provider_keys": providerKeys,
+                    "dj_host_persona": DJHost.customPersona,
                     "playlist_language": SmartMixGenerator.playlistLanguage,
                     "roon_playlist_dir": RoonM3U8Exporter.playlistDirectory,
                     "weather_enabled": WeatherService.isEnabled,
@@ -228,6 +229,10 @@ public final class UnifiedAPIRouter: Sendable {
                 // Checked before anything is written, so a refused request changes nothing.
                 guard let ai = Self.aiSettings(from: d) else {
                     return Self.errorResponse("400 Bad Request", "Enter the API key again to use another AI server address.")
+                }
+                if let persona = d["dj_host_persona"] as? String {
+                    DJHost.customPersona = persona
+                    await host.clearCache()
                 }
                 if let lang = d["playlist_language"] as? String, !lang.isEmpty { SmartMixGenerator.playlistLanguage = lang }
                 if let modeRaw = d["library_mode"] as? String, let mode = LibraryMode(rawValue: modeRaw) {

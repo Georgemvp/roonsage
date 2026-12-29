@@ -603,11 +603,21 @@ public struct EnrichedFactCard: Sendable, Equatable {
     public let tag: String
     public let source: String?
     public let text: String
+    public let kind: String
+    public let url: String?
+    public let fullText: String?
+    public let artists: [String]
 
-    public init(tag: String, source: String?, text: String) {
+    public init(tag: String, source: String?, text: String,
+                kind: String = "fact", url: String? = nil,
+                fullText: String? = nil, artists: [String] = []) {
         self.tag = tag
         self.source = source
         self.text = text
+        self.kind = kind
+        self.url = url
+        self.fullText = fullText
+        self.artists = artists
     }
 }
 
@@ -629,6 +639,22 @@ public struct EnrichedFactBundle: Sendable, Equatable {
         factCards(dutch: nl).map(\.text)
     }
 
+    private var mbArtistURL: String? {
+        artist?.mbid.flatMap { $0.isEmpty ? nil : "https://musicbrainz.org/artist/\($0)" }
+    }
+
+    private var mbReleaseGroupURL: String? {
+        album?.mbReleaseGroupMBID.flatMap { $0.isEmpty ? nil : "https://musicbrainz.org/release-group/\($0)" }
+    }
+
+    private var discogsReleaseURL: String? {
+        album?.discogsReleaseID.map { "https://www.discogs.com/release/\($0)" }
+    }
+
+    private var geniusSongURL: String? {
+        song?.geniusSongID.map { "https://genius.com/songs/\($0)" }
+    }
+
     public func factCards(dutch nl: Bool) -> [EnrichedFactCard] {
         var out: [EnrichedFactCard] = []
 
@@ -642,23 +668,55 @@ public struct EnrichedFactBundle: Sendable, Equatable {
             } else {
                 span = nil
             }
+            let discogSuffix: String
+            if album?.studioAlbumNumber == nil, let count = a.studioAlbumCount, count > 1 {
+                discogSuffix = nl ? " · \(count) studioalbums" : " · \(count) studio albums"
+            } else {
+                discogSuffix = ""
+            }
             let artistTag = nl ? "Artiest" : "Artist"
+            let mbURL = mbArtistURL
             if let origin, let span {
                 out.append(EnrichedFactCard(tag: artistTag, source: "MusicBrainz",
-                                            text: nl ? "\(a.artistName) komt uit \(origin) (\(span))." : "\(a.artistName) is from \(origin) (\(span))."))
+                                            text: nl ? "\(a.artistName) komt uit \(origin) (\(span))\(discogSuffix)." : "\(a.artistName) is from \(origin) (\(span))\(discogSuffix).",
+                                            kind: "artist", url: mbURL))
             } else if let origin {
                 out.append(EnrichedFactCard(tag: artistTag, source: "MusicBrainz",
-                                            text: nl ? "\(a.artistName) komt uit \(origin)." : "\(a.artistName) is from \(origin)."))
+                                            text: nl ? "\(a.artistName) komt uit \(origin)\(discogSuffix)." : "\(a.artistName) is from \(origin)\(discogSuffix).",
+                                            kind: "artist", url: mbURL))
             } else if let span {
                 out.append(EnrichedFactCard(tag: artistTag, source: "MusicBrainz",
-                                            text: "\(a.artistName) (\(span))."))
+                                            text: "\(a.artistName) (\(span))\(discogSuffix).",
+                                            kind: "artist", url: mbURL))
+            } else if let disambig = a.disambiguation, !disambig.isEmpty {
+                out.append(EnrichedFactCard(tag: artistTag, source: "MusicBrainz",
+                                            text: "\(a.artistName) — \(disambig)\(discogSuffix).",
+                                            kind: "artist", url: mbURL))
+            } else if !discogSuffix.isEmpty, let count = a.studioAlbumCount {
+                out.append(EnrichedFactCard(tag: artistTag, source: "MusicBrainz",
+                                            text: nl ? "\(a.artistName) bracht \(count) studioalbums uit." : "\(a.artistName) released \(count) studio albums.",
+                                            kind: "artist", url: mbURL))
             }
         }
 
         if let s = song {
+            let gURL = geniusSongURL
             if let loc = s.geniusRecordingLocation, !loc.isEmpty {
+                let releaseExtra: String
+                if album?.firstReleaseDate == nil, let rDate = s.geniusReleaseDate, !rDate.isEmpty {
+                    let formatted = Self.formatDate(rDate, dutch: nl)
+                    releaseExtra = nl ? " (verschenen \(formatted))" : " (released \(formatted))"
+                } else {
+                    releaseExtra = ""
+                }
                 out.append(EnrichedFactCard(tag: nl ? "Opname" : "Recording", source: "Genius",
-                                            text: nl ? "Opgenomen in \(loc)." : "Recorded at \(loc)."))
+                                            text: nl ? "Opgenomen in \(loc)\(releaseExtra)." : "Recorded at \(loc)\(releaseExtra).",
+                                            kind: "recording", url: gURL))
+            } else if album?.firstReleaseDate == nil, let rDate = s.geniusReleaseDate, !rDate.isEmpty {
+                let formatted = Self.formatDate(rDate, dutch: nl)
+                out.append(EnrichedFactCard(tag: nl ? "Opname" : "Recording", source: "Genius",
+                                            text: nl ? "Verschenen \(formatted)." : "Released \(formatted).",
+                                            kind: "recording", url: gURL))
             }
             if !s.geniusWriters.isEmpty || !s.geniusProducers.isEmpty {
                 var parts: [String] = []
@@ -671,15 +729,19 @@ public struct EnrichedFactBundle: Sendable, Equatable {
                     parts.append(nl ? "productie: \(p)" : "produced by \(p)")
                 }
                 out.append(EnrichedFactCard(tag: "Credits", source: "Genius",
-                                            text: parts.joined(separator: "; ") + "."))
+                                            text: parts.joined(separator: "; ") + ".",
+                                            kind: "credits", url: gURL))
             }
             if !s.geniusRelations.isEmpty {
                 out.append(EnrichedFactCard(tag: nl ? "Verband" : "Connections", source: "Genius",
-                                            text: s.geniusRelations.prefix(2).joined(separator: " · ") + "."))
+                                            text: s.geniusRelations.prefix(2).joined(separator: " · ") + ".",
+                                            kind: "connections", url: gURL))
             }
         }
 
         if let alb = album {
+            let rgURL = mbReleaseGroupURL
+            let dcURL = discogsReleaseURL
             let dateStr = alb.firstReleaseDate.map { Self.formatDate($0, dutch: nl) }
             if let num = alb.studioAlbumNumber, let total = alb.studioAlbumTotal, total >= num {
                 let text: String
@@ -692,12 +754,13 @@ public struct EnrichedFactBundle: Sendable, Equatable {
                         ? "\(alb.albumTitle) was het \(num)e van \(total) studioalbums."
                         : "\(alb.albumTitle) was the \(Self.ordinal(num)) of \(total) studio albums."
                 }
-                out.append(EnrichedFactCard(tag: "Album", source: "MusicBrainz", text: text))
+                out.append(EnrichedFactCard(tag: "Album", source: "MusicBrainz", text: text, kind: "album", url: rgURL))
             } else if let dateStr {
                 out.append(EnrichedFactCard(tag: "Album", source: "MusicBrainz",
                                             text: nl
                                                 ? "\(alb.albumTitle) verscheen voor het eerst \(dateStr)."
-                                                : "\(alb.albumTitle) was first released \(dateStr)."))
+                                                : "\(alb.albumTitle) was first released \(dateStr).",
+                                            kind: "album", url: rgURL))
             }
 
             if alb.discogsLabel != nil || !alb.discogsStyles.isEmpty {
@@ -711,12 +774,14 @@ public struct EnrichedFactBundle: Sendable, Equatable {
                     parts.append(nl ? "stijl: \(joined)" : "style: \(joined)")
                 }
                 out.append(EnrichedFactCard(tag: nl ? "Uitgave" : "Release", source: "Discogs",
-                                            text: parts.joined(separator: ", ") + "."))
+                                            text: parts.joined(separator: ", ") + ".",
+                                            kind: "release", url: dcURL))
             }
             if !alb.discogsCredits.isEmpty {
                 let joined = alb.discogsCredits.prefix(3).joined(separator: ", ")
                 out.append(EnrichedFactCard(tag: nl ? "Albumcredits" : "Album credits", source: "Discogs",
-                                            text: "Credits: \(joined)."))
+                                            text: "Credits: \(joined).",
+                                            kind: "credits", url: dcURL))
             }
         }
 
@@ -725,7 +790,8 @@ public struct EnrichedFactBundle: Sendable, Equatable {
                 ? (nl ? "Bekend van" : "Member of")
                 : (nl ? "Bandleden" : "Members")
             out.append(EnrichedFactCard(tag: nl ? "Bezetting" : "Line-up", source: "MusicBrainz",
-                                        text: "\(label): \(members.prefix(4).joined(separator: ", "))."))
+                                        text: "\(label): \(members.prefix(4).joined(separator: ", ")).",
+                                        kind: "lineup", url: mbArtistURL))
         }
 
         let moodStyleParts = [album?.audiodbMood ?? artist?.audiodbMood, album?.audiodbStyle ?? artist?.audiodbStyle]
@@ -733,35 +799,35 @@ public struct EnrichedFactBundle: Sendable, Equatable {
         if !moodStyleParts.isEmpty, album?.discogsStyles.isEmpty ?? true {
             let joined = moodStyleParts.joined(separator: " · ")
             out.append(EnrichedFactCard(tag: nl ? "Sfeer & stijl" : "Mood & style", source: "TheAudioDB",
-                                        text: nl ? "Sfeer & stijl: \(joined)." : "Mood & style: \(joined)."))
+                                        text: nl ? "Sfeer & stijl: \(joined)." : "Mood & style: \(joined).",
+                                        kind: "mood"))
         }
 
-        // Popularity & similar artists in user's library (Last.fm or free Deezer fallback).
+        // Popularity (Last.fm or free Deezer fallback).
         let popTag = nl ? "Populariteit" : "Popularity"
         if let listeners = artist?.lastfmListeners, listeners > 0 {
             let count = Self.formatCount(listeners, dutch: nl)
-            var line = listeners < 50_000
-                ? (nl ? "Een minder bekende parel met \(count) luisteraars op Last.fm" : "A lesser-known gem with \(count) listeners on Last.fm")
-                : (nl ? "\(count) luisteraars op Last.fm" : "\(count) listeners on Last.fm")
-            if !similarInLibrary.isEmpty {
-                let peers = Self.humanList(similarInLibrary, lastJoin: nl ? " en " : " and ")
-                line += nl ? "; in je bibliotheek verwant aan \(peers)" : "; in your library alongside \(peers)"
-            }
-            out.append(EnrichedFactCard(tag: popTag, source: "Last.fm", text: line + "."))
+            let line = listeners < 50_000
+                ? (nl ? "Een minder bekende parel met \(count) luisteraars op Last.fm." : "A lesser-known gem with \(count) listeners on Last.fm.")
+                : (nl ? "\(count) luisteraars op Last.fm." : "\(count) listeners on Last.fm.")
+            out.append(EnrichedFactCard(tag: popTag, source: "Last.fm", text: line, kind: "popularity"))
         } else if let fans = artist?.deezerFans, fans > 0 {
             let count = Self.formatCount(fans, dutch: nl)
-            var line = fans < 25_000
-                ? (nl ? "Een minder bekende parel met \(count) fans op Deezer" : "A lesser-known gem with \(count) fans on Deezer")
-                : (nl ? "\(count) fans op Deezer" : "\(count) fans on Deezer")
-            if !similarInLibrary.isEmpty {
-                let peers = Self.humanList(similarInLibrary, lastJoin: nl ? " en " : " and ")
-                line += nl ? "; in je bibliotheek verwant aan \(peers)" : "; in your library alongside \(peers)"
-            }
-            out.append(EnrichedFactCard(tag: popTag, source: "Deezer", text: line + "."))
-        } else if !similarInLibrary.isEmpty {
+            let line = fans < 25_000
+                ? (nl ? "Een minder bekende parel met \(count) fans op Deezer." : "A lesser-known gem with \(count) fans on Deezer.")
+                : (nl ? "\(count) fans op Deezer." : "\(count) fans on Deezer.")
+            out.append(EnrichedFactCard(tag: popTag, source: "Deezer", text: line, kind: "popularity"))
+        }
+
+        // Dedicated clickable card for similar artists found in the user's library.
+        if !similarInLibrary.isEmpty {
             let peers = Self.humanList(similarInLibrary, lastJoin: nl ? " en " : " and ")
-            out.append(EnrichedFactCard(tag: popTag, source: nil,
-                                        text: nl ? "In je bibliotheek verwant aan \(peers)." : "In your library alongside \(peers)."))
+            let simSource: String = (artist?.lastfmListeners != nil) ? "Last.fm" : (artist?.deezerFans != nil ? "Deezer" : "RoonSage")
+            out.append(EnrichedFactCard(tag: nl ? "Verwant in bibliotheek" : "Similar in library",
+                                        source: simSource,
+                                        text: nl ? "In jouw bibliotheek verwant aan \(peers)." : "In your library alongside \(peers).",
+                                        kind: "similar",
+                                        artists: similarInLibrary))
         }
 
         return out
@@ -770,19 +836,37 @@ public struct EnrichedFactBundle: Sendable, Equatable {
     public func triviaCards(dutch nl: Bool) -> [EnrichedFactCard] {
         var out: [EnrichedFactCard] = []
         if let desc = song?.geniusDescription, !desc.isEmpty {
+            let full = Self.compactTrivia(desc, maxChars: 1400)
             out.append(EnrichedFactCard(tag: nl ? "Verhaal" : "Song story", source: "Genius",
-                                        text: Self.trimTrivia(desc, maxChars: 220)))
+                                        text: Self.trimTrivia(full, maxChars: 220),
+                                        kind: "story", url: geniusSongURL, fullText: full))
+        }
+        if let notes = album?.discogsNotes, !notes.isEmpty {
+            let full = Self.compactTrivia(notes, maxChars: 1400)
+            out.append(EnrichedFactCard(tag: nl ? "Uitgavenotities" : "Release notes", source: "Discogs",
+                                        text: Self.trimTrivia(full, maxChars: 220),
+                                        kind: "notes", url: discogsReleaseURL, fullText: full))
         }
         if let albDesc = album?.audiodbDescription, !albDesc.isEmpty {
+            let full = Self.compactTrivia(albDesc, maxChars: 1400)
             out.append(EnrichedFactCard(tag: nl ? "Over het album" : "About the album", source: "TheAudioDB",
-                                        text: Self.trimTrivia(albDesc, maxChars: 220)))
+                                        text: Self.trimTrivia(full, maxChars: 220),
+                                        kind: "album", fullText: full))
         }
         let adbBio = nl ? (artist?.audiodbBioNL ?? artist?.audiodbBioEN) : (artist?.audiodbBioEN ?? artist?.audiodbBioNL)
         if let adbBio, !adbBio.isEmpty {
+            let full = Self.compactTrivia(adbBio, maxChars: 1400)
             out.append(EnrichedFactCard(tag: nl ? "Biografie" : "Biography", source: "TheAudioDB",
-                                        text: Self.trimTrivia(adbBio, maxChars: 220)))
+                                        text: Self.trimTrivia(full, maxChars: 220),
+                                        kind: "biography", fullText: full))
         }
         return out
+    }
+
+    private static func compactTrivia(_ text: String, maxChars: Int) -> String {
+        let compact = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+        guard compact.count > maxChars else { return compact }
+        return trimTrivia(compact, maxChars: maxChars)
     }
 
     private static func trimTrivia(_ text: String, maxChars: Int) -> String {
@@ -803,7 +887,7 @@ public struct EnrichedFactBundle: Sendable, Equatable {
     }
 
     public func backgroundNotes(includeBio: Bool, dutch: Bool = false) -> [String] {
-        var out = factSentences(dutch: false)
+        var out = factSentences(dutch: dutch)
         if includeBio {
             if let desc = song?.geniusDescription, !desc.isEmpty {
                 out.append("Song story (Genius): \(desc)")

@@ -3,25 +3,33 @@ import { t, lang } from './i18n.js';
 import { $, $$, esc, toast, busy } from './ui.js';
 import { isLite, restSlot } from './motion.js';
 import { openArtistModal } from './artist.js';
-import { nowPlaying, onRoon, refreshRoon, chooseZone, zoneList, control, setVolume } from './roon.js';
+import { DEVICE, setDeviceDuck } from './device.js';
+import { nowPlaying, onRoon, refreshRoon, chooseZone, zoneList, control, setVolume, upNext, setRoonWhisper } from './roon.js';
 
 // Full-screen Listening Room 2.0 — inspired by SUB/WAVE (github.com/perminder-klair/subwave, MIT):
 // 6 looks (cover, drift + kaleidoscope unfocus, platter 2.0 + dive-to-needle, liquid glass lens,
 // Unit SW-9 receiver, retro VFD), dual-layer 20s GPU crossfade washes, 5-bit cover color extraction,
-// synced lyrics, AI DJ host + session booth log.
+// synced lyrics, look-adaptive AI DJ host + Liner Notes sheet + smart TTS/ducking + persistent booth log.
 
 const LOOKS = ['cover', 'drift', 'vinyl', 'glass', 'unit', 'retro'];
-const VOICES = ['off', 'facts', 'warm', 'expert', 'night'];
+const VOICES = ['off', 'facts', 'auto', 'warm', 'expert', 'night'];
+const BOOTH_KEY = 'roonsage_booth_log_v2';
 const still = matchMedia('(prefers-reduced-motion: reduce)');
+const safeURL = (u) => (typeof u === 'string' && /^https:\/\//i.test(u) ? u : null);
 
 const pref = (key, allowed) => {
   try { const v = localStorage.getItem(`roonsage_stage_${key}`); if (allowed.includes(v)) return v; } catch (_) { /* default */ }
   return allowed[0];
 };
+const prefRaw = (key, fallback = '') => {
+  try { const v = localStorage.getItem(`roonsage_stage_${key}`); return v === null ? fallback : v; } catch (_) { return fallback; }
+};
 const keep = (key, v) => { try { localStorage.setItem(`roonsage_stage_${key}`, v); } catch (_) { /* session only */ } };
 
-let el, stop, poll, frame, idle, lock;
+let el, linerEl, stop, poll, frame, idle, lock;
 let look = pref('look', LOOKS), voice = pref('voice', ['facts', ...VOICES]), aloud = pref('aloud', ['no', 'yes']) === 'yes';
+let speechVoice = prefRaw('speech_voice', ''), speechRate = Math.max(0.85, Math.min(1.25, Number(prefRaw('speech_rate', '1')) || 1));
+let speechTiming = pref('speech_timing', ['auto', 'manual']), duckRoon = pref('duck_roon', ['no', 'yes']) === 'yes';
 let focused = false, logOpen = false;
 let track = null, last = null, lines = [], line = -1, base = { at: 0, position: 0 }, turn = 0;
 let trackMeta = { bpm: 110, energy: 0.55, camelot: '', year: null };
@@ -29,8 +37,168 @@ let nerdsData = null, lyricOffsetMs = 0, translatedLines = null;
 let colors = { vibrant: [123, 108, 246], average: [72, 62, 130] };
 let washFront = 0, lastSlot = -1;
 let driftGl = null, glassPtr = null;
-let hostCards = [], hostIdx = 0, hostTimer = null, hostPaused = false;
-const boothLog = [];
+let hostCards = [], hostIdx = 0, hostTimer = null, hostPaused = false, hostMeta = { resolvedStyle: null, transition: null };
+let isSpeaking = false, speakingCardIdx = -1, preDuckRoonVol = null, preDuckZoneID = null, linerBound = false;
+const boothLog = loadBoothLog();
+
+function loadBoothLog() {
+  try {
+    const raw = sessionStorage.getItem(BOOTH_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.slice(0, 24).map(item => ({ ...item, at: new Date(item.at || Date.now()) }));
+  } catch (_) { return []; }
+}
+
+function saveBoothLog() {
+  try {
+    sessionStorage.setItem(BOOTH_KEY, JSON.stringify(boothLog.slice(0, 24).map(item => ({
+      ...item, at: item.at instanceof Date ? item.at.toISOString() : String(item.at),
+    }))));
+  } catch (_) { /* quota or privacy mode */ }
+}
+
+const HOST_ICONS = {
+  ai: '<path d="M12 3l1.7 4.7L18.5 9.5l-4.8 1.8L12 16l-1.7-4.7-4.8-1.8 4.8-1.8z"/>',
+  library: '<path d="M12 20S4 15 4 9.3A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 8 2.3C20 15 12 20 12 20z"/>',
+  recording: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/>',
+  credits: '<path d="M4 7h10M4 12h16M4 17h8M17 5l2 2-5 5-2-2z"/>',
+  connections: '<path d="M10 13a5 5 0 0 0 7.1 0l2.1-2.1a5 5 0 0 0-7.1-7.1L10.8 5M14 11a5 5 0 0 0-7.1 0l-2.1 2.1a5 5 0 0 0 7.1 7.1l1.3-1.3"/>',
+  album: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/>',
+  release: '<path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+  lineup: '<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 19a6 6 0 0 1 12 0M14 19a4.5 4.5 0 0 1 7-3.6"/>',
+  mood: '<path d="M3 12h3l2-6 3 12 3-8 2 4 2-2h3"/>',
+  popularity: '<path d="M12 3l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.8 6.2 20.9l1.1-6.5L2.6 9.8l6.5-.9z"/>',
+  similar: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.3 11l7.4-4M8.3 13l7.4 4"/>',
+  up_next: '<path d="M4 5l11 7-11 7zM18 5v14"/>',
+  story: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M8 7h8M8 11h8"/>',
+  notes: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  biography: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>',
+  wiki: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  fact: '<path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
+};
+const hostIcon = (kind) => `<svg class="st-host-ico" viewBox="0 0 24 24" aria-hidden="true">${HOST_ICONS[kind] || HOST_ICONS.fact}</svg>`;
+
+function getMatchingVoices() {
+  if (!window.speechSynthesis) return [];
+  const want = lang() === 'nl' ? 'nl' : 'en';
+  const all = window.speechSynthesis.getVoices() || [];
+  const matches = all.filter(v => (v.lang || '').toLowerCase().startsWith(want));
+  const rank = (v) => {
+    const n = `${v.name} ${v.voiceURI}`.toLowerCase();
+    let s = 0;
+    if (/premium|enhanced|siri|neural|natural/.test(n)) s += 10;
+    if (/google/.test(n)) s += 6;
+    if (v.localService) s += 2;
+    return s;
+  };
+  return (matches.length ? matches : all).slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name));
+}
+
+function pickSpeechVoice() {
+  const list = getMatchingVoices();
+  if (!list.length) return null;
+  if (speechVoice) {
+    const exact = window.speechSynthesis.getVoices().find(v => v.voiceURI === speechVoice);
+    if (exact) return exact;
+  }
+  return list[0];
+}
+
+function duckPlayback(active) {
+  const now = nowPlaying();
+  if (now.zone?.id === DEVICE) {
+    setDeviceDuck(active);
+    return;
+  }
+  if (!duckRoon && !active && preDuckRoonVol === null) return;
+  if (active) {
+    if (!duckRoon || preDuckRoonVol !== null) return;
+    const v = now.zone?.volume;
+    if (!v || typeof v.value !== 'number') return;
+    preDuckRoonVol = v.value;
+    preDuckZoneID = now.zone.id;
+    const span = (v.max ?? 100) - (v.min ?? 0);
+    const dipped = Math.max(v.min ?? 0, Math.round(v.value - span * 0.22));
+    if (dipped < v.value) setVolume('absolute', dipped);
+  } else if (preDuckRoonVol !== null) {
+    const restore = preDuckRoonVol;
+    const zID = preDuckZoneID;
+    preDuckRoonVol = null;
+    preDuckZoneID = null;
+    if (!zID || nowPlaying().zone?.id === zID) setVolume('absolute', restore);
+  }
+}
+
+function stopSpeaking() {
+  isSpeaking = false;
+  speakingCardIdx = -1;
+  window.speechSynthesis?.cancel();
+  duckPlayback(false);
+  $('.st-host')?.classList.remove('is-speaking');
+  syncSpeakButtons();
+}
+
+function syncSpeakButtons() {
+  if (el) {
+    const btn = $('[data-h-speak]', el);
+    if (btn) {
+      const on = isSpeaking && speakingCardIdx === hostIdx;
+      btn.setAttribute('aria-pressed', String(on));
+      btn.title = t(on ? 'stage.stopSpeaking' : 'stage.speakCard');
+      btn.setAttribute('aria-label', t(on ? 'stage.stopSpeaking' : 'stage.speakCard'));
+    }
+  }
+  if (linerEl?.open) {
+    $$('[data-liner-speak]', linerEl).forEach((b) => {
+      const idx = Number(b.dataset.linerSpeak);
+      const on = isSpeaking && speakingCardIdx === idx;
+      b.setAttribute('aria-pressed', String(on));
+      b.textContent = on ? `■ ${t('stage.stopSpeaking')}` : `♪ ${t('stage.speakCard')}`;
+    });
+  }
+}
+
+function speechSettingsHTML(prefix) {
+  if (!window.speechSynthesis) return '';
+  const voices = getMatchingVoices();
+  const voiceOpts = `<option value="">${esc(t('stage.voiceDefault'))}</option>` +
+    voices.map(v => `<option value="${esc(v.voiceURI)}" ${v.voiceURI === speechVoice ? 'selected' : ''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('');
+  return `
+    <label class="field">${esc(t('stage.voiceChoice'))}<select data-speech-voice id="${prefix}-voice">${voiceOpts}</select></label>
+    <label class="field">${esc(t('stage.speechRate'))} <span class="mono" data-speech-rate-lbl>${speechRate.toFixed(2)}×</span>
+      <input type="range" data-speech-rate min="0.85" max="1.25" step="0.05" value="${speechRate}"></label>
+    <label class="field">${esc(t('stage.speechTiming'))}<select data-speech-timing>
+      <option value="auto" ${speechTiming === 'auto' ? 'selected' : ''}>${esc(t('stage.speechAuto'))}</option>
+      <option value="manual" ${speechTiming === 'manual' ? 'selected' : ''}>${esc(t('stage.speechManual'))}</option>
+    </select></label>
+    <label class="check"><input type="checkbox" data-speech-duck-roon ${duckRoon ? 'checked' : ''}> ${esc(t('stage.duckRoon'))}</label>`;
+}
+
+function wireSpeechSettings(container) {
+  if (!container) return;
+  const vSel = $('[data-speech-voice]', container);
+  if (vSel) vSel.onchange = (e) => { speechVoice = e.target.value; keep('speech_voice', speechVoice); };
+  const rIn = $('[data-speech-rate]', container);
+  if (rIn) rIn.oninput = (e) => {
+    speechRate = Number(e.target.value) || 1;
+    keep('speech_rate', String(speechRate));
+    const lbl = $('[data-speech-rate-lbl]', container);
+    if (lbl) lbl.textContent = `${speechRate.toFixed(2)}×`;
+  };
+  const tSel = $('[data-speech-timing]', container);
+  if (tSel) tSel.onchange = (e) => { speechTiming = e.target.value; keep('speech_timing', speechTiming); };
+  const dChk = $('[data-speech-duck-roon]', container);
+  if (dChk) dChk.onchange = (e) => { duckRoon = Boolean(e.target.checked); keep('duck_roon', duckRoon ? 'yes' : 'no'); };
+}
+
+window.speechSynthesis?.addEventListener?.('voiceschanged', () => {
+  const sel = $('#st-pop-speech-voice');
+  if (sel) {
+    sel.innerHTML = `<option value="">${esc(t('stage.voiceDefault'))}</option>` +
+      getMatchingVoices().map(v => `<option value="${esc(v.voiceURI)}" ${v.voiceURI === speechVoice ? 'selected' : ''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('');
+  }
+});
 
 const same = (a, b) => Boolean(a && b) && a.title === b.title && a.artist === b.artist && a.zone_id === b.zone_id;
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -53,6 +221,7 @@ export function openStage() {
 }
 
 export function closeStage() {
+  if (linerEl?.open) linerEl.close();
   if (!el?.open) return;
   stop?.();
   stopHostCycle();
@@ -60,7 +229,7 @@ export function closeStage() {
   clearTimeout(idle);
   cancelAnimationFrame(frame);
   destroyDriftGl();
-  window.speechSynthesis?.cancel();
+  stopSpeaking();
   lock?.release().catch(() => {});
   lock = null;
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -110,7 +279,8 @@ function pushBooth(entry) {
   if (!entry?.text) return;
   if (boothLog[0]?.text === entry.text && boothLog[0]?.track === entry.track) return;
   boothLog.unshift({ ...entry, at: new Date() });
-  if (boothLog.length > 16) boothLog.length = 16;
+  if (boothLog.length > 24) boothLog.length = 24;
+  saveBoothLog();
   renderBoothLog();
 }
 
@@ -121,11 +291,32 @@ function renderBoothLog() {
     list.innerHTML = `<p class="st-booth-empty">${esc(t('stage.boothEmpty'))}</p>`;
     return;
   }
-  list.innerHTML = boothLog.map(item => `
-    <article class="st-booth-item">
-      <div class="st-booth-meta"><b>${esc(item.track || '')}</b><span class="mono">${item.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></div>
-      <p>${esc(item.text)}</p>
-    </article>`).join('');
+  list.innerHTML = boothLog.map((item, idx) => {
+    const thumb = item.artKey
+      ? `<img class="st-booth-thumb" src="/api/art/${encodeURIComponent(item.artKey)}?size=120" alt="" loading="lazy">`
+      : `<span class="st-booth-thumb st-booth-ph">${esc((item.artist || '♪').trim()[0]?.toUpperCase() || '♪')}</span>`;
+    const timeStr = item.at instanceof Date ? item.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+    return `
+      <article class="st-booth-item">
+        <button type="button" class="st-booth-row" data-booth-idx="${idx}">
+          ${thumb}
+          <div class="st-booth-copy">
+            <div class="st-booth-meta"><b>${esc(item.track || '')}</b><span class="mono">${esc(timeStr)}</span></div>
+            <div class="st-booth-pills">
+              ${item.styleLabel ? `<span class="st-booth-pill">${esc(item.styleLabel)}</span>` : ''}
+              ${item.transition ? `<span class="st-booth-pill mono">${esc(item.transition)}</span>` : ''}
+            </div>
+            <p>${esc(item.text)}</p>
+          </div>
+        </button>
+      </article>`;
+  }).join('');
+  list.onclick = (e) => {
+    const b = e.target.closest('[data-booth-idx]');
+    if (!b) return;
+    const item = boothLog[Number(b.dataset.boothIdx)];
+    if (item?.artist) openArtistModal(item.artist);
+  };
 }
 
 function build() {
@@ -157,6 +348,7 @@ function build() {
       <div class="st-pop-row"><span>${esc(t('stage.focus'))}</span><button type="button" class="btn sm" id="st-focus-mob">${esc(t('theme.on'))}</button></div>
       <div class="st-pop-row"><span>${esc(t('stage.boothLog'))}</span><button type="button" class="btn sm" id="st-log-mob">${esc(t('stage.boothLog'))}</button></div>
       <div class="st-pop-row" id="st-aloud-mob-row"><span>${esc(t('stage.aloud'))}</span><button type="button" class="btn sm" id="st-aloud-mob">${esc(aloud ? t('theme.on') : t('theme.off'))}</button></div>
+      <div class="st-pop-speech" id="st-pop-speech">${speechSettingsHTML('st-pop-speech')}</div>
     </div>
     <main class="st-main">
       <div class="st-left">
@@ -183,7 +375,7 @@ function build() {
       </div>
     </main>
     <aside class="st-booth-drawer" id="st-booth-drawer" hidden>
-      <div class="st-booth-head"><strong>${esc(t('stage.boothLog'))}</strong><button type="button" class="icon-btn" id="st-log-close" aria-label="${esc(t('common.close'))}">×</button></div>
+      <div class="st-booth-head"><strong>${esc(t('stage.boothLog'))}</strong><div class="st-booth-actions"><button type="button" class="btn sm ghost" id="st-log-clear">${esc(t('stage.clearLog'))}</button><button type="button" class="icon-btn" id="st-log-close" aria-label="${esc(t('common.close'))}">×</button></div></div>
       <div class="st-booth-list" id="st-booth-list"></div>
     </aside>
     <footer class="st-foot">
@@ -245,6 +437,8 @@ function build() {
   $('#st-focus').onclick = () => setFocus(!focused);
   $('#st-log-btn').onclick = () => toggleBoothLog();
   $('#st-log-close').onclick = () => toggleBoothLog(false);
+  $('#st-log-clear').onclick = () => { boothLog.length = 0; saveBoothLog(); renderBoothLog(); };
+  wireSpeechSettings($('#st-pop-speech', el));
   $('#st-full').hidden = !document.fullscreenEnabled;
   $('#st-full').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen()).catch(() => {});
   $('#st-zone').onchange = (e) => { chooseZone(e.target.value); e.target.blur(); };
@@ -264,8 +458,8 @@ function build() {
     keep('aloud', aloud ? 'yes' : 'no');
     $('#st-aloud').setAttribute('aria-pressed', String(aloud));
     $('#st-aloud-mob').textContent = aloud ? t('theme.on') : t('theme.off');
-    const text = hostCards[hostIdx]?.text || '';
-    if (aloud && text) say(text); else window.speechSynthesis.cancel();
+    const text = hostCards[hostIdx]?.full_text || hostCards[hostIdx]?.text || '';
+    if (aloud && text) say(text, { force: true, cardIdx: hostIdx }); else stopSpeaking();
   };
   $('#st-aloud').onclick = toggleAloud;
   $('#st-aloud-mob').onclick = toggleAloud;
@@ -352,40 +546,66 @@ function build() {
 
   const hostBox = $('.st-host');
   let hx = 0;
-  hostBox.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse' && hostCards.length > 1) hx = e.clientX; else hx = 0; });
+  hostBox.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' && hostCards.length > 1 && !e.target.closest('button, a')) hx = e.clientX;
+    else hx = 0;
+  });
   hostBox.addEventListener('pointerup', (e) => {
     if (!hx || hostCards.length <= 1) return;
     const dx = e.clientX - hx; hx = 0;
     if (Math.abs(dx) > 45) {
-      hostIdx = (hostIdx + (dx < 0 ? 1 : -1) + hostCards.length) % hostCards.length;
-      renderHostCard(true);
+      const dir = dx < 0 ? 1 : -1;
+      hostIdx = (hostIdx + dir + hostCards.length) % hostCards.length;
+      renderHostCard(dir);
       scheduleHostNext();
     }
   });
   hostBox.onclick = (e) => {
-    if (hostCards.length <= 1) return;
+    const artistChip = e.target.closest('[data-host-artist]');
+    if (artistChip) { openArtistModal(artistChip.dataset.hostArtist); return; }
+    if (e.target.closest('[data-h-expand]')) { openLinerNotes(); return; }
+    if (e.target.closest('[data-h-refresh]')) { host({ refresh: true }); return; }
+    if (e.target.closest('[data-h-speak]')) {
+      const card = hostCards[hostIdx];
+      if (!card) return;
+      if (isSpeaking && speakingCardIdx === hostIdx) stopSpeaking();
+      else say(card.full_text || card.text, { force: true, cardIdx: hostIdx });
+      return;
+    }
+    if (e.target.closest('[data-h-pause]')) {
+      hostPaused = !hostPaused;
+      hostBox.classList.toggle('paused', hostPaused);
+      if (hostPaused) stopHostCycle(); else scheduleHostNext();
+      renderHostCard(0);
+      return;
+    }
+    if (hostCards.length <= 1) {
+      if (e.target.closest('.st-host-body') && !String(window.getSelection?.() || '')) openLinerNotes();
+      return;
+    }
     const step = e.target.closest('[data-h]');
     if (step) {
-      hostIdx = (hostIdx + Number(step.dataset.h) + hostCards.length) % hostCards.length;
-      renderHostCard(true);
+      const dir = Number(step.dataset.h);
+      hostIdx = (hostIdx + dir + hostCards.length) % hostCards.length;
+      renderHostCard(dir);
       scheduleHostNext();
       return;
     }
     const dot = e.target.closest('[data-hi]');
     if (dot) {
-      hostIdx = Number(dot.dataset.hi);
-      renderHostCard(true);
+      const nextIdx = Number(dot.dataset.hi);
+      const dir = nextIdx >= hostIdx ? 1 : -1;
+      hostIdx = nextIdx;
+      renderHostCard(dir);
       scheduleHostNext();
       return;
     }
-    if (e.target.closest('.st-host-body')) {
-      hostIdx = (hostIdx + 1) % hostCards.length;
-      renderHostCard(true);
-      scheduleHostNext();
+    if (e.target.closest('.st-host-body') && !String(window.getSelection?.() || '')) {
+      openLinerNotes();
     }
   };
-  const pauseHost = () => { hostPaused = true; hostBox.classList.add('paused'); stopHostCycle(); };
-  const resumeHost = () => { hostPaused = false; hostBox.classList.remove('paused'); scheduleHostNext(); };
+  const pauseHost = () => { if (!hostPaused) { hostBox.classList.add('paused'); stopHostCycle(); } };
+  const resumeHost = () => { if (!hostPaused) { hostBox.classList.remove('paused'); scheduleHostNext(); } };
   hostBox.addEventListener('pointerenter', pauseHost);
   hostBox.addEventListener('focusin', pauseHost);
   hostBox.addEventListener('pointerleave', resumeHost);
@@ -874,17 +1094,17 @@ function stopHostCycle() {
 
 function scheduleHostNext() {
   stopHostCycle();
-  if (hostCards.length <= 1 || hostPaused || document.hidden || !el?.open) return;
+  if (hostCards.length <= 1 || hostPaused || document.hidden || !el?.open || linerEl?.open) return;
   const ms = hostCards[hostIdx]?.ai ? 18000 : 13000;
   hostTimer = setTimeout(() => {
-    if (!el?.open || hostCards.length <= 1 || hostPaused || document.hidden) return;
+    if (!el?.open || hostCards.length <= 1 || hostPaused || document.hidden || linerEl?.open) return;
     hostIdx = (hostIdx + 1) % hostCards.length;
-    renderHostCard(true);
+    renderHostCard(1);
     scheduleHostNext();
   }, ms);
 }
 
-function renderHostCard(animate = false) {
+function renderHostCard(dir = 0) {
   const box = $('.st-host');
   if (!box) return;
   if (!hostCards.length) {
@@ -894,21 +1114,41 @@ function renderHostCard(animate = false) {
   }
   box.hidden = false;
   const card = hostCards[hostIdx];
+  const kind = card.kind || (card.ai ? 'ai' : 'fact');
+  box.dataset.kind = kind;
+  box.classList.toggle('is-speaking', isSpeaking && speakingCardIdx === hostIdx);
   const multi = hostCards.length > 1;
   const durSec = card.ai ? 18 : 13;
+  const srcURL = safeURL(card.url);
+  const sourceHTML = card.source
+    ? (srcURL
+        ? `<a class="st-host-src is-link" href="${esc(srcURL)}" target="_blank" rel="noopener noreferrer" title="${esc(t('stage.openSource'))}">${esc(card.source)} ↗</a>`
+        : `<span class="st-host-src">${esc(card.source)}</span>`)
+    : '';
+  const swapClass = dir > 0 ? ' swap-next' : (dir < 0 ? ' swap-prev' : '');
+  const artistsHTML = Array.isArray(card.artists) && card.artists.length
+    ? `<div class="st-host-artists">${card.artists.map(name => `<button type="button" class="st-artist-chip" data-host-artist="${esc(name)}">${esc(name)}</button>`).join('')}</div>`
+    : '';
+  const isThisSpeaking = isSpeaking && speakingCardIdx === hostIdx;
+  const waveHTML = '<span class="st-host-wave" aria-hidden="true"><i></i><i></i><i></i></span>';
   box.innerHTML = `
     <div class="st-host-head">
       <div class="st-host-badges">
-        <span class="st-host-tag${card.ai ? ' is-ai' : ''}">${card.ai ? '✦' : '♪'} ${esc(card.tag || t('stage.voice'))}</span>
-        ${card.source ? `<span class="st-host-src">${esc(card.source)}</span>` : ''}
+        <span class="st-host-tag${card.ai ? ' is-ai' : ''}" data-kind="${esc(kind)}">${hostIcon(kind)}${esc(card.tag || t('stage.voice'))}${waveHTML}</span>
+        ${sourceHTML}
       </div>
-      ${multi ? `<div class="st-host-nav">
-        <button type="button" class="st-host-btn" data-h="-1" aria-label="${esc(t('stage.prevFact'))}">‹</button>
-        <span class="st-host-cnt mono">${hostIdx + 1}/${hostCards.length}</span>
-        <button type="button" class="st-host-btn" data-h="1" aria-label="${esc(t('stage.nextFact'))}">›</button>
-      </div>` : ''}
+      <div class="st-host-nav">
+        ${window.speechSynthesis ? `<button type="button" class="st-host-btn" data-h-speak aria-pressed="${isThisSpeaking}" aria-label="${esc(t(isThisSpeaking ? 'stage.stopSpeaking' : 'stage.speakCard'))}" title="${esc(t(isThisSpeaking ? 'stage.stopSpeaking' : 'stage.speakCard'))}">${isThisSpeaking ? '■' : '♪'}</button>` : ''}
+        ${voice !== 'facts' ? `<button type="button" class="st-host-btn" data-h-refresh aria-label="${esc(t('stage.refreshHost'))}" title="${esc(t('stage.refreshHost'))}">↻</button>` : ''}
+        ${multi ? `<button type="button" class="st-host-btn" data-h-pause aria-pressed="${hostPaused}" aria-label="${esc(t(hostPaused ? 'stage.resumeFacts' : 'stage.pauseFacts'))}" title="${esc(t(hostPaused ? 'stage.resumeFacts' : 'stage.pauseFacts'))}">${hostPaused ? '▶' : '❚❚'}</button>` : ''}
+        <button type="button" class="st-host-btn" data-h-expand aria-label="${esc(t('stage.linerNotes'))}" title="${esc(t('stage.linerNotes'))}">⤢</button>
+        ${multi ? `<button type="button" class="st-host-btn" data-h="-1" aria-label="${esc(t('stage.prevFact'))}">‹</button>
+          <span class="st-host-cnt mono">${hostIdx + 1}/${hostCards.length}</span>
+          <button type="button" class="st-host-btn" data-h="1" aria-label="${esc(t('stage.nextFact'))}">›</button>` : ''}
+      </div>
     </div>
-    <p class="st-host-body${animate ? ' swap' : ''}"${multi ? ` title="${esc(t('stage.nextFact'))}"` : ''}>${esc(card.text)}</p>
+    <p class="st-host-body${swapClass}" title="${esc(t('stage.linerNotes'))}">${esc(card.text)}</p>
+    ${artistsHTML}
     ${multi ? `<div class="st-host-foot">
       <div class="st-host-dots">${hostCards.map((_, i) => `<button type="button" data-hi="${i}" class="${i === hostIdx ? 'on' : ''}" aria-label="${i + 1} / ${hostCards.length}"></button>`).join('')}</div>
       <span class="st-host-prog" aria-hidden="true"><i style="animation-duration:${durSec}s"></i></span>
@@ -917,48 +1157,174 @@ function renderHostCard(animate = false) {
   if (bodyEl) requestAnimationFrame(() => bodyEl.classList.toggle('has-more', bodyEl.scrollHeight > bodyEl.clientHeight + 4));
 }
 
-async function host() {
+function renderLinerNotes() {
+  if (!linerEl || !track) return;
+  const artSrc = art();
+  const resolvedLabel = hostMeta.resolvedStyle ? t(`stage.voice.${hostMeta.resolvedStyle}`) : t(`stage.voice.${voice}`);
+  linerEl.innerHTML = `
+    <div class="st-liner-shell">
+      <header class="st-liner-head">
+        <div class="st-liner-track">
+          ${artSrc ? `<img class="st-liner-art" src="${esc(artSrc)}" alt="">` : ''}
+          <div>
+            <h1 id="st-liner-title">${esc(track.title)}</h1>
+            <p>${esc([track.artist, track.album].filter(Boolean).join(' · '))}</p>
+            <div class="st-booth-pills">
+              <span class="st-booth-pill">${esc(resolvedLabel)}</span>
+              ${hostMeta.transition ? `<span class="st-booth-pill mono">${esc(hostMeta.transition)}</span>` : ''}
+            </div>
+          </div>
+        </div>
+        <div class="st-liner-actions">
+          ${voice !== 'facts' ? `<button type="button" class="btn sm" id="st-liner-refresh">↻ ${esc(t('stage.refreshHost'))}</button>` : ''}
+          <button type="button" class="icon-btn" id="st-liner-close" aria-label="${esc(t('common.close'))}">×</button>
+        </div>
+      </header>
+      ${window.speechSynthesis ? `<details class="st-liner-speech"><summary>${esc(t('stage.speechTiming'))} & ${esc(t('stage.voiceChoice'))}</summary><div class="st-liner-speech-grid" id="st-liner-speech-box">${speechSettingsHTML('st-liner-sp')}</div></details>` : ''}
+      <div class="st-liner-grid">
+        ${hostCards.map((c, idx) => {
+          const kind = c.kind || (c.ai ? 'ai' : 'fact');
+          const full = c.full_text || c.text;
+          const link = safeURL(c.url);
+          const isThisSpeaking = isSpeaking && speakingCardIdx === idx;
+          return `<article class="st-liner-card${c.ai ? ' is-ai' : ''}" data-kind="${esc(kind)}">
+            <div class="st-liner-card-head">
+              <span class="st-host-tag${c.ai ? ' is-ai' : ''}" data-kind="${esc(kind)}">${hostIcon(kind)}${esc(c.tag || t('stage.voice'))}</span>
+              ${c.source ? (link ? `<a class="st-host-src is-link" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(c.source)} ↗</a>` : `<span class="st-host-src">${esc(c.source)}</span>`) : ''}
+            </div>
+            <p class="st-liner-text">${esc(full)}</p>
+            ${Array.isArray(c.artists) && c.artists.length ? `<div class="st-host-artists">${c.artists.map(name => `<button type="button" class="st-artist-chip" data-liner-artist="${esc(name)}">${esc(name)}</button>`).join('')}</div>` : ''}
+            <div class="st-liner-card-foot">
+              <button type="button" class="btn sm ghost" data-liner-copy="${idx}">${esc(t('stage.copyFact'))}</button>
+              ${window.speechSynthesis ? `<button type="button" class="btn sm ghost" data-liner-speak="${idx}" aria-pressed="${isThisSpeaking}">${esc(isThisSpeaking ? `■ ${t('stage.stopSpeaking')}` : `♪ ${t('stage.speakCard')}`)}</button>` : ''}
+            </div>
+          </article>`;
+        }).join('')}
+      </div>
+    </div>`;
+  $('#st-liner-close', linerEl).onclick = () => linerEl.close();
+  $('#st-liner-refresh', linerEl)?.addEventListener('click', () => host({ refresh: true }));
+  wireSpeechSettings($('#st-liner-speech-box', linerEl));
+  linerEl.onclick = (e) => {
+    const aBtn = e.target.closest('[data-liner-artist]');
+    if (aBtn) { linerEl.close(); openArtistModal(aBtn.dataset.linerArtist); return; }
+    const cBtn = e.target.closest('[data-liner-copy]');
+    if (cBtn) {
+      const card = hostCards[Number(cBtn.dataset.linerCopy)];
+      const txt = card?.full_text || card?.text || '';
+      navigator.clipboard?.writeText(txt).then(() => {
+        cBtn.textContent = t('stage.copied');
+        setTimeout(() => { cBtn.textContent = t('stage.copyFact'); }, 1500);
+      }).catch(() => {});
+      return;
+    }
+    const sBtn = e.target.closest('[data-liner-speak]');
+    if (sBtn) {
+      const idx = Number(sBtn.dataset.linerSpeak);
+      const card = hostCards[idx];
+      if (!card) return;
+      if (isSpeaking && speakingCardIdx === idx) stopSpeaking();
+      else say(card.full_text || card.text, { force: true, cardIdx: idx });
+    }
+  };
+}
+
+function openLinerNotes() {
+  linerEl = $('#st-liner');
+  if (!linerEl || !hostCards.length || !track) return;
+  if (!linerBound) {
+    linerBound = true;
+    linerEl.addEventListener('close', () => scheduleHostNext());
+    // Safari closedby="any" fallback: only dismiss on press+release outside dialog bounds.
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const outside = (e) => {
+        const r = linerEl.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let pressedOut = false;
+      linerEl.addEventListener('pointerdown', (e) => { pressedOut = outside(e); });
+      linerEl.addEventListener('pointerup', (e) => { if (pressedOut && outside(e)) linerEl.close(); });
+    }
+  }
+  stopHostCycle();
+  renderLinerNotes();
+  if (!linerEl.open) linerEl.showModal();
+}
+
+async function host({ refresh = false } = {}) {
   const box = $('.st-host'), mine = track, asked = voice;
   stopHostCycle();
-  hostCards = [];
-  hostIdx = 0;
-  window.speechSynthesis?.cancel();
+  if (!refresh) {
+    hostCards = [];
+    hostIdx = 0;
+    hostMeta = { resolvedStyle: null, transition: null };
+    stopSpeaking();
+  }
   if (voice === 'off' || (!track?.rating_key && !track?.title)) {
+    hostCards = [];
     box.hidden = true;
     box.innerHTML = '';
     return;
   }
   if (voice !== 'facts') {
     box.hidden = false;
-    box.innerHTML = `<div class="st-host-head"><div class="st-host-badges"><span class="st-host-tag is-ai">✦ ${esc(t('stage.hostThinking'))}</span></div></div>
+    box.dataset.kind = 'ai';
+    box.innerHTML = `<div class="st-host-head"><div class="st-host-badges"><span class="st-host-tag is-ai" data-kind="ai">${hostIcon('ai')}${esc(t('stage.hostThinking'))}<span class="st-host-wave on" aria-hidden="true"><i></i><i></i><i></i></span></span></div></div>
       <div class="st-host-shimmer" aria-hidden="true"><i></i><i></i></div>`;
   } else {
     box.hidden = true;
     box.innerHTML = '';
   }
-  const q = new URLSearchParams({ style: voice, lang: lang() });
+  const q = new URLSearchParams({ style: voice, lang: lang(), zone: track.zone_id || 'default' });
   if (track.rating_key) q.set('key', track.rating_key);
   if (track.title) q.set('title', track.title);
   if (track.artist) q.set('artist', track.artist);
   if (track.album) q.set('album', track.album);
-  if (last?.rating_key && last.zone_id === track.zone_id) q.set('previous', last.rating_key);
+  if (last && last.zone_id === track.zone_id) {
+    if (last.rating_key) q.set('previous', last.rating_key);
+    if (last.title) q.set('previous_title', last.title);
+    if (last.artist) q.set('previous_artist', last.artist);
+    if (last.album) q.set('previous_album', last.album);
+  }
+  const next = upNext();
+  if (next?.title) {
+    if (next.rating_key) q.set('next', next.rating_key);
+    q.set('next_title', next.title);
+    if (next.artist) q.set('next_artist', next.artist);
+    if (next.album) q.set('next_album', next.album);
+  }
+  if (refresh) q.set('refresh', '1');
   try {
     const d = await apiGet(`/api/dj/host?${q}`);
     if (mine !== track || asked !== voice || !el.open) return;
     const rawCards = Array.isArray(d.cards) && d.cards.length
       ? d.cards
-      : (d.text ? [{ tag: t(`stage.voice.${voice}`), source: d.ai ? 'AI DJ' : null, text: d.text, ai: Boolean(d.ai) }] : []);
+      : (d.text ? [{ tag: t(`stage.voice.${d.resolved_style || voice}`), kind: d.ai ? 'ai' : 'fact', source: d.ai ? 'AI DJ' : null, text: d.text, full_text: d.text, ai: Boolean(d.ai) }] : []);
     if (!rawCards.length) {
+      hostCards = [];
       box.hidden = true;
       box.innerHTML = '';
       return;
     }
     hostCards = rawCards;
     hostIdx = 0;
-    renderHostCard(true);
+    hostMeta = { resolvedStyle: d.resolved_style || voice, transition: d.transition || null };
+    renderHostCard(1);
     scheduleHostNext();
-    pushBooth({ track: `${track.artist || ''} — ${track.title}`, text: hostCards[0].text });
-    if (aloud) say(hostCards[0].text);
+    if (linerEl?.open) renderLinerNotes();
+    setRoonWhisper(hostCards[0].text, track);
+    pushBooth({
+      track: `${track.artist || ''} — ${track.title}`,
+      title: track.title || '',
+      artist: track.artist || '',
+      artKey: artKeyOf(track),
+      styleLabel: t(`stage.voice.${hostMeta.resolvedStyle}`),
+      transition: hostMeta.transition,
+      text: hostCards[0].text,
+    });
+    if (aloud && (refresh || speechTiming === 'auto')) {
+      say(hostCards[0].full_text || hostCards[0].text, { force: refresh, cardIdx: 0 });
+    }
   } catch (_) {
     if (mine === track && asked === voice) {
       box.hidden = true;
@@ -967,11 +1333,31 @@ async function host() {
   }
 }
 
-function say(text) {
+function say(text, { force = false, cardIdx = 0 } = {}) {
   if (!text || !window.speechSynthesis) return;
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = lang() === 'nl' ? 'nl-NL' : 'en-US';
+  if (!force && speechTiming === 'manual') return;
   window.speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  const picked = pickSpeechVoice();
+  if (picked) { u.voice = picked; u.lang = picked.lang; }
+  else { u.lang = lang() === 'nl' ? 'nl-NL' : 'en-US'; }
+  u.rate = speechRate;
+  speakingCardIdx = cardIdx;
+  u.onstart = () => {
+    isSpeaking = true;
+    duckPlayback(true);
+    $('.st-host')?.classList.add('is-speaking');
+    syncSpeakButtons();
+  };
+  const done = () => {
+    isSpeaking = false;
+    speakingCardIdx = -1;
+    duckPlayback(false);
+    $('.st-host')?.classList.remove('is-speaking');
+    syncSpeakButtons();
+  };
+  u.onend = done;
+  u.onerror = done;
   window.speechSynthesis.speak(u);
 }
 

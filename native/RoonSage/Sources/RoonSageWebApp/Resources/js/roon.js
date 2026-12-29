@@ -1,11 +1,13 @@
 import { apiGet, apiPost } from './api.js';
-import { t } from './i18n.js';
+import { t, lang } from './i18n.js';
 import { $, esc, cover, toast, failed, openSheet, closeSheet } from './ui.js';
-import { DEVICE, deviceZone, deviceTrack, devicePlay, deviceControl, deviceVolume, onDevice } from './device.js';
+import { DEVICE, deviceZone, deviceTrack, deviceNextTrack, devicePlay, deviceControl, deviceVolume, onDevice } from './device.js';
 
 const KEY = 'roonsage_zone';
 let zones = [], playing = new Map(), connected = false, zoneID = '', drawn = '', likeThis = () => {}, polledAt = 0;
 let favKey = '', favOn = false;
+let whisper = { trackKey: '', text: '', dismissedKey: '' };
+let whisperTimer = null;
 const listeners = new Set();
 try { zoneID = localStorage.getItem(KEY) || ''; } catch (_) { /* session only */ }
 
@@ -29,6 +31,63 @@ export const canPlay = () => ready() && Boolean(zone());
 export const zoneList = () => [...zones, deviceZone()];
 /// For what the server starts by itself: it can't make a browser play.
 export const roonZones = () => zones;
+export const upNext = () => (here() ? deviceNextTrack() : (track()?.up_next || null));
+
+const trackKeyOf = (np) => (np ? `${np.zone_id || zoneID}|${np.artist || ''}|${np.title || ''}` : '');
+
+export function setRoonWhisper(text, trackObj = null) {
+  const key = trackObj ? trackKeyOf(trackObj) : trackKeyOf(track());
+  whisper.trackKey = key;
+  whisper.text = String(text || '').trim();
+  drawn = '';
+  draw();
+}
+
+function whisperEnabled() {
+  try {
+    if (localStorage.getItem('roonsage_stage_whisper') === 'no') return false;
+    const v = localStorage.getItem('roonsage_stage_voice') || 'facts';
+    return v !== 'off';
+  } catch (_) { return true; }
+}
+
+function scheduleWhisperFetch(np) {
+  clearTimeout(whisperTimer);
+  const stageOpen = Boolean($('#stage')?.open);
+  if (stageOpen || !np?.title || !whisperEnabled()) return;
+  const key = trackKeyOf(np);
+  if (whisper.trackKey === key && whisper.text) return;
+  whisperTimer = setTimeout(async () => {
+    if ($('#stage')?.open || !whisperEnabled()) return;
+    const cur = track();
+    if (!cur?.title || trackKeyOf(cur) !== key) return;
+    try {
+      const style = localStorage.getItem('roonsage_stage_voice') || 'facts';
+      if (style === 'off') return;
+      const q = new URLSearchParams({ style, lang: lang(), zone: cur.zone_id || zoneID || 'default' });
+      if (cur.rating_key) q.set('key', cur.rating_key);
+      if (cur.title) q.set('title', cur.title);
+      if (cur.artist) q.set('artist', cur.artist);
+      if (cur.album) q.set('album', cur.album);
+      const next = upNext();
+      if (next?.title) {
+        if (next.rating_key) q.set('next', next.rating_key);
+        q.set('next_title', next.title);
+        if (next.artist) q.set('next_artist', next.artist);
+        if (next.album) q.set('next_album', next.album);
+      }
+      const d = await apiGet(`/api/dj/host?${q}`);
+      if (trackKeyOf(track()) !== key) return;
+      const lineText = d?.cards?.[0]?.text || d?.text || '';
+      if (lineText) {
+        whisper.trackKey = key;
+        whisper.text = lineText;
+        drawn = '';
+        draw();
+      }
+    } catch (_) { /* optional whisper only */ }
+  }, 1500);
+}
 
 /// What the chosen zone does. `polledAt` belongs to `track.position`: the server is only asked now and then.
 export const nowPlaying = () => ({ connected: ready(), zone: zone(), track: track(), on: zone()?.state === 'playing', polledAt: askedAt() });
@@ -73,7 +132,7 @@ function draw() {
   const v = z?.volume;
   const isFav = Boolean(np?.rating_key && np.rating_key === favKey ? favOn : np?.favourite);
   if (np?.rating_key && np.rating_key !== favKey) { favKey = np.rating_key; favOn = Boolean(np?.favourite); }
-  const state = JSON.stringify([ready(), zoneID, np?.title, np?.artist, np?.rating_key, artKey, on, v?.value, isFav, zoneList().map(x => x.name)]);
+  const state = JSON.stringify([ready(), zoneID, np?.title, np?.artist, np?.rating_key, artKey, on, v?.value, isFav, whisper.trackKey, whisper.text, whisper.dismissedKey, whisperEnabled(), zoneList().map(x => x.name)]);
   if (state === drawn || (bar.contains(document.activeElement) && document.activeElement.matches('input, select'))) {
     syncProgress();
     return;
@@ -88,6 +147,10 @@ function draw() {
     document.documentElement.style.setProperty('--player-h', `${Math.max(bar.offsetHeight || 36, 36)}px`);
     return;
   }
+  const tKey = trackKeyOf(np);
+  const showWhisper = Boolean(whisperEnabled() && whisper.text && whisper.trackKey === tKey && whisper.dismissedKey !== tKey);
+  bar.classList.toggle('has-whisper', showWhisper);
+  if (np?.title) scheduleWhisperFetch(np);
   const glowStyle = artKey ? `style="background-image:url('/api/art/${encodeURIComponent(artKey)}')"` : '';
   bar.innerHTML = `
     <div class="roon-bar-prog" aria-hidden="true"><i></i></div>
@@ -108,7 +171,8 @@ function draw() {
     </div>
     <div class="np-extra"><a class="icon-btn" href="#speelt" aria-label="${esc(t('stage.open'))}" title="${esc(t('stage.open'))}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></a>${volume(v)}
       <select aria-label="${esc(t('roon.zone'))}">${zoneList().map(x => `<option value="${esc(x.id)}" ${x.id === zoneID ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
-    </div>`;
+    </div>
+    ${showWhisper ? `<div class="roon-whisper"><button type="button" class="roon-whisper-txt" data-whisper-open title="${esc(whisper.text)}"><span class="rw-spark" aria-hidden="true">✦</span><span>${esc(whisper.text)}</span></button><button type="button" class="roon-whisper-x" data-whisper-dismiss aria-label="${esc(t('common.close'))}">×</button></div>` : ''}`;
   document.documentElement.style.setProperty('--player-h', `${Math.max(bar.offsetHeight || 72, 64)}px`);
   syncProgress();
 }
@@ -148,6 +212,12 @@ function wire(root) {
     } else if ('likeBar' in b.dataset) {
       const np = track();
       if (np?.rating_key) likeThis(np);
+    } else if ('whisperOpen' in b.dataset) {
+      location.hash = '#speelt';
+    } else if ('whisperDismiss' in b.dataset) {
+      whisper.dismissedKey = trackKeyOf(track());
+      drawn = '';
+      draw();
     } else if ('open' in b.dataset) sheet();
     else if ('like' in b.dataset) { closeSheet(); likeThis(track()); }
   };

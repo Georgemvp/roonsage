@@ -7,10 +7,40 @@ import GRDB
 /// host between the songs comes from SUB/WAVE (github.com/perminder-klair/subwave, MIT).
 public actor DJHost {
 
-    public enum Style: String, Sendable, CaseIterable {
+    public enum Style: String, Sendable, CaseIterable, Codable {
         /// The facts themselves, without AI.
         case facts
+        /// Chooses warm, expert or night based on time of day and track familiarity.
+        case auto
         case warm, expert, night
+
+        public static func resolve(style: Style, plays: Int, listeners: Int?, now: Date) -> Style {
+            guard style == .auto else { return style }
+            let hour = Calendar.current.component(.hour, from: now)
+            if hour >= 22 || hour < 6 { return .night }
+            if plays == 0 || (listeners ?? Int.max) < 50_000 || (18...21).contains(hour) {
+                return .expert
+            }
+            return .warm
+        }
+    }
+
+    private static let personaKey = "dj_host_persona"
+
+    /// Optional short user instruction shaping the AI host's tone or focus (capped at 240 characters).
+    public static var customPersona: String {
+        get {
+            let raw = UserDefaults.standard.string(forKey: personaKey) ?? ""
+            return String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
+        }
+        set {
+            let trimmed = String(newValue.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
+            if trimmed.isEmpty {
+                UserDefaults.standard.removeObject(forKey: personaKey)
+            } else {
+                UserDefaults.standard.set(trimmed, forKey: personaKey)
+            }
+        }
     }
 
     /// Background context gathered for the host: local label/genres, cached Wikipedia notes, and optional enrichment.
@@ -20,6 +50,10 @@ public actor DJHost {
         public var songNote: String?
         public var albumNote: String?
         public var artistNote: String?
+        public var songURL: String?
+        public var albumURL: String?
+        public var artistURL: String?
+        public var listeners: Int?
         public var factSentences: [String] = []
         public var extraNotes: [String] = []
         public var factCards: [EnrichedFactCard] = []
@@ -27,6 +61,8 @@ public actor DJHost {
 
         public init(label: String? = nil, genres: [String] = [], songNote: String? = nil,
                     albumNote: String? = nil, artistNote: String? = nil,
+                    songURL: String? = nil, albumURL: String? = nil, artistURL: String? = nil,
+                    listeners: Int? = nil,
                     factSentences: [String] = [], extraNotes: [String] = [],
                     factCards: [EnrichedFactCard] = [], triviaCards: [EnrichedFactCard] = []) {
             self.label = label
@@ -34,6 +70,10 @@ public actor DJHost {
             self.songNote = songNote
             self.albumNote = albumNote
             self.artistNote = artistNote
+            self.songURL = songURL
+            self.albumURL = albumURL
+            self.artistURL = artistURL
+            self.listeners = listeners
             self.factSentences = factSentences
             self.extraNotes = extraNotes
             self.factCards = factCards
@@ -42,9 +82,9 @@ public actor DJHost {
 
         public var notes: [String] {
             var out: [String] = []
-            if let songNote, !songNote.isEmpty { out.append("Song: \(songNote)") }
-            if let albumNote, !albumNote.isEmpty { out.append("Album: \(albumNote)") }
-            if let artistNote, !artistNote.isEmpty { out.append("Artist: \(artistNote)") }
+            if let songNote, !songNote.isEmpty { out.append("Song: \(DJHost.trimExtract(songNote, maxChars: 450))") }
+            if let albumNote, !albumNote.isEmpty { out.append("Album: \(DJHost.trimExtract(albumNote, maxChars: 450))") }
+            if let artistNote, !artistNote.isEmpty { out.append("Artist: \(DJHost.trimExtract(artistNote, maxChars: 450))") }
             out.append(contentsOf: extraNotes)
             if let label, !label.isEmpty { out.append("Label: \(label)") }
             if !genres.isEmpty { out.append("Genres: \(genres.joined(separator: ", "))") }
@@ -61,30 +101,53 @@ public actor DJHost {
         var names: [String] = []
     }
 
-    public struct Card: Sendable, Equatable {
+    public struct Card: Sendable, Equatable, Codable {
         public let tag: String
         public let source: String?
         public let text: String
         public let ai: Bool
+        public let kind: String
+        public let url: String?
+        public let fullText: String?
+        public let artists: [String]
 
-        public init(tag: String, source: String?, text: String, ai: Bool) {
+        public init(tag: String, source: String?, text: String, ai: Bool,
+                    kind: String = "fact", url: String? = nil,
+                    fullText: String? = nil, artists: [String] = []) {
             self.tag = tag
             self.source = source
             self.text = text
             self.ai = ai
+            self.kind = kind
+            self.url = url
+            self.fullText = fullText
+            self.artists = artists
         }
     }
 
-    public struct Line: Sendable, Equatable {
+    public struct Line: Sendable, Equatable, Codable {
         public let text: String
         public let ai: Bool
         public let cards: [Card]
+        public let resolvedStyle: Style?
+        public let transitionSummary: String?
 
-        public init(text: String, ai: Bool, cards: [Card] = []) {
+        public init(text: String, ai: Bool, cards: [Card] = [],
+                    resolvedStyle: Style? = nil, transitionSummary: String? = nil) {
             self.text = text
             self.ai = ai
             self.cards = cards
+            self.resolvedStyle = resolvedStyle
+            self.transitionSummary = transitionSummary
         }
+    }
+
+    private struct SessionNote: Sendable {
+        let artistKey: String
+        let albumKey: String
+        let trackID: String
+        let toldArtist: Bool
+        let toldAlbum: Bool
     }
 
     typealias Ask = @Sendable (_ system: String, _ user: String) async -> String?
@@ -94,11 +157,23 @@ public actor DJHost {
     private let fetchContext: FetchContext
     private var lines: [String: Line] = [:]
     private var asking: [String: Task<Line?, Never>] = [:]
+    private var sessionMemory: [String: [SessionNote]] = [:]
+    private static let wikiURLCache = WikiURLCache()
+
+    private actor WikiURLCache {
+        private var urls: [String: String] = [:]
+        func get(_ key: String) -> String? { urls[key] }
+        func set(_ key: String, url: String) {
+            if urls.count > 1000 { urls.removeAll() }
+            urls[key] = url
+        }
+    }
 
     static let noContext: FetchContext = { _, _, _, _ in TrackContext() }
 
     public func clearCache() {
         lines.removeAll()
+        sessionMemory.removeAll()
     }
 
     init(ask: @escaping Ask = DJHost.askLLM, fetchContext: @escaping FetchContext = DJHost.noContext) {
@@ -110,6 +185,12 @@ public actor DJHost {
         guard let config = LLMConfigStore.resolve(for: .host) else { return nil }
         guard config.provider == .ollama || !config.apiKey.isEmpty else { return nil }
         return try? await LLMClient.shared.complete(system: system, user: user, config: config, temperature: 0.8, maxTokens: 2200, purpose: .host)
+    }
+
+    private static func wikiSearchURL(query: String, dutch: Bool) -> String? {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
+        return "https://\(dutch ? "nl" : "en").wikipedia.org/wiki/Special:Search?search=\(encoded)"
     }
 
     static let liveContext: FetchContext = { track, style, dutch, database in
@@ -124,47 +205,57 @@ public actor DJHost {
 
         let fetchWiki = style != .facts && cfg.mode != .off && cfg.wikipediaEnabled
         let readCachedWiki = cfg.mode != .off && cfg.wikipediaEnabled
-        async let songNote: String? = readCachedWiki ? cachedWikiNote(
+        async let songHit: (String, String?)? = readCachedWiki ? cachedWikiNote(
             entityType: "dj_song",
             entityKey: "\(artist.lowercased())|\(cleanSong.lowercased())",
             kind: kind,
             database: database,
             maxAgeDays: cfg.ttlDays,
             skip: cleanSong.isEmpty || artist.isEmpty,
-            cacheOnly: !fetchWiki
+            cacheOnly: !fetchWiki,
+            searchFallback: "\(cleanSong) \(artist)"
         ) {
             await fetchSongSummary(song: cleanSong, artist: artist, dutch: dutch)
         } : nil
-        async let albumNote: String? = readCachedWiki ? cachedWikiNote(
+        async let albumHit: (String, String?)? = readCachedWiki ? cachedWikiNote(
             entityType: "dj_album",
             entityKey: "\(artist.lowercased())|\(cleanAlbum.lowercased())",
             kind: kind,
             database: database,
             maxAgeDays: cfg.ttlDays,
             skip: cleanAlbum.isEmpty || artist.isEmpty || OriginalYears.isCollection(track.album),
-            cacheOnly: !fetchWiki
+            cacheOnly: !fetchWiki,
+            searchFallback: "\(cleanAlbum) \(artist)"
         ) {
             await fetchAlbumSummary(album: cleanAlbum, artist: artist, dutch: dutch)
         } : nil
-        async let artistNote: String? = readCachedWiki ? cachedWikiNote(
+        async let artistHit: (String, String?)? = readCachedWiki ? cachedWikiNote(
             entityType: "dj_artist",
             entityKey: artist.lowercased(),
             kind: kind,
             database: database,
             maxAgeDays: cfg.ttlDays,
             skip: artist.isEmpty,
-            cacheOnly: !fetchWiki
+            cacheOnly: !fetchWiki,
+            searchFallback: artist
         ) {
             await fetchArtistSummary(artist: artist, dutch: dutch)
         } : nil
 
         let bundle = await enrichedTask
+        let songRes = await songHit
+        let albumRes = await albumHit
+        let artistRes = await artistHit
         return TrackContext(
             label: meta.label ?? bundle.album?.discogsLabel ?? bundle.album?.audiodbLabel ?? bundle.artist?.audiodbLabel,
             genres: meta.genres,
-            songNote: await songNote,
-            albumNote: await albumNote,
-            artistNote: await artistNote,
+            songNote: songRes?.0,
+            albumNote: albumRes?.0,
+            artistNote: artistRes?.0,
+            songURL: songRes?.1,
+            albumURL: albumRes?.1,
+            artistURL: artistRes?.1,
+            listeners: bundle.artist?.lastfmListeners ?? bundle.artist?.deezerFans,
             factSentences: bundle.factSentences(dutch: dutch),
             extraNotes: bundle.backgroundNotes(includeBio: style != .facts, dutch: dutch),
             factCards: bundle.factCards(dutch: dutch),
@@ -185,7 +276,8 @@ public actor DJHost {
             kind: kind,
             database: database,
             maxAgeDays: maxAgeDays,
-            skip: false
+            skip: false,
+            searchFallback: primary
         ) {
             await fetchArtistSummary(artist: primary, dutch: dutch)
         }
@@ -195,7 +287,8 @@ public actor DJHost {
             kind: kind,
             database: database,
             maxAgeDays: maxAgeDays,
-            skip: cleanAlbum.isEmpty || OriginalYears.isCollection(album)
+            skip: cleanAlbum.isEmpty || OriginalYears.isCollection(album),
+            searchFallback: "\(cleanAlbum) \(primary)"
         ) {
             await fetchAlbumSummary(album: cleanAlbum, artist: primary, dutch: dutch)
         }
@@ -212,67 +305,76 @@ public actor DJHost {
         maxAgeDays: Int,
         skip: Bool,
         cacheOnly: Bool = false,
-        fetch: @Sendable () async -> String?
-    ) async -> String? {
+        searchFallback: String = "",
+        fetch: @Sendable () async -> WikipediaClient.Summary?
+    ) async -> (String, String?)? {
         guard !skip, !entityKey.isEmpty else { return nil }
+        let urlKey = "\(entityType)|\(entityKey)|\(kind)"
         switch await database.cachedEnrichmentEditorial(entityType: entityType, entityKey: entityKey, kind: kind, maxAgeDays: maxAgeDays) {
         case .fresh(let editorial):
-            return editorial?.body
+            guard let body = editorial?.body, !body.isEmpty else { return nil }
+            let cachedURL = await wikiURLCache.get(urlKey) ?? wikiSearchURL(query: searchFallback, dutch: kind == "nl")
+            return (body, cachedURL)
         case .stale, .missing:
             if cacheOnly { return nil }
         }
-        let body = await fetch().map { trimExtract($0) }
+        let hit = await fetch()
+        let body = hit.map { trimExtract($0.text, maxChars: 1200) }
         let editorial = body.flatMap { $0.isEmpty ? nil : Editorial(body: $0, source: "Wikipedia") }
         await database.saveEnrichmentEditorial(entityType: entityType, entityKey: entityKey, kind: kind, editorial: editorial)
-        return editorial?.body
+        if let url = hit?.url, !url.isEmpty {
+            await wikiURLCache.set(urlKey, url: url)
+        }
+        guard let finalBody = editorial?.body else { return nil }
+        return (finalBody, hit?.url ?? wikiSearchURL(query: searchFallback, dutch: kind == "nl"))
     }
 
-    private static func fetchSongSummary(song: String, artist: String, dutch: Bool) async -> String? {
+    private static func fetchSongSummary(song: String, artist: String, dutch: Bool) async -> WikipediaClient.Summary? {
         let wiki = WikipediaClient.shared
         if let hit = await wiki.summary(title: "\(song) (\(artist) song)", langs: ["en"], timeout: 5) {
-            return hit.text
+            return hit
         }
         if dutch, let hit = await wiki.summary(title: "\(song) (\(artist))", langs: ["nl"], timeout: 5),
            summaryLooksMusical(hit.text) {
-            return hit.text
+            return hit
         }
         if let hit = await wiki.summary(title: "\(song) (song)", langs: ["en"], timeout: 5),
            summaryMentionsArtist(hit.text, artist: artist) {
-            return hit.text
+            return hit
         }
         if dutch, let hit = await wiki.summary(title: "\(song) (nummer)", langs: ["nl"], timeout: 5),
            summaryMentionsArtist(hit.text, artist: artist) {
-            return hit.text
+            return hit
         }
         return nil
     }
 
-    private static func fetchAlbumSummary(album: String, artist: String, dutch: Bool) async -> String? {
+    private static func fetchAlbumSummary(album: String, artist: String, dutch: Bool) async -> WikipediaClient.Summary? {
         let wiki = WikipediaClient.shared
         if dutch, let hit = await wiki.summary(title: "\(album) (album)", langs: ["nl"], timeout: 5),
            summaryMentionsArtist(hit.text, artist: artist) {
-            return hit.text
+            return hit
         }
         if let hit = await wiki.summary(title: "\(album) (\(artist) album)", langs: ["en"], timeout: 5) {
-            return hit.text
+            return hit
         }
         if let hit = await wiki.summary(title: "\(album) (album)", langs: ["en"], timeout: 5),
            summaryMentionsArtist(hit.text, artist: artist) {
-            return hit.text
+            return hit
         }
         if let hit = await wiki.summary(title: album, langs: ["en"], timeout: 5),
            summaryMentionsArtist(hit.text, artist: artist), summaryLooksMusical(hit.text) {
-            return hit.text
+            return hit
         }
         return nil
     }
 
-    private static func fetchArtistSummary(artist: String, dutch: Bool) async -> String? {
+    private static func fetchArtistSummary(artist: String, dutch: Bool) async -> WikipediaClient.Summary? {
         let wiki = WikipediaClient.shared
         let langs = dutch ? ["nl", "en"] : ["en", "nl"]
         if let hit = await wiki.summary(title: artist, langs: langs, timeout: 5),
            summaryLooksMusical(hit.text) {
-            return hit.text
+            return hit
         }
         let candidates: [(String, String)] = dutch
             ? [("band", "nl"), ("band", "en"), ("zanger", "nl"), ("muzikant", "nl"), ("musician", "en"), ("singer", "en")]
@@ -280,7 +382,7 @@ public actor DJHost {
         for (suffix, lang) in candidates {
             if let hit = await wiki.summary(title: "\(artist) (\(suffix))", langs: [lang], timeout: 5),
                summaryLooksMusical(hit.text) {
-                return hit.text
+                return hit
             }
         }
         return nil
@@ -328,113 +430,277 @@ public actor DJHost {
         return markers.contains { lower.contains($0) }
     }
 
-    func line(for track: UnifiedTrackMeta, after previous: UnifiedTrackMeta?, style: Style, dutch: Bool,
-              database: DatabaseManager, now: Date = Date()) async -> Line? {
+    public func line(for track: UnifiedTrackMeta, after previous: UnifiedTrackMeta?, before next: UnifiedTrackMeta? = nil,
+                     style: Style, dutch: Bool, database: DatabaseManager,
+                     zoneID: String = "default", refresh: Bool = false, now: Date = Date()) async -> Line? {
         let day = Int(now.timeIntervalSince1970 / 86_400)
         let tag = EnrichmentConfig.load().cacheTag
         let hostCfgTag = (LLMConfigStore.loadFeatureSettings()[.host] ?? LLMFeatureSetting()).cacheTag
-        let key = [track.id, previous?.id ?? "", style.rawValue, dutch ? "nl" : "en", String(day), "v5", tag, hostCfgTag].joined(separator: "|")
-        if let known = lines[key] { return known }
-        if let running = asking[key] { return await running.value }
+        let personaTag = Self.customPersona
+        let hourBucket = style == .auto ? String(Calendar.current.component(.hour, from: now) / 2) : ""
+        let key = [
+            track.id, previous?.id ?? "", next?.id ?? "", style.rawValue, hourBucket,
+            dutch ? "nl" : "en", String(day), "v6", tag, hostCfgTag, personaTag,
+        ].joined(separator: "|")
+        let previousText = lines[key]?.text
+        if !refresh {
+            if let known = lines[key] { return known }
+            if let running = asking[key] { return await running.value }
+        }
+        let recent = Array((sessionMemory[zoneID] ?? []).suffix(4))
+        let artistKey = TrackIdentity.primaryArtist(track.artist).lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let albumKey = TrackIdentity.cleanTitle(track.album).lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let repeatedArtist = !artistKey.isEmpty && recent.contains { $0.artistKey == artistKey && $0.toldArtist && $0.trackID != track.id }
+        let repeatedAlbum = !albumKey.isEmpty && !OriginalYears.isCollection(track.album) && recent.contains { $0.albumKey == albumKey && $0.toldAlbum && $0.trackID != track.id }
         let ask = self.ask
         let fetchContext = self.fetchContext
+        let avoidLine = refresh ? previousText : nil
         let task = Task<Line?, Never> {
             let heard = await database.timesHeard(track, before: now.addingTimeInterval(-3600))
             let owned = await database.trackCount(artist: track.artist)
-            var facts = Self.facts(track, after: previous, plays: heard.count, last: heard.last, ownedByArtist: owned, dutch: dutch, now: now)
+            let milestones = await database.trackMilestones(track, now: now)
+            let audioMoods = Self.topMoods(from: track)
+            let transition = Self.transitionSummary(from: previous, to: track)
+            var facts = Self.facts(
+                track, after: previous, before: next,
+                plays: heard.count, last: heard.last, first: heard.first,
+                ownedByArtist: owned, yearTopRank: milestones.yearTopRank,
+                isAlbumTopTrack: milestones.isAlbumTopTrack,
+                audioMoods: audioMoods, dutch: dutch, now: now
+            )
             let ctx = await fetchContext(track, style, dutch, database)
             facts.notes = ctx.notes
             if let label = ctx.label, !label.isEmpty { facts.names.append(label) }
-            guard !facts.sentences.isEmpty || !facts.notes.isEmpty || !ctx.factSentences.isEmpty || !ctx.factCards.isEmpty else { return nil }
+            if let next, next.id != track.id {
+                let upNextNote = Self.upNextText(from: track, to: next, dutch: false)
+                facts.notes.append("Up next: \(upNextNote)")
+                facts.names.append(next.title)
+                if !next.artist.isEmpty { facts.names.append(next.artist) }
+            }
+            if !audioMoods.isEmpty {
+                facts.notes.append("Audio mood tags: \(audioMoods.joined(separator: ", "))")
+            }
+            let effectiveStyle = Style.resolve(style: style, plays: heard.count, listeners: ctx.listeners, now: now)
+            guard !facts.sentences.isEmpty || !facts.notes.isEmpty || !ctx.factSentences.isEmpty || !ctx.factCards.isEmpty || !audioMoods.isEmpty || next != nil else { return nil }
             var aiLine: String?
-            if style != .facts {
-                let prompt = Self.prompt(facts, track: track, style: style, dutch: dutch)
+            if effectiveStyle != .facts {
+                let prompt = Self.prompt(
+                    facts, track: track, style: effectiveStyle, dutch: dutch,
+                    customPersona: personaTag,
+                    avoidRepeatedBio: repeatedArtist || repeatedAlbum,
+                    avoidLine: avoidLine
+                )
                 if let said = await ask(prompt.system, prompt.user).map(Self.tidy), Self.isTrue(said, to: facts) {
                     aiLine = said
                 }
             }
-            let cards = Self.buildCards(aiLine: aiLine, style: style, facts: facts, ctx: ctx, dutch: dutch)
+            let cards = Self.buildCards(
+                aiLine: aiLine, style: effectiveStyle, track: track, next: next,
+                audioMoods: audioMoods, facts: facts, ctx: ctx,
+                demoteArtist: repeatedArtist, demoteAlbum: repeatedAlbum, dutch: dutch
+            )
             if let aiLine {
-                return Line(text: aiLine, ai: true, cards: cards)
+                return Line(text: aiLine, ai: true, cards: cards, resolvedStyle: effectiveStyle, transitionSummary: transition)
             }
             if !ctx.factSentences.isEmpty {
                 let combined = Array(facts.sentences.prefix(1)) + Array(ctx.factSentences.prefix(2))
-                return Line(text: combined.joined(separator: " "), ai: false, cards: cards)
+                return Line(text: combined.joined(separator: " "), ai: false, cards: cards, resolvedStyle: effectiveStyle, transitionSummary: transition)
             }
             let fallback = !facts.sentences.isEmpty
                 ? facts.sentences.prefix(2).joined(separator: " ")
-                : facts.notes.prefix(1).joined(separator: " ")
-            return Line(text: fallback, ai: false, cards: cards)
+                : (!cards.isEmpty ? cards[0].text : facts.notes.prefix(1).joined(separator: " "))
+            return Line(text: fallback, ai: false, cards: cards, resolvedStyle: effectiveStyle, transitionSummary: transition)
         }
         asking[key] = task
         let line = await task.value
         asking[key] = nil
-        if lines.count > 500 { lines.removeAll() }
-        lines[key] = line
+        if let line {
+            if lines.count > 500 { lines.removeAll() }
+            lines[key] = line
+            var log = sessionMemory[zoneID] ?? []
+            log.removeAll { $0.trackID == track.id }
+            log.append(SessionNote(
+                artistKey: artistKey,
+                albumKey: albumKey,
+                trackID: track.id,
+                toldArtist: ctxIncludes(line.cards, kind: "biography") || ctxIncludes(line.cards, kind: "artist") || (line.ai && !repeatedArtist),
+                toldAlbum: ctxIncludes(line.cards, kind: "album") || (line.ai && !repeatedAlbum)
+            ))
+            if log.count > 10 { log.removeFirst(log.count - 10) }
+            sessionMemory[zoneID] = log
+        }
         return line
+    }
+
+    private func ctxIncludes(_ cards: [Card], kind: String) -> Bool {
+        cards.contains { $0.kind == kind }
+    }
+
+    private static func topMoods(from track: UnifiedTrackMeta) -> [String] {
+        track.moods
+            .filter { $0.value >= 0.35 }
+            .sorted { $0.value > $1.value }
+            .prefix(2)
+            .map { $0.key.replacingOccurrences(of: "_", with: " ") }
+    }
+
+    static func transitionSummary(from previous: UnifiedTrackMeta?, to track: UnifiedTrackMeta) -> String? {
+        guard let previous, previous.id != track.id else { return nil }
+        var parts: [String] = []
+        if let pb = previous.bpm, pb > 0, let tb = track.bpm, tb > 0 {
+            parts.append("\(Int(pb.rounded())) → \(Int(tb.rounded())) BPM")
+        }
+        if let pk = previous.camelot, !pk.isEmpty, let tk = track.camelot, !tk.isEmpty {
+            parts.append(pk.uppercased() == tk.uppercased() ? tk.uppercased() : "\(pk.uppercased()) → \(tk.uppercased())")
+        }
+        if parts.isEmpty,
+           let py = previous.year, let ty = track.year,
+           !OriginalYears.isCollection(previous.album), !OriginalYears.isCollection(track.album),
+           py != ty {
+            parts.append("\(py) → \(ty)")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private static func upNextText(from track: UnifiedTrackMeta, to next: UnifiedTrackMeta, dutch nl: Bool) -> String {
+        let label = next.artist.isEmpty ? next.title : "\(next.artist) — \(next.title)"
+        let fit = MixFit(from: track, to: next)
+        var extras: [String] = []
+        if let change = fit.tempoChange.map({ Int($0.rounded()) }) {
+            if abs(change) <= 2 {
+                extras.append(nl ? "zelfde tempo" : "same tempo")
+            } else if abs(change) >= 6 {
+                extras.append(nl ? "\(change > 0 ? "+" : "")\(change) BPM" : "\(change > 0 ? "+" : "")\(change) BPM")
+            }
+        }
+        if let key = fit.key {
+            switch key {
+            case "same": extras.append(nl ? "dezelfde toonsoort" : "same key")
+            case "near": extras.append(nl ? "harmonische overgang" : "harmonic mix")
+            default: break
+            }
+        }
+        let suffix = extras.isEmpty ? "" : " (\(extras.joined(separator: ", ")))"
+        return nl ? "Straks: \(label)\(suffix)." : "Up next: \(label)\(suffix)."
     }
 
     private static func styleLabel(_ style: Style, dutch nl: Bool) -> String {
         switch style {
         case .facts: nl ? "Feiten" : "Facts"
+        case .auto: nl ? "Auto" : "Auto"
         case .warm: nl ? "Warm" : "Warm"
         case .expert: nl ? "Verzamelaar" : "Collector"
         case .night: nl ? "Nachtradio" : "Late night"
         }
     }
 
-    static func buildCards(aiLine: String?, style: Style, facts: Facts, ctx: TrackContext, dutch nl: Bool) -> [Card] {
-        var candidates: [Card] = []
+    static func buildCards(aiLine: String?, style: Style, track: UnifiedTrackMeta? = nil, next: UnifiedTrackMeta? = nil,
+                           audioMoods: [String] = [], facts: Facts, ctx: TrackContext,
+                           demoteArtist: Bool = false, demoteAlbum: Bool = false, dutch nl: Bool) -> [Card] {
+        var primary: [Card] = []
+        var wikiAndTrivia: [Card] = []
+        var demoted: [Card] = []
+
         if let aiLine, !aiLine.isEmpty {
-            candidates.append(Card(tag: styleLabel(style, dutch: nl), source: "AI DJ", text: aiLine, ai: true))
+            primary.append(Card(tag: styleLabel(style, dutch: nl), source: "AI DJ", text: aiLine, ai: true, kind: "ai", fullText: aiLine))
         }
         if !facts.sentences.isEmpty {
-            candidates.append(Card(
+            primary.append(Card(
                 tag: nl ? "Jouw bibliotheek" : "Your library",
                 source: "RoonSage",
                 text: facts.sentences.prefix(2).joined(separator: " "),
-                ai: false
+                ai: false,
+                kind: "library",
+                fullText: facts.sentences.joined(separator: " ")
             ))
         }
+        if let track, let next, next.id != track.id {
+            let upText = upNextText(from: track, to: next, dutch: nl)
+            primary.append(Card(
+                tag: nl ? "Straks" : "Up next",
+                source: "Queue",
+                text: upText,
+                ai: false,
+                kind: "up_next",
+                fullText: upText,
+                artists: next.artist.isEmpty ? [] : [TrackIdentity.primaryArtist(next.artist)]
+            ))
+        }
+
+        let hasExternalMood = ctx.factCards.contains { $0.kind == "mood" }
         if !ctx.factCards.isEmpty {
             for fc in ctx.factCards {
-                candidates.append(Card(tag: fc.tag, source: fc.source, text: fc.text, ai: false))
+                let card = Card(tag: fc.tag, source: fc.source, text: fc.text, ai: false,
+                                kind: fc.kind, url: fc.url, fullText: fc.fullText ?? fc.text, artists: fc.artists)
+                if (demoteArtist && (fc.kind == "artist" || fc.kind == "lineup")) || (demoteAlbum && fc.kind == "album") {
+                    demoted.append(card)
+                } else {
+                    primary.append(card)
+                }
             }
         } else {
             for s in ctx.factSentences {
-                candidates.append(Card(tag: nl ? "Muziekfeit" : "Music fact", source: nil, text: s, ai: false))
+                primary.append(Card(tag: nl ? "Muziekfeit" : "Music fact", source: nil, text: s, ai: false, kind: "fact", fullText: s))
             }
         }
+
+        if !hasExternalMood && (!audioMoods.isEmpty || track?.ending != nil) {
+            var parts: [String] = []
+            if !audioMoods.isEmpty {
+                parts.append(nl ? "Klanksfeer: \(audioMoods.joined(separator: ", "))" : "Sonic mood: \(audioMoods.joined(separator: ", "))")
+            }
+            if let ending = track?.ending, !ending.isEmpty {
+                let endLabel: String = ending == "fade" ? (nl ? "zachte fade-out" : "smooth fade-out") : (ending == "cold" ? (nl ? "strak slot" : "cold ending") : ending)
+                parts.append(nl ? "einde: \(endLabel)" : "ending: \(endLabel)")
+            }
+            let text = parts.joined(separator: " · ") + "."
+            primary.append(Card(tag: nl ? "Klank & sfeer" : "Sound & mood", source: "RoonSage", text: text, ai: false, kind: "mood", fullText: text))
+        }
+
         if let songNote = ctx.songNote, !songNote.isEmpty {
-            candidates.append(Card(tag: nl ? "Over het nummer" : "About the song", source: "Wikipedia",
-                                   text: Self.trimExtract(songNote, maxChars: 220), ai: false))
+            wikiAndTrivia.append(Card(tag: nl ? "Over het nummer" : "About the song", source: "Wikipedia",
+                                      text: Self.trimExtract(songNote, maxChars: 220), ai: false,
+                                      kind: "wiki", url: ctx.songURL, fullText: songNote))
         }
         if let albumNote = ctx.albumNote, !albumNote.isEmpty {
-            candidates.append(Card(tag: nl ? "Over het album" : "About the album", source: "Wikipedia",
-                                   text: Self.trimExtract(albumNote, maxChars: 220), ai: false))
+            let card = Card(tag: nl ? "Over het album" : "About the album", source: "Wikipedia",
+                            text: Self.trimExtract(albumNote, maxChars: 220), ai: false,
+                            kind: "album", url: ctx.albumURL, fullText: albumNote)
+            if demoteAlbum { demoted.append(card) } else { wikiAndTrivia.append(card) }
         }
         if let artistNote = ctx.artistNote, !artistNote.isEmpty {
-            candidates.append(Card(tag: nl ? "Over de artiest" : "About the artist", source: "Wikipedia",
-                                   text: Self.trimExtract(artistNote, maxChars: 220), ai: false))
+            let card = Card(tag: nl ? "Over de artiest" : "About the artist", source: "Wikipedia",
+                            text: Self.trimExtract(artistNote, maxChars: 220), ai: false,
+                            kind: "biography", url: ctx.artistURL, fullText: artistNote)
+            if demoteArtist { demoted.append(card) } else { wikiAndTrivia.append(card) }
         }
         for tc in ctx.triviaCards {
-            candidates.append(Card(tag: tc.tag, source: tc.source, text: tc.text, ai: false))
+            let card = Card(tag: tc.tag, source: tc.source, text: tc.text, ai: false,
+                            kind: tc.kind, url: tc.url, fullText: tc.fullText ?? tc.text, artists: tc.artists)
+            if (demoteArtist && tc.kind == "biography") || (demoteAlbum && (tc.kind == "album" || tc.kind == "notes")) {
+                demoted.append(card)
+            } else {
+                wikiAndTrivia.append(card)
+            }
         }
 
         var seen = Set<String>()
         var out: [Card] = []
-        for card in candidates {
+        for card in primary + wikiAndTrivia + demoted {
             let trimmed = card.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted else { continue }
-            out.append(Card(tag: card.tag, source: card.source, text: trimmed, ai: card.ai))
-            if out.count >= 8 { break }
+            out.append(Card(tag: card.tag, source: card.source, text: trimmed, ai: card.ai,
+                            kind: card.kind, url: card.url, fullText: card.fullText ?? trimmed, artists: card.artists))
+            if out.count >= 10 { break }
         }
         return out
     }
 
     // MARK: - Facts
 
-    static func facts(_ t: UnifiedTrackMeta, after previous: UnifiedTrackMeta?, plays: Int, last: Date?, ownedByArtist: Int,
+    static func facts(_ t: UnifiedTrackMeta, after previous: UnifiedTrackMeta?, before next: UnifiedTrackMeta? = nil,
+                      plays: Int, last: Date?, first: Date? = nil, ownedByArtist: Int,
+                      yearTopRank: Int? = nil, isAlbumTopTrack: Bool = false, audioMoods: [String] = [],
                       dutch nl: Bool, now: Date) -> Facts {
         var strong: [String] = [], plain: [String] = []
         let calendar = Calendar.current
@@ -447,6 +713,15 @@ public actor DJHost {
                 plain.append(nl ? "Deze muziek komt uit \(year)." : "This music is from \(year).")
             }
         }
+        if t.isLive {
+            plain.append(nl ? "Een live-opname." : "A live recording.")
+        }
+        if let rank = yearTopRank, (1...10).contains(rank) {
+            strong.append(nl ? "Dit nummer staat op #\(rank) in jouw jaaroverzicht." : "This song is #\(rank) in your year in review.")
+        }
+        if isAlbumTopTrack, !t.album.isEmpty, !OriginalYears.isCollection(t.album) {
+            strong.append(nl ? "Jouw meest gedraaide nummer van \(t.album)." : "Your most-played track from \(t.album).")
+        }
         if plays == 0 {
             strong.append(nl ? "Voor zover RoonSage weet, hoor je dit voor het eerst." : "As far as RoonSage knows, you are hearing this for the first time.")
         } else if let last {
@@ -456,10 +731,35 @@ public actor DJHost {
             let sentence = nl ? "Je hoorde dit al \(times), voor het laatst \(ago)." : "You have heard this \(times) before, last \(ago)."
             if days >= 180 || plays >= 20 { strong.append(sentence) } else { plain.append(sentence) }
         }
+        if let first, plays >= 2, now.timeIntervalSince(first) > 180 * 86_400 {
+            let fmt = DateFormatter()
+            fmt.locale = Locale(identifier: nl ? "nl_NL" : "en_US")
+            fmt.dateFormat = "MMMM yyyy"
+            let label = fmt.string(from: first)
+            plain.append(nl ? "Je draaide dit voor het eerst in \(label)." : "You first played this in \(label).")
+        }
         if ownedByArtist >= 2, !t.artist.isEmpty {
             plain.append(nl ? "In je bibliotheek staan \(ownedByArtist) nummers van \(t.artist)." : "Your library holds \(ownedByArtist) songs by \(t.artist).")
         }
         if let previous, previous.id != t.id {
+            let sameArtist = !t.artist.isEmpty && TrackIdentity.primaryArtist(t.artist).lowercased() == TrackIdentity.primaryArtist(previous.artist).lowercased()
+            let sameAlbum = sameArtist && !t.album.isEmpty && TrackIdentity.cleanTitle(t.album).lowercased() == TrackIdentity.cleanTitle(previous.album).lowercased()
+            if sameAlbum, !OriginalYears.isCollection(t.album) {
+                plain.append(nl ? "Verder op hetzelfde album, \(t.album)." : "Staying on the same album, \(t.album).")
+            } else if sameArtist {
+                plain.append(nl ? "Twee nummers op rij van \(TrackIdentity.primaryArtist(t.artist))." : "Two songs in a row by \(TrackIdentity.primaryArtist(t.artist)).")
+            }
+            if let py = previous.year, let ty = t.year,
+               !OriginalYears.isCollection(previous.album), !OriginalYears.isCollection(t.album),
+               abs(ty - py) >= 15 {
+                let diff = abs(ty - py)
+                let dir = ty < py ? (nl ? "terug" : "back") : (nl ? "vooruit" : "forward")
+                plain.append(nl ? "Een sprong van \(diff) jaar \(dir) in de tijd, van \(py) naar \(ty)." : "A jump of \(diff) years \(dir) in time, from \(py) to \(ty).")
+            }
+            if let pe = previous.energy, let te = t.energy, abs(te - pe) >= 0.30 {
+                let dir = te > pe ? (nl ? "omhoog" : "up") : (nl ? "omlaag" : "down")
+                plain.append(nl ? "De energie schakelt merkbaar \(dir)." : "The energy shifts noticeably \(dir).")
+            }
             let fit = MixFit(from: previous, to: t)
             if let change = fit.tempoChange.map({ Int($0.rounded()) }), let key = fit.key {
                 let same = key == "same"
@@ -472,7 +772,7 @@ public actor DJHost {
                 }
             }
         }
-        return Facts(sentences: strong + plain, names: [t.title, t.artist, t.album, previous?.title ?? "", previous?.artist ?? "", "RoonSage"])
+        return Facts(sentences: strong + plain, names: [t.title, t.artist, t.album, previous?.title ?? "", previous?.artist ?? "", next?.title ?? "", next?.artist ?? "", "RoonSage"])
     }
 
     static func ago(days: Int, dutch nl: Bool) -> String {
@@ -488,15 +788,26 @@ public actor DJHost {
 
     // MARK: - Words
 
-    static func prompt(_ facts: Facts, track: UnifiedTrackMeta, style: Style, dutch: Bool) -> (system: String, user: String) {
+    static func prompt(_ facts: Facts, track: UnifiedTrackMeta, style: Style, dutch: Bool,
+                       customPersona: String = "", avoidRepeatedBio: Bool = false, avoidLine: String? = nil) -> (system: String, user: String) {
         let voice = switch style {
-        case .facts: ""
+        case .facts, .auto: ""
         case .warm: "Warm, enthusiastic and personal, like a knowledgeable music-loving friend telling a cool story behind the record."
         case .expert: "Sharp, insightful and precise, like a seasoned music historian or vinyl collector sharing crisp trivia without showing off."
         case .night: "Quiet, atmospheric and unhurried, like a late-night radio host sharing one intriguing detail before letting the music breathe."
         }
         let hasNotes = !facts.notes.isEmpty
         let lang = dutch ? "Dutch, and address the listener with \"je\"" : "English"
+        var directives = ""
+        if !customPersona.isEmpty {
+            directives += "\nListener style preference: \(customPersona)"
+        }
+        if avoidRepeatedBio {
+            directives += "\nAvoid repeating general artist bio or album overview (already shared earlier in this session). Focus on this specific song's story, credits, transition, mood, or listener memory instead — keep it fresh and concise."
+        }
+        if let avoidLine, !avoidLine.isEmpty {
+            directives += "\nTell a completely different angle than this previous intro: \(avoidLine)"
+        }
         let system: String
         var user = "Song: \(track.title)\nArtist: \(track.artist)\n"
         if !track.album.isEmpty { user += "Album: \(track.album)\n" }
@@ -506,7 +817,7 @@ public actor DJHost {
                 Write in \(lang). Write 2 to 3 natural sentences (roughly 35 to 65 words). No greeting, no emoji, no quotation marks.
                 Lead with the most interesting real fact from Background notes (about the song, the album, the artist or the label), and optionally weave in one Listener library fact if it adds warmth or context.
                 Use ONLY the facts provided below. Never invent years, chart positions, sales figures, studio locations, people or trivia that are not in the notes.
-                Only write numbers as digits if those exact digits appear in the notes; keep written-out ordinals like fifth/fourth as words (e.g. vijfde/vierde).
+                Only write numbers as digits if those exact digits appear in the notes; keep written-out ordinals like fifth/fourth as words (e.g. vijfde/vierde).\(directives)
                 """
             user += "Background notes:\n" + facts.notes.map { "- \($0)" }.joined(separator: "\n")
             if !facts.sentences.isEmpty {
@@ -517,7 +828,7 @@ public actor DJHost {
                 You are a radio host who says one or two short lines at the start of a song. Voice: \(voice)
                 Write in \(lang). One or two sentences, at most 35 words. No greeting, no emoji, no quotation marks.
                 Use only the facts you get. Never add anything you know about the song, the artist, its lyrics, its sound or its history.
-                Write every number in digits, exactly as given. Leave out facts that do not help the line.
+                Write every number in digits, exactly as given. Leave out facts that do not help the line.\(directives)
                 """
             user += "Facts:\n" + facts.sentences.map { "- \($0)" }.joined(separator: "\n")
         }
@@ -528,13 +839,61 @@ public actor DJHost {
         s.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"“”„")))
     }
 
+    /// Extracts canonical numeric values so localized formatting (`50.000` vs `50k`, `1,2 mln` vs `1.2M`)
+    /// and decades derived from 4-digit years (`1984` -> `80`/`1980`) pass without admitting invented numbers.
+    private static func extractNumbers(_ s: String, expandDerivatives: Bool) -> Set<String> {
+        var result = Set<String>()
+        var remainder = s
+
+        // Scaled counts: "50k", "1.2M", "2,3 mln", "2,3 miljoen", "1.5 million"
+        let scaledPattern = try? NSRegularExpression(pattern: #"(\d+(?:[.,]\d+)?)\s*(k|mln|miljoen|million|m)\b"#, options: .caseInsensitive)
+        if let scaledPattern {
+            let ns = remainder as NSString
+            let matches = scaledPattern.matches(in: remainder, range: NSRange(location: 0, length: ns.length))
+            for m in matches.reversed() {
+                let numStr = ns.substring(with: m.range(at: 1)).replacingOccurrences(of: ",", with: ".")
+                let unit = ns.substring(with: m.range(at: 2)).lowercased()
+                if let val = Double(numStr) {
+                    let mult: Double = (unit == "k") ? 1_000 : 1_000_000
+                    result.insert(String(Int((val * mult).rounded())))
+                }
+                remainder = (remainder as NSString).replacingCharacters(in: m.range, with: " ")
+            }
+        }
+
+        // Thousands-grouped integers: "50.000", "2,340,000"
+        let groupedPattern = try? NSRegularExpression(pattern: #"\b\d{1,3}(?:[.,]\d{3})+\b"#)
+        if let groupedPattern {
+            let ns = remainder as NSString
+            let matches = groupedPattern.matches(in: remainder, range: NSRange(location: 0, length: ns.length))
+            for m in matches.reversed() {
+                let raw = ns.substring(with: m.range)
+                result.insert(raw.filter(\.isNumber))
+                remainder = (remainder as NSString).replacingCharacters(in: m.range, with: " ")
+            }
+        }
+
+        // Plain integer runs (including "'80" / "80s" -> "80")
+        for token in remainder.split(whereSeparator: { !$0.isNumber }) {
+            let num = String(token)
+            result.insert(num)
+            if expandDerivatives, num.count == 4, let year = Int(num), (1900...2099).contains(year) {
+                let decade = (year / 10) * 10
+                result.insert(String(decade))
+                result.insert(String(format: "%02d", decade % 100))
+            }
+        }
+        return result
+    }
+
     /// Whether a line stays with the facts, as far as that can be checked: every number has to be grounded,
     /// and when there are no editorial background notes every capitalized name has to be present verbatim too.
     static func isTrue(_ line: String, to facts: Facts) -> Bool {
         guard (15...520).contains(line.count) else { return false }
         let source = (facts.sentences + facts.notes + facts.names).joined(separator: " ")
-        func numbers(_ s: String) -> Set<String> { Set(s.split { !$0.isNumber }.map(String.init)) }
-        guard numbers(line).isSubset(of: numbers(source)) else { return false }
+        let allowed = extractNumbers(source, expandDerivatives: true)
+        let claimed = extractNumbers(line, expandDerivatives: false)
+        guard claimed.isSubset(of: allowed) else { return false }
         guard facts.notes.isEmpty else { return true }
         func words(_ s: String) -> [String] { s.split { !$0.isLetter && !$0.isNumber }.map(String.init) }
         let known = Set(words(source).map { $0.lowercased() })
@@ -573,22 +932,135 @@ extension DatabaseManager {
         }) ?? (nil, [])
     }
 
-    /// How often a song was heard and when last, not counting what plays now.
-    func timesHeard(_ t: UnifiedTrackMeta, before: Date) async -> (count: Int, last: Date?) {
+    /// How often a song was heard, when last and when first, across both Roon history and imported listens.
+    func timesHeard(_ t: UnifiedTrackMeta, before: Date) async -> (count: Int, last: Date?, first: Date?) {
         (try? await pool.read { db in
             let iso = ISO8601DateFormatter()
-            let r = try Row.fetchOne(db, sql: """
-                SELECT COUNT(*) AS n, MAX(played_at) AS last FROM listening_history
-                WHERE artist = ? COLLATE NOCASE AND title = ? COLLATE NOCASE AND played_at < ?
-                """, arguments: [t.artist, t.title, iso.string(from: before)])
-            return (r?["n"] ?? 0, (r?["last"] as String?).flatMap { iso.date(from: $0) })
-        }) ?? (0, nil)
+            let cutoff = iso.string(from: before)
+            let r: Row?
+            if let fetched = try? Row.fetchOne(db, sql: """
+                SELECT COUNT(*) AS n, MAX(played_at) AS last, MIN(played_at) AS first FROM (
+                    SELECT played_at FROM listening_history
+                    WHERE artist = ? COLLATE NOCASE AND title = ? COLLATE NOCASE AND played_at < ?
+                    UNION ALL
+                    SELECT played_at FROM imported_listens
+                    WHERE include_in_stats = 1 AND artist = ? COLLATE NOCASE AND title = ? COLLATE NOCASE AND played_at < ?
+                )
+                """, arguments: [t.artist, t.title, cutoff, t.artist, t.title, cutoff]) {
+                r = fetched
+            } else {
+                r = try Row.fetchOne(db, sql: """
+                    SELECT COUNT(*) AS n, MAX(played_at) AS last, MIN(played_at) AS first FROM listening_history
+                    WHERE artist = ? COLLATE NOCASE AND title = ? COLLATE NOCASE AND played_at < ?
+                    """, arguments: [t.artist, t.title, cutoff])
+            }
+            return (
+                r?["n"] ?? 0,
+                (r?["last"] as String?).flatMap { iso.date(from: $0) },
+                (r?["first"] as String?).flatMap { iso.date(from: $0) }
+            )
+        }) ?? (0, nil, nil)
     }
 
+    /// Counts distinct tracks by this artist, including collaborations where the primary artist matches.
     func trackCount(artist: String) async -> Int {
-        guard !artist.isEmpty else { return 0 }
+        let primary = TrackIdentity.primaryArtist(artist).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !primary.isEmpty else { return 0 }
         return (try? await pool.read { db in
-            try Int.fetchOne(db, sql: "SELECT COUNT(DISTINCT match_key) FROM tracks WHERE artist = ?", arguments: [artist]) ?? 0
+            let escaped = primary
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "%", with: "\\%")
+                .replacingOccurrences(of: "_", with: "\\_")
+            return try Int.fetchOne(db, sql: """
+                SELECT COUNT(DISTINCT match_key) FROM tracks
+                WHERE artist = ? COLLATE NOCASE
+                   OR artist = ? COLLATE NOCASE
+                   OR artist LIKE ? ESCAPE '\\' COLLATE NOCASE
+                   OR artist LIKE ? ESCAPE '\\' COLLATE NOCASE
+                   OR artist LIKE ? ESCAPE '\\' COLLATE NOCASE
+                   OR artist LIKE ? ESCAPE '\\' COLLATE NOCASE
+                   OR artist LIKE ? ESCAPE '\\' COLLATE NOCASE
+                """, arguments: [
+                    artist,
+                    primary,
+                    "\(escaped) feat.%",
+                    "\(escaped) ft.%",
+                    "\(escaped) & %",
+                    "\(escaped), %",
+                    "% & \(escaped)",
+                ]) ?? 0
         }) ?? 0
+    }
+
+    /// Personal listening milestones: current-year Top 10 rank and whether this is the user's most-played track on the album.
+    func trackMilestones(_ t: UnifiedTrackMeta, now: Date) async -> (yearTopRank: Int?, isAlbumTopTrack: Bool) {
+        guard !t.artist.isEmpty, !t.title.isEmpty else { return (nil, false) }
+        return (try? await pool.read { db in
+            let year = Calendar(identifier: .gregorian).component(.year, from: now)
+            let yearPrefix = "\(year)-%"
+            let topRows: [Row]
+            if let combined = try? Row.fetchAll(db, sql: """
+                SELECT LOWER(artist) AS a, LOWER(title) AS t, COUNT(*) AS c FROM (
+                    SELECT artist, title, played_at FROM listening_history WHERE played_at LIKE ?
+                    UNION ALL
+                    SELECT artist, title, played_at FROM imported_listens WHERE include_in_stats = 1 AND played_at LIKE ?
+                )
+                GROUP BY LOWER(artist), LOWER(title)
+                ORDER BY c DESC
+                LIMIT 10
+                """, arguments: [yearPrefix, yearPrefix]) {
+                topRows = combined
+            } else {
+                topRows = try Row.fetchAll(db, sql: """
+                    SELECT LOWER(artist) AS a, LOWER(title) AS t, COUNT(*) AS c FROM listening_history
+                    WHERE played_at LIKE ?
+                    GROUP BY LOWER(artist), LOWER(title)
+                    ORDER BY c DESC
+                    LIMIT 10
+                    """, arguments: [yearPrefix])
+            }
+            let targetArtist = t.artist.lowercased()
+            let targetTitle = t.title.lowercased()
+            var rank: Int?
+            for (idx, row) in topRows.enumerated() {
+                if (row["a"] as String?) == targetArtist && (row["t"] as String?) == targetTitle {
+                    rank = idx + 1
+                    break
+                }
+            }
+
+            var isAlbumTop = false
+            if !t.album.isEmpty, !OriginalYears.isCollection(t.album) {
+                let albumTracks = try Int.fetchOne(db, sql: """
+                    SELECT COUNT(DISTINCT match_key) FROM tracks
+                    WHERE artist = ? COLLATE NOCASE AND album = ? COLLATE NOCASE
+                    """, arguments: [t.artist, t.album]) ?? 0
+                if albumTracks >= 3 {
+                    let albumPlays: [Row]
+                    if let combined = try? Row.fetchAll(db, sql: """
+                        SELECT LOWER(h.title) AS t, COUNT(*) AS c FROM (
+                            SELECT artist, title FROM listening_history
+                            UNION ALL
+                            SELECT artist, title FROM imported_listens WHERE include_in_stats = 1
+                        ) h
+                        JOIN tracks tr ON tr.artist = h.artist COLLATE NOCASE AND tr.title = h.title COLLATE NOCASE
+                        WHERE tr.artist = ? COLLATE NOCASE AND tr.album = ? COLLATE NOCASE
+                        GROUP BY LOWER(h.title)
+                        ORDER BY c DESC
+                        LIMIT 1
+                        """, arguments: [t.artist, t.album]) {
+                        albumPlays = combined
+                    } else {
+                        albumPlays = []
+                    }
+                    if let top = albumPlays.first,
+                       (top["t"] as String?) == targetTitle,
+                       (top["c"] as Int? ?? 0) >= 3 {
+                        isAlbumTop = true
+                    }
+                }
+            }
+            return (rank, isAlbumTop)
+        }) ?? (nil, false)
     }
 }

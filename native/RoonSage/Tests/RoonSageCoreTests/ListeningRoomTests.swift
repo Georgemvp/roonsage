@@ -870,6 +870,7 @@ final class ListeningRoomTests: XCTestCase {
                 discogsEnabled: false, lastfmEnabled: false,
                 deezerEnabled: true, audioDBEnabled: false, geniusEnabled: true
             ))
+            try await add(99, artist: "Supertramp", album: "Breakfast in America", year: 1979)
             await db.upsertArtistEnrichment(ArtistEnrichment(
                 artistKey: "dire straits", artistName: "Dire Straits",
                 country: "GB", area: "Deptford", beginYear: 1977, endYear: 1995,
@@ -896,6 +897,165 @@ final class ListeningRoomTests: XCTestCase {
             XCTAssertTrue(tags.contains("Artiest"))
             XCTAssertTrue(tags.contains("Opname"))
             XCTAssertTrue(tags.contains("Populariteit"))
+            XCTAssertTrue(tags.contains("Verwant in bibliotheek"))
+        }
+    }
+
+    func testDJHostIsTrueAcceptsLocalizedCountsAndDerivedDecadesWhileRejectingInventedNumbers() {
+        let notes = [
+            "Een minder bekende parel met 50k luisteraars op Last.fm.",
+            "Popular band with 2.3M fans on Deezer.",
+            "Recorded in 1984 during a winter session.",
+        ]
+        let facts = DJHost.Facts(sentences: ["Deze muziek komt uit 1984."], notes: notes, names: ["Dogs", "Pink Floyd", "Last.fm", "Deezer"])
+        XCTAssertTrue(DJHost.isTrue("Een echte parel met 50.000 luisteraars en het beste geluid uit de jaren 80.", to: facts))
+        XCTAssertTrue(DJHost.isTrue("Met 2,3 miljoen fans op Deezer is dit een opvallend stuk uit 1984.", to: facts))
+        XCTAssertFalse(DJHost.isTrue("Deze plaat verscheen al in 1972 met 50.000 luisteraars.", to: facts))
+        XCTAssertFalse(DJHost.isTrue("Dit nummer haalde nummer 3 in de hitlijsten in 1984.", to: facts))
+    }
+
+    func testDJHostTimesHeardIncludesImportedListensAndPrimaryArtistCount() async throws {
+        let songTrack = UnifiedTrackMeta(id: "plex::100", title: "Get Lucky", artist: "Daft Punk feat. Pharrell Williams", album: "Random Access Memories", year: 2013)
+        try await db.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO tracks (id, title, artist, album, album_key, year, is_live, match_key, source)
+                VALUES ('plex::100', 'Get Lucky', 'Daft Punk feat. Pharrell Williams', 'Random Access Memories', 'plex::aram', 2013, 0, 'mk-100', 'plex'),
+                       ('plex::101', 'Instant Crush', 'Daft Punk & Julian Casablancas', 'Random Access Memories', 'plex::aram', 2013, 0, 'mk-101', 'plex'),
+                       ('plex::102', 'One More Time', 'Daft Punk', 'Discovery', 'plex::adisc', 2001, 0, 'mk-102', 'plex')
+                """)
+            try db.execute(sql: """
+                INSERT INTO imported_listens (source, title, artist, album, played_at, include_in_stats)
+                VALUES ('spotify', 'Get Lucky', 'Daft Punk feat. Pharrell Williams', 'Random Access Memories', '2025-05-10T10:00:00Z', 1),
+                       ('spotify', 'Get Lucky', 'Daft Punk feat. Pharrell Williams', 'Random Access Memories', '2026-01-12T18:30:00Z', 1)
+                """)
+        }
+        let heard = await db.timesHeard(songTrack, before: now)
+        XCTAssertEqual(heard.count, 2)
+        XCTAssertNotNil(heard.first)
+        XCTAssertNotNil(heard.last)
+        let owned = await db.trackCount(artist: "Daft Punk feat. Pharrell Williams")
+        XCTAssertEqual(owned, 3)
+
+        let facts = DJHost.facts(songTrack, after: nil, plays: heard.count, last: heard.last, first: heard.first, ownedByArtist: owned, dutch: true, now: now)
+        XCTAssertFalse(facts.sentences.joined().contains("hoor je dit voor het eerst"))
+        XCTAssertTrue(facts.sentences.joined().contains("voor het eerst in"))
+        XCTAssertTrue(facts.sentences.joined().contains("2 keer"))
+    }
+
+    func testDJHostSessionMemoryAvoidsRepetitionAndRefreshGeneratesFreshLine() async throws {
+        actor PromptBox {
+            var systems: [String] = []
+            func append(_ s: String) { systems.append(s) }
+        }
+        let box = PromptBox()
+        let t1 = UnifiedTrackMeta(id: "plex::201", title: "Time", artist: "Pink Floyd", album: "The Dark Side of the Moon", year: 1973)
+        let t2 = UnifiedTrackMeta(id: "plex::202", title: "Money", artist: "Pink Floyd", album: "The Dark Side of the Moon", year: 1973)
+        let host = DJHost(
+            ask: { sys, _ in
+                await box.append(sys)
+                return "Deze muziek uit 1973 blijft nog altijd even sterk klinken in jouw sessie."
+            },
+            fetchContext: { _, _, _, _ in
+                DJHost.TrackContext(
+                    albumNote: "The Dark Side of the Moon is a 1973 studio album by Pink Floyd.",
+                    artistNote: "Pink Floyd were an English rock band formed in London."
+                )
+            }
+        )
+        let first = await host.line(for: t1, after: nil, style: .warm, dutch: true, database: db, zoneID: "living", now: now)
+        XCTAssertEqual(first?.ai, true)
+        let second = await host.line(for: t2, after: t1, style: .warm, dutch: true, database: db, zoneID: "living", now: now)
+        XCTAssertEqual(second?.ai, true)
+        let refreshed = await host.line(for: t2, after: t1, style: .warm, dutch: true, database: db, zoneID: "living", refresh: true, now: now)
+        XCTAssertEqual(refreshed?.ai, true)
+
+        let prompts = await box.systems
+        XCTAssertEqual(prompts.count, 3)
+        XCTAssertTrue(prompts[1].contains("Avoid repeating general artist bio or album overview"))
+        XCTAssertTrue(prompts[2].contains("different angle"))
+
+        // Second track from same album/artist demotes repeated album/biography cards below library card.
+        let kinds = (second?.cards ?? []).map(\.kind)
+        if let libIdx = kinds.firstIndex(of: "library"), let bioIdx = kinds.firstIndex(of: "biography") {
+            XCTAssertLessThan(libIdx, bioIdx)
+        }
+    }
+
+    func testDJHostAdaptiveStyleCustomPersonaUpNextAndEnrichedLinks() async throws {
+        let prevPersona = DJHost.customPersona
+        defer { DJHost.customPersona = prevPersona }
+        DJHost.customPersona = "Focus on studio craft and analog gear."
+
+        let nightDate = Calendar.current.date(bySettingHour: 23, minute: 15, second: 0, of: now)!
+        let dayDate = Calendar.current.date(bySettingHour: 11, minute: 15, second: 0, of: now)!
+        XCTAssertEqual(DJHost.Style.resolve(style: .auto, plays: 10, listeners: 200_000, now: nightDate), .night)
+        XCTAssertEqual(DJHost.Style.resolve(style: .auto, plays: 0, listeners: 200_000, now: dayDate), .expert)
+        XCTAssertEqual(DJHost.Style.resolve(style: .auto, plays: 10, listeners: 15_000, now: dayDate), .expert)
+        XCTAssertEqual(DJHost.Style.resolve(style: .auto, plays: 10, listeners: 200_000, now: dayDate), .warm)
+
+        let bundle = EnrichedFactBundle(
+            artist: ArtistEnrichment(artistKey: "pink floyd", artistName: "Pink Floyd", mbid: "83d91898-7763-47d7-b03b-b92132375c47", area: "London", beginYear: 1965, lastfmListeners: 4_000_000),
+            album: AlbumEnrichment(albumKey: "pink floyd|animals", artistName: "Pink Floyd", albumTitle: "Animals", mbReleaseGroupMBID: "rg-123", discogsReleaseID: 999, discogsLabel: "Harvest", discogsNotes: String(repeating: "Original UK pressing recorded at Britannia Row Studios. ", count: 8)),
+            song: SongEnrichment(songKey: "pink floyd|dogs", artistName: "Pink Floyd", songTitle: "Dogs", geniusSongID: 4242, geniusRecordingLocation: "Britannia Row"),
+            similarInLibrary: ["King Crimson", "Camel"]
+        )
+        let fCards = bundle.factCards(dutch: true)
+        let simCard = try XCTUnwrap(fCards.first(where: { $0.kind == "similar" }))
+        XCTAssertEqual(simCard.artists, ["King Crimson", "Camel"])
+        XCTAssertEqual(fCards.first(where: { $0.kind == "artist" })?.url, "https://musicbrainz.org/artist/83d91898-7763-47d7-b03b-b92132375c47")
+        XCTAssertEqual(fCards.first(where: { $0.kind == "release" })?.url, "https://www.discogs.com/release/999")
+        XCTAssertEqual(fCards.first(where: { $0.kind == "recording" })?.url, "https://genius.com/songs/4242")
+        let notesCard = try XCTUnwrap(bundle.triviaCards(dutch: true).first(where: { $0.kind == "notes" }))
+        XCTAssertGreaterThan((notesCard.fullText ?? "").count, notesCard.text.count)
+
+        actor Capture { var sys = ""; func set(_ s: String) { sys = s } }
+        let cap = Capture()
+        let prev = UnifiedTrackMeta(id: "plex::301", title: "Pigs", artist: "Pink Floyd", album: "Animals", year: 1977, bpm: 100, camelot: "8A")
+        let cur = UnifiedTrackMeta(id: "plex::302", title: "Dogs", artist: "Pink Floyd", album: "Animals", year: 1977, bpm: 102, camelot: "8A")
+        let next = UnifiedTrackMeta(id: "plex::303", title: "Sheep", artist: "Pink Floyd", album: "Animals", year: 1977, bpm: 120, camelot: "9A")
+        let host = DJHost(ask: { sys, _ in await cap.set(sys); return "Deze muziek uit 1977 neemt je mee naar het volgende nummer Sheep." })
+        let line = await host.line(for: cur, after: prev, before: next, style: .auto, dutch: true, database: db, now: dayDate)
+        let capturedSys = await cap.sys
+        XCTAssertTrue(capturedSys.contains("Focus on studio craft and analog gear."))
+        XCTAssertEqual(line?.transitionSummary, "100 → 102 BPM · 8A")
+        XCTAssertTrue((line?.cards ?? []).contains { $0.kind == "up_next" && $0.text.contains("Sheep") })
+    }
+
+    func testDJHostRouteAcceptsPreviousNextAndRefreshParams() async throws {
+        try await withSavedEnrichmentDefaults {
+            EnrichmentConfig.save(EnrichmentConfig(
+                mode: .off, scope: .all, ttlDays: 0,
+                wikipediaEnabled: false, musicBrainzEnabled: false,
+                discogsEnabled: false, lastfmEnabled: false,
+                deezerEnabled: false, audioDBEnabled: false, geniusEnabled: false
+            ))
+            let rows: [(Int, String, String, Int, Double, String)] = [
+                (401, "Artist A", "Alb A", 1990, 118, "8A"),
+                (402, "Artist B", "Alb B", 2020, 120, "8A"),
+                (403, "Artist C", "Alb C", 2022, 126, "9A"),
+            ]
+            try await db.pool.write { db in
+                for (n, artist, album, year, bpm, key) in rows {
+                    let mk = TrackIdentity.matchKey(artist: artist, album: nil, title: "Song \(n)")
+                    try db.execute(sql: """
+                        INSERT INTO tracks (id, title, artist, album, album_key, year, is_live, match_key, source)
+                        VALUES (?, ?, ?, ?, ?, ?, 0, ?, 'plex')
+                        """, arguments: ["plex::\(n)", "Song \(n)", artist, album, "plex::a\(album)", year, mk])
+                    try db.execute(sql: """
+                        INSERT INTO track_audio_features (match_key, bpm, camelot, energy) VALUES (?, ?, ?, 0.5)
+                        """, arguments: [mk, bpm, key])
+                }
+            }
+
+            let res = try await call(
+                "GET",
+                "/api/dj/host?style=facts&lang=nl&title=Song%20402&artist=Artist%20B&previous_title=Song%20401&previous_artist=Artist%20A&next_title=Song%20403&next_artist=Artist%20C&zone=kitchen&refresh=1"
+            )
+            XCTAssertEqual(res["resolved_style"] as? String, "facts")
+            XCTAssertEqual(res["transition"] as? String, "118 → 120 BPM · 8A")
+            let cards = try XCTUnwrap(res["cards"] as? [[String: Any]])
+            XCTAssertTrue(cards.contains { ($0["kind"] as? String) == "up_next" })
+            XCTAssertTrue(cards.allSatisfy { $0["kind"] is String && $0["full_text"] != nil && $0["artists"] is [String] })
         }
     }
 

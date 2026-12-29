@@ -266,8 +266,9 @@ extension UnifiedAPIRouter {
         guard path == "/api/roon" || path.hasPrefix("/api/roon/") else { return nil }
 
         if method == "GET", path == "/api/roon" || path == "/api/roon/now" {
-            let (zones, connected) = await MainActor.run {
-                (RoonClient.shared.zonesWithLiveSeek, RoonClient.shared.connectionState.isConnected)
+            let (zones, connected, queueZone, queueItems) = await MainActor.run {
+                let c = RoonClient.shared
+                return (c.zonesWithLiveSeek, c.connectionState.isConnected, c.queueZoneID, c.queueItems)
             }
             if path == "/api/roon" {
                 return Self.jsonResponse([
@@ -289,6 +290,26 @@ extension UnifiedAPIRouter {
                 guard let np = z.nowPlaying, !np.title.isEmpty else { continue }
                 let track = await database.libraryTrack(artist: np.artist, title: np.title)
                 let roonArtKey: String? = np.imageKey.flatMap { $0.isEmpty ? nil : "roon-img::\($0)" }
+                var upNextDict: Any = NSNull()
+                if queueZone == z.id, queueItems.count > 1 {
+                    let nextItem = queueItems[1]
+                    let parts = (nextItem.subtitle ?? "")
+                        .components(separatedBy: " • ")
+                        .flatMap { $0.components(separatedBy: " - ") }
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                    let nextArtist = parts.first
+                    let nextAlbum = parts.count > 1 ? parts[1] : nil
+                    let nextTrack = await database.libraryTrack(artist: nextArtist, title: nextItem.title)
+                    let nextArtKey = nextTrack?.albumKey ?? nextItem.imageKey.flatMap { $0.isEmpty ? nil : "roon-img::\($0)" }
+                    upNextDict = [
+                        "title": nextItem.title,
+                        "artist": nextArtist ?? "",
+                        "album": nextAlbum ?? "",
+                        "rating_key": Self.orNull(nextTrack?.id),
+                        "art_key": Self.orNull(nextArtKey),
+                    ] as [String: Any]
+                }
                 rows.append([
                     "zone_id": z.id, "zone": z.displayName, "display_name": z.displayName, "state": z.state.rawValue,
                     "title": np.title, "artist": np.artist ?? "", "album": np.album ?? "",
@@ -297,6 +318,7 @@ extension UnifiedAPIRouter {
                     "image_key": Self.orNull(np.imageKey),
                     "art_key": Self.orNull(track?.albumKey ?? roonArtKey),
                     "volume": Self.volumeDict(z),
+                    "up_next": upNextDict,
                 ])
             }
             return Self.jsonResponse(["zones": rows])

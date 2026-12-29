@@ -8,6 +8,7 @@ const VOLUME = 'roonsage_volume';
 const audio = new Audio();
 audio.preload = 'auto';
 let queue = [], at = 0, loaded = null, small = false, misses = 0, heard = 0, lastTime = 0, lastWall = 0, startedAt = 0, counted = false;
+let baseVolume = 1, duckFactor = 1, duckTimer = null;
 let onChange = () => {};
 
 /// iOS leaves the volume to the buttons on the phone: setting it there does nothing.
@@ -16,14 +17,19 @@ probe.volume = 0.5;
 const hasVolume = probe.volume === 0.5;
 try {
   const kept = Number(localStorage.getItem(VOLUME) ?? 1);
-  if (hasVolume && kept >= 0 && kept <= 1) audio.volume = kept;
+  if (hasVolume && kept >= 0 && kept <= 1) { baseVolume = kept; audio.volume = kept; }
 } catch (_) { /* session only */ }
+
+const applyVolume = () => {
+  if (!hasVolume) return;
+  audio.volume = Math.max(0, Math.min(1, baseVolume * duckFactor));
+};
 
 export function onDevice(fn) { onChange = fn; }
 
 export const deviceZone = () => ({
   id: DEVICE, name: t('device.name'), state: loaded && !audio.paused ? 'playing' : 'paused',
-  volume: hasVolume ? { min: 0, max: 100, step: 1, value: Math.round(audio.volume * 100) } : null,
+  volume: hasVolume ? { min: 0, max: 100, step: 1, value: Math.round(baseVolume * 100) } : null,
 });
 
 const lengthOf = (tr) => (Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (tr.duration_ms || 0) / 1000);
@@ -31,6 +37,46 @@ const lengthOf = (tr) => (Number.isFinite(audio.duration) && audio.duration > 0 
 export function deviceTrack() {
   if (!loaded) return undefined;
   return { ...loaded, zone_id: DEVICE, art_key: loaded.album_key || loaded.rating_key, length: lengthOf(loaded), position: audio.currentTime };
+}
+
+export function deviceNextTrack() {
+  const next = queue[at + 1];
+  if (!next) return null;
+  return {
+    title: next.title || '',
+    artist: next.artist || '',
+    album: next.album || '',
+    rating_key: next.rating_key || null,
+    art_key: next.album_key || next.rating_key || null,
+  };
+}
+
+/// Smoothly dips browser playback volume while the DJ host speaks, without overwriting the saved volume.
+export function setDeviceDuck(active) {
+  if (!hasVolume) return;
+  const target = active ? 0.25 : 1;
+  clearInterval(duckTimer);
+  duckTimer = null;
+  if (Math.abs(duckFactor - target) < 0.01) {
+    duckFactor = target;
+    applyVolume();
+    return;
+  }
+  const start = duckFactor;
+  const steps = 10;
+  let stepIdx = 0;
+  duckTimer = setInterval(() => {
+    stepIdx += 1;
+    const p = stepIdx / steps;
+    duckFactor = start + (target - start) * p;
+    applyVolume();
+    if (stepIdx >= steps) {
+      duckFactor = target;
+      applyVolume();
+      clearInterval(duckTimer);
+      duckTimer = null;
+    }
+  }, 25);
 }
 
 /// Safari only lets a player start inside a tap. The tracks still have to be fetched then, so a short silence goes first.
@@ -91,9 +137,10 @@ export function deviceControl(action) {
 }
 
 export function deviceVolume(how, value) {
-  const now = audio.volume * 100;
-  audio.volume = Math.max(0, Math.min(100, how === 'relative' ? now + value * 5 : value)) / 100;
-  try { localStorage.setItem(VOLUME, String(audio.volume)); } catch (_) { /* session only */ }
+  const now = baseVolume * 100;
+  baseVolume = Math.max(0, Math.min(100, how === 'relative' ? now + value * 5 : value)) / 100;
+  applyVolume();
+  try { localStorage.setItem(VOLUME, String(baseVolume)); } catch (_) { /* session only */ }
 }
 
 export const pauseDevice = () => { if (loaded) audio.pause(); };

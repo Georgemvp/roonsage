@@ -13,29 +13,59 @@ extension UnifiedAPIRouter {
         }
 
         if method == "GET", path == "/api/dj/host" {
-            let ids = [query["key"], query["previous"]].map { TrackKey.internalID($0 ?? "") }
-            let byID = await database.unifiedTracks(ids: ids.filter { !$0.isEmpty })
-            var track = byID[ids[0]]
-            if track == nil {
-                let rawTitle = (query["title"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                if !rawTitle.isEmpty {
-                    let rawArtist = (query["artist"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                    let rawAlbum = (query["album"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                    if let hit = await database.libraryTrack(artist: rawArtist.isEmpty ? nil : rawArtist, title: rawTitle) {
-                        track = hit
-                    } else {
-                        let syntheticID = "live::\(TrackIdentity.normalise(rawArtist))|\(TrackIdentity.normalise(rawTitle))"
-                        track = UnifiedTrackMeta(id: syntheticID, title: rawTitle, artist: rawArtist, album: rawAlbum)
-                    }
+            let keys = [query["key"], query["previous"], query["next"]].map { TrackKey.internalID($0 ?? "") }
+            let byID = await database.unifiedTracks(ids: keys.filter { !$0.isEmpty })
+
+            func resolveTrack(keyID: String, titleKey: String, artistKey: String, albumKey: String) async -> UnifiedTrackMeta? {
+                if !keyID.isEmpty, let hit = byID[keyID] { return hit }
+                let rawTitle = (query[titleKey] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !rawTitle.isEmpty else { return nil }
+                let rawArtist = (query[artistKey] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let rawAlbum = (query[albumKey] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if let hit = await database.libraryTrack(artist: rawArtist.isEmpty ? nil : rawArtist, title: rawTitle) {
+                    return hit
                 }
+                let syntheticID = "live::\(TrackIdentity.normalise(rawArtist))|\(TrackIdentity.normalise(rawTitle))"
+                return UnifiedTrackMeta(id: syntheticID, title: rawTitle, artist: rawArtist, album: rawAlbum)
             }
-            guard let resolved = track else { return Self.jsonResponse(["text": NSNull(), "ai": false]) }
+
+            guard let resolved = await resolveTrack(keyID: keys[0], titleKey: "title", artistKey: "artist", albumKey: "album") else {
+                return Self.jsonResponse(["text": NSNull(), "ai": false, "resolved_style": NSNull(), "transition": NSNull(), "cards": []])
+            }
+            let prevTrack = await resolveTrack(keyID: keys[1], titleKey: "previous_title", artistKey: "previous_artist", albumKey: "previous_album")
+            let nextTrack = await resolveTrack(keyID: keys[2], titleKey: "next_title", artistKey: "next_artist", albumKey: "next_album")
             let style = query["style"].flatMap(DJHost.Style.init) ?? .facts
-            let line = await host.line(for: resolved, after: byID[ids[1]], style: style, dutch: query["lang"] == "nl", database: database)
+            let zoneID = (query["zone"] ?? "default").trimmingCharacters(in: .whitespacesAndNewlines)
+            let refresh = query["refresh"] == "1" || query["refresh"] == "true"
+            let line = await host.line(
+                for: resolved,
+                after: prevTrack,
+                before: nextTrack,
+                style: style,
+                dutch: query["lang"] == "nl",
+                database: database,
+                zoneID: zoneID.isEmpty ? "default" : zoneID,
+                refresh: refresh
+            )
             let cards: [[String: Any]] = line?.cards.map { c in
-                ["tag": c.tag, "source": Self.orNull(c.source), "text": c.text, "ai": c.ai]
+                [
+                    "tag": c.tag,
+                    "kind": c.kind,
+                    "source": Self.orNull(c.source),
+                    "text": c.text,
+                    "full_text": Self.orNull(c.fullText ?? c.text),
+                    "url": Self.orNull(c.url),
+                    "artists": c.artists,
+                    "ai": c.ai,
+                ]
             } ?? []
-            return Self.jsonResponse(["text": Self.orNull(line?.text), "ai": line?.ai ?? false, "cards": cards])
+            return Self.jsonResponse([
+                "text": Self.orNull(line?.text),
+                "ai": line?.ai ?? false,
+                "resolved_style": Self.orNull(line?.resolvedStyle?.rawValue),
+                "transition": Self.orNull(line?.transitionSummary),
+                "cards": cards,
+            ])
         }
 
         if method == "GET", path == "/api/enrichment/status" {

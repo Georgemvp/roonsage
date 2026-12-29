@@ -151,9 +151,15 @@ private struct PlayerHero: View {
     @State private var showFullArt = false
     @State private var showWall = false
     @State private var showQueueSheet = false
+    @State private var showLinerNotes = false
+    @State private var hostLine: DJHost.Line?
+    @State private var loadingHost = false
+    @State private var currentHostTrack: (title: String, artist: String?, album: String?)?
+    @State private var prevHostTrack: (title: String, artist: String?, album: String?)?
     @State private var similarSeed: SonicSeed?
     @Environment(\.showQueue) private var pageToQueue
     @AppStorage("showVisualizer") private var showVisualizer = true
+    @AppStorage("djHostMode") private var djHostMode = "facts"
 
     /// The real width to bound the hero to. On iOS we read the active window's
     /// width directly (capped for iPad) instead of trusting the layout proposal,
@@ -180,6 +186,15 @@ private struct PlayerHero: View {
             Spacer(minLength: 0)
             trackInfo
             featureRow
+            if let mode = DJHostMode(rawValue: djHostMode), mode != .off, let hostLine, surface.hasTrack {
+                DJHostCardView(
+                    line: hostLine,
+                    mode: mode,
+                    isLoading: loadingHost,
+                    onRefresh: { Task { await refreshHost(refresh: true) } },
+                    onExpand: { showLinerNotes = true }
+                )
+            }
             visualizer
             scrubber
             transport
@@ -192,11 +207,28 @@ private struct PlayerHero: View {
         .frame(width: maxContentWidth)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.bottom, Spacing.sm)
-        .task(id: surface.featureKey) { await refreshFeatures() }
+        .task(id: surface.featureKey) {
+            await refreshFeatures()
+            await refreshHost(refresh: false)
+        }
+        .task(id: djHostMode) { await refreshHost(refresh: false) }
         .task { await client.ensureFeedbackLoaded() }
         .onChange(of: surface.volume?.value) { _, v in if let v, !isAdjustingVolume { volumeValue = v } }
         .sheet(isPresented: $showLyrics) { lyricsSheet }
         .sheet(isPresented: $showWall) { WallDisplayView() }
+        .sheet(isPresented: $showLinerNotes) {
+            if let title = surface.title {
+                DJHostLinerNotesSheet(
+                    title: title,
+                    artist: surface.artist,
+                    album: surface.album,
+                    line: hostLine,
+                    modeRaw: $djHostMode,
+                    isLoading: loadingHost,
+                    onRefresh: { Task { await refreshHost(refresh: true) } }
+                )
+            }
+        }
         .sheet(isPresented: $showQueueSheet) {
             NavigationStack { QueueView().navigationTitle(LS("nav.queue")) }
         }
@@ -634,6 +666,10 @@ private struct PlayerHero: View {
                 showWall = true
             } label: { Label(LS("nowPlaying.wallDisplay"), systemImage: "play.tv") }
 
+            Button {
+                showLinerNotes = true
+            } label: { Label(LS("djHost.linerNotes"), systemImage: "sparkles") }
+
             ShareCardButton(title: title.displayTitle, artist: artist,
                             imageKey: surface.imageKey, inMenu: true)
         } label: {
@@ -702,6 +738,46 @@ private struct PlayerHero: View {
         }
         feat = await client.featuresFor(title: title, artist: surface.artist, album: surface.album)
         attrs = await client.attributesFor(title: title, artist: surface.artist, album: surface.album)
+    }
+
+    private func refreshHost(refresh: Bool) async {
+        guard let title = surface.title,
+              let mode = DJHostMode(rawValue: djHostMode),
+              let style = mode.hostStyle else {
+            hostLine = nil
+            loadingHost = false
+            return
+        }
+        if currentHostTrack?.title != title || currentHostTrack?.artist != surface.artist {
+            prevHostTrack = currentHostTrack
+            currentHostTrack = (title, surface.artist, surface.album)
+            if !refresh { hostLine = nil }
+        }
+        let nextItem = surface.upNext
+        let nextArtist = nextItem?.subtitle?
+            .components(separatedBy: " • ")
+            .flatMap { $0.components(separatedBy: " - ") }
+            .first?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        loadingHost = true
+        let fetched = await client.djHostLine(
+            title: title,
+            artist: surface.artist,
+            album: surface.album,
+            previousTitle: prevHostTrack?.title,
+            previousArtist: prevHostTrack?.artist,
+            previousAlbum: prevHostTrack?.album,
+            nextTitle: nextItem?.title,
+            nextArtist: nextArtist,
+            style: style,
+            dutch: DJHostMode.isDutch,
+            zoneID: surface.surfaceID,
+            refresh: refresh
+        )
+        loadingHost = false
+        if surface.title == title && surface.artist == currentHostTrack?.artist {
+            hostLine = fetched
+        }
     }
 }
 
