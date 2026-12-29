@@ -47,6 +47,16 @@ extension RoonClient {
         try await send { try await $0.control(control, zoneID: zoneID) }
     }
 
+    /// Seek the zone to an absolute or relative position in seconds.
+    public func seekZone(_ zoneID: String, how: String = "absolute", seconds: Double) async throws {
+        _ = try zone(zoneID)
+        guard how == "absolute" || how == "relative" else {
+            throw RoonControlError.unknownAction(how)
+        }
+        let target = how == "absolute" ? max(0, seconds) : seconds
+        try await send { try await $0.seek(zoneID: zoneID, how: how, seconds: target) }
+    }
+
     /// `how`: absolute, relative, mute or unmute. Applies to every output of the zone that has a volume.
     public func changeZoneVolume(_ zoneID: String, how: String, value: Int) async throws {
         let outputs = try zone(zoneID).outputs.filter { $0.volume != nil }

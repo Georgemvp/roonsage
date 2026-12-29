@@ -4,7 +4,7 @@ import { $, $$, esc, toast, busy } from './ui.js';
 import { isLite, restSlot } from './motion.js';
 import { openArtistModal } from './artist.js';
 import { DEVICE, setDeviceDuck } from './device.js';
-import { nowPlaying, onRoon, refreshRoon, chooseZone, zoneList, control, setVolume, upNext, setRoonWhisper } from './roon.js';
+import { nowPlaying, onRoon, refreshRoon, chooseZone, zoneList, control, seek, setVolume, upNext, setRoonWhisper } from './roon.js';
 
 // Full-screen Listening Room 2.0 — inspired by SUB/WAVE (github.com/perminder-klair/subwave, MIT):
 // 6 looks (cover, drift + kaleidoscope unfocus, platter 2.0 + dive-to-needle, liquid glass lens,
@@ -40,6 +40,7 @@ let washFront = 0, lastSlot = -1;
 let driftGl = null, glassPtr = null;
 let hostCards = [], hostIdx = 0, hostTimer = null, hostPaused = false, hostMeta = { resolvedStyle: null, transition: null };
 let isSpeaking = false, speakingCardIdx = -1, preDuckRoonVol = null, preDuckZoneID = null, linerBound = false;
+let seeking = false, seekFrac = 0, hostSwiped = false;
 const boothLog = loadBoothLog();
 
 function loadBoothLog() {
@@ -354,9 +355,6 @@ function build() {
         <div class="st-pop-speech" id="st-pop-speech">${speechSettingsHTML('st-pop-speech')}</div>
       </details>
     </div>
-    <div class="st-mob-tabs" role="tablist" aria-label="${esc(t('stage.mobViewLabel'))}">
-      ${MOB_VIEWS.map(v => `<button type="button" role="tab" data-mob-view="${v}" aria-selected="${v === mobView}">${esc(t(`stage.mobView.${v}`))}</button>`).join('')}
-    </div>
     <main class="st-main">
       <div class="st-left">
         <div class="st-track-bar">
@@ -374,21 +372,30 @@ function build() {
         <div class="st-host" aria-live="polite" hidden></div>
       </div>
       <div class="st-lyrics-col">
-        <div class="st-lyr-tools" id="st-lyr-tools" hidden>
-          <span class="mono muted" id="st-off-label">0.0s</span>
-          <button type="button" class="btn sm ghost" data-lyr-off="-200" aria-label="${esc(t('stage.offset'))} −0.2s">−0.2s</button>
-          <button type="button" class="btn sm ghost" data-lyr-off="200" aria-label="${esc(t('stage.offset'))} +0.2s">+0.2s</button>
-          <button type="button" class="btn sm" id="st-lyr-translate">${esc(t('stage.translate'))}</button>
-        </div>
+        <button type="button" class="st-lyr-trigger st-lyr-desk-btn" id="st-lyr-tools-btn" hidden aria-expanded="false" aria-controls="st-lyr-tools" aria-label="${esc(t('stage.lyricTools'))}" title="${esc(t('stage.lyricTools'))}">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h10M10 6v2c0 4.2-2.2 7.2-5 9M7.5 11.5c1.3 2 3.1 3.7 5.5 5M14 19l3.2-8.5L20.5 19M15.1 16.2h4.3"/></svg>
+        </button>
         <div class="st-lyrics" tabindex="0" aria-label="${esc(t('stage.lyrics'))}"></div>
       </div>
     </main>
+    <div class="st-lyr-tools" id="st-lyr-tools" hidden>
+      <div class="st-lyr-off-group">
+        <button type="button" class="st-lyr-pill" data-lyr-off="-200" aria-label="${esc(t('stage.offset'))} −0.2s">−0.2s</button>
+        <span class="mono" id="st-off-label">0.0s</span>
+        <button type="button" class="st-lyr-pill" data-lyr-off="200" aria-label="${esc(t('stage.offset'))} +0.2s">+0.2s</button>
+      </div>
+      <button type="button" class="st-lyr-pill is-primary" id="st-lyr-translate">${esc(t('stage.translate'))}</button>
+    </div>
     <aside class="st-booth-drawer" id="st-booth-drawer" hidden>
       <div class="st-booth-head"><strong>${esc(t('stage.boothLog'))}</strong><div class="st-booth-actions"><button type="button" class="btn sm ghost" id="st-log-clear">${esc(t('stage.clearLog'))}</button><button type="button" class="icon-btn" id="st-log-close" aria-label="${esc(t('common.close'))}">×</button></div></div>
       <div class="st-booth-list" id="st-booth-list"></div>
     </aside>
     <footer class="st-foot">
-      <span class="mono" id="st-at">0:00</span><span class="st-bar"><i></i><em class="st-bar-cue" id="st-bar-cue" hidden></em></span><span class="mono" id="st-of"></span>
+      <span class="mono st-time" id="st-at">0:00</span>
+      <div class="st-bar" id="st-bar" role="slider" tabindex="0" aria-label="${esc(t('stage.seek'))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <span class="st-bar-track"><i></i><em class="st-bar-cue" id="st-bar-cue" hidden></em></span>
+      </div>
+      <span class="mono st-time" id="st-of"></span>
       <div class="st-foot-row">
         <span class="st-vol-spacer"></span>
         <div class="st-buttons">
@@ -398,16 +405,32 @@ function build() {
         </div>
         <div class="st-vol" id="st-vol"></div>
       </div>
+      <div class="st-mob-dock">
+        <div class="st-mob-tabs" role="tablist" aria-label="${esc(t('stage.mobViewLabel'))}">
+          ${MOB_VIEWS.map(v => `<button type="button" role="tab" data-mob-pick="${v}" aria-selected="${v === mobView}">${esc(t(`stage.mobView.${v}`))}</button>`).join('')}
+        </div>
+        <button type="button" class="st-lyr-trigger" id="st-lyr-tools-mob" aria-expanded="false" aria-controls="st-lyr-tools" aria-label="${esc(t('stage.lyricTools'))}" title="${esc(t('stage.lyricTools'))}">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h10M10 6v2c0 4.2-2.2 7.2-5 9M7.5 11.5c1.3 2 3.1 3.7 5.5 5M14 19l3.2-8.5L20.5 19M15.1 16.2h4.3"/></svg>
+        </button>
+      </div>
     </footer>`;
   el.dataset.look = look;
   el.dataset.mobView = mobView;
   el.classList.toggle('focused', focused);
+  const setLyricToolsOpen = (open) => {
+    const tools = $('#st-lyr-tools', el);
+    if (!tools) return;
+    tools.hidden = !open;
+    $('#st-lyr-tools-btn', el)?.setAttribute('aria-expanded', String(open));
+    $('#st-lyr-tools-mob', el)?.setAttribute('aria-expanded', String(open));
+  };
   const applyMobView = (nextView) => {
     if (!MOB_VIEWS.includes(nextView)) return;
     mobView = nextView;
     keep('mob_view', mobView);
     el.dataset.mobView = mobView;
-    $$('[data-mob-view]', el).forEach(b => b.setAttribute('aria-selected', String(b.dataset.mobView === mobView)));
+    $$('button[data-mob-pick]', el).forEach(b => b.setAttribute('aria-selected', String(b.dataset.mobPick === mobView)));
+    if (mobView === 'dj') setLyricToolsOpen(false);
     if (mobView !== 'dj' && lines.length) {
       line = -1;
       moveLyrics(Math.max(0, position()));
@@ -435,7 +458,11 @@ function build() {
   el.onpointerdown = wake;
   el.onkeydown = (e) => {
     wake();
-    if (e.target.matches('select, button, input')) return;
+    if (e.key === 'Escape') {
+      const lyrTools = $('#st-lyr-tools', el);
+      if (lyrTools && !lyrTools.hidden) { e.preventDefault(); setLyricToolsOpen(false); return; }
+    }
+    if (e.target.matches('select, button, input, [role="slider"]')) return;
     if (e.key >= '1' && e.key <= '6') { applyLook(LOOKS[Number(e.key) - 1]); return; }
     if (e.key === 'f' || e.key === 'F') { e.preventDefault(); setFocus(!focused); return; }
     if (e.key === 'Escape' && focused) { e.preventDefault(); setFocus(false); return; }
@@ -443,14 +470,18 @@ function build() {
     if (action) { e.preventDefault(); control(action); }
   };
   el.onclick = (e) => {
-    const mv = e.target.closest('[data-mob-view]');
-    if (mv) { applyMobView(mv.dataset.mobView); return; }
+    const mv = e.target.closest('button[data-mob-pick]');
+    if (mv) { applyMobView(mv.dataset.mobPick); return; }
     const lp = e.target.closest('[data-look-pick]');
     if (lp) { applyLook(lp.dataset.lookPick); return; }
     const pop = $('#st-controls-pop');
     if (pop && !pop.hidden && !pop.contains(e.target) && !e.target.closest('#st-mob-controls')) {
       pop.hidden = true;
       $('#st-mob-controls')?.setAttribute('aria-expanded', 'false');
+    }
+    const lyrTools = $('#st-lyr-tools', el);
+    if (lyrTools && !lyrTools.hidden && !lyrTools.contains(e.target) && !e.target.closest('#st-lyr-tools-btn, #st-lyr-tools-mob')) {
+      setLyricToolsOpen(false);
     }
     const b = e.target.closest('[data-do]');
     if (b) { control(b.dataset.do); return; }
@@ -521,11 +552,21 @@ function build() {
       $('#st-nerds-btn', el)?.setAttribute('aria-expanded', 'false');
     }
   });
+  const toggleLyricTools = (e) => {
+    e.stopPropagation();
+    const tools = $('#st-lyr-tools', el);
+    if (!tools) return;
+    setLyricToolsOpen(tools.hidden);
+  };
+  $('#st-lyr-tools-btn', el)?.addEventListener('click', toggleLyricTools);
+  $('#st-lyr-tools-mob', el)?.addEventListener('click', toggleLyricTools);
+
   $('#st-lyr-tools', el).onclick = (e) => {
     const ob = e.target.closest('[data-lyr-off]');
     if (ob && track?.rating_key) {
       lyricOffsetMs = Math.max(-15000, Math.min(15000, lyricOffsetMs + Number(ob.dataset.lyrOff)));
       $('#st-off-label', el).textContent = `${(lyricOffsetMs / 1000).toFixed(1)}s`;
+      syncLyricToolsState();
       apiPut('/api/lyrics/offset', { key: track.rating_key, offset_ms: lyricOffsetMs }).catch(() => {});
       line = -1;
       moveLyrics(Math.max(0, position()));
@@ -537,6 +578,7 @@ function build() {
         translatedLines = null;
         renderLyricsLines();
         btn.textContent = t('stage.translate');
+        syncLyricToolsState();
         return;
       }
       const rawLines = lines.length ? lines.map(l => l.text) : $$('.st-lyrics p', el).map(p => p.textContent);
@@ -549,6 +591,7 @@ function build() {
             translatedLines = res.lines;
             renderLyricsLines();
             btn.textContent = `${t('stage.translate')} ✓`;
+            syncLyricToolsState();
           }
         } catch (err) {
           btn.textContent = t('stage.translate');
@@ -557,6 +600,77 @@ function build() {
       });
     }
   };
+
+  // Interactive scrubber bar (tap, drag, keyboard)
+  const bar = $('#st-bar', el);
+  const fracFromEvent = (e) => {
+    const r = bar.getBoundingClientRect();
+    if (!r.width) return 0;
+    return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+  };
+  bar.addEventListener('pointerdown', (e) => {
+    if (!track?.length) return;
+    e.stopPropagation();
+    seeking = true;
+    seekFrac = fracFromEvent(e);
+    bar.classList.add('is-seeking');
+    bar.setPointerCapture?.(e.pointerId);
+    applyBarVisual(seekFrac * track.length, track.length);
+    moveLyrics(seekFrac * track.length);
+  });
+  bar.addEventListener('pointermove', (e) => {
+    if (!seeking || !track?.length) return;
+    seekFrac = fracFromEvent(e);
+    applyBarVisual(seekFrac * track.length, track.length);
+    moveLyrics(seekFrac * track.length);
+  });
+  const finishSeek = (commit) => {
+    if (!seeking) return;
+    seeking = false;
+    bar.classList.remove('is-seeking');
+    if (commit && track?.length) {
+      const targetSec = seekFrac * track.length;
+      base = { at: performance.now(), position: targetSec, on: base.on };
+      applyBarVisual(targetSec, track.length);
+      moveLyrics(targetSec);
+      seek(targetSec);
+    }
+  };
+  bar.addEventListener('pointerup', (e) => {
+    if (!seeking) return;
+    seekFrac = fracFromEvent(e);
+    finishSeek(true);
+  });
+  bar.addEventListener('pointercancel', () => finishSeek(false));
+  bar.addEventListener('keydown', (e) => {
+    if (!track?.length) return;
+    const len = track.length, cur = Math.max(0, Math.min(len, position()));
+    let nextSec = null;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') nextSec = Math.max(0, cur - 5);
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') nextSec = Math.min(len, cur + 5);
+    else if (e.key === 'Home') nextSec = 0;
+    else if (e.key === 'End') nextSec = len;
+    if (nextSec === null) return;
+    e.preventDefault();
+    base = { at: performance.now(), position: nextSec, on: base.on };
+    applyBarVisual(nextSec, len);
+    moveLyrics(nextSec);
+    seek(nextSec);
+  });
+
+  // Tap a synced lyric line to seek directly to it
+  $('.st-lyrics', el)?.addEventListener('click', (e) => {
+    if (!lines.length || String(window.getSelection?.() || '')) return;
+    const p = e.target.closest('p[data-l]');
+    if (!p) return;
+    const item = lines[Number(p.dataset.l)];
+    if (!item) return;
+    const sec = Math.max(0, item.time - (lyricOffsetMs / 1000));
+    base = { at: performance.now(), position: sec, on: base.on };
+    if (track?.length) applyBarVisual(sec, track.length);
+    moveLyrics(sec);
+    seek(sec);
+  });
 
   // Touch swipe gestures: art left/right = prev/next, art/top down = close, host left/right = fact cards
   const artEl = $('.st-art');
@@ -577,6 +691,7 @@ function build() {
   const hostBox = $('.st-host');
   let hx = 0;
   hostBox.addEventListener('pointerdown', (e) => {
+    hostSwiped = false;
     if (e.pointerType !== 'mouse' && hostCards.length > 1 && !e.target.closest('button, a')) hx = e.clientX;
     else hx = 0;
   });
@@ -584,6 +699,7 @@ function build() {
     if (!hx || hostCards.length <= 1) return;
     const dx = e.clientX - hx; hx = 0;
     if (Math.abs(dx) > 45) {
+      hostSwiped = true;
       const dir = dx < 0 ? 1 : -1;
       hostIdx = (hostIdx + dir + hostCards.length) % hostCards.length;
       renderHostCard(dir);
@@ -591,6 +707,8 @@ function build() {
     }
   });
   hostBox.onclick = (e) => {
+    if (hostSwiped) { hostSwiped = false; return; }
+    if (e.target.closest('a')) return;
     const artistChip = e.target.closest('[data-host-artist]');
     if (artistChip) { openArtistModal(artistChip.dataset.hostArtist); return; }
     if (e.target.closest('[data-h-expand]')) { openLinerNotes(); return; }
@@ -609,28 +727,15 @@ function build() {
       renderHostCard(0);
       return;
     }
-    if (hostCards.length <= 1) {
-      if (e.target.closest('.st-host-body') && !String(window.getSelection?.() || '')) openLinerNotes();
-      return;
-    }
     const step = e.target.closest('[data-h]');
-    if (step) {
+    if (step && hostCards.length > 1) {
       const dir = Number(step.dataset.h);
       hostIdx = (hostIdx + dir + hostCards.length) % hostCards.length;
       renderHostCard(dir);
       scheduleHostNext();
       return;
     }
-    const dot = e.target.closest('[data-hi]');
-    if (dot) {
-      const nextIdx = Number(dot.dataset.hi);
-      const dir = nextIdx >= hostIdx ? 1 : -1;
-      hostIdx = nextIdx;
-      renderHostCard(dir);
-      scheduleHostNext();
-      return;
-    }
-    if (e.target.closest('.st-host-body') && !String(window.getSelection?.() || '')) {
+    if (!e.target.closest('button') && !String(window.getSelection?.() || '')) {
       openLinerNotes();
     }
   };
@@ -858,28 +963,32 @@ function colour() {
     const g = c.getContext('2d', { willReadFrequently: true });
     g.drawImage(img, 0, 0, 24, 24);
     const px = g.getImageData(0, 0, 24, 24).data;
-    const buckets = new Map();
+    const hueBins = new Map();
     let ar = 0, ag = 0, ab = 0, an = 0;
     for (let i = 0; i < px.length; i += 4) {
       if (px[i + 3] < 128) continue;
       const r = px[i], gr = px[i + 1], bl = px[i + 2];
       ar += r; ag += gr; ab += bl; an += 1;
-      const max = Math.max(r, gr, bl), min = Math.min(r, gr, bl);
-      const sat = max === 0 ? 0 : (max - min) / max;
-      const lum = (r + gr + bl) / 765;
-      const weight = (0.25 + sat) * (lum > 0.08 && lum < 0.94 ? 1 : 0.25);
-      const key = ((r >> 3) << 10) | ((gr >> 3) << 5) | (bl >> 3);
-      const bkt = buckets.get(key);
-      if (bkt) { bkt.r += r; bkt.g += gr; bkt.b += bl; bkt.n += 1; bkt.score += weight; }
-      else buckets.set(key, { r, g: gr, b: bl, n: 1, score: weight });
+      const [h, s, l] = hsl(r, gr, bl);
+      if (l < 0.1 || l > 0.9 || s < 0.16) continue;
+      const weight = s * s * (0.35 + Math.sin(l * Math.PI));
+      const key = Math.floor(h * 18) % 18;
+      const bkt = hueBins.get(key);
+      if (bkt) { bkt.r += r * weight; bkt.g += gr * weight; bkt.b += bl * weight; bkt.w += weight; }
+      else hueBins.set(key, { r: r * weight, g: gr * weight, b: bl * weight, w: weight });
     }
     let best = null;
-    for (const bkt of buckets.values()) if (!best || bkt.score > best.score) best = bkt;
+    for (const bkt of hueBins.values()) if (!best || bkt.w > best.w) best = bkt;
     const avg = an ? [Math.round(ar / an), Math.round(ag / an), Math.round(ab / an)] : [72, 62, 130];
-    const vib = best ? [Math.round(best.r / best.n), Math.round(best.g / best.n), Math.round(best.b / best.n)] : avg;
-    colors = { vibrant: vib, average: avg };
-    const [h, s] = hsl(vib[0], vib[1], vib[2]);
-    if (s > 0.14) el.style.setProperty('--st-acc', `hsl(${Math.round(h * 360)} 78% 72%)`);
+    if (best && best.w > 0) {
+      const vib = [Math.round(best.r / best.w), Math.round(best.g / best.w), Math.round(best.b / best.w)];
+      colors = { vibrant: vib, average: avg };
+      const [h, s] = hsl(vib[0], vib[1], vib[2]);
+      el.style.setProperty('--st-acc', `hsl(${Math.round(h * 360)} ${Math.round(Math.min(70, Math.max(46, s * 80)))}% 74%)`);
+    } else {
+      colors = { vibrant: avg, average: avg };
+      el.style.setProperty('--st-acc', 'hsl(240 10% 84%)');
+    }
     updateWashes();
     if (look === 'vinyl') paintPlatterCanvas($('.st-grooves'));
   };
@@ -979,14 +1088,27 @@ function destroyDriftGl() {
 
 // MARK: lyrics
 
+function syncLyricToolsState() {
+  if (!el) return;
+  const tools = $('#st-lyr-tools', el);
+  if (tools) tools.classList.toggle('no-sync', !lines.length);
+  const active = Boolean(translatedLines) || lyricOffsetMs !== 0;
+  $('#st-lyr-tools-btn', el)?.classList.toggle('is-active', active);
+  $('#st-lyr-tools-mob', el)?.classList.toggle('is-active', active);
+}
+
 async function loadLyrics(mine) {
   const box = $('.st-lyrics');
   const tools = $('#st-lyr-tools');
+  const deskBtn = $('#st-lyr-tools-btn');
   lines = []; line = -1; translatedLines = null; lyricOffsetMs = 0;
   box.innerHTML = '';
   if (tools) tools.hidden = true;
+  if (deskBtn) { deskBtn.hidden = true; deskBtn.setAttribute('aria-expanded', 'false'); }
+  $('#st-lyr-tools-mob')?.setAttribute('aria-expanded', 'false');
   if ($('#st-off-label')) $('#st-off-label').textContent = '0.0s';
   if ($('#st-lyr-translate')) $('#st-lyr-translate').textContent = t('stage.translate');
+  syncLyricToolsState();
   el.classList.add('no-lyrics');
   if (!track) return;
   const q = new URLSearchParams({ title: track.title, artist: track.artist || '', album: track.album || '' });
@@ -1012,7 +1134,8 @@ async function loadLyrics(mine) {
     box.innerHTML = d.plain.split('\n').map(l => `<p>${esc(l) || '&nbsp;'}</p>`).join('');
     box.classList.remove('synced');
   } else return;
-  if (tools) tools.hidden = false;
+  if (deskBtn) deskBtn.hidden = false;
+  syncLyricToolsState();
   box.scrollTop = 0;
   el.classList.remove('no-lyrics');
 }
@@ -1151,14 +1274,11 @@ function renderHostCard(dir = 0) {
   const durSec = card.ai ? 18 : 13;
   const srcURL = safeURL(card.url);
   const sourceHTML = card.source
-    ? (srcURL
+    ? `<span class="st-host-sep" aria-hidden="true">·</span>` + (srcURL
         ? `<a class="st-host-src is-link" href="${esc(srcURL)}" target="_blank" rel="noopener noreferrer" title="${esc(t('stage.openSource'))}">${esc(card.source)} ↗</a>`
         : `<span class="st-host-src">${esc(card.source)}</span>`)
     : '';
   const swapClass = dir > 0 ? ' swap-next' : (dir < 0 ? ' swap-prev' : '');
-  const artistsHTML = Array.isArray(card.artists) && card.artists.length
-    ? `<div class="st-host-artists">${card.artists.map(name => `<button type="button" class="st-artist-chip" data-host-artist="${esc(name)}">${esc(name)}</button>`).join('')}</div>`
-    : '';
   const isThisSpeaking = isSpeaking && speakingCardIdx === hostIdx;
   const waveHTML = '<span class="st-host-wave" aria-hidden="true"><i></i><i></i><i></i></span>';
   box.innerHTML = `
@@ -1168,23 +1288,21 @@ function renderHostCard(dir = 0) {
         ${sourceHTML}
       </div>
       <div class="st-host-nav">
-        ${window.speechSynthesis ? `<button type="button" class="st-host-btn" data-h-speak aria-pressed="${isThisSpeaking}" aria-label="${esc(t(isThisSpeaking ? 'stage.stopSpeaking' : 'stage.speakCard'))}" title="${esc(t(isThisSpeaking ? 'stage.stopSpeaking' : 'stage.speakCard'))}">${isThisSpeaking ? '■' : '♪'}</button>` : ''}
-        ${voice !== 'facts' ? `<button type="button" class="st-host-btn" data-h-refresh aria-label="${esc(t('stage.refreshHost'))}" title="${esc(t('stage.refreshHost'))}">↻</button>` : ''}
+        <div class="st-host-extra">
+          ${window.speechSynthesis ? `<button type="button" class="st-host-btn" data-h-speak aria-pressed="${isThisSpeaking}" aria-label="${esc(t(isThisSpeaking ? 'stage.stopSpeaking' : 'stage.speakCard'))}" title="${esc(t(isThisSpeaking ? 'stage.stopSpeaking' : 'stage.speakCard'))}">${isThisSpeaking ? '■' : '♪'}</button>` : ''}
+          ${voice !== 'facts' ? `<button type="button" class="st-host-btn" data-h-refresh aria-label="${esc(t('stage.refreshHost'))}" title="${esc(t('stage.refreshHost'))}">↻</button>` : ''}
+          ${multi ? `<button type="button" class="st-host-btn" data-h-pause aria-pressed="${hostPaused}" aria-label="${esc(t(hostPaused ? 'stage.resumeFacts' : 'stage.pauseFacts'))}" title="${esc(t(hostPaused ? 'stage.resumeFacts' : 'stage.pauseFacts'))}">${hostPaused ? '▶' : '❚❚'}</button>` : ''}
+        </div>
+        ${multi ? `<div class="st-host-pager">
+          <button type="button" class="st-host-btn" data-h="-1" aria-label="${esc(t('stage.prevFact'))}">‹</button>
+          <span class="st-host-cnt mono">${hostIdx + 1}/${hostCards.length}</span>
+          <button type="button" class="st-host-btn" data-h="1" aria-label="${esc(t('stage.nextFact'))}">›</button>
+        </div>` : ''}
         <button type="button" class="st-host-btn" data-h-expand aria-label="${esc(t('stage.linerNotes'))}" title="${esc(t('stage.linerNotes'))}">⤢</button>
       </div>
     </div>
     <p class="st-host-body${swapClass}" title="${esc(t('stage.linerNotes'))}">${esc(card.text)}</p>
-    ${artistsHTML}
-    ${multi ? `<div class="st-host-foot">
-      <div class="st-host-dots">${hostCards.map((_, i) => `<button type="button" data-hi="${i}" class="${i === hostIdx ? 'on' : ''}" aria-label="${i + 1} / ${hostCards.length}"></button>`).join('')}</div>
-      <span class="st-host-prog" aria-hidden="true"><i style="animation-duration:${durSec}s"></i></span>
-      <div class="st-host-pager">
-        <button type="button" class="st-host-btn" data-h-pause aria-pressed="${hostPaused}" aria-label="${esc(t(hostPaused ? 'stage.resumeFacts' : 'stage.pauseFacts'))}" title="${esc(t(hostPaused ? 'stage.resumeFacts' : 'stage.pauseFacts'))}">${hostPaused ? '▶' : '❚❚'}</button>
-        <button type="button" class="st-host-btn" data-h="-1" aria-label="${esc(t('stage.prevFact'))}">‹</button>
-        <span class="st-host-cnt mono">${hostIdx + 1}/${hostCards.length}</span>
-        <button type="button" class="st-host-btn" data-h="1" aria-label="${esc(t('stage.nextFact'))}">›</button>
-      </div>
-    </div>` : ''}`;
+    ${multi ? `<span class="st-host-prog" aria-hidden="true"><i style="animation-duration:${durSec}s"></i></span>` : ''}`;
   const bodyEl = $('.st-host-body', box);
   if (bodyEl) requestAnimationFrame(() => bodyEl.classList.toggle('has-more', bodyEl.scrollHeight > bodyEl.clientHeight + 4));
 }
@@ -1401,6 +1519,27 @@ function say(text, { force = false, cardIdx = 0 } = {}) {
   window.speechSynthesis.speak(u);
 }
 
+function applyBarVisual(at, length) {
+  const text = clock(at);
+  const done = length ? Math.max(0, Math.min(1, at / length)) : 0;
+  $('#st-at').textContent = text;
+  $('#st-of').textContent = length ? clock(length) : '';
+  const fill = $('.st-bar-track i');
+  if (fill) fill.style.width = `${done * 100}%`;
+  const bar = $('#st-bar');
+  if (bar) {
+    bar.setAttribute('aria-valuenow', String(Math.round(done * 100)));
+    bar.setAttribute('aria-valuetext', length ? `${text} / ${clock(length)}` : text);
+  }
+  el.style.setProperty('--st-done', done);
+  const vfd = $('.st-vfd-time');
+  if (vfd) vfd.textContent = text;
+  const unitTime = $('.st-unit-time');
+  if (unitTime) unitTime.textContent = text;
+  const knob = $('.st-knob-mark');
+  if (knob) knob.style.transform = `rotate(${(-135 + done * 270).toFixed(1)}deg)`;
+}
+
 function tick(now) {
   if (!el.open) return;
   frame = requestAnimationFrame(tick);
@@ -1418,20 +1557,8 @@ function tick(now) {
       }
     }
   }
-  if (!track) return;
+  if (!track || seeking) return;
   const length = track.length || 0, at = Math.max(0, length ? Math.min(length, position()) : position()), text = clock(at);
-  if ($('#st-at').textContent !== text) {
-    $('#st-at').textContent = text;
-    $('#st-of').textContent = length ? clock(length) : '';
-    const done = length ? at / length : 0;
-    $('.st-bar i').style.width = `${done * 100}%`;
-    el.style.setProperty('--st-done', done);
-    const vfd = $('.st-vfd-time');
-    if (vfd) vfd.textContent = text;
-    const unitTime = $('.st-unit-time');
-    if (unitTime) unitTime.textContent = text;
-    const knob = $('.st-knob-mark');
-    if (knob) knob.style.transform = `rotate(${(-135 + done * 270).toFixed(1)}deg)`;
-  }
+  if ($('#st-at').textContent !== text) applyBarVisual(at, length);
   moveLyrics(at);
 }

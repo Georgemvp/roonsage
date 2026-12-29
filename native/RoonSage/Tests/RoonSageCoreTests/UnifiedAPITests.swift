@@ -466,4 +466,20 @@ final class UnifiedAPITests: XCTestCase {
         XCTAssertNil(devObj["master_token"])
         XCTAssertNil(devObj["token"])
     }
+
+    func testRoonSeekValidationAndDisconnectedHandling() async throws {
+        func post(_ body: [String: Any]) async throws -> String {
+            let data = try JSONSerialization.data(withJSONObject: body)
+            let answer = await router.handle(method: "POST", path: "/api/roon/seek", target: "/api/roon/seek", body: data)
+            return try XCTUnwrap(answer).0
+        }
+        let missingZone = try await post(["seconds": 30])
+        XCTAssertEqual(missingZone, "400 Bad Request")
+        let missingSeconds = try await post(["zone_id": "zone-1"])
+        XCTAssertEqual(missingSeconds, "400 Bad Request")
+        let stringSeconds = try await post(["zone_id": "zone-1", "seconds": "thirty"])
+        XCTAssertEqual(stringSeconds, "400 Bad Request")
+        let validDisconnected = try await post(["zone_id": "zone-1", "how": "absolute", "seconds": 42.5])
+        XCTAssertEqual(validDisconnected, "503 Service Unavailable")
+    }
 }

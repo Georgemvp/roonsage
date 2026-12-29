@@ -367,6 +367,15 @@ extension UnifiedAPIRouter {
                 log["action"] = action
                 try await RoonClient.shared.controlZone(zoneID, action: action)
                 answer["action"] = action
+            case "/api/roon/seek":
+                let how = d["how"] as? String ?? "absolute"
+                guard let rawSeconds = (d["seconds"] as? NSNumber)?.doubleValue, rawSeconds.isFinite else {
+                    return Self.errorResponse("400 Bad Request", "Ongeldige positie.")
+                }
+                log["how"] = how
+                log["seconds"] = rawSeconds
+                try await RoonClient.shared.seekZone(zoneID, how: how, seconds: rawSeconds)
+                answer["seconds"] = rawSeconds
             case "/api/roon/volume":
                 let how = d["how"] as? String ?? "absolute"
                 let value = Int(((d["value"] as? NSNumber)?.doubleValue ?? 0).rounded())

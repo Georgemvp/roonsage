@@ -7,6 +7,7 @@ export const DEVICE = 'device';
 const VOLUME = 'roonsage_volume';
 const audio = new Audio();
 audio.preload = 'auto';
+audio.playsInline = true;
 let queue = [], at = 0, loaded = null, small = false, misses = 0, heard = 0, lastTime = 0, lastWall = 0, startedAt = 0, counted = false;
 let baseVolume = 1, duckFactor = 1, duckTimer = null;
 let onChange = () => {};
@@ -126,6 +127,17 @@ function step(by) {
   if (by > 0) { audio.pause(); loaded = null; describe(); onChange(); }
 }
 
+export function deviceSeek(seconds) {
+  if (!loaded || !Number.isFinite(seconds)) return;
+  const dur = lengthOf(loaded);
+  const clamped = Math.max(0, dur > 0 ? Math.min(dur, seconds) : seconds);
+  try { audio.currentTime = clamped; } catch (_) { return; }
+  lastTime = clamped;
+  lastWall = performance.now();
+  showPosition();
+  onChange();
+}
+
 export function deviceControl(action) {
   if (!loaded) {
     if (action === 'playpause' && queue.length) load(0);
@@ -133,7 +145,7 @@ export function deviceControl(action) {
   }
   if (action === 'playpause') { if (audio.paused) start(); else audio.pause(); }
   else if (action === 'next') step(1);
-  else if (action === 'previous') { if (audio.currentTime > 3 || at === 0) audio.currentTime = 0; else step(-1); }
+  else if (action === 'previous') { if (audio.currentTime > 3 || at === 0) deviceSeek(0); else step(-1); }
 }
 
 export function deviceVolume(how, value) {
@@ -145,14 +157,20 @@ export function deviceVolume(how, value) {
 
 export const pauseDevice = () => { if (loaded) audio.pause(); };
 
+function syncMediaState() {
+  if (!('mediaSession' in navigator)) return;
+  navigator.mediaSession.playbackState = !loaded ? 'none' : (audio.paused ? 'paused' : 'playing');
+}
+
 /// The lock screen and the media keys.
 function describe() {
   if (!('mediaSession' in navigator)) return;
-  if (!loaded) { navigator.mediaSession.metadata = null; return; }
+  if (!loaded) { navigator.mediaSession.metadata = null; syncMediaState(); return; }
   navigator.mediaSession.metadata = new MediaMetadata({
     title: loaded.title, artist: loaded.artist || '', album: loaded.album || '',
     artwork: [{ src: `/api/art/${encodeURIComponent(loaded.album_key || loaded.rating_key)}?size=512`, sizes: '512x512' }],
   });
+  syncMediaState();
 }
 
 if ('mediaSession' in navigator) {
@@ -161,13 +179,19 @@ if ('mediaSession' in navigator) {
   on('pause', pauseDevice);
   on('previoustrack', () => deviceControl('previous'));
   on('nexttrack', () => deviceControl('next'));
-  on('seekto', (d) => { if (loaded && typeof d.seekTime === 'number') audio.currentTime = d.seekTime; });
+  on('seekto', (d) => { if (loaded && typeof d?.seekTime === 'number') deviceSeek(d.seekTime); });
+  on('seekbackward', (d) => { if (loaded) deviceSeek(audio.currentTime - (d?.seekOffset || 10)); });
+  on('seekforward', (d) => { if (loaded) deviceSeek(audio.currentTime + (d?.seekOffset || 10)); });
 }
 
 function showPosition() {
   if (!navigator.mediaSession?.setPositionState || !loaded || !Number.isFinite(audio.duration)) return;
   try {
-    navigator.mediaSession.setPositionState({ duration: audio.duration, position: Math.min(audio.currentTime, audio.duration) });
+    navigator.mediaSession.setPositionState({
+      duration: audio.duration,
+      position: Math.min(audio.currentTime, audio.duration),
+      playbackRate: audio.paused ? 0 : (audio.playbackRate || 1),
+    });
   } catch (_) { /* a duration that is still changing */ }
 }
 
@@ -185,9 +209,9 @@ function countListen() {
 audio.addEventListener('timeupdate', countListen);
 audio.addEventListener('loadedmetadata', () => { showPosition(); if (loaded) onChange(); });
 audio.addEventListener('seeked', () => { showPosition(); if (loaded) onChange(); });
-audio.addEventListener('playing', () => { if (loaded) { misses = 0; showPosition(); onChange(); } });
-audio.addEventListener('pause', () => { if (loaded) onChange(); });
-audio.addEventListener('ended', () => { if (loaded) step(1); });
+audio.addEventListener('playing', () => { if (loaded) { misses = 0; syncMediaState(); showPosition(); onChange(); } });
+audio.addEventListener('pause', () => { if (loaded) { syncMediaState(); onChange(); } });
+audio.addEventListener('ended', () => { if (loaded) { syncMediaState(); step(1); } });
 audio.addEventListener('error', () => {
   if (!loaded) return;
   // Not every browser knows every format; AAC works everywhere.

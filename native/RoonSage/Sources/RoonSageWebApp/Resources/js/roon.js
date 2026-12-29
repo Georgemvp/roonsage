@@ -1,7 +1,7 @@
 import { apiGet, apiPost } from './api.js';
 import { t, lang } from './i18n.js';
 import { $, esc, cover, toast, failed, openSheet, closeSheet } from './ui.js';
-import { DEVICE, deviceZone, deviceTrack, deviceNextTrack, devicePlay, deviceControl, deviceVolume, onDevice } from './device.js';
+import { DEVICE, deviceZone, deviceTrack, deviceNextTrack, devicePlay, deviceControl, deviceSeek, deviceVolume, onDevice } from './device.js';
 
 const KEY = 'roonsage_zone';
 let zones = [], playing = new Map(), connected = false, zoneID = '', drawn = '', likeThis = () => {}, polledAt = 0;
@@ -94,6 +94,7 @@ export const nowPlaying = () => ({ connected: ready(), zone: zone(), track: trac
 export function onRoon(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 export function chooseZone(id) { choose(id); drawn = ''; draw(); }
 export const control = (action) => (here() ? deviceControl(action) : command('/api/roon/control', { action }));
+export const seek = (seconds) => (here() ? deviceSeek(seconds) : command('/api/roon/seek', { how: 'absolute', seconds }));
 export const setVolume = (how, value) => (here() ? deviceVolume(how, value) : command('/api/roon/volume', { how, value }));
 
 function choose(id) {
