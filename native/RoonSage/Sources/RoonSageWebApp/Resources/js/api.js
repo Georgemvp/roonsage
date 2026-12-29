@@ -60,5 +60,6 @@ const withBody = (method) => async (path, body = {}) => (await send(path, {
 
 export const apiGet = async (path) => (await send(path, { headers: { Accept: 'application/json' } })).json();
 export const apiPost = withBody('POST');
+export const apiPut = withBody('PUT');
 export const apiPatch = withBody('PATCH');
 export const apiDelete = async (path) => (await send(path, { method: 'DELETE' })).json();

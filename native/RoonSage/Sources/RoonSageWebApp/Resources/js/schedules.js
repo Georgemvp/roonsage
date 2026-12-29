@@ -2,11 +2,11 @@ import { apiGet, apiPost, apiPatch, apiDelete } from './api.js';
 import { t, lang } from './i18n.js';
 import { play, zoneList } from './roon.js';
 import {
-  $, esc, toast, busy, loading, empty, problem, ask, when, howOften, plural, money, mosaic, mixBalanceBar, trackList,
+  $, $$, esc, toast, busy, loading, skeletonCards, empty, problem, ask, when, howOften, plural, money, mosaic, mixBalanceBar, trackList,
   energyLine, showFits, momentName, openSheet, closeSheet, dayNames,
 } from './ui.js';
 
-let root, list = [], poll;
+let root, list = [], poll, agendaDay = (new Date().getDay() + 6) % 7;
 const open = new Set(), fits = new Map();
 
 export function initSchedules() {
@@ -18,14 +18,47 @@ export function initSchedules() {
           <h1 class="ai-hero-title">${esc(t('sched.heading'))}</h1>
           <div class="ai-context-strip" id="a-meta"></div>
         </div>
+        <button type="button" class="btn primary sm" id="a-new-btn">+ ${esc(t('sched.newBtn'))}</button>
       </div>
       <p id="a-now" class="muted"></p>
     </div>
     <div id="a-week"></div>
-    <div id="a-list" style="display:grid;gap:14px">${loading()}</div>
+    <div id="a-list" style="display:grid;gap:14px">${skeletonCards(3)}</div>
     <p id="a-cost" class="muted mono" style="font-size:12px"></p>`;
+  $('#a-new-btn').onclick = openCreateSheet;
   root.addEventListener('click', click);
   root.addEventListener('change', change);
+}
+
+function openCreateSheet() {
+  const d = openSheet(`<h3>${esc(t('sched.newBtn'))}</h3>
+    <p class="muted">${esc(t('sched.newHint'))}</p>
+    <form class="fields">
+      <label class="field wide">${esc(t('sched.name'))}<input id="n-title" required placeholder="Sunday Morning Jazz"></label>
+      <label class="field wide">${esc(t('sched.prompt'))}<textarea id="n-prompt" rows="3" required placeholder="${esc(t('mix.wishPlaceholder'))}"></textarea></label>
+      <label class="field">${esc(t('mix.trackCount'))}<input id="n-count" type="number" min="5" max="100" value="25"></label>
+      <label class="field">${esc(t('mix.howOften'))}<select id="n-often"><option value="daily">${esc(t('mix.daily'))}</option><option value="weekly" selected>${esc(t('mix.weekly'))}</option></select></label>
+      <label class="field" id="n-day-field">${esc(t('mix.day'))}<select id="n-day">${dayNames().map((n, i) => `<option value="${i}">${esc(n)}</option>`).join('')}</select></label>
+      <label class="field">${esc(t('mix.hour'))}<select id="n-hour">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === 8 ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select></label>
+      <div class="row end wide"><button type="button" class="btn" data-close>${esc(t('common.cancel'))}</button><button class="btn primary">${esc(t('common.save'))}</button></div>
+    </form>`);
+  $('#n-often', d).onchange = (e) => { $('#n-day-field', d).hidden = e.target.value !== 'weekly'; };
+  $('form', d).onsubmit = (e) => {
+    e.preventDefault();
+    busy($('form .primary', d), async () => {
+      await apiPost('/api/schedules', {
+        playlist_title: $('#n-title', d).value.trim(),
+        request: { prompt: $('#n-prompt', d).value.trim(), track_count: Number($('#n-count', d).value) || 25 },
+        frequency: $('#n-often', d).value,
+        weekday: Number($('#n-day', d).value),
+        hour: Number($('#n-hour', d).value),
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      });
+      closeSheet();
+      toast(t('mix.enabledToast'));
+      loadSchedules();
+    });
+  };
 }
 
 export async function loadSchedules() {
@@ -92,6 +125,18 @@ function week() {
   const big = (kind, m) => `<div class="wk-now" style="${tone(m.s)}"><span>${esc(t(`week.${kind}`))}</span><b>${esc(nameOf(m.s))}</b><small>${esc(label(m))}</small></div>`;
   // The daypart mix fills the whole week, so it is shown as the colour behind it.
   const base = on.find(s => s.frequency === 'dayparts');
+  const renderAgenda = (d) => {
+    const ag = $('.wk-agenda-list', el);
+    if (!ag) return;
+    $$('.wk-day-pill', el).forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.aday) === d)));
+    ag.innerHTML = PARTS.map(([from, name], p) => {
+      const here = all.filter(m => m.s !== base && Math.floor(m.at / 1440) === d && Math.floor(((m.at / 60) % 24) / 6) === p);
+      return `<div class="wk-agenda-row${d === today && p === part ? ' current' : ''}">
+        <span class="wk-agenda-part">${esc(t(`week.${name}`))}<small>${String(from).padStart(2, '0')}–${String(from + 6).padStart(2, '0')}</small></span>
+        <div class="wk-agenda-items">${here.length ? here.map(chip).join('') : `<small class="muted">${esc(base ? nameOf(base) : t('week.noPlansDay'))}</small>`}</div>
+      </div>`;
+    }).join('');
+  };
   el.innerHTML = `<section class="card wk">
     <div class="wk-head">${big('now', latest)}${big('next', next)}</div>
     <div class="wk-scroll" tabindex="0" role="group" aria-label="${esc(t('week.aria'))}"><div class="wk-grid">
@@ -101,7 +146,18 @@ function week() {
         return `<div class="wk-cell ${base ? 'filled' : ''} ${d === today && p === part ? 'current' : ''}" ${base ? `style="${tone(base)}"` : ''}>${here.map(chip).join('')}</div>`;
       }).join('')}`).join('')}
     </div></div>
+    <div class="wk-agenda">
+      <div class="wk-day-pills" role="group">${dayNames().map((n, d) => `<button type="button" class="wk-day-pill${d === today ? ' today' : ''}" data-aday="${d}" aria-pressed="${d === agendaDay}">${esc(n.slice(0, 2))}</button>`).join('')}</div>
+      <div class="wk-agenda-list"></div>
+    </div>
     ${base ? `<p class="wk-base" style="${tone(base)}"><i></i>${esc(t('week.base', { title: nameOf(base) }))}</p>` : ''}</section>`;
+  renderAgenda(agendaDay);
+  el.querySelector('.wk-day-pills').onclick = (e) => {
+    const b = e.target.closest('[data-aday]');
+    if (!b) return;
+    agendaDay = Number(b.dataset.aday);
+    renderAgenda(agendaDay);
+  };
   const cell = $('.wk-day.today', el), box = $('.wk-scroll', el);
   box.scrollLeft = Math.max(0, cell.offsetLeft - 90);
 }
@@ -116,7 +172,7 @@ function card(s) {
     <span class="plan-cover"></span>
     <div class="plan-main">
       <h2>${esc(s.playlist_title)}</h2>
-      <div class="row" style="gap:6px"><span class="pill accent">${esc(howOften(s))}</span></div>
+      <div class="row" style="gap:6px"><span class="pill accent">${esc(howOften(s))}</span>${s.request?.play_zone ? `<span class="pill ok">▶ ${esc(zoneOf(s))}</span>` : ''}</div>
       <p class="muted" style="font-size:13px">${state}</p>
     </div>
     <label class="switch"><input type="checkbox" ${s.enabled ? 'checked' : ''} aria-label="${esc(t('sched.toggleAria', { title: s.playlist_title }))}"><i></i></label>
@@ -210,6 +266,7 @@ function more(s) {
     <label class="field" id="e-day-field" ${s.frequency === 'weekly' ? '' : 'hidden'}>${esc(t('mix.day'))}<select id="e-day">${dayNames().map((n, i) => `<option value="${i}" ${i === s.weekday ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
     <label class="field">${esc(t('mix.hour'))}<select id="e-hour">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === s.hour ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select></label>`}
     ${zoneField(s)}
+    <label class="check wide"><input type="checkbox" id="e-excl" ${s.request?.exclude_from_taste ? 'checked' : ''}> ${esc(t('sched.exclTaste'))}</label>
     <div class="row end wide"><button type="button" class="btn" data-close>${esc(t('common.cancel'))}</button><button class="btn primary">${esc(t('common.save'))}</button></div></form>
     <details id="e-past"><summary>${esc(t('sched.pastRuns'))}</summary><div>${loading()}</div></details>
     <button class="btn danger" id="e-del">${esc(t('sched.deleteBtn'))}</button>`);
@@ -219,7 +276,12 @@ function more(s) {
     busy($('form .primary', d), async () => {
       await apiPatch(`/api/schedules/${id}`, {
         playlist_title: $('#e-title', d).value.trim(),
-        request: { prompt: $('#e-prompt', d).value.trim(), track_count: Number($('#e-count', d).value) || 25, ...($('#e-zone', d) ? { play_zone: $('#e-zone', d).value } : {}) },
+        request: {
+          prompt: $('#e-prompt', d).value.trim(),
+          track_count: Number($('#e-count', d).value) || 25,
+          exclude_from_taste: Boolean($('#e-excl', d)?.checked),
+          ...($('#e-zone', d) ? { play_zone: $('#e-zone', d).value } : {}),
+        },
         ...(days ? {} : { frequency: $('#e-often', d).value, weekday: Number($('#e-day', d).value), hour: Number($('#e-hour', d).value) }),
       });
       closeSheet();

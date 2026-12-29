@@ -8,14 +8,18 @@ let pollTimer = null;
 let inTab = false;
 let overview = null;
 let unreadable = [];
+let healthInbox = null;
+let healthFocusIdx = 0;
 let devices = null;
 let diag = null;
 let problemFilter = '';
 let eventFilter = 'all';
 let tuningOpen = false;
 let tuningDirty = false;
+let doneStagesOpen = false;
 let pendingFolderEdit = null;
 let ringObserverReady = false;
+let prevSpeedSample = null;
 
 const fmtBytes = (bytes) => {
   const b = Number(bytes || 0);
@@ -72,12 +76,14 @@ export function initAnalyzer() {
     <div class="an-tabs-bar" role="tablist" aria-label="${esc(t('an.tabsAria'))}">
       <button type="button" role="tab" id="an-tab-pipeline" class="an-tab" data-sub="pipeline" aria-selected="true">${esc(t('an.tabPipeline'))}</button>
       <button type="button" role="tab" id="an-tab-problems" class="an-tab" data-sub="problems" aria-selected="false" tabindex="-1">${esc(t('an.tabProblems'))}<span class="an-badge" id="an-badge-problems" hidden>0</span></button>
+      <button type="button" role="tab" id="an-tab-health" class="an-tab" data-sub="health" aria-selected="false" tabindex="-1">${esc(t('an.tabHealth'))}<span class="an-badge warn" id="an-badge-health" hidden>0</span></button>
       <button type="button" role="tab" id="an-tab-devices" class="an-tab" data-sub="devices" aria-selected="false" tabindex="-1">${esc(t('an.tabDevices'))}<span class="an-badge warn" id="an-badge-devices" hidden>0</span></button>
       <button type="button" role="tab" id="an-tab-diagnostics" class="an-tab" data-sub="diagnostics" aria-selected="false" tabindex="-1">${esc(t('an.tabDiagnostics'))}<span class="an-badge bad" id="an-badge-diag" hidden>0</span></button>
     </div>
 
     <div role="tabpanel" id="an-panel-pipeline" class="an-tabpanel" aria-labelledby="an-tab-pipeline">${loading()}</div>
     <div role="tabpanel" id="an-panel-problems" class="an-tabpanel" aria-labelledby="an-tab-problems" hidden>${loading()}</div>
+    <div role="tabpanel" id="an-panel-health" class="an-tabpanel" aria-labelledby="an-tab-health" hidden>${loading()}</div>
     <div role="tabpanel" id="an-panel-devices" class="an-tabpanel" aria-labelledby="an-tab-devices" hidden>${loading()}</div>
     <div role="tabpanel" id="an-panel-diagnostics" class="an-tabpanel" aria-labelledby="an-tab-diagnostics" hidden>${loading()}</div>
   `;
@@ -124,6 +130,20 @@ export function initAnalyzer() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) clearTimeout(pollTimer);
     else if (inTab) scheduleNextPoll();
+  });
+  root.addEventListener('keydown', (e) => {
+    if (activeSubTab !== 'health' || e.target.matches('input, select, textarea')) return;
+    const rows = $$('.health-finding', $('#an-panel-health', root));
+    if (!rows.length) return;
+    if (e.key === 'j' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      healthFocusIdx = Math.min(rows.length - 1, healthFocusIdx + 1);
+      rows[healthFocusIdx].focus();
+    } else if (e.key === 'k' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      healthFocusIdx = Math.max(0, healthFocusIdx - 1);
+      rows[healthFocusIdx].focus();
+    }
   });
 }
 
@@ -193,6 +213,9 @@ async function fetchSubTabData(sub) {
       unreadable = res.files || [];
     } catch (_) { /* keep cached */ }
     renderProblems();
+  } else if (sub === 'health') {
+    try { healthInbox = await apiGet('/api/analyzer/health-inbox'); } catch (_) {}
+    renderHealth();
   } else if (sub === 'devices') {
     try { devices = await apiGet('/api/analyzer/devices'); } catch (_) {}
     renderDevices();
@@ -243,6 +266,13 @@ function updateHeaderAndBadges() {
   probBadge.hidden = probCount <= 0;
   probBadge.textContent = num(probCount);
 
+  const healthCount = healthInbox?.findings?.length || 0;
+  const healthBadge = $('#an-badge-health', root);
+  if (healthBadge) {
+    healthBadge.hidden = healthCount <= 0;
+    healthBadge.textContent = num(healthCount);
+  }
+
   const pendCount = devices?.pending?.length || 0;
   const devBadge = $('#an-badge-devices', root);
   devBadge.hidden = pendCount <= 0;
@@ -261,6 +291,7 @@ function renderActiveSubTab() {
     ? { id: el.id, start: el.selectionStart, end: el.selectionEnd } : null;
   if (activeSubTab === 'pipeline') renderPipeline();
   else if (activeSubTab === 'problems') renderProblems();
+  else if (activeSubTab === 'health') renderHealth();
   else if (activeSubTab === 'devices') renderDevices();
   else if (activeSubTab === 'diagnostics') renderDiagnostics();
   const again = typing && $(`#${typing.id}`, root);
@@ -328,7 +359,8 @@ function renderPipeline() {
       </div>`;
   })();
 
-  const stagesHtml = (overview.stages || []).map((st) => {
+  const allStages = overview.stages || [];
+  const renderStageCard = (st) => {
     const p = pct(st.done, st.total);
     const title = t(`an.stage.${st.id}`);
     const desc = st.id === 'audio' && st.detail
@@ -360,16 +392,43 @@ function renderPipeline() {
         </div>
         <progress class="an-bar" value="${st.total > 0 ? Math.min(st.done, st.total) : 0}" max="${st.total > 0 ? st.total : 100}" aria-label="${esc(title)}"></progress>
       </article>`;
-  }).join('');
+  };
+  const isStageDone = (st) => !st.active && st.total > 0 && st.done >= st.total;
+  const openStages = allStages.filter(st => !isStageDone(st));
+  const doneStages = allStages.filter(isStageDone);
+  const doneGroupHtml = doneStages.length >= 2
+    ? `<details class="an-done-group" id="an-done-group"${doneStagesOpen ? ' open' : ''}>
+        <summary>${esc(openStages.length === 0 ? t('an.allStagesDone', { total: allStages.length }) : t('an.doneStages', { done: doneStages.length, total: allStages.length }))}</summary>
+        <div class="an-stages">${doneStages.map(renderStageCard).join('')}</div>
+      </details>`
+    : doneStages.map(renderStageCard).join('');
+  const stagesHtml = `${openStages.map(renderStageCard).join('')}${doneGroupHtml}`;
+
+  const curDone = Number(s.clap_v3 || embedded || s.loudness || 0);
+  const nowMs = Date.now();
+  let speedPill = '';
+  if (overview.is_any_worker_active && !overview.is_paused && total > curDone) {
+    if (prevSpeedSample && nowMs - prevSpeedSample.at > 1500 && curDone > prevSpeedSample.done) {
+      const rate = ((curDone - prevSpeedSample.done) / (nowMs - prevSpeedSample.at)) * 60000;
+      const eta = rate > 0.5 ? Math.max(1, Math.round((total - curDone) / rate)) : null;
+      speedPill = `<span class="pill accent an-speed-pill">${esc(t('an.speedTracksMin', { n: Math.round(rate) }))}${eta ? ` · ${esc(t('an.etaMin', { m: eta }))}` : ''}</span>`;
+    }
+    if (!prevSpeedSample || nowMs - prevSpeedSample.at > 10000) prevSpeedSample = { done: curDone, at: nowMs };
+  } else {
+    prevSpeedSample = null;
+  }
 
   const liveHtml = `
     <section class="card an-summary-card">
-      <div class="progress-ring-wrapper">
-        <progress class="progress-ring" value="${overallPct}" max="100" aria-label="${esc(t('an.coverageAria'))}" aria-valuetext="${esc(ringText)}" style="--value:${overallPct}"></progress>
-        <div class="progress-ring-content" aria-hidden="true">
-          <b>${overallPct}%</b>
-          <small>${esc(clap.ready ? 'CLAP' : 'Audio')}</small>
+      <div style="display:grid;justify-items:center">
+        <div class="progress-ring-wrapper">
+          <progress class="progress-ring" value="${overallPct}" max="100" aria-label="${esc(t('an.coverageAria'))}" aria-valuetext="${esc(ringText)}" style="--value:${overallPct}"></progress>
+          <div class="progress-ring-content" aria-hidden="true">
+            <b>${overallPct}%</b>
+            <small>${esc(clap.ready ? 'CLAP' : 'Audio')}</small>
+          </div>
         </div>
+        ${speedPill}
       </div>
       <div class="kpis an-kpis">
         <div class="kpi"><span class="kpi-label">${esc(t('an.kpiTotal'))}</span><span class="kpi-val">${esc(num(total))}</span><span class="kpi-sub">${esc(fmtBytes(s.database_size_bytes))}</span></div>
@@ -500,6 +559,9 @@ function renderPipeline() {
     }));
   });
 
+  const doneDet = $('#an-done-group', panel);
+  doneDet?.addEventListener('toggle', () => { doneStagesOpen = doneDet.open; });
+
   if (keepTuning) return;   // the form is still there, with its listeners
   const det = $('#an-tuning', panel);
   det?.addEventListener('toggle', () => { tuningOpen = det.open; });
@@ -595,6 +657,59 @@ function renderProblems() {
       toast(t('an.toastRetried'));
       await fetchSubTabData('problems');
       await fetchAll();
+    }));
+  });
+}
+
+function renderHealth() {
+  const panel = $('#an-panel-health', root);
+  if (!panel) return;
+  if (!healthInbox) { panel.innerHTML = loading(); return; }
+  const score = Number(healthInbox.score ?? 100);
+  const findings = healthInbox.findings || [];
+  const safeActions = [...new Set(findings.filter(f => f.safe && f.fix_action).map(f => f.fix_action))];
+  const sevClass = (s) => s === 'warning' ? 'warn' : (s === 'review' ? 'accent' : '');
+  const listHtml = findings.length === 0
+    ? `<p class="empty">${esc(t('an.healthEmpty'))}</p>`
+    : findings.map((f, i) => `
+      <article class="card health-finding" tabindex="${i === healthFocusIdx ? 0 : -1}" data-hidx="${i}">
+        <div class="row between" style="gap:12px;flex-wrap:wrap">
+          <div class="row" style="gap:10px">
+            <span class="pill ${sevClass(f.severity)}">${esc(num(f.count))}</span>
+            <b>${esc(t(`an.health.${f.id}`))}</b>
+          </div>
+          ${f.fix_action ? `<button type="button" class="btn sm${f.safe ? ' primary' : ''}" data-hfix="${esc(f.fix_action)}">${esc(t('an.run'))}</button>` : ''}
+        </div>
+        ${(f.samples || []).length ? `<ul class="lines muted" style="font-size:12px;margin-top:8px">${f.samples.slice(0, 5).map(s => `<li>${esc(s.artist)} — ${esc(s.title || s.album || '')}${s.count ? ` (×${s.count})` : ''}</li>`).join('')}</ul>` : ''}
+      </article>`).join('');
+
+  panel.innerHTML = `
+    <section class="card an-summary-card">
+      <div style="display:grid;justify-items:center">
+        <div class="progress-ring-wrapper">
+          <progress class="progress-ring" value="${score}" max="100" aria-label="${esc(t('an.healthScore'))}" style="--value:${score}"></progress>
+          <div class="progress-ring-content" aria-hidden="true"><b>${score}</b><small>/ 100</small></div>
+        </div>
+      </div>
+      <div class="row between" style="flex:1;align-items:center;gap:12px;flex-wrap:wrap">
+        <div>
+          <h2>${esc(t('an.healthScore'))}</h2>
+          <p class="muted mono" style="font-size:12.5px">${esc(num(healthInbox.total_tracks || 0))} tracks</p>
+        </div>
+        ${safeActions.length ? `<button type="button" class="btn primary sm" id="an-health-fix-all">${esc(t('an.healthFixAll'))}</button>` : ''}
+      </div>
+    </section>
+    <div style="display:grid;gap:10px">${listHtml}</div>`;
+  syncProgressRingAttrFallback(panel);
+
+  $('#an-health-fix-all', panel)?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    for (const act of safeActions) await apiPost('/api/analyzer/health-fix', { action: act });
+    toast(t('an.healthFixStarted'));
+  }));
+  panel.querySelectorAll('[data-hfix]').forEach(b => {
+    b.addEventListener('click', () => busy(b, async () => {
+      await apiPost('/api/analyzer/health-fix', { action: b.dataset.hfix });
+      toast(t('an.healthFixStarted'));
     }));
   });
 }
@@ -836,8 +951,8 @@ function renderDiagnostics() {
     <section class="card">
       <div class="row between">
         <h2>${esc(t('an.eventsTitle'))}</h2>
-        <div class="seg" role="group">
-          ${['all', 'warnings', 'errors'].map(f => `<button type="button" class="seg-btn${eventFilter === f ? ' active' : ''}" data-ev-filter="${f}" aria-pressed="${eventFilter === f}">${esc(t(`an.evFilter.${f}`))}</button>`).join('')}
+        <div class="segments" role="group">
+          ${['all', 'warnings', 'errors'].map(f => `<button type="button" data-ev-filter="${f}" aria-pressed="${eventFilter === f}">${esc(t(`an.evFilter.${f}`))}</button>`).join('')}
         </div>
       </div>
       ${events.length === 0
@@ -845,8 +960,7 @@ function renderDiagnostics() {
         : `<ul class="an-events">${events.map(ev => `
           <li>
             <span class="an-ev-dot ${esc(ev.severity || 'info')}" aria-hidden="true"></span>
-            <span class="mono muted an-ev-time">${esc(ev.timestamp)}</span>
-            <span class="an-ev-cat">${esc(ev.category)}</span>
+            <span class="an-ev-meta-mob"><span class="mono muted an-ev-time">${esc(ev.timestamp)}</span><span class="an-ev-cat">${esc(ev.category)}</span></span>
             <span class="mono an-ev-msg">${esc(ev.message)}</span>
             ${ev.durationMs != null ? `<span class="mono muted">${Math.round(ev.durationMs)} ms</span>` : ''}
           </li>`).join('')}</ul>`}

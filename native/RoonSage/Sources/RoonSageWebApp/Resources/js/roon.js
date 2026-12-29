@@ -4,12 +4,16 @@ import { $, esc, cover, toast, failed, openSheet, closeSheet } from './ui.js';
 
 const KEY = 'roonsage_zone';
 let zones = [], playing = new Map(), connected = false, zoneID = '', drawn = '', likeThis = () => {}, polledAt = 0;
+let favKey = '', favOn = false;
 const listeners = new Set();
 try { zoneID = localStorage.getItem(KEY) || ''; } catch (_) { /* session only */ }
 
 const ICONS = {
   previous: 'M6 5h2v14H6zM20 5v14L9 12z', next: 'M16 5h2v14h-2zM4 5v14l11-7z',
   play: 'M7 4v16l13-8z', pause: 'M6 5h4v14H6zM14 5h4v14h-4z',
+  heart: 'M12 20S4 15 4 9.3A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 8 2.3C20 15 12 20 12 20z',
+  spark: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z',
+  zone: 'M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7',
 };
 const icon = (name) => `<svg class="ico-fill" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 
@@ -23,6 +27,7 @@ export const nowPlaying = () => ({ connected, zone: zone(), track: playing.get(z
 export function onRoon(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 export function chooseZone(id) { choose(id); drawn = ''; draw(); }
 export const control = (action) => command('/api/roon/control', { action });
+export const setVolume = (how, value) => command('/api/roon/volume', { how, value });
 
 function choose(id) {
   zoneID = id;
@@ -43,38 +48,60 @@ export async function refreshRoon() {
 
 const artKeyOf = (np) => np?.art_key || np?.album_key || (np?.image_key ? `roon-img::${np.image_key}` : '');
 
+function syncProgress() {
+  const bar = $('#roon-bar'), fill = bar?.querySelector('.roon-bar-prog i');
+  if (!fill) return;
+  const z = zone(), np = playing.get(zoneID), on = z?.state === 'playing';
+  if (!np?.length) { fill.style.width = '0%'; return; }
+  const pos = (np.position || 0) + (on ? (performance.now() - polledAt) / 1000 : 0);
+  const pct = Math.max(0, Math.min(100, (pos / np.length) * 100));
+  fill.style.width = `${pct.toFixed(1)}%`;
+}
+
 function draw() {
   listeners.forEach(fn => fn());
   const bar = $('#roon-bar'), z = zone(), np = playing.get(zoneID), on = z?.state === 'playing';
   const artKey = artKeyOf(np);
   const v = z?.volume;
-  const state = JSON.stringify([connected, zoneID, np?.title, np?.artist, artKey, on, v?.value, zones.map(x => x.name)]);
-  if (state === drawn || (bar.contains(document.activeElement) && document.activeElement.matches('input, select'))) return;
+  const isFav = Boolean(np?.rating_key && np.rating_key === favKey ? favOn : np?.favourite);
+  if (np?.rating_key && np.rating_key !== favKey) { favKey = np.rating_key; favOn = Boolean(np?.favourite); }
+  const state = JSON.stringify([connected, zoneID, np?.title, np?.artist, np?.rating_key, artKey, on, v?.value, isFav, zones.map(x => x.name)]);
+  if (state === drawn || (bar.contains(document.activeElement) && document.activeElement.matches('input, select'))) {
+    syncProgress();
+    return;
+  }
   drawn = state;
   bar.classList.toggle('playing', Boolean(on));
+  bar.classList.toggle('disconnected', !connected || !z);
   document.body.classList.add('has-roon-bar');
   if (!connected || !z) {
-    bar.innerHTML = `<div class="np"><span class="cover"></span><div><b>${esc(t('roon.notConnected'))}</b><small>${esc(t('roon.stillWorks'))}</small></div></div>`;
-    document.documentElement.style.setProperty('--player-h', `${Math.max(bar.offsetHeight || 68, 68)}px`);
+    bar.innerHTML = `<div class="np"><span class="cover"></span><div><b>${esc(t('roon.disconnectedShort'))}</b><small>${esc(t('roon.stillWorks'))}</small></div></div>`;
+    document.documentElement.style.setProperty('--player-h', `${Math.max(bar.offsetHeight || 36, 36)}px`);
     return;
   }
   const glowStyle = artKey ? `style="background-image:url('/api/art/${encodeURIComponent(artKey)}')"` : '';
   bar.innerHTML = `
+    <div class="roon-bar-prog" aria-hidden="true"><i></i></div>
     <div class="roon-bar-glow" ${glowStyle} aria-hidden="true"></div>
-    <button class="np" data-open aria-label="${esc(t('roon.zoneAndVolume'))}">
+    <button class="np" data-np-main aria-label="${esc(t('roon.openStage'))}">
       ${cover(artKey, '', np?.artist)}
       <div><b>${esc(np?.title || t('roon.nothingPlaying'))}</b>
       <small>${esc([np?.artist, z.name].filter(Boolean).join(' · '))}</small></div>
       <span class="np-eq" aria-hidden="true"><i></i><i></i><i></i></span>
     </button>
     <div class="np-buttons">
+      ${np?.rating_key ? `<button class="icon-btn wide np-fav${favOn ? ' on' : ''}" data-fav aria-pressed="${favOn}" aria-label="${esc(t('common.favFor', { title: np.title }))}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS.heart}"/></svg></button>` : ''}
       <button class="icon-btn wide" data-do="previous" aria-label="${esc(t('roon.prev'))}">${icon('previous')}</button>
       <button class="icon-btn main" data-do="playpause" aria-label="${esc(on ? t('roon.pause') : t('roon.play'))}">${icon(on ? 'pause' : 'play')}</button>
       <button class="icon-btn wide" data-do="next" aria-label="${esc(t('roon.next'))}">${icon('next')}</button>
+      ${np?.rating_key ? `<button class="icon-btn wide" data-like-bar aria-label="${esc(t('roon.mixLike'))}" title="${esc(t('roon.mixLike'))}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS.spark}"/></svg></button>` : ''}
+      <button class="icon-btn np-mob-zone" data-open aria-label="${esc(t('roon.zoneSheet'))}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS.zone}"/></svg></button>
     </div>
     <div class="np-extra"><a class="icon-btn" href="#speelt" aria-label="${esc(t('stage.open'))}" title="${esc(t('stage.open'))}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></a>${volume(v)}
       <select aria-label="${esc(t('roon.zone'))}">${zones.map(x => `<option value="${esc(x.id)}" ${x.id === zoneID ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
     </div>`;
+  document.documentElement.style.setProperty('--player-h', `${Math.max(bar.offsetHeight || 72, 64)}px`);
+  syncProgress();
 }
 
 function volume(v) {
@@ -98,7 +125,20 @@ function wire(root) {
     if (!b) return;
     if (b.dataset.do) command('/api/roon/control', { action: b.dataset.do });
     else if (b.dataset.step) command('/api/roon/volume', { how: 'relative', value: Number(b.dataset.step) });
-    else if ('open' in b.dataset) sheet();
+    else if ('npMain' in b.dataset) {
+      if (matchMedia('(max-width: 820px)').matches) location.hash = '#speelt';
+      else sheet();
+    } else if ('fav' in b.dataset) {
+      const np = playing.get(zoneID);
+      if (!np?.rating_key) return;
+      const next = !favOn;
+      apiPost('/api/feedback', { rating_key: np.rating_key, vote: next ? 'up' : 'clear' })
+        .then(() => { favOn = next; np.favourite = next; drawn = ''; draw(); toast(t(next ? 'roon.favAdded' : 'roon.favRemoved')); })
+        .catch(failed);
+    } else if ('likeBar' in b.dataset) {
+      const np = playing.get(zoneID);
+      if (np?.rating_key) likeThis(np);
+    } else if ('open' in b.dataset) sheet();
     else if ('like' in b.dataset) { closeSheet(); likeThis(playing.get(zoneID)); }
   };
   root.onchange = (e) => {
@@ -139,5 +179,6 @@ export function initRoon(onLike) {
   wire($('#roon-bar'));
   refreshRoon();
   setInterval(() => { if (!document.hidden) refreshRoon(); }, 5000);
+  setInterval(() => { if (!document.hidden && zone()?.state === 'playing') syncProgress(); }, 1000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshRoon(); });
 }

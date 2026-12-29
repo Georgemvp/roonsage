@@ -1142,6 +1142,44 @@ enum Schema {
             }
         }
 
+        // SoulSync-inspired features: taste exclusions, imported streaming history,
+        // per-track lyric sync offsets, and web smart playlists.
+        migrator.registerMigration("v63_soulsync_features") { db in
+            try db.create(table: "taste_exclusions", ifNotExists: true) { t in
+                t.primaryKey("id", .text)
+                t.column("kind", .text).notNull()     // track | artist | schedule
+                t.column("value", .text).notNull()
+                t.column("label", .text).notNull()
+                t.column("created_at", .text).notNull()
+            }
+            try db.create(index: "idx_taste_exclusions_kind_value", on: "taste_exclusions", columns: ["kind", "value"], ifNotExists: true)
+
+            try db.create(table: "imported_listens", ifNotExists: true) { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("source", .text).notNull()   // spotify | youtube_music
+                t.column("title", .text).notNull()
+                t.column("artist", .text).notNull()
+                t.column("album", .text)
+                t.column("played_at", .text).notNull()
+                t.column("include_in_stats", .boolean).notNull().defaults(to: true)
+            }
+            try db.create(index: "idx_imported_listens_source_at", on: "imported_listens", columns: ["source", "played_at"], ifNotExists: true)
+
+            try db.create(table: "track_lyric_offsets", ifNotExists: true) { t in
+                t.primaryKey("track_key", .text)
+                t.column("offset_ms", .integer).notNull().defaults(to: 0)
+                t.column("updated_at", .text).notNull()
+            }
+
+            try db.create(table: "smart_playlists_web", ifNotExists: true) { t in
+                t.primaryKey("id", .text)
+                t.column("name", .text).notNull()
+                t.column("rules_json", .text).notNull()
+                t.column("created_at", .text).notNull()
+                t.column("updated_at", .text).notNull()
+            }
+        }
+
         try migrator.migrate(db)
     }
 }

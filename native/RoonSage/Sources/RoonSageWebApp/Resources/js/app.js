@@ -1,17 +1,19 @@
-import { apiGet } from './api.js';
+import { apiGet, apiPost } from './api.js';
 import { t, applyStatic } from './i18n.js';
-import { initTheme } from './theme.js';
+import { initTheme, applyTabVisibility } from './theme.js';
 import { initMotion, animatePanel, startViewTurn } from './motion.js';
 import { initPalette } from './palette.js';
-import { $, $$, esc, num, setTrackActions, setTrackPlay } from './ui.js';
+import { $, $$, esc, num, toast, setTrackActions, setTrackPlay } from './ui.js';
 import { initRoon, play, canPlay, zoneName } from './roon.js';
 import { initMixes, startFrom, promptAndRun } from './mixes.js';
 import { initDiscover, loadDiscover } from './discover.js';
 import { initSchedules, loadSchedules } from './schedules.js';
 import { initSearch, loadSearch, withTrack, albumOf, searchSound } from './search.js';
 import { initTaste, loadTaste } from './taste.js';
+import { initYear, loadYear } from './year.js';
 import { initAnalyzer, loadAnalyzer, stopAnalyzerPoll } from './analyzer.js';
 import { initSettings, loadSettings } from './settings.js';
+import { openArtistModal, initActivityDrawer } from './artist.js';
 import { openStage, closeStage } from './nowplaying.js';
 
 const pages = {
@@ -20,6 +22,7 @@ const pages = {
   automatisch: loadSchedules,
   zoeken: loadSearch,
   smaak: loadTaste,
+  jaar: loadYear,
   analyzer: loadAnalyzer,
   instellingen: loadSettings,
 };
@@ -30,11 +33,12 @@ const TITLES = {
   automatisch: 'nav.auto',
   zoeken: 'nav.search',
   smaak: 'nav.taste',
+  jaar: 'nav.year',
   analyzer: 'nav.analyzer',
   instellingen: 'nav.settings',
 };
 
-const MORE_TABS = new Set(['automatisch', 'analyzer', 'instellingen']);
+const MORE_TABS = new Set(['automatisch', 'jaar', 'analyzer', 'instellingen']);
 const TAB_ORDER = Object.keys(pages);
 let currentTab = null;
 
@@ -128,11 +132,31 @@ setTrackActions(tr => [
   { label: t('track.mixLike'), run: () => mixLike(tr) },
   { label: t('track.soundLike'), run: () => withTrack('mix', tr) },
   { label: t('track.whatNext'), run: () => withTrack('dj', tr) },
+  ...(tr.artist ? [{ label: t('artist.profileBtn', { name: tr.artist }), run: () => openArtistModal(tr.artist) }] : []),
+  ...(tr.rating_key ? [{ label: t('track.excludeTaste'), run: () => apiPost('/api/taste/exclusions', { kind: 'track', value: tr.rating_key, label: `${tr.artist} — ${tr.title}` }).then(() => toast(t('artist.excludedToast', { name: tr.title }))) }] : []),
 ]);
 
 applyStatic();
 initTheme();
 initMotion();
+
+const SB_KEY = 'roonsage_sidebar_collapsed';
+const sbToggle = $('#sidebar-toggle');
+const applySidebarCollapsed = (on) => {
+  document.body.classList.toggle('sidebar-collapsed', on);
+  if (sbToggle) {
+    sbToggle.setAttribute('aria-expanded', on ? 'false' : 'true');
+    sbToggle.setAttribute('aria-label', t(on ? 'nav.expand' : 'nav.collapse'));
+    sbToggle.title = t(on ? 'nav.expand' : 'nav.collapse');
+  }
+};
+try { applySidebarCollapsed(localStorage.getItem(SB_KEY) === '1'); } catch (_) { /* ignore */ }
+sbToggle?.addEventListener('click', () => {
+  const next = !document.body.classList.contains('sidebar-collapsed');
+  applySidebarCollapsed(next);
+  try { localStorage.setItem(SB_KEY, next ? '1' : '0'); } catch (_) { /* ignore */ }
+});
+
 initMixes();
 initDiscover();
 initSchedules();
@@ -153,9 +177,12 @@ document.addEventListener('keydown', (e) => {
 });
 initSearch();
 initTaste();
+initYear();
 initAnalyzer();
 initSettings({ onConfigChanged: refreshChromeStatus });
 initRoon(mixLike);
+initActivityDrawer();
+applyTabVisibility();
 initPalette({
   onNavigate: (tab) => { location.hash = `#${tab}`; },
   onCreateMix: (q) => { location.hash = '#maken'; promptAndRun(q); },

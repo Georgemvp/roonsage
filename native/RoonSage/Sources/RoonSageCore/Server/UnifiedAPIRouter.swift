@@ -214,6 +214,13 @@ public final class UnifiedAPIRouter: Sendable {
                     "enrichment_storage_path": storage.configuredPath,
                     "enrichment_resolved_path": storage.resolvedPath,
                     "enrichment_db_bytes": storage.bytes,
+                    "holiday_filter_enabled": HolidayFilter.isEnabled,
+                    "holiday_start_mmdd": HolidayFilter.startMMDD,
+                    "holiday_end_mmdd": HolidayFilter.endMMDD,
+                    "soulsync_url": UserDefaults.standard.string(forKey: "soulsync_url") ?? "",
+                    "has_soulsync_key": !(KeychainStore.load(key: "soulsync_api_key") ?? "").isEmpty,
+                    "concerts_city": UserDefaults.standard.string(forKey: "concerts_city") ?? "",
+                    "news_feeds_enabled": UserDefaults.standard.bool(forKey: "news_feeds_enabled"),
                 ])
             }
             if method == "POST" {
@@ -234,6 +241,23 @@ public final class UnifiedAPIRouter: Sendable {
                 if let lat = d["weather_lat"] as? Double { UserDefaults.standard.set(lat, forKey: "weather_lat") }
                 if let lon = d["weather_lon"] as? Double { UserDefaults.standard.set(lon, forKey: "weather_lon") }
                 if let lb = d["listenbrainz_user"] as? String { UserDefaults.standard.set(lb, forKey: "listenbrainz_user") }
+                if let hf = d["holiday_filter_enabled"] as? Bool { HolidayFilter.isEnabled = hf }
+                if let hs = d["holiday_start_mmdd"] as? String { HolidayFilter.startMMDD = hs }
+                if let he = d["holiday_end_mmdd"] as? String { HolidayFilter.endMMDD = he }
+                if let ssURL = d["soulsync_url"] as? String {
+                    UserDefaults.standard.set(ssURL.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "soulsync_url")
+                }
+                if let ssKey = d["soulsync_api_key"] as? String {
+                    let trimmed = ssKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { KeychainStore.save(key: "soulsync_api_key", value: trimmed) }
+                }
+                if let city = d["concerts_city"] as? String {
+                    UserDefaults.standard.set(city.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "concerts_city")
+                }
+                if let newsOn = d["news_feeds_enabled"] as? Bool {
+                    UserDefaults.standard.set(newsOn, forKey: "news_feeds_enabled")
+                    await cache.forget("music_news_v1")
+                }
 
                 var enrich = EnrichmentConfig.load()
                 var enrichChanged = false
@@ -308,6 +332,7 @@ public final class UnifiedAPIRouter: Sendable {
         if let res = await handleRoonAndLibraryRoutes(method: method, path: path, query: query, body: body) { return res }
         if let res = await handleAnalyzerRoutes(method: method, path: path, query: query, body: body) { return res }
         if let res = await handleListeningRoomRoutes(method: method, path: path, query: query, body: body) { return res }
+        if let res = await handleSoulSyncFeatureRoutes(method: method, path: path, query: query, body: body) { return res }
         if let res = await handleSonicAndDJRoutes(method: method, path: path, query: query, body: body) { return res }
 
         return Self.errorResponse("404 Not Found", "Unknown API route: \(method) \(path)")

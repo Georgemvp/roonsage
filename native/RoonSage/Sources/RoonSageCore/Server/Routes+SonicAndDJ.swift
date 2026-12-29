@@ -16,7 +16,8 @@ extension UnifiedAPIRouter {
             guard let embed = bridge.textEmbed, let qVec = embed(q), !qVec.isEmpty else {
                 return Self.errorResponse("503 Service Unavailable", "CLAP text encoder unavailable")
             }
-            return await Self.rankByVector(qVec, limit: limit, database: database)
+            let skipHoliday = HolidayFilter.isEnabled && !HolidayFilter.isInSeason() && !HolidayFilter.promptAsksForHoliday(q)
+            return await Self.rankByVector(qVec, limit: limit, skipHoliday: skipHoliday, database: database)
         }
 
         // Luister mee (audio clip search) via AnalyzerBridge
@@ -232,6 +233,7 @@ extension UnifiedAPIRouter {
         _ queryVec: [Float],
         limit: Int,
         excluding: Set<String> = [],
+        skipHoliday: Bool = false,
         database: DatabaseManager
     ) async -> (String, Data, String) {
         guard let matrix = await database.embeddingsMatrix(), queryVec.count == matrix.dim else {
@@ -259,8 +261,11 @@ extension UnifiedAPIRouter {
             if seen.insert(matrix.matchKeys[r]).inserted { hits.append(r) }
         }
         let byID = await database.unifiedTracks(ids: hits.map { matrix.keys[$0] })
+        let genres = skipHoliday ? await database.trackGenresMap() : [:]
         return jsonResponse(["tracks": hits.compactMap { r -> [String: Any]? in
-            byID[matrix.keys[r]].map { trackDict($0).merging(["score": (Double(scores[r]) * 1000).rounded() / 1000]) { a, _ in a } }
+            guard let t = byID[matrix.keys[r]] else { return nil }
+            if skipHoliday && HolidayFilter.looksLikeHoliday(title: t.title, album: t.album, genres: Array(genres[t.id] ?? [])) { return nil }
+            return trackDict(t).merging(["score": (Double(scores[r]) * 1000).rounded() / 1000]) { a, _ in a }
         }])
     }
 }

@@ -16,21 +16,26 @@
   <link rel="apple-touch-icon" href="/icons/icon-180.png">
   <link rel="preload" href="/fonts/InstrumentSans-11aa49.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/Jost-80724b.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/style.css?v=3.12.2">
-  <link rel="stylesheet" href="/themes.css">
+  <link rel="stylesheet" href="/style.css?v=3.14.1">
+  <link rel="stylesheet" href="/themes.css?v=3.14.1">
 </head>
 <body>
   <a class="skip" href="#main" data-i18n="chrome.skip">Skip to content</a>
 
   <div class="shell">
     <nav class="sidebar" data-i18n-aria="nav.label" aria-label="Main menu">
-      <a class="brand" href="#maken">
-        <span class="brand-mark" aria-hidden="true"><img src="/icons/icon-192.png" alt="" width="28" height="28"></span>
-        <span>
-          <span class="brand-name">RoonSage</span>
-          <span class="brand-sub" data-i18n="brand.sub">AI Music Curator</span>
-        </span>
-      </a>
+      <div class="sidebar-head">
+        <a class="brand" href="#maken">
+          <span class="brand-mark" aria-hidden="true"><img src="/icons/icon-192.png" alt="" width="28" height="28"></span>
+          <span class="brand-text">
+            <span class="brand-name">RoonSage</span>
+            <span class="brand-sub" data-i18n="brand.sub">AI Music Curator</span>
+          </span>
+        </a>
+        <button type="button" id="sidebar-toggle" class="icon-btn sidebar-toggle" aria-expanded="true" data-i18n-aria="nav.collapse" aria-label="Collapse sidebar">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+        </button>
+      </div>
 
       <div class="sidebar-nav">
         <a class="sidebar-item tab" href="#maken" data-tab="maken">
@@ -52,6 +57,10 @@
         <a class="sidebar-item tab" href="#smaak" data-tab="smaak">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5S4 15.6 4 9.6A4.6 4.6 0 0 1 12 6.8a4.6 4.6 0 0 1 8 2.8c0 6-8 10.9-8 10.9z"/></svg>
           <span data-i18n="nav.taste">AI Taste</span>
+        </a>
+        <a class="sidebar-item tab" href="#jaar" data-tab="jaar">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+          <span data-i18n="nav.year">Your Year</span>
         </a>
         <a class="sidebar-item tab" href="#analyzer" data-tab="analyzer">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h3l2.5-7 4 14 3-9 2 2H21"/></svg>
@@ -87,6 +96,10 @@
             <span class="tool-label" data-i18n="cmd.trigger">Ask AI…</span>
             <kbd class="tool-kbd">⌘K</kbd>
           </button>
+          <button type="button" id="activity-btn" class="tool-btn icon-only activity-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-drawer" data-i18n-aria="act.aria" aria-label="Activity">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+            <span class="act-dot" id="activity-dot" hidden></span>
+          </button>
           <button type="button" id="theme-btn" class="tool-btn icon-only" aria-haspopup="menu" aria-expanded="false" aria-controls="theme-menu" data-i18n-aria="theme.choose" aria-label="Choose theme">
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg>
           </button>
@@ -99,6 +112,7 @@
         <section id="tab-automatisch" class="panel"></section>
         <section id="tab-zoeken" class="panel"></section>
         <section id="tab-smaak" class="panel"></section>
+        <section id="tab-jaar" class="panel"></section>
         <section id="tab-analyzer" class="panel"></section>
         <section id="tab-instellingen" class="panel"></section>
       </main>
@@ -118,23 +132,27 @@
 
   <div id="mob-more-menu" class="mob-more-menu" role="menu" data-i18n-aria="nav.mob.more" aria-label="More" hidden>
     <a role="menuitem" class="mob-more-item tab" href="#automatisch" data-tab="automatisch"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4l3 2"/><path d="M3.1 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span data-i18n="nav.auto">Scheduled</span></a>
+    <a role="menuitem" class="mob-more-item tab" href="#jaar" data-tab="jaar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span data-i18n="nav.year">Your Year</span></a>
     <a role="menuitem" class="mob-more-item tab" href="#analyzer" data-tab="analyzer"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h3l2.5-7 4 14 3-9 2 2H21"/></svg><span data-i18n="nav.analyzer">Analyzer</span></a>
     <a role="menuitem" class="mob-more-item tab" href="#instellingen" data-tab="instellingen"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9m4 0h3M14 4v4M4 12h3m4 0h9M8 10v4M4 18h11m4 0h1M16 16v4"/></svg><span data-i18n="nav.settings">Settings</span></a>
   </div>
 
   <div id="theme-menu" class="theme-popover" role="menu" data-i18n-aria="theme.choose" aria-label="Choose theme" hidden></div>
   <div id="clock-pop" class="clock-pop" role="dialog" data-i18n-aria="clock.aria" aria-label="Studio clock" hidden></div>
+  <aside id="activity-drawer" class="activity-drawer" role="dialog" data-i18n-aria="act.aria" aria-label="Activity" hidden></aside>
 
   <dialog id="cmd-palette" class="palette-dialog" closedby="any" data-i18n-aria="cmd.label" aria-label="Command palette">
     <div class="palette-head">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>
       <label class="sr" for="palette-input" data-i18n="cmd.inputLabel">Search commands or ask AI</label>
       <input type="search" id="palette-input" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" data-i18n-placeholder="cmd.placeholder" placeholder="Create an AI mix, search music, jump to a page…">
-      <kbd class="tool-kbd">esc</kbd>
+      <kbd class="tool-kbd palette-esc-kbd">esc</kbd>
+      <button type="button" id="palette-close" class="icon-btn palette-close" data-i18n-aria="common.close" aria-label="Close">×</button>
     </div>
     <div id="palette-list" class="palette-list" role="listbox"></div>
   </dialog>
 
+  <aside id="preview-bar" class="preview-bar" hidden></aside>
   <aside id="roon-bar" class="roon-bar" data-i18n-aria="roon.barLabel" aria-label="Now playing on Roon"></aside>
   <dialog id="stage" class="stage" data-i18n-aria="stage.label" aria-label="Now playing, full screen"></dialog>
   <dialog id="sheet" class="sheet" closedby="any"></dialog>

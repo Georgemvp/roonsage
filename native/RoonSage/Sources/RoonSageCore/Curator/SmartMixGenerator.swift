@@ -36,6 +36,7 @@ public enum SmartMixGenerator {
         public var useWeather: Bool?
         public var energyArc: String?
         public var discovery: Bool?
+        public var adventurousness: Double?
         public var genreHint: Bool?
         public var keepKeys: [String]?
         public var leaveOutKeys: [String]?
@@ -55,7 +56,7 @@ public enum SmartMixGenerator {
             momentWeekday: Int? = nil, momentDaypart: String? = nil,
             momentAuto: Bool? = false, momentTitle: Bool? = true,
             useWeather: Bool? = true, energyArc: String? = "auto",
-            discovery: Bool? = false, genreHint: Bool? = false,
+            discovery: Bool? = false, adventurousness: Double? = nil, genreHint: Bool? = false,
             keepKeys: [String]? = nil, leaveOutKeys: [String]? = nil,
             scheduleID: String? = nil, scheduleName: String? = nil,
             saveToHistory: Bool? = true
@@ -69,14 +70,14 @@ public enum SmartMixGenerator {
             self.momentWeekday = momentWeekday; self.momentDaypart = momentDaypart
             self.momentAuto = momentAuto; self.momentTitle = momentTitle
             self.useWeather = useWeather; self.energyArc = energyArc
-            self.discovery = discovery; self.genreHint = genreHint
+            self.discovery = discovery; self.adventurousness = adventurousness; self.genreHint = genreHint
             self.keepKeys = keepKeys; self.leaveOutKeys = leaveOutKeys
             self.scheduleID = scheduleID; self.scheduleName = scheduleName
             self.saveToHistory = saveToHistory
         }
 
         enum CodingKeys: String, CodingKey {
-            case prompt, genres, decades, artists, seasonal, discovery
+            case prompt, genres, decades, artists, seasonal, discovery, adventurousness
             case seedTrackID = "seed_track_key"
             case excludeArtists = "exclude_artists"
             case includeUntagged = "include_untagged"
@@ -118,7 +119,8 @@ public enum SmartMixGenerator {
                 momentWeekday: get(Int.self, .momentWeekday), momentDaypart: get(String.self, .momentDaypart),
                 momentAuto: get(Bool.self, .momentAuto), momentTitle: get(Bool.self, .momentTitle),
                 useWeather: get(Bool.self, .useWeather), energyArc: get(String.self, .energyArc),
-                discovery: get(Bool.self, .discovery), genreHint: get(Bool.self, .genreHint),
+                discovery: get(Bool.self, .discovery), adventurousness: get(Double.self, .adventurousness),
+                genreHint: get(Bool.self, .genreHint),
                 keepKeys: get([String].self, .keepKeys), leaveOutKeys: get([String].self, .leaveOutKeys),
                 scheduleID: get(String.self, .scheduleID), scheduleName: get(String.self, .scheduleName),
                 saveToHistory: get(Bool.self, .saveToHistory)
@@ -305,6 +307,12 @@ public enum SmartMixGenerator {
         let banned = Set(await database.bannedTrackIDs(for: request.scheduleID).map(canonical))
         let avoid = Set((request.leaveOutKeys ?? []).map(canonical)).union(banned).subtracting(keepSet)
         let genresByID = await database.trackGenresMap()
+        if HolidayFilter.isEnabled, !HolidayFilter.isInSeason(date: started), !HolidayFilter.promptAsksForHoliday(prompt) {
+            library = library.filter { t in
+                keepSet.contains(t.id) || t.id == seedID
+                    || !HolidayFilter.looksLikeHoliday(title: t.title, album: t.album, genres: Array(genresByID[t.id] ?? []))
+            }
+        }
         let moodsByID = await database.plexMoodsByTrackID()
         var lbBonuses: [String: Double] = [:]
         for (id, bonus) in await database.listenBrainzRecBonuses() {
@@ -559,10 +567,13 @@ public enum SmartMixGenerator {
         // 5. The AI chooses
         emit("progress", ["step": "ai_working", "message": isDutch ? "Nummers kiezen met AI..." : "Selecting tracks with AI..."])
         var quota: [String: Int]?
-        if isScheduled, request.discovery != true, !artistsAreFilter {
-            quota = ListenerBalance.quotas(
-                count: wantCount, shares: ListenerBalance.sampleShares(
-                    ownMix: hist.ownMix, outcomes: RunInsightsEngine.groupOutcomes(store: runLog)))
+        if request.discovery != true, !artistsAreFilter, isScheduled || request.adventurousness != nil {
+            var shares = ListenerBalance.sampleShares(
+                ownMix: hist.ownMix, outcomes: RunInsightsEngine.groupOutcomes(store: runLog))
+            if let adv = request.adventurousness {
+                shares = ListenerBalance.adjustShares(shares, adventurousness: adv)
+            }
+            quota = ListenerBalance.quotas(count: wantCount, shares: shares)
         }
         let toPick = wantCount - min(pinnedTracks.count, wantCount - 1)
         let oversample = max(toPick + 3, Int((Double(toPick) * oversampleFactor).rounded(.up)))

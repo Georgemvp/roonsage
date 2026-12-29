@@ -1,39 +1,140 @@
-import { apiGet, apiPost } from './api.js';
+import { apiGet, apiPost, apiDelete } from './api.js';
 import { t, lang, setLang, locale } from './i18n.js';
-import { renderThemeGrid, applyTheme, storedTheme } from './theme.js';
+import { renderThemeGrid, applyTheme, storedTheme, OPTIONAL_TABS, loadHiddenTabs, setTabVisible, getCustomAccent, applyCustomAccent } from './theme.js';
 import { $, esc, toast, busy, loading, num, tokens, money, when, problem } from './ui.js';
 
 let root, config = {}, models = {}, poll, selectedDay = '', onConfigChanged = () => {};
+let activeSetTab = 'general', usageDays = matchMedia('(max-width: 640px)').matches ? 14 : 30, formDirty = false, lastUsageData = null;
 
 export function initSettings(opts = {}) {
   if (opts.onConfigChanged) onConfigChanged = opts.onConfigChanged;
   root = $('#tab-instellingen');
   root.innerHTML = `
     <div class="page-head"><div><h1>${esc(t('set.heading'))}</h1></div></div>
-    <div id="i-status" class="kpis">${loading()}</div>
-    <section class="card" id="i-usage-card"><h2>${esc(t('usage.title'))}</h2><div id="i-usage">${loading()}</div></section>
-    <section class="card">
-      <div class="row between"><h2>${esc(t('theme.title'))}</h2><button type="button" class="btn sm" id="i-theme-auto">${esc(t('theme.system'))}</button></div>
-      <div id="i-themes" class="theme-grid inline" role="radiogroup" aria-label="${esc(t('theme.title'))}"></div>
-    </section>
-    <form id="i-form" class="card"></form>
-    <section class="card"><h2>${esc(t('set.maintenance'))}</h2><div class="jobs">
-      <div><b>${esc(t('set.library'))}</b><p class="muted" id="i-lib"></p><button class="btn sm" id="i-sync">${esc(t('set.resyncLocal'))}</button></div>
-      <div id="i-moods-row" hidden><b>${esc(t('set.moods'))}</b><p class="muted">${esc(t('set.moodsDesc'))}</p><button class="btn sm" id="i-moods">${esc(t('set.fetchMoods'))}</button></div>
-      <div><b>${esc(t('set.enrichTitle'))}</b><div class="muted" id="i-enrich-status"></div><button class="btn sm" id="i-enrich-run">${esc(t('set.enrichRun'))}</button></div>
-      <div><b>${esc(t('set.calTitle'))}</b><p class="muted" id="i-cal"></p><button class="btn sm" id="i-calibrate">${esc(t('set.calBtn'))}</button></div></div></section>
-    <details class="card" id="i-tech"><summary>${esc(t('set.techAlerts'))}</summary><div></div></details>`;
+    <div class="an-tabs-bar" role="tablist" aria-label="${esc(t('set.heading'))}">
+      ${['general', 'ai', 'enrichment', 'system'].map(id => `<button type="button" role="tab" id="set-tab-${id}" class="an-tab" data-set-tab="${id}" aria-selected="${id === activeSetTab}" tabindex="${id === activeSetTab ? 0 : -1}">${esc(t(`set.tab${id === 'ai' ? 'AI' : (id[0].toUpperCase() + id.slice(1))}`))}</button>`).join('')}
+    </div>
+    <form id="i-form" style="display:contents">
+      <div role="tabpanel" id="set-panel-general" class="an-tabpanel"${activeSetTab === 'general' ? '' : ' hidden'}>
+        <section class="card" id="i-general-card">${loading()}</section>
+        <section class="card">
+          <div class="row between"><h2>${esc(t('theme.title'))}</h2><button type="button" class="btn sm" id="i-theme-auto">${esc(t('theme.system'))}</button></div>
+          <div id="i-themes" class="theme-grid inline" role="radiogroup" aria-label="${esc(t('theme.title'))}"></div>
+          <div class="custom-accent-row" style="margin-top:12px">
+            <label for="i-custom-accent">${esc(t('set.customAccent'))}</label>
+            <div class="row" style="gap:6px">
+              <input type="color" id="i-custom-accent" value="${esc(getCustomAccent() || '#7b6cf6')}">
+              <button type="button" class="btn sm ghost" id="i-custom-accent-reset">${esc(t('set.resetAccent'))}</button>
+            </div>
+          </div>
+        </section>
+        <section class="card" id="i-sidebar-card">
+          <h2>${esc(t('set.sidebarTitle'))}</h2>
+          <p class="muted" style="font-size:13px">${esc(t('set.sidebarDesc'))}</p>
+          <div class="chips" id="i-sidebar-toggles" style="margin-top:8px"></div>
+        </section>
+      </div>
+      <div role="tabpanel" id="set-panel-ai" class="an-tabpanel"${activeSetTab === 'ai' ? '' : ' hidden'}>
+        <section class="card" id="i-usage-card">
+          <div class="row between">
+            <h2>${esc(t('usage.title'))}</h2>
+            <div class="usage-range-toggle">
+              <button type="button" class="chip" data-udays="14" aria-pressed="${usageDays === 14}">${esc(t('usage.days14'))}</button>
+              <button type="button" class="chip" data-udays="30" aria-pressed="${usageDays === 30}">${esc(t('usage.days30'))}</button>
+            </div>
+          </div>
+          <div id="i-usage">${loading()}</div>
+        </section>
+        <section class="card" id="i-ai-card">${loading()}</section>
+      </div>
+      <div role="tabpanel" id="set-panel-enrichment" class="an-tabpanel"${activeSetTab === 'enrichment' ? '' : ' hidden'}>
+        <section class="card" id="i-enrich-card">${loading()}</section>
+        <section class="card">
+          <div class="row between"><h2>${esc(t('set.enrichTitle'))}</h2><button type="button" class="btn sm primary" id="i-enrich-run">${esc(t('set.enrichRun'))}</button></div>
+          <div class="muted" id="i-enrich-status"></div>
+        </section>
+      </div>
+      <div role="tabpanel" id="set-panel-system" class="an-tabpanel"${activeSetTab === 'system' ? '' : ' hidden'}>
+        <div id="i-status" class="kpis">${loading()}</div>
+        <section class="card"><h2>${esc(t('set.maintenance'))}</h2><div class="jobs">
+          <div><b>${esc(t('set.library'))}</b><p class="muted" id="i-lib"></p><button type="button" class="btn sm" id="i-sync">${esc(t('set.resyncLocal'))}</button></div>
+          <div id="i-moods-row" hidden><b>${esc(t('set.moods'))}</b><p class="muted">${esc(t('set.moodsDesc'))}</p><button type="button" class="btn sm" id="i-moods">${esc(t('set.fetchMoods'))}</button></div>
+          <div><b>${esc(t('set.calTitle'))}</b><p class="muted" id="i-cal"></p><button type="button" class="btn sm" id="i-calibrate">${esc(t('set.calBtn'))}</button></div>
+        </div></section>
+        <section class="card" id="i-import-card">
+          <h2>${esc(t('set.importTitle'))}</h2>
+          <p class="muted" style="font-size:13px">${esc(t('set.importDesc'))}</p>
+          <div class="row" style="gap:12px;margin-top:10px;flex-wrap:wrap">
+            <label class="btn sm primary" for="i-import-files" style="cursor:pointer">${esc(t('set.importBtn'))}</label>
+            <input id="i-import-files" type="file" accept=".json,application/json" multiple hidden>
+            <label class="check"><input id="i-import-stats" type="checkbox" checked> ${esc(t('set.importStats'))}</label>
+          </div>
+          <div id="i-import-list" style="margin-top:10px"></div>
+        </section>
+        <details class="card" id="i-tech"><summary>${esc(t('set.techAlerts'))}</summary><div></div></details>
+      </div>
+    </form>
+    <div id="i-save-bar" class="i-save-bar" hidden>
+      <span>${esc(t('set.unsaved'))}</span>
+      <div class="row">
+        <button type="button" class="btn sm ghost" id="i-discard-btn">${esc(t('set.discard'))}</button>
+        <button type="button" class="btn sm primary" id="i-save-float">${esc(t('common.save'))}</button>
+      </div>
+    </div>`;
+
+  const setTab = (id, focus = false) => {
+    activeSetTab = id;
+    root.querySelectorAll('[data-set-tab]').forEach(b => {
+      const on = b.dataset.setTab === id;
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+      b.tabIndex = on ? 0 : -1;
+      if (on && focus) b.focus();
+    });
+    ['general', 'ai', 'enrichment', 'system'].forEach(k => {
+      const p = $(`#set-panel-${k}`, root);
+      if (p) p.hidden = k !== id;
+    });
+  };
+  const tabBar = $('.an-tabs-bar', root);
+  tabBar.addEventListener('click', (e) => { const b = e.target.closest('[data-set-tab]'); if (b) setTab(b.dataset.setTab); });
+  tabBar.addEventListener('keydown', (e) => {
+    const order = ['general', 'ai', 'enrichment', 'system'];
+    const i = order.indexOf(activeSetTab);
+    if (e.key === 'ArrowRight') { e.preventDefault(); setTab(order[(i + 1) % order.length], true); }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); setTab(order[(i - 1 + order.length) % order.length], true); }
+  });
+  root.querySelectorAll('[data-udays]').forEach(b => {
+    b.onclick = () => {
+      usageDays = Number(b.dataset.udays);
+      root.querySelectorAll('[data-udays]').forEach(x => x.setAttribute('aria-pressed', String(Number(x.dataset.udays) === usageDays)));
+      if (lastUsageData) renderUsage(lastUsageData);
+    };
+  });
+
   renderThemeGrid($('#i-themes', root), { inline: true });
   $('#i-theme-auto', root).onclick = () => { applyTheme('auto'); toast(t('theme.switched', { name: t('theme.system') })); };
+  $('#i-custom-accent', root).oninput = (e) => applyCustomAccent(e.target.value);
+  $('#i-custom-accent-reset', root).onclick = () => { applyCustomAccent(''); $('#i-custom-accent', root).value = '#7b6cf6'; };
+  renderSidebarToggles();
+  $('#i-import-files', root).onchange = (e) => { if (e.target.files?.length) importHistoryFiles(e.target.files); e.target.value = ''; };
   $('#i-sync').onclick = (e) => busy(e.target, async () => { await apiPost('/api/library/sync'); toast(t('set.syncStarted')); setTimeout(status, 1500); });
   $('#i-moods').onclick = (e) => busy(e.target, async () => { const r = await apiPost('/api/moods/sync'); toast(t('set.moodsFetched', { n: num(r.moods) })); });
   $('#i-enrich-run').onclick = (e) => busy(e.target, async () => { await apiPost('/api/enrichment/run'); toast(t('set.enrichStarted')); setTimeout(status, 800); });
   $('#i-calibrate').onclick = (e) => busy(e.target, async () => { await apiPost('/api/analyzer/calibrate'); toast(t('set.calDone')); status(); });
-  $('#i-form').onsubmit = (e) => { e.preventDefault(); busy($('#i-form .primary'), save); };
+  const formEl = $('#i-form');
+  const markDirty = (dirty) => { formDirty = dirty; $('#i-save-bar').hidden = !dirty; };
+  const isLocalPref = (el) => ['i-ui-lang', 'i-custom-accent', 'i-import-files', 'i-import-stats'].includes(el.id) || Boolean(el.dataset?.sidebarTab);
+  formEl.addEventListener('input', (e) => { if (!isLocalPref(e.target)) markDirty(true); });
+  formEl.addEventListener('change', (e) => { if (!isLocalPref(e.target)) markDirty(true); });
+  $('#i-discard-btn').onclick = () => { form(); markDirty(false); };
+  $('#i-save-float').onclick = (e) => busy(e.currentTarget, save);
+  formEl.onsubmit = (e) => { e.preventDefault(); busy($('#i-save-float'), save); };
 }
 
 export async function loadSettings() {
   status();
+  loadImports();
+  renderSidebarToggles();
   try {
     const [cfg, modelRes, usage] = await Promise.all([
       apiGet('/api/config'),
@@ -42,9 +143,12 @@ export async function loadSettings() {
     ]);
     config = cfg;
     models = modelRes;
+    lastUsageData = usage;
+    formDirty = false;
+    $('#i-save-bar').hidden = true;
     form();
     renderUsage(usage);
-  } catch (e) { $('#i-form').innerHTML = problem(e); }
+  } catch (e) { $('#i-general-card').innerHTML = problem(e); }
 }
 
 const fmtBytes = (raw) => {
@@ -114,7 +218,7 @@ async function status() {
     const storageLine = enrich.storage_path
       ? `<div class="muted" style="font-size:11.5px;overflow-wrap:anywhere">${esc(t(isCustom ? 'set.enrichStorageLine' : 'set.enrichStorageDataLine', { path: enrich.storage_path, size: dataSize }))}</div>`
       : '';
-    const errLine = enrich.last_error ? `<div style="color:var(--warn)">${esc(enrich.last_error)}</div>` : '';
+    const errLine = enrich.last_error ? `<div style="color:var(--let)">${esc(enrich.last_error)}</div>` : '';
     const logItems = (enrich.recent_log || []).slice(0, 6).map(entry =>
       `<li>${esc(entry.target)}${entry.sources?.length ? ` <span class="muted">(${esc(entry.sources.join(', '))})</span>` : ''}</li>`
     ).join('');
@@ -166,7 +270,7 @@ function renderUsage(data) {
   }
 
   const days = [];
-  for (let i = 29; i >= 0; i -= 1) {
+  for (let i = usageDays - 1; i >= 0; i -= 1) {
     const dt = new Date(Date.now() - i * 86400000);
     const key = dt.toISOString().slice(0, 10);
     days.push({ day: key, ...(byDay.get(key) || { cost: 0, tokens: 0, calls: 0 }) });
@@ -189,9 +293,9 @@ function renderUsage(data) {
   };
 
   el.innerHTML = `
-    <div class="kpis" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+    <div class="usage-kpis">
+      <div class="kpi usage-kpi-month"><span class="kpi-label">${esc(t('usage.month'))}</span><span class="kpi-val">${esc(money(monthCost))}</span><span class="kpi-sub">${esc(tokens(monthTok))} tokens</span></div>
       <div class="kpi"><span class="kpi-label">${esc(t('usage.today'))}</span><span class="kpi-val">${esc(money(todayCost))}</span><span class="kpi-sub">${esc(tokens(todayTok))} tokens</span></div>
-      <div class="kpi"><span class="kpi-label">${esc(t('usage.month'))}</span><span class="kpi-val">${esc(money(monthCost))}</span><span class="kpi-sub">${esc(tokens(monthTok))} tokens</span></div>
       <div class="kpi"><span class="kpi-label">${esc(t('usage.pace'))}</span><span class="kpi-val">${esc(money(pace))}</span><span class="kpi-sub">${esc(t('usage.perMonth'))}</span></div>
     </div>
     <div class="usage-chart" role="group" aria-label="${esc(t('usage.chartAria'))}">
@@ -217,7 +321,8 @@ function form() {
   const c = config, opt = (v, text, now) => `<option value="${esc(v)}" ${String(v).toLowerCase() === String(now).toLowerCase() ? 'selected' : ''}>${esc(text)}</option>`;
   const mode = c.library_mode || (c.plex_connected ? 'plex_roon' : 'roon');
   const zeroCoords = !c.weather_lat && !c.weather_lon;
-  $('#i-form').innerHTML = `<h2>${esc(t('set.sectionMixes'))}</h2><div class="fields">
+
+  $('#i-general-card').innerHTML = `<h2>${esc(t('set.sectionMixes'))}</h2><div class="fields">
     <label class="field">${esc(t('set.uiLang'))}<select id="i-ui-lang">${opt('en', 'English', lang())}${opt('nl', 'Nederlands', lang())}</select></label>
     <label class="field">${esc(t('set.libraryMode'))}<select name="library_mode">${opt('roon', t('set.modeRoon'), mode)}${opt('plex_roon', t('set.modePlexRoon'), mode)}</select></label>
     <label class="field">${esc(t('set.playlistLang'))}<select name="playlist_language">${opt('english', t('set.english'), c.playlist_language)}${opt('dutch', t('set.dutch'), c.playlist_language)}</select></label>
@@ -226,7 +331,14 @@ function form() {
     <h2>${esc(t('set.sectionWeather'))}</h2><div class="fields"><label class="check wide"><input type="checkbox" name="weather_enabled" ${c.weather_enabled ? 'checked' : ''}> ${esc(t('set.weatherOn'))}</label>
     <label class="field">${esc(t('set.lat'))}<input name="weather_lat" inputmode="decimal" placeholder="52.37" value="${zeroCoords ? '' : coord(c.weather_lat)}"></label>
     <label class="field">${esc(t('set.lon'))}<input name="weather_lon" inputmode="decimal" placeholder="4.90" value="${zeroCoords ? '' : coord(c.weather_lon)}"></label></div>
-    <h2>${esc(t('set.sectionEnrich'))}</h2><div class="fields">
+    <h2>${esc(t('set.holidayTitle'))}</h2><div class="fields">
+    <label class="check wide"><input type="checkbox" name="holiday_filter_enabled" ${c.holiday_filter_enabled !== false ? 'checked' : ''}> ${esc(t('set.holidayOn'))}</label>
+    <label class="field">${esc(t('set.holidayStart'))}<input name="holiday_start_mmdd" maxlength="5" placeholder="11-15" value="${esc(c.holiday_start_mmdd || '11-15')}"></label>
+    <label class="field">${esc(t('set.holidayEnd'))}<input name="holiday_end_mmdd" maxlength="5" placeholder="01-06" value="${esc(c.holiday_end_mmdd || '01-06')}"></label>
+    <label class="field">${esc(t('set.concertsCity'))}<input name="concerts_city" placeholder="Amsterdam" value="${esc(c.concerts_city || '')}"></label>
+    <label class="check"><input type="checkbox" name="news_feeds_enabled" ${c.news_feeds_enabled ? 'checked' : ''}> ${esc(t('set.newsOn'))}</label></div>`;
+
+  $('#i-enrich-card').innerHTML = `<h2>${esc(t('set.sectionEnrich'))}</h2><div class="fields">
     <label class="field wide">${esc(t('set.enrichMode'))}<select name="enrichment_mode">
       ${opt('off', t('set.enrichOff'), c.enrichment_mode || 'onDemand')}
       ${opt('onDemand', t('set.enrichOnDemand'), c.enrichment_mode || 'onDemand')}
@@ -248,20 +360,30 @@ function form() {
     <label class="check"><input type="checkbox" name="enrichment_discogs" ${c.enrichment_discogs ? 'checked' : ''}> Discogs</label>
     <label class="check"><input type="checkbox" name="enrichment_genius" ${c.enrichment_genius ? 'checked' : ''}> ${esc(t('set.geniusFree'))}</label>
     <label class="check"><input type="checkbox" name="enrichment_lastfm" ${c.enrichment_lastfm ? 'checked' : ''}> ${esc(t('set.lastfmPro'))}</label>
-    <label class="field">${esc(t('set.discogsToken'))}<input name="discogs_token" type="password" autocomplete="new-password" placeholder="${esc(c.has_discogs_token ? t('set.keySet') : t('set.keyEmpty'))}"></label>
-    <label class="field">${esc(t('set.geniusToken'))}<input name="genius_token" type="password" autocomplete="new-password" placeholder="${esc(c.has_genius_token ? t('set.keySet') : t('set.keyEmpty'))}"></label>
-    <label class="field">${esc(t('set.audiodbKey'))}<input name="audiodb_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_audiodb_key ? t('set.keySet') : t('set.audiodbDefault'))}"></label>
-    <label class="field">${esc(t('set.lastfmKey'))}<input name="lastfm_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_lastfm_api_key ? t('set.keySet') : t('set.keyEmpty'))}"></label>
+    <label class="field" data-key-for="enrichment_discogs" ${c.enrichment_discogs ? '' : 'hidden'}>${esc(t('set.discogsToken'))}<input name="discogs_token" type="password" autocomplete="new-password" placeholder="${esc(c.has_discogs_token ? t('set.keySet') : t('set.keyEmpty'))}"></label>
+    <label class="field" data-key-for="enrichment_genius" ${c.enrichment_genius ? '' : 'hidden'}>${esc(t('set.geniusToken'))}<input name="genius_token" type="password" autocomplete="new-password" placeholder="${esc(c.has_genius_token ? t('set.keySet') : t('set.keyEmpty'))}"></label>
+    <label class="field" data-key-for="enrichment_audiodb" ${c.enrichment_audiodb !== false ? '' : 'hidden'}>${esc(t('set.audiodbKey'))}<input name="audiodb_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_audiodb_key ? t('set.keySet') : t('set.audiodbDefault'))}"></label>
+    <label class="field" data-key-for="enrichment_lastfm" ${c.enrichment_lastfm ? '' : 'hidden'}>${esc(t('set.lastfmKey'))}<input name="lastfm_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_lastfm_api_key ? t('set.keySet') : t('set.keyEmpty'))}"></label>
     <label class="field wide">${esc(t('set.enrichStorage'))}<input name="enrichment_storage_path" value="${esc(c.enrichment_storage_path || '')}" placeholder="${esc(t('set.enrichStorageHint'))}" autocapitalize="off" autocomplete="off"></label>
     <p class="muted" id="i-enrich-size" style="grid-column:1/-1;margin:0;font-size:12px">${esc(t('set.enrichSpaceLine', { size: fmtBytes(c.enrichment_data_bytes ?? 0), a: num(c.enrichment_artists_count || 0), b: num(c.enrichment_albums_count || 0), s: num(c.enrichment_songs_count || 0) }))}</p></div>
-    <h2>AI</h2><div class="fields"><label class="field">${esc(t('set.provider'))}<select name="llm_provider">${(c.llm_providers || []).map(p => opt(p, p === 'Custom' ? t('set.custom') : p, c.llm_provider)).join('')}</select></label>
+    <h2>${esc(t('set.soulsyncTitle'))}</h2><div class="fields">
+    <label class="field">${esc(t('set.soulsyncUrl'))}<input name="soulsync_url" value="${esc(c.soulsync_url || '')}" placeholder="http://localhost:8008" inputmode="url" autocapitalize="off" autocomplete="off"></label>
+    <label class="field">${esc(t('set.soulsyncKey'))}<input name="soulsync_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_soulsync_key ? t('set.keySet') : t('set.keyEmpty'))}"></label></div>`;
+
+  $('#i-ai-card').innerHTML = `<h2>AI</h2><div class="fields"><label class="field">${esc(t('set.provider'))}<select name="llm_provider">${(c.llm_providers || []).map(p => opt(p, p === 'Custom' ? t('set.custom') : p, c.llm_provider)).join('')}</select></label>
     <label class="field">${esc(t('set.model'))}<input name="llm_model" value="${esc(c.llm_model)}" list="i-models" autocapitalize="off" autocomplete="off"><datalist id="i-models"></datalist></label>
     <label class="field wide" id="i-url">${esc(t('set.baseUrl'))}<input name="llm_base_url" value="${esc(c.llm_base_url)}" inputmode="url" autocapitalize="off"></label>
     <label class="field wide">${esc(t('set.apiKey'))}<input name="llm_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_api_key ? t('set.keySet') : t('set.keyEmpty'))}"></label></div>
     <h2>${esc(t('set.aiFeaturesTitle'))}</h2>
     <p class="ai-features-intro">${esc(t('set.aiFeaturesIntro'))}</p>
-    <div class="ai-features" id="i-ai-features"></div>
-    <button class="btn primary" style="justify-self:start">${esc(t('common.save'))}</button>`;
+    <div class="ai-features" id="i-ai-features"></div>`;
+
+  $('#i-enrich-card').onchange = (e) => {
+    const name = e.target?.name;
+    if (!name) return;
+    const keyWrap = $(`[data-key-for="${name}"]`, root);
+    if (keyWrap) keyWrap.hidden = !e.target.checked;
+  };
   $('#i-ui-lang', root).onchange = (e) => { setLang(e.target.value); location.reload(); };
   const provider = $('[name=llm_provider]', root);
   const catalogKey = (provName) => {
@@ -343,6 +465,8 @@ const coord = (v) => {
 async function save() {
   const f = new FormData($('#i-form')), body = Object.fromEntries(f);
   body.weather_enabled = f.has('weather_enabled');
+  body.holiday_filter_enabled = f.has('holiday_filter_enabled');
+  body.news_feeds_enabled = f.has('news_feeds_enabled');
   body.enrichment_wikipedia = f.has('enrichment_wikipedia');
   body.enrichment_musicbrainz = f.has('enrichment_musicbrainz');
   body.enrichment_discogs = f.has('enrichment_discogs');
@@ -364,6 +488,7 @@ async function save() {
   if (!body.lastfm_api_key) delete body.lastfm_api_key;
   if (!body.audiodb_api_key) delete body.audiodb_api_key;
   if (!body.genius_token) delete body.genius_token;
+  if (!body.soulsync_api_key) delete body.soulsync_api_key;
   const llmFeatures = {};
   const extraKeys = {};
   root.querySelectorAll('[data-ai-feature]').forEach((row) => {
@@ -386,4 +511,84 @@ async function save() {
   toast(t('common.saved'));
   onConfigChanged();
   loadSettings();
+}
+
+const TAB_LABELS = {
+  ontdekken: 'nav.discover',
+  automatisch: 'nav.auto',
+  zoeken: 'nav.search',
+  smaak: 'nav.taste',
+  jaar: 'nav.year',
+  analyzer: 'nav.analyzer',
+};
+
+function renderSidebarToggles() {
+  const box = $('#i-sidebar-toggles', root);
+  if (!box) return;
+  const hidden = loadHiddenTabs();
+  box.innerHTML = OPTIONAL_TABS.map(id => `
+    <label class="chip" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+      <input type="checkbox" data-sidebar-tab="${id}" ${hidden.has(id) ? '' : 'checked'}>
+      <span>${esc(t(TAB_LABELS[id] || id))}</span>
+    </label>`).join('');
+  box.onchange = (e) => {
+    const id = e.target?.dataset?.sidebarTab;
+    if (id) setTabVisible(id, e.target.checked);
+  };
+}
+
+async function loadImports() {
+  const el = $('#i-import-list', root);
+  if (!el) return;
+  try {
+    const { imports } = await apiGet('/api/history/imports');
+    if (!imports?.length) { el.innerHTML = `<p class="muted" style="font-size:12.5px">${esc(t('set.importEmpty'))}</p>`; return; }
+    el.innerHTML = imports.map(r => `<div class="row between" style="padding:6px 0;border-top:1px solid var(--lijn)">
+      <span><b style="text-transform:capitalize">${esc(r.source)}</b> <small class="mono muted">${num(r.count)} plays</small></span>
+      <button type="button" class="btn sm danger" data-del-import="${esc(r.source)}">${esc(t('set.importRemove'))}</button>
+    </div>`).join('');
+    el.onclick = (e) => {
+      const b = e.target.closest('[data-del-import]');
+      if (!b) return;
+      busy(b, async () => { await apiDelete(`/api/history/import/${encodeURIComponent(b.dataset.delImport)}`); loadImports(); });
+    };
+  } catch (_) { el.innerHTML = ''; }
+}
+
+async function importHistoryFiles(files) {
+  const includeInStats = Boolean($('#i-import-stats', root)?.checked ?? true);
+  const bySource = { spotify: [], youtube: [] };
+  for (const file of files) {
+    try {
+      const parsed = JSON.parse(await file.text());
+      if (!Array.isArray(parsed)) continue;
+      for (const row of parsed) {
+        // Spotify Extended Streaming History
+        if (row.master_metadata_track_name && row.master_metadata_album_artist_name && Number(row.ms_played) >= 30000 && row.ts) {
+          bySource.spotify.push({ title: row.master_metadata_track_name, artist: row.master_metadata_album_artist_name, album: row.master_metadata_album_album_name || null, played_at: row.ts });
+        // Spotify Basic Streaming History
+        } else if (row.trackName && row.artistName && Number(row.msPlayed) >= 30000 && row.endTime) {
+          bySource.spotify.push({ title: row.trackName, artist: row.artistName, album: null, played_at: row.endTime.replace(' ', 'T') + ':00Z' });
+        // YouTube Music Takeout watch-history.json
+        } else if (row.header === 'YouTube Music' && row.title && row.subtitles?.[0]?.name && row.time) {
+          const cleanTitle = String(row.title).replace(/^Watched\s+/i, '').trim();
+          const cleanArtist = String(row.subtitles[0].name).replace(/\s*-\s*Topic$/i, '').trim();
+          if (cleanTitle && cleanArtist) bySource.youtube.push({ title: cleanTitle, artist: cleanArtist, album: null, played_at: row.time });
+        }
+      }
+    } catch (_) { /* skip invalid json file */ }
+  }
+  let importedAny = false;
+  for (const [source, list] of Object.entries(bySource)) {
+    if (!list.length) continue;
+    importedAny = true;
+    let totalNew = 0;
+    for (let i = 0; i < list.length; i += 2000) {
+      const res = await apiPost('/api/history/import', { source, include_in_stats: includeInStats, plays: list.slice(i, i + 2000) });
+      totalNew += Number(res.inserted || 0);
+    }
+    toast(t('set.importDone', { n: num(totalNew), src: source }));
+  }
+  if (!importedAny) toast(t('common.nothingFound'), { bad: true });
+  loadImports();
 }

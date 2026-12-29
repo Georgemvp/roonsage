@@ -3,8 +3,8 @@ import { t, lang } from './i18n.js';
 import { streamSSE } from './sse.js';
 import { play, playAlbum } from './roon.js';
 import {
-  $, $$, esc, toast, failed, busy, loading, empty, problem, ask, when, plural, money, duration, num,
-  cover, mosaic, albumKey, mixBalanceBar, trackList, trackPicker, segments, energyLine, showFits, momentName, openSheet, closeSheet, dayNames,
+  $, $$, esc, toast, failed, busy, loading, skeletonCards, empty, problem, ask, when, plural, money, duration, num,
+  cover, mosaic, albumKey, mixBalanceBar, trackList, trackPicker, segments, energyLine, wireEnergyLine, showFits, momentName, openSheet, closeSheet, dayNames,
 } from './ui.js';
 
 const STEPS = { fetching: 1, ai_working: 3, matching: 4, narrative: 5 };
@@ -48,11 +48,16 @@ export function initMixes() {
               <option value="wind_down">${esc(t('mix.arc.wind_down'))}</option>
               <option value="high">${esc(t('mix.arc.high'))}</option>
             </select>
+            <label class="adventure-row" title="${esc(t('adv.label'))}">
+              <small>${esc(t('adv.safe'))}</small>
+              <input id="m-adventure" type="range" min="0" max="100" value="50" aria-label="${esc(t('adv.label'))}">
+              <small>${esc(t('adv.bold'))}</small>
+            </label>
           </div>
           <button type="submit" class="btn primary big">${esc(t('mix.makeBtn'))}</button>
         </div>
-        <details>
-          <summary>${esc(t('mix.moreOptions'))}</summary>
+        <details id="m-more-details">
+          <summary>${esc(t('mix.moreOptions'))}<span id="m-filter-badges" class="filter-badges"></span></summary>
           <div class="fields">
             <label class="field">${esc(t('mix.season'))}<select id="m-season"><option value="subtle">${esc(t('mix.season.subtle'))}</option><option value="strong">${esc(t('mix.season.strong'))}</option><option value="off">${esc(t('mix.season.off'))}</option></select></label>
             <label class="check"><input id="m-weather" type="checkbox" checked> ${esc(t('mix.weather'))}</label>
@@ -73,7 +78,7 @@ export function initMixes() {
         </div>
       </form>
 
-      <form id="m-journey" class="card" style="background:color-mix(in oklab, var(--kaart-2) 86%, transparent)" hidden>
+      <form id="m-journey" class="ai-prompt-box" hidden>
         <p class="muted">${esc(t('mix.journeyIntro'))}</p>
         <div class="fields"><div id="m-from"></div><div id="m-to"></div>
           <label class="field">${esc(t('mix.trackCount'))}<input id="m-steps" type="number" inputmode="numeric" min="5" max="60" value="20"></label></div>
@@ -82,10 +87,14 @@ export function initMixes() {
     </div>
 
     <div id="m-album-wrap" hidden><div id="m-album-list" class="covers"></div></div>
+    <div id="m-scenes-wrap" hidden>
+      <div class="section-head"><div class="sec-title"><h2>${esc(t('scenes.title'))}</h2></div><small class="muted">${esc(t('scenes.sub'))}</small></div>
+      <div id="m-scenes" class="scene-rail"></div>
+    </div>
     <div id="m-busy" class="card ai-busy" role="status" hidden></div>
     <article id="m-result" hidden></article>
     <div class="section-head"><div class="sec-title"><span class="sec-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg></span><h2>${esc(t('mix.historyHeading'))}</h2></div></div>
-    <div id="m-history" class="covers">${loading()}</div>`;
+    <div id="m-history">${skeletonCards(6)}</div>`;
 
   setMode = segments($('#m-mode'), [
     ['wish', t('mix.mode.wish')],
@@ -134,12 +143,27 @@ export function initMixes() {
     run('/api/journey/stream', { start_key: from.keys()[0], end_key: to.keys()[0], track_count: count('#m-steps', 20) });
   };
   $('#m-albums').onsubmit = (e) => { e.preventDefault(); busy($('#m-albums .primary'), albums); };
+  $('#m-more-details').addEventListener('change', updateFilterBadges);
 
   loadContext();
   loadIdeas();
   loadDecades();
   loadHistory();
+  loadScenes();
   maybeOpenDemoMix();
+}
+
+function updateFilterBadges() {
+  const box = $('#m-filter-badges');
+  if (!box) return;
+  const tags = [];
+  if ($('#m-season')?.value !== 'subtle') tags.push($('#m-season').selectedOptions[0]?.textContent || '');
+  if (!$('#m-weather')?.checked) tags.push(t('mix.weather'));
+  if ($('#m-discovery')?.checked) tags.push(t('mix.discovery'));
+  if ($('#m-live')?.checked) tags.push(t('mix.live'));
+  const decCount = $$('#m-decades [aria-pressed=true]').length;
+  if (decCount) tags.push(t('mix.activeFilters', { n: decCount }));
+  box.innerHTML = tags.filter(Boolean).map(x => `<span class="pill accent">${esc(x)}</span>`).join('');
 }
 
 const count = (sel, fallback) => {
@@ -154,6 +178,7 @@ function wish() {
     prompt: $('#m-prompt').value.trim(),
     track_count: count('#m-count', 25),
     energy_arc: $('#m-arc').value,
+    adventurousness: Number($('#m-adventure')?.value ?? 50) / 100,
     seasonal: $('#m-season').value,
     use_weather: $('#m-weather').checked,
     discovery: $('#m-discovery').checked,
@@ -239,26 +264,37 @@ export function show(next, { scroll = true } = {}) {
   el.innerHTML = `
     <header class="mix-head">${mosaic(mix.tracks, 'huge')}<div>
       ${mix.request ? `<span class="pill accent" style="justify-self:start">✦ ${esc(t('mix.aiCurated'))}</span>` : ''}
-      <label class="sr" for="r-title">${esc(t('mix.nameLabel'))}</label><input id="r-title" class="title" value="${esc(mix.title || t('mix.defaultTitle'))}">
+      <div class="title-edit-wrap">
+        <label class="sr" for="r-title">${esc(t('mix.nameLabel'))}</label>
+        <input id="r-title" class="title" aria-label="${esc(t('mix.editTitleAria'))}" value="${esc(mix.title || t('mix.defaultTitle'))}">
+        <svg class="ico title-edit-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+      </div>
       ${mix.story ? `<div class="ai-note"><span>${esc(mix.story)}</span></div>` : ''}
       <p class="muted mono" style="font-size:12px">${esc(facts.join(' · '))}</p>
       <div class="row">
         <button class="btn primary" data-do="save">${esc(mix.playlistID ? t('mix.updatePlaylist') : t('mix.savePlaylist'))}</button>
         <button class="btn" data-do="play">${esc(t('common.play'))}</button>
         ${mix.resultID ? `<button class="btn" data-do="plan">${esc(t('mix.planBtn'))}</button>` : ''}
+        ${mix.resultID ? `<button class="btn danger sm" data-do="del">${esc(t('common.delete'))}</button>` : ''}
       </div></div></header>
     ${mix.filled ? `<p class="note-warn">${esc(t('mix.filled', { n: mix.filled }))}</p>` : ''}
     ${mixBalanceBar(mix.tracks)}
     ${energyLine(mix.tracks)}
-    ${mix.request?.prompt !== undefined ? `<form id="r-change" class="change"><label class="sr" for="r-more">${esc(t('mix.adjustLabel'))}</label>
+    ${mix.request?.prompt !== undefined ? `<div class="quick-adj" id="r-quick-adj">${[
+      t('mix.adjCalm'), t('mix.adjEnergy'), t('mix.adjNew'), t('mix.adjShort'),
+    ].map(lbl => `<button type="button" class="chip" data-adj="${esc(lbl)}">${esc(lbl)}</button>`).join('')}</div>
+    <form id="r-change" class="change"><label class="sr" for="r-more">${esc(t('mix.adjustLabel'))}</label>
       <input id="r-more" type="text" placeholder="${esc(t('mix.adjustPlaceholder'))}"><button class="btn primary sm">${esc(t('mix.adjustBtn'))}</button>
       <small id="r-held" class="muted"></small></form>` : ''}
     <ol id="r-tracks"></ol>`;
   el.hidden = false;
   drawTracks();
+  wireEnergyLine(el, $('#r-tracks'));
   el.onclick = (e) => {
+    const adj = e.target.closest('[data-adj]');
+    if (adj && $('#r-more')) { $('#r-more').value = adj.dataset.adj; $('#r-change').requestSubmit(); return; }
     const b = e.target.closest('[data-do]');
-    if (b) busy(b, { save, play: playMix, plan }[b.dataset.do]);
+    if (b) busy(b, { save, play: playMix, plan, del: deleteOpenMix }[b.dataset.do]);
   };
   $('#r-change')?.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -309,6 +345,16 @@ async function save() {
 }
 
 const playMix = () => play({ title: title(), track_keys: mix.tracks.map(tr => tr.rating_key) });
+
+async function deleteOpenMix() {
+  if (!mix?.resultID) return;
+  if (!await ask(t('mix.deleteHistoryQ'), t('mix.deleteHistoryYes'), t('mix.deleteHistoryBody'))) return;
+  await apiDelete(`/api/results/${encodeURIComponent(mix.resultID)}`);
+  $('#m-result').hidden = true;
+  mix = null;
+  toast(t('common.deleted'));
+  loadHistory();
+}
 
 async function plan() {
   if (!mix.playlistID && !(await save())) return;
@@ -391,7 +437,7 @@ async function loadDecades() {
       .map(y => `<button type="button" class="chip" aria-pressed="false" data-year="${y}">${y < 2000 ? esc(t('mix.decadeOld', { y: String(y).slice(2), y2: String(y).slice(2) })) : `${y}–${y + 9}`}</button>`).join('');
     $('#m-decades').onclick = (e) => {
       const b = e.target.closest('button');
-      if (b) b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
+      if (b) { b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true')); updateFilterBadges(); }
     };
   } catch (_) { $('#m-decades').closest('fieldset').hidden = true; }
 }
@@ -437,17 +483,59 @@ export async function loadHistory() {
   const el = $('#m-history');
   try {
     const { results } = await apiGet('/api/results?limit=24');
+    el.className = 'covers';
     if (results?.length && !mix) updateHeroGlow(results.slice(0, 4).map(r => ({ album_key: r.art_key })));
-    el.innerHTML = (results || []).map(r => `<article class="album"><button class="open" data-open="${esc(r.id)}">${cover(r.art_key, 'big', r.title)}<b>${esc(r.title)}</b>
+    el.innerHTML = (results || []).map(r => `<article class="album">
+      <div class="album-art-wrap">
+        <button class="open" data-open="${esc(r.id)}">${cover(r.art_key, 'big', r.title)}</button>
+        <button type="button" class="album-play-btn" data-play-id="${esc(r.id)}" aria-label="${esc(t('mix.quickPlay'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z"/></svg></button>
+      </div>
+      <button class="open" data-open="${esc(r.id)}"><b>${esc(r.title)}</b>
       <small>${esc(when(r.created_at))} · ${plural(r.track_count, t('mix.trackOne'), t('mix.trackMany'))}</small></button>
       <button class="corner" data-del="${esc(r.id)}" aria-label="${esc(t('common.removeTitle', { title: r.title }))}">×</button></article>`).join('') || empty(t('mix.noHistory'));
     el.onclick = async (e) => {
       const b = e.target.closest('button');
       if (!b) return;
-      if (b.dataset.open) busy(b, () => openResult(b.dataset.open, true));
+      if (b.dataset.playId) {
+        busy(b, async () => {
+          const d = await apiGet(`/api/results/${encodeURIComponent(b.dataset.playId)}`);
+          const trs = JSON.parse(d.snapshot_json || '[]');
+          const keys = trs.map(x => x.rating_key).filter(Boolean);
+          if (!keys.length) throw new Error(t('mix.noSnapshot'));
+          await play({ title: d.title, track_keys: keys });
+        });
+      } else if (b.dataset.open) busy(b, () => openResult(b.dataset.open, true));
       else if (await ask(t('mix.deleteHistoryQ'), t('mix.deleteHistoryYes'), t('mix.deleteHistoryBody'))) {
         try { await apiDelete(`/api/results/${encodeURIComponent(b.dataset.del)}`); loadHistory(); } catch (err) { failed(err); }
       }
     };
   } catch (e) { el.innerHTML = problem(e); }
+}
+
+async function loadScenes() {
+  const wrap = $('#m-scenes-wrap'), rail = $('#m-scenes');
+  if (!wrap || !rail) return;
+  try {
+    const { scenes } = await apiGet('/api/sonic/scenes');
+    if (!scenes?.length) { wrap.hidden = true; return; }
+    wrap.hidden = false;
+    rail.innerHTML = scenes.map((sc, i) => `<article class="scene-card" data-scene="${i}">
+      ${mosaic((sc.art_keys || []).map(k => ({ album_key: k })), '')}
+      <b>${esc(sc.title)}</b>
+      <small class="mono muted">${esc(sc.subtitle)}</small>
+      <div class="row" style="gap:6px"><button type="button" class="btn primary sm" data-sc-play="${i}">▶</button><button type="button" class="btn sm" data-sc-open="${i}">${esc(t('scenes.openMix'))}</button></div>
+    </article>`).join('');
+    rail.onclick = (e) => {
+      const p = e.target.closest('[data-sc-play]');
+      if (p) { const sc = scenes[Number(p.dataset.scPlay)]; if (sc) busy(p, () => play({ title: sc.title, track_keys: sc.track_keys })); return; }
+      const o = e.target.closest('[data-sc-open]');
+      if (o) {
+        const sc = scenes[Number(o.dataset.scOpen)];
+        if (sc) busy(o, async () => {
+          const { tracks } = await apiPost('/api/sonic/tracks', { track_keys: sc.track_keys });
+          show({ title: sc.title, story: t('scenes.sub'), tracks: tracks || [] });
+        });
+      }
+    };
+  } catch (_) { wrap.hidden = true; }
 }

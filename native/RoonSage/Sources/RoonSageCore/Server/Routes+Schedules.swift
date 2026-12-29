@@ -18,6 +18,7 @@ extension UnifiedAPIRouter {
                 "schedule_ids": all.map(\.id),
                 "create": Self.creation(of: all),
                 "weather": weather.map { ["temp": $0.temp as Any, "rain_mm": $0.rainMm, "nl": $0.nl, "en": $0.en] as [String: Any] } ?? NSNull(),
+                "holiday_season": HolidayFilter.isInSeason(date: now),
                 "schedules": await scheduleDicts(all),
             ])
         }
@@ -118,6 +119,13 @@ extension UnifiedAPIRouter {
                        let reqData = try? JSONSerialization.data(withJSONObject: Self.requestObject(sched).merging(changes) { _, new in new }),
                        let reqStr = String(data: reqData, encoding: .utf8) {
                         sched.requestJSON = reqStr
+                        if let excl = changes["exclude_from_taste"] as? Bool {
+                            if excl {
+                                _ = try? await database.addTasteExclusion(kind: "schedule", value: sched.id, label: sched.playlistTitle)
+                            } else {
+                                try? await database.deleteTasteExclusion(id: "schedule::\(sched.id)")
+                            }
+                        }
                     }
                     sched.nextRunAt = ISO8601DateFormatter().string(
                         from: MixScheduler.nextRunAt(frequency: sched.frequency, hour: sched.hour,

@@ -159,6 +159,11 @@ public actor ProviderGate {
         )
     }
 
+    public func allStatuses(now: Date = Date()) -> [ProviderStatus] {
+        let names = Set(configs.keys).union(states.keys).sorted()
+        return names.map { status(for: $0, now: now) }
+    }
+
     public func reset(for provider: String? = nil) {
         if let provider {
             states.removeValue(forKey: provider.lowercased())

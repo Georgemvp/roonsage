@@ -358,8 +358,8 @@ extension DatabaseManager {
         }) ?? ([:], 0, nil)
     }
 
-    /// Deduplicated listen log combining `listening_history` and heard/completed `roon_play_events`.
-    public func combinedListenHistory(since: Double = 0, until: Double = .greatestFiniteMagnitude) async -> [CombinedListen] {
+    /// Deduplicated listen log combining `listening_history`, `imported_listens`, and heard/completed `roon_play_events`.
+    public func combinedListenHistory(since: Double = 0, until: Double = .greatestFiniteMagnitude, respectExclusions: Bool = true) async -> [CombinedListen] {
         let sinceInt = (since.isFinite && since > 0 && since < 4_000_000_000_000) ? Int(since) : 0
         let untilInt = (until.isFinite && until < 4_000_000_000_000) ? Int(until) : Int.max
         let roon = await roonPlayEvents(since: sinceInt, until: untilInt)
@@ -368,17 +368,22 @@ extension DatabaseManager {
             let localISO = ISO8601DateFormatter()
             // The stored text sorts like the time itself, so SQLite can leave out what is too old.
             let from = since > 0 && since < 4_000_000_000 ? localISO.string(from: Date(timeIntervalSince1970: since - 1)) : ""
-            return try Row.fetchAll(db, sql: """
+            var rows = try Row.fetchAll(db, sql: """
                 SELECT title, artist, played_at FROM listening_history WHERE played_at >= ? ORDER BY played_at ASC
                 """, arguments: [from])
-                .compactMap { r in
-                    guard let title = r["title"] as String?,
-                          let playedAt = r["played_at"] as String?,
-                          let date = localISO.date(from: playedAt) else { return nil }
-                    let ts = date.timeIntervalSince1970
-                    guard ts > since, ts <= until else { return nil }
-                    return (ts, r["artist"] as String? ?? "", title)
-                }
+            if (try? db.tableExists("imported_listens")) == true {
+                rows.append(contentsOf: try Row.fetchAll(db, sql: """
+                    SELECT title, artist, played_at FROM imported_listens WHERE played_at >= ? ORDER BY played_at ASC
+                    """, arguments: [from]))
+            }
+            return rows.compactMap { r in
+                guard let title = r["title"] as String?,
+                      let playedAt = r["played_at"] as String?,
+                      let date = localISO.date(from: playedAt) else { return nil }
+                let ts = date.timeIntervalSince1970
+                guard ts > since, ts <= until else { return nil }
+                return (ts, r["artist"] as String? ?? "", title)
+            }
         }) ?? []
 
         // Resolve track IDs in one pass; for a short period only the songs in it
@@ -437,6 +442,18 @@ extension DatabaseManager {
             ))
         }
         out.sort { $0.timestamp < $1.timestamp }
+        if respectExclusions {
+            let excl = await excludedTasteSets()
+            if !excl.artists.isEmpty || !excl.tracks.isEmpty {
+                out = out.filter { item in
+                    let na = TrackIdentity.normalisedPrimaryArtist(item.artist)
+                    if excl.artists.contains(na) { return false }
+                    if let tid = item.trackID, excl.tracks.contains(tid.lowercased()) { return false }
+                    let sk = "\(na)|\(TrackIdentity.normalise(item.title))".lowercased()
+                    return !excl.tracks.contains(sk)
+                }
+            }
+        }
         return out
     }
 

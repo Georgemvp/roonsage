@@ -95,6 +95,34 @@ public enum ListenerBalance {
         return (songs, artists, own)
     }
 
+    /// Nudges familiar/new shares along an adventurousness dial (`0.0` = safe, `0.5` = unchanged, `1.0` = deep cuts).
+    public static func adjustShares(_ base: [String: Double], adventurousness: Double) -> [String: Double] {
+        let a = min(1.0, max(0.0, adventurousness))
+        let h0 = base[heard] ?? defaultShares[heard] ?? 0.35
+        let ar0 = base[artist] ?? defaultShares[artist] ?? 0.45
+        let n0 = base[new] ?? defaultShares[new] ?? 0.20
+        let out: [String: Double]
+        if a < 0.5 {
+            let t = (0.5 - a) * 2.0
+            out = [
+                heard: h0 * (1 - t) + 0.65 * t,
+                artist: ar0 * (1 - t) + 0.25 * t,
+                new: n0 * (1 - t) + 0.10 * t,
+            ]
+        } else if a > 0.5 {
+            let t = (a - 0.5) * 2.0
+            out = [
+                heard: h0 * (1 - t) + 0.10 * t,
+                artist: ar0 * (1 - t) + 0.30 * t,
+                new: n0 * (1 - t) + 0.60 * t,
+            ]
+        } else {
+            out = [heard: h0, artist: ar0, new: n0]
+        }
+        let sum = max(1e-9, out.values.reduce(0, +))
+        return Dictionary(uniqueKeysWithValues: groups.map { ($0, (out[$0] ?? 0) / sum) })
+    }
+
     /// Draws next playlist's target share per group using Gamma-based Beta Thompson sampling.
     public static func sampleShares(
         ownMix: [String: Double],

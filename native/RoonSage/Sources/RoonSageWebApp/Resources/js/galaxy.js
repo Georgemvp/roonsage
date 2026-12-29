@@ -20,6 +20,8 @@ let root, sky, ink, gl, map = null, by = 'genre', only = -1, onlyKey = -1;
 let view = { x: 0.5, y: 0.5, zoom: 1 }, fly = null;
 let live = true, showTrail = true, chosen = -1, neighbours = [], picked = [], loop = null, drawing = false;
 let again, frame = 0, indexOf = null, top = [], buffers, wired = false, entranceAt = 0;
+let hoverIdx = -1, hoverTimer = null;
+const hoverCache = new Map();
 
 try { live = localStorage.getItem('roonsage.map.live') !== '0'; } catch (_) { /* default */ }
 
@@ -29,18 +31,27 @@ export function initGalaxy(el) {
     <div class="gx-tools">
       <label class="sr" for="gx-by">${esc(t('gx.colour'))}</label>
       <select id="gx-by">${['genre', 'energy', 'year', 'plays'].map(k => `<option value="${k}">${esc(t(`gx.by.${k}`))}</option>`).join('')}</select>
-      <button class="btn sm" id="gx-lasso" aria-pressed="false">${esc(t('gx.lasso'))}</button>
       <button class="chip" id="gx-live" aria-pressed="${live}">${esc(t('gx.live'))}</button>
       <button class="chip" id="gx-trail" aria-pressed="${showTrail}">${esc(t('gx.trail'))}</button>
-      <button class="btn sm" id="gx-now">${esc(t('gx.now'))}</button>
-      <span class="gx-gap"></span>
-      <button class="icon-btn" id="gx-in" aria-label="${esc(t('gx.in'))}">+</button>
-      <button class="icon-btn" id="gx-out" aria-label="${esc(t('gx.out'))}">−</button>
-      <button class="btn sm" id="gx-reset">${esc(t('gx.reset'))}</button>
+      <button class="chip gx-wheel-toggle" id="gx-wheel-toggle" aria-pressed="false">${esc(t('gx.keyWheelToggle'))}</button>
     </div>
     <div class="gx-stage">
-      <div class="gx-sky"><canvas id="gx-gl"></canvas><canvas id="gx-ink" tabindex="0" role="img" aria-label="${esc(t('search.mapAria'))}"></canvas><p id="gx-note" class="gx-note"></p></div>
-      <aside class="gx-wheel-card" id="gx-wheel-card" hidden></aside>
+      <div class="gx-sky">
+        <canvas id="gx-gl"></canvas>
+        <canvas id="gx-ink" tabindex="0" role="img" aria-label="${esc(t('search.mapAria'))}"></canvas>
+        <div class="gx-hud tr">
+          <button type="button" class="icon-btn" id="gx-in" aria-label="${esc(t('gx.in'))}" title="${esc(t('gx.in'))}">+</button>
+          <button type="button" class="icon-btn" id="gx-out" aria-label="${esc(t('gx.out'))}" title="${esc(t('gx.out'))}">−</button>
+          <button type="button" class="icon-btn" id="gx-reset" aria-label="${esc(t('gx.reset'))}" title="${esc(t('gx.reset'))}">↺</button>
+          <button type="button" class="icon-btn" id="gx-now" aria-label="${esc(t('gx.now'))}" title="${esc(t('gx.now'))}">◎</button>
+        </div>
+        <div class="gx-hud bl">
+          <button type="button" class="btn sm ghost" id="gx-lasso" aria-pressed="false">${esc(t('gx.lasso'))}</button>
+        </div>
+        <div class="gx-tooltip" id="gx-tooltip" hidden></div>
+        <p id="gx-note" class="gx-note"></p>
+      </div>
+      <aside class="gx-wheel-card mob-collapsed" id="gx-wheel-card" hidden></aside>
     </div>
     <p id="gx-counts" class="muted"></p>
     <div id="gx-legend" class="chips"></div>
@@ -49,6 +60,11 @@ export function initGalaxy(el) {
   gl = sky.getContext('webgl', { antialias: true, premultipliedAlpha: true });
   $('#gx-by').onchange = (e) => { by = e.target.value; only = -1; colours(); legend(); draw(); };
   $('#gx-lasso').onclick = () => setLasso($('#gx-lasso').getAttribute('aria-pressed') !== 'true');
+  $('#gx-wheel-toggle').onclick = () => {
+    const card = $('#gx-wheel-card');
+    const collapsed = card.classList.toggle('mob-collapsed');
+    $('#gx-wheel-toggle').setAttribute('aria-pressed', String(!collapsed));
+  };
   $('#gx-trail').onclick = () => {
     showTrail = !showTrail;
     $('#gx-trail').setAttribute('aria-pressed', String(showTrail));
@@ -477,8 +493,12 @@ function wire() {
   };
   ink.onpointermove = (e) => {
     const old = fingers.get(e.pointerId);
-    if (!old) return;
     const p = at(e), s = shape();
+    if (!old) {
+      if (e.pointerType === 'mouse' && map?.count && !drawing) updateHover(p[0], p[1], s);
+      return;
+    }
+    hideHover();
     fingers.set(e.pointerId, p);
     moved += Math.hypot(p[0] - old[0], p[1] - old[1]);
     if (drawing) { loop.push(toMap(...p)); draw(); return; }
@@ -489,6 +509,7 @@ function wire() {
     }
     move((old[0] - p[0]) / s.side / fingers.size, (p[1] - old[1]) / s.side / fingers.size);
   };
+  ink.onpointerleave = hideHover;
   const up = (e) => {
     if (!fingers.delete(e.pointerId)) return;
     spread = 0;
@@ -534,11 +555,68 @@ async function choose(i, { pan = false } = {}) {
   try {
     const tracks = await lookUp([i, ...neighbours]);
     if (chosen !== i) return;
-    box.innerHTML = `<ol></ol><p class="muted gx-near">${esc(t('gx.synapses'))}</p><ol></ol>`;
+    const lead = tracks[0];
+    const allKeys = tracks.map(tr => tr.rating_key).filter(Boolean);
+    box.innerHTML = `<ol></ol>
+      <div class="gx-point-actions">
+        ${canPlay() && allKeys.length ? `<button type="button" class="btn primary sm" data-gx-act="play">▶ ${esc(t('gx.playArea'))}</button>` : ''}
+        <button type="button" class="btn sm" data-gx-act="mix">✦ ${esc(t('gx.mixAround'))}</button>
+      </div>
+      <p class="muted gx-near">${esc(t('gx.synapses'))}</p><ol></ol>`;
     const [a, b] = box.querySelectorAll('ol');
     trackList(a, tracks.slice(0, 1));
     trackList(b, tracks.slice(1));
+    box.onclick = (e) => {
+      const act = e.target.closest('[data-gx-act]');
+      if (!act) return;
+      if (act.dataset.gxAct === 'play') busy(act, () => play({ title: lead?.title || t('gx.mixTitle'), track_keys: allKeys }));
+      else { location.hash = '#maken'; show({ title: lead ? `${lead.artist} — ${lead.title}` : t('gx.mixTitle'), story: '', tracks }); }
+    };
   } catch (e) { box.innerHTML = problem(e); }
+}
+
+function hideHover() {
+  clearTimeout(hoverTimer);
+  hoverIdx = -1;
+  const tip = $('#gx-tooltip');
+  if (tip) tip.hidden = true;
+}
+
+function updateHover(px, py, s) {
+  let best = -1, near = 16 ** 2;
+  for (let i = 0; i < map.count; i += 1) {
+    if (!visible(i)) continue;
+    const [x, y] = toScreen(map.x[i] / 4095, map.y[i] / 4095, s), d = (x - px) ** 2 + (y - py) ** 2;
+    if (d < near) { near = d; best = i; }
+  }
+  const tip = $('#gx-tooltip');
+  if (!tip || best < 0) { hideHover(); return; }
+  const left = Math.min(s.w - 230, Math.max(10, px));
+  tip.style.left = `${left.toFixed(0)}px`;
+  tip.style.top = `${Math.max(24, Math.min(s.h - 24, py)).toFixed(0)}px`;
+  tip.hidden = false;
+  if (best === hoverIdx) return;
+  hoverIdx = best;
+  const gName = map.genre[best] >= 0 ? map.genres[map.genre[best]] : '';
+  const meta = [gName, map.year[best] || '', map.energy[best] >= 0 ? `${map.energy[best]}%` : ''].filter(Boolean).join(' · ');
+  const cached = hoverCache.get(best);
+  if (cached) {
+    tip.innerHTML = `<b>${esc(cached.title)}</b><small>${esc(cached.artist || meta)}</small>`;
+    return;
+  }
+  tip.innerHTML = `<b>${esc(gName || t('gx.hoverHint'))}</b><small>${esc(meta)}</small>`;
+  clearTimeout(hoverTimer);
+  const mine = best;
+  hoverTimer = setTimeout(async () => {
+    try {
+      const tr = (await lookUp([mine]))[0];
+      if (!tr) return;
+      hoverCache.set(mine, tr);
+      if (hoverIdx === mine && !tip.hidden) {
+        tip.innerHTML = `<b>${esc(tr.title)}</b><small>${esc([tr.artist, meta].filter(Boolean).join(' · '))}</small>`;
+      }
+    } catch (_) { /* keep basic hover */ }
+  }, 180);
 }
 
 function inside(x, y, poly) {
