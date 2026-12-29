@@ -102,10 +102,13 @@ function render() {
     $('#d-body').innerHTML = `<div class="card">${empty(t('disc.empty'))}</div>`;
     return;
   }
-  const newArtists = active.filter(it => it.section === 'newArtists' || (!it.section && it.kind === 'artist'));
-  const missingAlbums = active.filter(it => it.section === 'missingAlbums' || (!it.section && it.kind === 'album'));
+  const newArtists = active.filter(it => it.section === 'new' || it.section === 'newArtists' || (!it.section && it.kind === 'artist'));
+  const missingAlbums = active.filter(it => it.section === 'missing' || it.section === 'missingAlbums' || (!it.section && it.kind === 'album'));
+  const shown = new Set([...newArtists, ...missingAlbums]);
+  const rest = active.filter(it => !shown.has(it));
+  const newList = rest.length ? [...newArtists, ...rest] : newArtists;
   $('#d-body').innerHTML = [
-    newArtists.length ? group(t('disc.newArtists'), t('disc.newArtistsSub'), newArtists) : '',
+    newList.length ? group(t('disc.newArtists'), t('disc.newArtistsSub'), newList) : '',
     missingAlbums.length ? group(t('disc.missingAlbums'), t('disc.missingAlbumsSub'), missingAlbums) : '',
   ].filter(Boolean).join('');
   syncPreviewButtons();
