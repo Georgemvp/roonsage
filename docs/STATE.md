@@ -345,6 +345,12 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 `sqlite3 "file:$HOME/Library/Application Support/RoonSage/library.db?mode=ro" "SELECT source, COUNT(*) FROM tracks GROUP BY source;"`
 
 ## Next
+**Audit 2026-12-29 (3.12.2), nog niets gebouwd, wacht op keuze van Casper:**
+- A1. `POST /api/config`: `llm_base_url` / `llm_features.*.base_url` wijzigen moet de sleutel opnieuw vragen (provider Custom stuurt hem naar elk adres); beheer-POSTs niet meer open voor elk thuisapparaat.
+- A2. Mix: stap `match` loopt soms tot 32.000 tokens en begint dan opnieuw met dezelfde grens (`completeWithUsage` + `reasoningMaxTokens`); 2 van 90, vandaag 327 s.
+- A3. 10.882 nummers staan nog op CLAP v2, 73.998 op v3; oorzaak UNVERIFIED.
+- B. `swift test` schrijft in het echte log; mobiel afgekapte teksten; labels `host`/`prompt`/`Scanning music folder` onvertaald; CI op PR #58 rood (oorzaak UNVERIFIED).
+
 0. **AudioMuse-pariteit (gevraagd door Casper, 2026-12-10)** — eigen implementaties,
    géén AudioMuse-code of DCLAP-gewichten (AGPL-3.0; RoonSage is MIT). Volgorde:
    a. Energie zoals AudioMuse v3.4.0 — PR #15 (tempo/toonsoort waren al goed).
