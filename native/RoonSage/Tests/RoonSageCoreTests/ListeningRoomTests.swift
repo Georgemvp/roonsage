@@ -382,6 +382,7 @@ final class ListeningRoomTests: XCTestCase {
         let keys = [
             "enrichment_mode", "enrichment_scope", "enrichment_ttl_days",
             "enrichment_wikipedia", "enrichment_musicbrainz", "enrichment_discogs", "enrichment_lastfm",
+            "enrichment_deezer", "enrichment_audiodb", "enrichment_genius",
             "enrichment_storage_path",
         ]
         let d = UserDefaults.standard
@@ -569,7 +570,8 @@ final class ListeningRoomTests: XCTestCase {
         // Scope .all with ttlDays == 0 must skip all 125 enriched rows and return the remaining 10.
         let cfg = EnrichmentConfig(mode: .background, scope: .all, ttlDays: 0,
                                    wikipediaEnabled: false, musicBrainzEnabled: true,
-                                   discogsEnabled: false, lastfmEnabled: false)
+                                   discogsEnabled: false, lastfmEnabled: false,
+                                   deezerEnabled: false, audioDBEnabled: false, geniusEnabled: false)
         let targets = await db.topUnenrichedTargets(config: cfg, limit: 25)
         XCTAssertEqual(targets.count, 10)
         XCTAssertTrue(targets.contains { $0.artist == "Artist 135" })
@@ -695,6 +697,69 @@ final class ListeningRoomTests: XCTestCase {
             XCTAssertEqual(features["host"]?["model"] as? String, "mistral-5-nano")
             XCTAssertNotNil(cfg["llm_provider_keys"] as? [String: Bool])
             XCTAssertNil(cfg["llm_api_key"])
+        }
+    }
+
+    func testExtraEnrichmentSourcesPersistMigrateAndFormatFacts() async throws {
+        try await withSavedEnrichmentDefaults {
+            await EnrichmentStore.shared.reset()
+            UserDefaults.standard.set("", forKey: "enrichment_storage_path")
+            try await add(1, artist: "Dire Straits", album: "Brothers in Arms", year: 1985)
+            try await add(2, artist: "Supertramp", album: "Breakfast in America", year: 1979)
+
+            await db.upsertArtistEnrichment(ArtistEnrichment(
+                artistKey: "dire straits", artistName: "Dire Straits",
+                deezerFans: 2_340_000, deezerSimilar: ["Supertramp", "Unknown Band"], deezerFetchedAt: "2026-12-29T12:00:00Z",
+                audiodbStyle: "Rock/Pop", audiodbMood: "Good Natured", audiodbLabel: "Vertigo",
+                audiodbBioNL: "Britse rockband opgericht in 1977.", audiodbFetchedAt: "2026-12-29T12:00:00Z"
+            ))
+            await db.upsertAlbumEnrichment(AlbumEnrichment(
+                albumKey: "dire straits|brothers in arms", artistName: "Dire Straits", albumTitle: "Brothers in Arms",
+                audiodbStyle: "Rock/Pop", audiodbMood: "Good Natured", audiodbLabel: "Warner Records",
+                audiodbDescription: "Fifth studio album by Dire Straits.", audiodbFetchedAt: "2026-12-29T12:00:00Z"
+            ))
+            await db.upsertSongEnrichment(SongEnrichment(
+                songKey: "dire straits|so far away", artistName: "Dire Straits", songTitle: "So Far Away",
+                geniusSongID: 999, geniusDescription: "Opening track of Brothers in Arms about life on the road.",
+                geniusRecordingLocation: "AIR Studios, Montserrat",
+                geniusProducers: ["Mark Knopfler", "Neil Dorfsman"],
+                geniusWriters: ["Mark Knopfler"],
+                geniusRelations: ["Covered by: Rod Stewart"],
+                geniusFetchedAt: "2026-12-29T12:00:00Z"
+            ))
+
+            let artist = await db.artistEnrichment(artistKey: "dire straits")
+            let album = await db.albumEnrichment(albumKey: "dire straits|brothers in arms")
+            let songRow = await db.songEnrichment(songKey: "dire straits|so far away")
+            XCTAssertEqual(artist?.deezerFans, 2_340_000)
+            XCTAssertEqual(artist?.audiodbMood, "Good Natured")
+            XCTAssertEqual(album?.audiodbLabel, "Warner Records")
+            XCTAssertEqual(songRow?.geniusRecordingLocation, "AIR Studios, Montserrat")
+
+            let similar = await db.matchingArtistsInLibrary(artist?.deezerSimilar ?? [])
+            XCTAssertEqual(similar, ["Supertramp"])
+
+            let bundle = EnrichedFactBundle(artist: artist, album: album, song: songRow, similarInLibrary: similar)
+            let nlFacts = bundle.factSentences(dutch: true).joined(separator: " ")
+            XCTAssertTrue(nlFacts.contains("2,3 mln fans op Deezer"))
+            XCTAssertTrue(nlFacts.contains("Supertramp"))
+            XCTAssertTrue(nlFacts.contains("AIR Studios, Montserrat"))
+            XCTAssertTrue(nlFacts.contains("Good Natured"))
+            XCTAssertTrue(nlFacts.contains("Covered by: Rod Stewart"))
+
+            let status = try await call("GET", "/api/enrichment/status")
+            XCTAssertEqual(status["deezer_artists"] as? Int, 1)
+            XCTAssertEqual(status["audiodb_artists"] as? Int, 1)
+            XCTAssertEqual(status["audiodb_albums"] as? Int, 1)
+            XCTAssertEqual(status["genius_songs"] as? Int, 1)
+
+            // Verify migration carries song_enrichment and new artist/album columns into external enrichment.db.
+            let extDir = dir.appendingPathComponent("ext-v62", isDirectory: true)
+            _ = try await call("POST", "/api/config", ["enrichment_storage_path": extDir.path])
+            let migratedSong = await db.songEnrichment(songKey: "dire straits|so far away")
+            XCTAssertEqual(migratedSong?.geniusSongID, 999)
+            let migratedArtist = await db.artistEnrichment(artistKey: "dire straits")
+            XCTAssertEqual(migratedArtist?.deezerFans, 2_340_000)
         }
     }
 

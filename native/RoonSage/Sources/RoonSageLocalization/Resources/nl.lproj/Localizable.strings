@@ -1696,6 +1696,8 @@
 "analyzer.enrichment.storageHint" = "Standaard: library.db (of kies map voor enrichment.db)";
 "analyzer.enrichment.chooseFolder" = "Kies…";
 "analyzer.enrichment.useDefault" = "Standaard";
+"analyzer.enrichment.geniusToken" = "Genius access-token (optioneel)";
+"analyzer.enrichment.audiodbKey" = "TheAudioDB API-sleutel (optioneel, gratis standaard)";
 "analyzer.enrichment.help" = "Gebruikt in zowel de AI DJ-host als de Feiten-modus zonder AI. Discogs en Last.fm Pro gebruiken de sleutels hierboven.";
 "analyzer.llm.featuresTitle" = "AI-functies & model per functie";
 "analyzer.llm.featuresIntro" = "Zet functies uit om API-kosten te voorkomen, of kies per taak een goedkoper of lokaal model.";

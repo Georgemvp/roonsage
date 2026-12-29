@@ -30,6 +30,11 @@ struct AnalyzerSettingsView: View {
     @State private var enrichMusicBrainz = true
     @State private var enrichDiscogs = false
     @State private var enrichLastfm = false
+    @State private var enrichDeezer = true
+    @State private var enrichAudioDB = true
+    @State private var enrichGenius = false
+    @State private var geniusToken = ""
+    @State private var audioDBKey = ""
     @State private var enrichStoragePath = ""
     @State private var enrichStorageError: String?
 
@@ -544,8 +549,27 @@ struct AnalyzerSettingsView: View {
             }
             Toggle("Wikipedia", isOn: $enrichWikipedia)
             Toggle("MusicBrainz", isOn: $enrichMusicBrainz)
+            Toggle("Deezer", isOn: $enrichDeezer)
+            Toggle("TheAudioDB", isOn: $enrichAudioDB)
             Toggle("Discogs", isOn: $enrichDiscogs)
+            Toggle("Genius", isOn: $enrichGenius)
             Toggle("Last.fm (Pro)", isOn: $enrichLastfm)
+            HStack {
+                SecureField(LS("analyzer.enrichment.geniusToken"), text: $geniusToken)
+                Button(LS("settings.save")) {
+                    let t = geniusToken.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if t.isEmpty { KeychainStore.delete(key: "genius_token") } else { KeychainStore.save(key: "genius_token", value: t) }
+                    saveEnrichment()
+                }
+            }
+            HStack {
+                SecureField(LS("analyzer.enrichment.audiodbKey"), text: $audioDBKey)
+                Button(LS("settings.save")) {
+                    let k = audioDBKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if k.isEmpty { KeychainStore.delete(key: "audiodb_api_key") } else { KeychainStore.save(key: "audiodb_api_key", value: k) }
+                    saveEnrichment()
+                }
+            }
             HStack {
                 TextField(LS("analyzer.enrichment.storageHint"), text: $enrichStoragePath)
                 Button(LS("analyzer.enrichment.chooseFolder")) {
@@ -578,6 +602,9 @@ struct AnalyzerSettingsView: View {
             .onChange(of: enrichMusicBrainz) { _, _ in saveEnrichment() }
             .onChange(of: enrichDiscogs) { _, _ in saveEnrichment() }
             .onChange(of: enrichLastfm) { _, _ in saveEnrichment() }
+            .onChange(of: enrichDeezer) { _, _ in saveEnrichment() }
+            .onChange(of: enrichAudioDB) { _, _ in saveEnrichment() }
+            .onChange(of: enrichGenius) { _, _ in saveEnrichment() }
         }
 
         Section(LS("analyzer.settings.dataset")) {
@@ -781,6 +808,11 @@ struct AnalyzerSettingsView: View {
         enrichMusicBrainz = enrich.musicBrainzEnabled
         enrichDiscogs = enrich.discogsEnabled
         enrichLastfm = enrich.lastfmEnabled
+        enrichDeezer = enrich.deezerEnabled
+        enrichAudioDB = enrich.audioDBEnabled
+        enrichGenius = enrich.geniusEnabled
+        geniusToken = KeychainStore.load(key: "genius_token") ?? ""
+        audioDBKey = KeychainStore.load(key: "audiodb_api_key") ?? ""
         enrichStoragePath = enrich.storagePath
     }
 
@@ -793,6 +825,9 @@ struct AnalyzerSettingsView: View {
             musicBrainzEnabled: enrichMusicBrainz,
             discogsEnabled: enrichDiscogs,
             lastfmEnabled: enrichLastfm,
+            deezerEnabled: enrichDeezer,
+            audioDBEnabled: enrichAudioDB,
+            geniusEnabled: enrichGenius,
             storagePath: EnrichmentConfig.load().storagePath
         ))
     }

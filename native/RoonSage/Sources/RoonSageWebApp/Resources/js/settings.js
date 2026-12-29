@@ -82,7 +82,15 @@ async function status() {
       b: num(enrich.albums_enriched || 0),
       bt: num(enrich.albums_total || 0),
     }));
-    const srcLine = `MusicBrainz: ${num(enrich.mb_artists || 0)}/${num(enrich.mb_albums || 0)} · Discogs: ${num(enrich.discogs_albums || 0)} · Wikipedia: ${num(enrich.wiki_entries || 0)}`;
+    const srcParts = [
+      `MusicBrainz: ${num(enrich.mb_artists || 0)}/${num(enrich.mb_albums || 0)}`,
+      `Discogs: ${num(enrich.discogs_albums || 0)}`,
+      `Deezer: ${num(enrich.deezer_artists || 0)}`,
+      `AudioDB: ${num(enrich.audiodb_artists || 0)}/${num(enrich.audiodb_albums || 0)}`,
+      `Wikipedia: ${num(enrich.wiki_entries || 0)}`,
+    ];
+    if (enrich.genius_songs) srcParts.push(`Genius: ${num(enrich.genius_songs)}`);
+    const srcLine = srcParts.join(' · ');
     const bytes = Number(enrich.db_bytes || 0);
     const sizeText = bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`;
     const storageLine = enrich.storage_path ? `<div class="muted" style="font-size:11.5px;overflow-wrap:anywhere">${esc(t('set.enrichStorageLine', { path: enrich.storage_path, size: sizeText }))}</div>` : '';
@@ -215,9 +223,14 @@ function form() {
     </select></label>
     <label class="check"><input type="checkbox" name="enrichment_wikipedia" ${c.enrichment_wikipedia !== false ? 'checked' : ''}> Wikipedia</label>
     <label class="check"><input type="checkbox" name="enrichment_musicbrainz" ${c.enrichment_musicbrainz !== false ? 'checked' : ''}> MusicBrainz</label>
+    <label class="check"><input type="checkbox" name="enrichment_deezer" ${c.enrichment_deezer !== false ? 'checked' : ''}> ${esc(t('set.deezerFree'))}</label>
+    <label class="check"><input type="checkbox" name="enrichment_audiodb" ${c.enrichment_audiodb !== false ? 'checked' : ''}> ${esc(t('set.audiodbFree'))}</label>
     <label class="check"><input type="checkbox" name="enrichment_discogs" ${c.enrichment_discogs ? 'checked' : ''}> Discogs</label>
+    <label class="check"><input type="checkbox" name="enrichment_genius" ${c.enrichment_genius ? 'checked' : ''}> ${esc(t('set.geniusFree'))}</label>
     <label class="check"><input type="checkbox" name="enrichment_lastfm" ${c.enrichment_lastfm ? 'checked' : ''}> ${esc(t('set.lastfmPro'))}</label>
     <label class="field">${esc(t('set.discogsToken'))}<input name="discogs_token" type="password" autocomplete="new-password" placeholder="${esc(c.has_discogs_token ? t('set.keySet') : t('set.keyEmpty'))}"></label>
+    <label class="field">${esc(t('set.geniusToken'))}<input name="genius_token" type="password" autocomplete="new-password" placeholder="${esc(c.has_genius_token ? t('set.keySet') : t('set.keyEmpty'))}"></label>
+    <label class="field">${esc(t('set.audiodbKey'))}<input name="audiodb_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_audiodb_key ? t('set.keySet') : t('set.audiodbDefault'))}"></label>
     <label class="field">${esc(t('set.lastfmKey'))}<input name="lastfm_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_lastfm_api_key ? t('set.keySet') : t('set.keyEmpty'))}"></label>
     <label class="field wide">${esc(t('set.enrichStorage'))}<input name="enrichment_storage_path" value="${esc(c.enrichment_storage_path || '')}" placeholder="${esc(t('set.enrichStorageHint'))}" autocapitalize="off" autocomplete="off"></label></div>
     <h2>AI</h2><div class="fields"><label class="field">${esc(t('set.provider'))}<select name="llm_provider">${(c.llm_providers || []).map(p => opt(p, p === 'Custom' ? t('set.custom') : p, c.llm_provider)).join('')}</select></label>
@@ -313,6 +326,9 @@ async function save() {
   body.enrichment_musicbrainz = f.has('enrichment_musicbrainz');
   body.enrichment_discogs = f.has('enrichment_discogs');
   body.enrichment_lastfm = f.has('enrichment_lastfm');
+  body.enrichment_deezer = f.has('enrichment_deezer');
+  body.enrichment_audiodb = f.has('enrichment_audiodb');
+  body.enrichment_genius = f.has('enrichment_genius');
   body.enrichment_ttl_days = Number(body.enrichment_ttl_days ?? 0);
   body.enrichment_storage_path = String(body.enrichment_storage_path ?? '').trim();
   for (const [k, max] of [['weather_lat', 90], ['weather_lon', 180]]) {
@@ -325,6 +341,8 @@ async function save() {
   if (!body.llm_api_key) delete body.llm_api_key;
   if (!body.discogs_token) delete body.discogs_token;
   if (!body.lastfm_api_key) delete body.lastfm_api_key;
+  if (!body.audiodb_api_key) delete body.audiodb_api_key;
+  if (!body.genius_token) delete body.genius_token;
   const llmFeatures = {};
   const extraKeys = {};
   root.querySelectorAll('[data-ai-feature]').forEach((row) => {

@@ -1107,6 +1107,41 @@ enum Schema {
             }
         }
 
+        // Extra optional enrichment sources: Deezer fans/similar, TheAudioDB bios/mood/style, and Genius song stories.
+        migrator.registerMigration("v62_extra_enrichment_sources") { db in
+            try db.alter(table: "artist_enrichment") { t in
+                t.add(column: "deezer_fans", .integer)
+                t.add(column: "deezer_similar_json", .text)
+                t.add(column: "deezer_fetched_at", .text)
+                t.add(column: "audiodb_style", .text)
+                t.add(column: "audiodb_mood", .text)
+                t.add(column: "audiodb_label", .text)
+                t.add(column: "audiodb_bio_nl", .text)
+                t.add(column: "audiodb_bio_en", .text)
+                t.add(column: "audiodb_fetched_at", .text)
+            }
+            try db.alter(table: "album_enrichment") { t in
+                t.add(column: "audiodb_style", .text)
+                t.add(column: "audiodb_mood", .text)
+                t.add(column: "audiodb_label", .text)
+                t.add(column: "audiodb_description", .text)
+                t.add(column: "audiodb_fetched_at", .text)
+            }
+            try db.create(table: "song_enrichment", ifNotExists: true) { t in
+                t.primaryKey("song_key", .text)
+                t.column("artist_name", .text).notNull()
+                t.column("song_title", .text).notNull()
+                t.column("genius_song_id", .integer)
+                t.column("genius_description", .text)
+                t.column("genius_release_date", .text)
+                t.column("genius_recording_location", .text)
+                t.column("genius_producers_json", .text)
+                t.column("genius_writers_json", .text)
+                t.column("genius_relations_json", .text)
+                t.column("genius_fetched_at", .text)
+            }
+        }
+
         try migrator.migrate(db)
     }
 }

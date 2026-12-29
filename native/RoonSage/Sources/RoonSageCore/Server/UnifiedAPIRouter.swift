@@ -200,8 +200,13 @@ public final class UnifiedAPIRouter: Sendable {
                     "enrichment_musicbrainz": enrich.musicBrainzEnabled,
                     "enrichment_discogs": enrich.discogsEnabled,
                     "enrichment_lastfm": enrich.lastfmEnabled,
+                    "enrichment_deezer": enrich.deezerEnabled,
+                    "enrichment_audiodb": enrich.audioDBEnabled,
+                    "enrichment_genius": enrich.geniusEnabled,
                     "has_discogs_token": EnrichmentConfig.hasDiscogsToken,
                     "has_lastfm_api_key": EnrichmentConfig.hasLastfmApiKey,
+                    "has_audiodb_key": EnrichmentConfig.hasAudioDBKey,
+                    "has_genius_token": EnrichmentConfig.hasGeniusToken,
                     "enrichment_artists_count": counts.artists,
                     "enrichment_albums_count": counts.albums,
                     "enrichment_storage_path": storage.configuredPath,
@@ -239,6 +244,9 @@ public final class UnifiedAPIRouter: Sendable {
                 if let mb = d["enrichment_musicbrainz"] as? Bool { enrich.musicBrainzEnabled = mb; enrichChanged = true }
                 if let dc = d["enrichment_discogs"] as? Bool { enrich.discogsEnabled = dc; enrichChanged = true }
                 if let lf = d["enrichment_lastfm"] as? Bool { enrich.lastfmEnabled = lf; enrichChanged = true }
+                if let dz = d["enrichment_deezer"] as? Bool { enrich.deezerEnabled = dz; enrichChanged = true }
+                if let adb = d["enrichment_audiodb"] as? Bool { enrich.audioDBEnabled = adb; enrichChanged = true }
+                if let gn = d["enrichment_genius"] as? Bool { enrich.geniusEnabled = gn; enrichChanged = true }
                 if let tok = d["discogs_token"] as? String {
                     let trimmed = tok.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty { KeychainStore.save(key: "discogs_token", value: trimmed); enrichChanged = true }
@@ -246,6 +254,14 @@ public final class UnifiedAPIRouter: Sendable {
                 if let key = d["lastfm_api_key"] as? String {
                     let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty { KeychainStore.save(key: "lastfm_api_key", value: trimmed); enrichChanged = true }
+                }
+                if let key = d["audiodb_api_key"] as? String {
+                    let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { KeychainStore.save(key: "audiodb_api_key", value: trimmed); enrichChanged = true }
+                }
+                if let tok = d["genius_token"] as? String {
+                    let trimmed = tok.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { KeychainStore.save(key: "genius_token", value: trimmed); enrichChanged = true }
                 }
                 if let rawStorage = d["enrichment_storage_path"] as? String {
                     let trimmed = rawStorage.trimmingCharacters(in: .whitespacesAndNewlines)

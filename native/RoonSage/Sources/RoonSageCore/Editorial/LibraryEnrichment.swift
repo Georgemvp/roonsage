@@ -24,12 +24,16 @@ public struct EnrichmentConfig: Sendable, Equatable {
     public var musicBrainzEnabled: Bool
     public var discogsEnabled: Bool
     public var lastfmEnabled: Bool
+    public var deezerEnabled: Bool
+    public var audioDBEnabled: Bool
+    public var geniusEnabled: Bool
     /// Optional custom file or directory path for `enrichment.db` (`""` = default `library.db`).
     public var storagePath: String
 
     public init(mode: Mode = .onDemand, scope: Scope = .all, ttlDays: Int = 0,
                 wikipediaEnabled: Bool = true, musicBrainzEnabled: Bool = true,
                 discogsEnabled: Bool = false, lastfmEnabled: Bool = false,
+                deezerEnabled: Bool = true, audioDBEnabled: Bool = true, geniusEnabled: Bool = false,
                 storagePath: String = "") {
         self.mode = mode
         self.scope = scope
@@ -38,6 +42,9 @@ public struct EnrichmentConfig: Sendable, Equatable {
         self.musicBrainzEnabled = musicBrainzEnabled
         self.discogsEnabled = discogsEnabled
         self.lastfmEnabled = lastfmEnabled
+        self.deezerEnabled = deezerEnabled
+        self.audioDBEnabled = audioDBEnabled
+        self.geniusEnabled = geniusEnabled
         self.storagePath = storagePath.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -49,6 +56,14 @@ public struct EnrichmentConfig: Sendable, Equatable {
         !(KeychainStore.load(key: "lastfm_api_key") ?? "").isEmpty
     }
 
+    public static var hasAudioDBKey: Bool {
+        !(KeychainStore.load(key: "audiodb_api_key") ?? "").isEmpty
+    }
+
+    public static var hasGeniusToken: Bool {
+        !(KeychainStore.load(key: "genius_token") ?? "").isEmpty
+    }
+
     public static func load() -> EnrichmentConfig {
         let d = UserDefaults.standard
         let mode = d.string(forKey: "enrichment_mode").flatMap(Mode.init) ?? .onDemand
@@ -58,10 +73,14 @@ public struct EnrichmentConfig: Sendable, Equatable {
         let mb = d.object(forKey: "enrichment_musicbrainz") as? Bool ?? true
         let discogs = d.object(forKey: "enrichment_discogs") as? Bool ?? hasDiscogsToken
         let lastfm = d.object(forKey: "enrichment_lastfm") as? Bool ?? hasLastfmApiKey
+        let deezer = d.object(forKey: "enrichment_deezer") as? Bool ?? true
+        let audioDB = d.object(forKey: "enrichment_audiodb") as? Bool ?? true
+        let genius = d.object(forKey: "enrichment_genius") as? Bool ?? hasGeniusToken
         let storagePath = d.string(forKey: "enrichment_storage_path") ?? ""
         return EnrichmentConfig(mode: mode, scope: scope, ttlDays: ttlDays,
                                 wikipediaEnabled: wiki, musicBrainzEnabled: mb,
                                 discogsEnabled: discogs, lastfmEnabled: lastfm,
+                                deezerEnabled: deezer, audioDBEnabled: audioDB, geniusEnabled: genius,
                                 storagePath: storagePath)
     }
 
@@ -74,6 +93,9 @@ public struct EnrichmentConfig: Sendable, Equatable {
         d.set(config.musicBrainzEnabled, forKey: "enrichment_musicbrainz")
         d.set(config.discogsEnabled, forKey: "enrichment_discogs")
         d.set(config.lastfmEnabled, forKey: "enrichment_lastfm")
+        d.set(config.deezerEnabled, forKey: "enrichment_deezer")
+        d.set(config.audioDBEnabled, forKey: "enrichment_audiodb")
+        d.set(config.geniusEnabled, forKey: "enrichment_genius")
         d.set(config.storagePath.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "enrichment_storage_path")
     }
 
@@ -87,7 +109,10 @@ public struct EnrichmentConfig: Sendable, Equatable {
             musicBrainzEnabled ? "m" : "-",
             discogsEnabled ? "d" : "-",
             lastfmEnabled ? "l" : "-",
-            String(storagePath.hashValue)
+            deezerEnabled ? "z" : "-",
+            audioDBEnabled ? "a" : "-",
+            geniusEnabled ? "g" : "-",
+            String(storagePath.hashValue),
         ].joined(separator: "")
     }
 }
@@ -161,6 +186,13 @@ public actor EnrichmentStore {
         return url
     }
 
+    private static func ensureColumns(_ db: Database, table: String, columns: [(String, String)]) throws {
+        let existing = Set(try Row.fetchAll(db, sql: "PRAGMA table_info(\(table))").compactMap { $0["name"] as String? })
+        for (col, type) in columns where !existing.contains(col) {
+            try db.execute(sql: "ALTER TABLE \(table) ADD COLUMN \(col) \(type)")
+        }
+    }
+
     private static func ensureSchema(_ dbQueue: DatabaseQueue) throws {
         try dbQueue.write { db in
             try db.execute(sql: """
@@ -180,7 +212,16 @@ public actor EnrichmentStore {
                     lastfm_bio TEXT,
                     similar_json TEXT,
                     mb_fetched_at TEXT,
-                    lastfm_fetched_at TEXT
+                    lastfm_fetched_at TEXT,
+                    deezer_fans INTEGER,
+                    deezer_similar_json TEXT,
+                    deezer_fetched_at TEXT,
+                    audiodb_style TEXT,
+                    audiodb_mood TEXT,
+                    audiodb_label TEXT,
+                    audiodb_bio_nl TEXT,
+                    audiodb_bio_en TEXT,
+                    audiodb_fetched_at TEXT
                 );
                 CREATE TABLE IF NOT EXISTS album_enrichment (
                     album_key TEXT PRIMARY KEY,
@@ -197,7 +238,25 @@ public actor EnrichmentStore {
                     discogs_credits_json TEXT,
                     discogs_notes TEXT,
                     mb_fetched_at TEXT,
-                    discogs_fetched_at TEXT
+                    discogs_fetched_at TEXT,
+                    audiodb_style TEXT,
+                    audiodb_mood TEXT,
+                    audiodb_label TEXT,
+                    audiodb_description TEXT,
+                    audiodb_fetched_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS song_enrichment (
+                    song_key TEXT PRIMARY KEY,
+                    artist_name TEXT NOT NULL,
+                    song_title TEXT NOT NULL,
+                    genius_song_id INTEGER,
+                    genius_description TEXT,
+                    genius_release_date TEXT,
+                    genius_recording_location TEXT,
+                    genius_producers_json TEXT,
+                    genius_writers_json TEXT,
+                    genius_relations_json TEXT,
+                    genius_fetched_at TEXT
                 );
                 CREATE TABLE IF NOT EXISTS editorial_cache (
                     entity_type TEXT NOT NULL,
@@ -209,10 +268,19 @@ public actor EnrichmentStore {
                     PRIMARY KEY (entity_type, entity_key, kind)
                 );
                 """)
+            try ensureColumns(db, table: "artist_enrichment", columns: [
+                ("deezer_fans", "INTEGER"), ("deezer_similar_json", "TEXT"), ("deezer_fetched_at", "TEXT"),
+                ("audiodb_style", "TEXT"), ("audiodb_mood", "TEXT"), ("audiodb_label", "TEXT"),
+                ("audiodb_bio_nl", "TEXT"), ("audiodb_bio_en", "TEXT"), ("audiodb_fetched_at", "TEXT"),
+            ])
+            try ensureColumns(db, table: "album_enrichment", columns: [
+                ("audiodb_style", "TEXT"), ("audiodb_mood", "TEXT"), ("audiodb_label", "TEXT"),
+                ("audiodb_description", "TEXT"), ("audiodb_fetched_at", "TEXT"),
+            ])
         }
     }
 
-    /// Copies all enrichment rows (artists, albums, and `dj_%` Wikipedia entries) between stores without deleting source data.
+    /// Copies all enrichment rows (artists, albums, songs, and `dj_%` Wikipedia entries) between stores without deleting source data.
     @discardableResult
     public func migrate(from oldRawPath: String, to newRawPath: String,
                         libraryDB: DatabaseManager) async throws -> (artists: Int, albums: Int, wiki: Int) {
@@ -229,6 +297,8 @@ public actor EnrichmentStore {
             "artist_key", "artist_name", "mbid", "country", "area", "artist_type",
             "begin_year", "end_year", "disambiguation", "members_json", "studio_album_count",
             "lastfm_listeners", "lastfm_bio", "similar_json", "mb_fetched_at", "lastfm_fetched_at",
+            "deezer_fans", "deezer_similar_json", "deezer_fetched_at",
+            "audiodb_style", "audiodb_mood", "audiodb_label", "audiodb_bio_nl", "audiodb_bio_en", "audiodb_fetched_at",
         ]
         let albumCols = [
             "album_key", "artist_name", "album_title", "first_release_date",
@@ -236,37 +306,45 @@ public actor EnrichmentStore {
             "discogs_release_id", "discogs_label", "discogs_country",
             "discogs_styles_json", "discogs_credits_json", "discogs_notes",
             "mb_fetched_at", "discogs_fetched_at",
+            "audiodb_style", "audiodb_mood", "audiodb_label", "audiodb_description", "audiodb_fetched_at",
+        ]
+        let songCols = [
+            "song_key", "artist_name", "song_title", "genius_song_id", "genius_description",
+            "genius_release_date", "genius_recording_location", "genius_producers_json",
+            "genius_writers_json", "genius_relations_json", "genius_fetched_at",
         ]
         let wikiCols = ["entity_type", "entity_key", "kind", "body", "source", "fetched_at"]
 
-        let fetchAll: @Sendable (Database) throws -> ([[DatabaseValue]], [[DatabaseValue]], [[DatabaseValue]]) = { db in
+        let fetchAll: @Sendable (Database) throws -> ([[DatabaseValue]], [[DatabaseValue]], [[DatabaseValue]], [[DatabaseValue]]) = { db in
             let artists = try Row.fetchAll(db, sql: "SELECT \(artistCols.joined(separator: ", ")) FROM artist_enrichment")
                 .map { row in artistCols.map { row[$0] as DatabaseValue } }
             let albums = try Row.fetchAll(db, sql: "SELECT \(albumCols.joined(separator: ", ")) FROM album_enrichment")
                 .map { row in albumCols.map { row[$0] as DatabaseValue } }
+            let songs = try Row.fetchAll(db, sql: "SELECT \(songCols.joined(separator: ", ")) FROM song_enrichment")
+                .map { row in songCols.map { row[$0] as DatabaseValue } }
             let wiki = try Row.fetchAll(db, sql: "SELECT \(wikiCols.joined(separator: ", ")) FROM editorial_cache WHERE entity_type LIKE 'dj_%'")
                 .map { row in wikiCols.map { row[$0] as DatabaseValue } }
-            return (artists, albums, wiki)
+            return (artists, albums, songs, wiki)
         }
         let artistRows: [[DatabaseValue]]
         let albumRows: [[DatabaseValue]]
+        let songRows: [[DatabaseValue]]
         let wikiRows: [[DatabaseValue]]
         if let srcQueue {
-            (artistRows, albumRows, wikiRows) = try await srcQueue.read(fetchAll)
+            (artistRows, albumRows, songRows, wikiRows) = try await srcQueue.read(fetchAll)
         } else {
-            (artistRows, albumRows, wikiRows) = try await libraryDB.pool.read(fetchAll)
+            (artistRows, albumRows, songRows, wikiRows) = try await libraryDB.pool.read(fetchAll)
         }
 
-        let artistPlaceholders = Array(repeating: "?", count: artistCols.count).joined(separator: ", ")
-        let albumPlaceholders = Array(repeating: "?", count: albumCols.count).joined(separator: ", ")
-        let wikiPlaceholders = Array(repeating: "?", count: wikiCols.count).joined(separator: ", ")
-        let artistSQL = "INSERT OR IGNORE INTO artist_enrichment (\(artistCols.joined(separator: ", "))) VALUES (\(artistPlaceholders))"
-        let albumSQL = "INSERT OR IGNORE INTO album_enrichment (\(albumCols.joined(separator: ", "))) VALUES (\(albumPlaceholders))"
-        let wikiSQL = "INSERT OR IGNORE INTO editorial_cache (\(wikiCols.joined(separator: ", "))) VALUES (\(wikiPlaceholders))"
+        let artistSQL = "INSERT OR IGNORE INTO artist_enrichment (\(artistCols.joined(separator: ", "))) VALUES (\(Array(repeating: "?", count: artistCols.count).joined(separator: ", ")))"
+        let albumSQL = "INSERT OR IGNORE INTO album_enrichment (\(albumCols.joined(separator: ", "))) VALUES (\(Array(repeating: "?", count: albumCols.count).joined(separator: ", ")))"
+        let songSQL = "INSERT OR IGNORE INTO song_enrichment (\(songCols.joined(separator: ", "))) VALUES (\(Array(repeating: "?", count: songCols.count).joined(separator: ", ")))"
+        let wikiSQL = "INSERT OR IGNORE INTO editorial_cache (\(wikiCols.joined(separator: ", "))) VALUES (\(Array(repeating: "?", count: wikiCols.count).joined(separator: ", ")))"
 
         let insertAll: @Sendable (Database) throws -> Void = { db in
             for values in artistRows { try db.execute(sql: artistSQL, arguments: StatementArguments(values)) }
             for values in albumRows { try db.execute(sql: albumSQL, arguments: StatementArguments(values)) }
+            for values in songRows { try db.execute(sql: songSQL, arguments: StatementArguments(values)) }
             for values in wikiRows { try db.execute(sql: wikiSQL, arguments: StatementArguments(values)) }
         }
         if let dstQueue {
@@ -360,6 +438,10 @@ public struct EnrichmentOverview: Sendable, Equatable {
     public var mbAlbums = 0
     public var discogsAlbums = 0
     public var lastfmArtists = 0
+    public var deezerArtists = 0
+    public var audiodbArtists = 0
+    public var audiodbAlbums = 0
+    public var geniusSongs = 0
     public var wikiEntries = 0
 }
 
@@ -382,12 +464,24 @@ public struct ArtistEnrichment: Sendable, Equatable {
     public var similar: [String] = []
     public var mbFetchedAt: String?
     public var lastfmFetchedAt: String?
+    public var deezerFans: Int?
+    public var deezerSimilar: [String] = []
+    public var deezerFetchedAt: String?
+    public var audiodbStyle: String?
+    public var audiodbMood: String?
+    public var audiodbLabel: String?
+    public var audiodbBioNL: String?
+    public var audiodbBioEN: String?
+    public var audiodbFetchedAt: String?
 
     public init(artistKey: String, artistName: String, mbid: String? = nil, country: String? = nil,
                 area: String? = nil, artistType: String? = nil, beginYear: Int? = nil, endYear: Int? = nil,
                 disambiguation: String? = nil, members: [String] = [], studioAlbumCount: Int? = nil,
                 lastfmListeners: Int? = nil, lastfmBio: String? = nil, similar: [String] = [],
-                mbFetchedAt: String? = nil, lastfmFetchedAt: String? = nil) {
+                mbFetchedAt: String? = nil, lastfmFetchedAt: String? = nil,
+                deezerFans: Int? = nil, deezerSimilar: [String] = [], deezerFetchedAt: String? = nil,
+                audiodbStyle: String? = nil, audiodbMood: String? = nil, audiodbLabel: String? = nil,
+                audiodbBioNL: String? = nil, audiodbBioEN: String? = nil, audiodbFetchedAt: String? = nil) {
         self.artistKey = artistKey
         self.artistName = artistName
         self.mbid = mbid
@@ -404,6 +498,15 @@ public struct ArtistEnrichment: Sendable, Equatable {
         self.similar = similar
         self.mbFetchedAt = mbFetchedAt
         self.lastfmFetchedAt = lastfmFetchedAt
+        self.deezerFans = deezerFans
+        self.deezerSimilar = deezerSimilar
+        self.deezerFetchedAt = deezerFetchedAt
+        self.audiodbStyle = audiodbStyle
+        self.audiodbMood = audiodbMood
+        self.audiodbLabel = audiodbLabel
+        self.audiodbBioNL = audiodbBioNL
+        self.audiodbBioEN = audiodbBioEN
+        self.audiodbFetchedAt = audiodbFetchedAt
     }
 }
 
@@ -423,12 +526,19 @@ public struct AlbumEnrichment: Sendable, Equatable {
     public var discogsNotes: String?
     public var mbFetchedAt: String?
     public var discogsFetchedAt: String?
+    public var audiodbStyle: String?
+    public var audiodbMood: String?
+    public var audiodbLabel: String?
+    public var audiodbDescription: String?
+    public var audiodbFetchedAt: String?
 
     public init(albumKey: String, artistName: String, albumTitle: String, firstReleaseDate: String? = nil,
                 studioAlbumNumber: Int? = nil, studioAlbumTotal: Int? = nil, mbReleaseGroupMBID: String? = nil,
                 discogsReleaseID: Int? = nil, discogsLabel: String? = nil, discogsCountry: String? = nil,
                 discogsStyles: [String] = [], discogsCredits: [String] = [], discogsNotes: String? = nil,
-                mbFetchedAt: String? = nil, discogsFetchedAt: String? = nil) {
+                mbFetchedAt: String? = nil, discogsFetchedAt: String? = nil,
+                audiodbStyle: String? = nil, audiodbMood: String? = nil, audiodbLabel: String? = nil,
+                audiodbDescription: String? = nil, audiodbFetchedAt: String? = nil) {
         self.albumKey = albumKey
         self.artistName = artistName
         self.albumTitle = albumTitle
@@ -444,6 +554,43 @@ public struct AlbumEnrichment: Sendable, Equatable {
         self.discogsNotes = discogsNotes
         self.mbFetchedAt = mbFetchedAt
         self.discogsFetchedAt = discogsFetchedAt
+        self.audiodbStyle = audiodbStyle
+        self.audiodbMood = audiodbMood
+        self.audiodbLabel = audiodbLabel
+        self.audiodbDescription = audiodbDescription
+        self.audiodbFetchedAt = audiodbFetchedAt
+    }
+}
+
+public struct SongEnrichment: Sendable, Equatable {
+    public var songKey: String
+    public var artistName: String
+    public var songTitle: String
+    public var geniusSongID: Int?
+    public var geniusDescription: String?
+    public var geniusReleaseDate: String?
+    public var geniusRecordingLocation: String?
+    public var geniusProducers: [String] = []
+    public var geniusWriters: [String] = []
+    public var geniusRelations: [String] = []
+    public var geniusFetchedAt: String?
+
+    public init(songKey: String, artistName: String, songTitle: String,
+                geniusSongID: Int? = nil, geniusDescription: String? = nil,
+                geniusReleaseDate: String? = nil, geniusRecordingLocation: String? = nil,
+                geniusProducers: [String] = [], geniusWriters: [String] = [],
+                geniusRelations: [String] = [], geniusFetchedAt: String? = nil) {
+        self.songKey = songKey
+        self.artistName = artistName
+        self.songTitle = songTitle
+        self.geniusSongID = geniusSongID
+        self.geniusDescription = geniusDescription
+        self.geniusReleaseDate = geniusReleaseDate
+        self.geniusRecordingLocation = geniusRecordingLocation
+        self.geniusProducers = geniusProducers
+        self.geniusWriters = geniusWriters
+        self.geniusRelations = geniusRelations
+        self.geniusFetchedAt = geniusFetchedAt
     }
 }
 
@@ -452,11 +599,14 @@ public struct AlbumEnrichment: Sendable, Equatable {
 public struct EnrichedFactBundle: Sendable, Equatable {
     public var artist: ArtistEnrichment?
     public var album: AlbumEnrichment?
+    public var song: SongEnrichment?
     public var similarInLibrary: [String]
 
-    public init(artist: ArtistEnrichment? = nil, album: AlbumEnrichment? = nil, similarInLibrary: [String] = []) {
+    public init(artist: ArtistEnrichment? = nil, album: AlbumEnrichment? = nil,
+                song: SongEnrichment? = nil, similarInLibrary: [String] = []) {
         self.artist = artist
         self.album = album
+        self.song = song
         self.similarInLibrary = similarInLibrary
     }
 
@@ -479,6 +629,27 @@ public struct EnrichedFactBundle: Sendable, Equatable {
                 out.append(nl ? "\(a.artistName) komt uit \(origin)." : "\(a.artistName) is from \(origin).")
             } else if let span {
                 out.append("\(a.artistName) (\(span)).")
+            }
+        }
+
+        if let s = song {
+            if let loc = s.geniusRecordingLocation, !loc.isEmpty {
+                out.append(nl ? "Opgenomen in \(loc)." : "Recorded at \(loc).")
+            }
+            if !s.geniusWriters.isEmpty || !s.geniusProducers.isEmpty {
+                var parts: [String] = []
+                if !s.geniusWriters.isEmpty {
+                    let w = s.geniusWriters.prefix(3).joined(separator: ", ")
+                    parts.append(nl ? "Geschreven door \(w)" : "Written by \(w)")
+                }
+                if !s.geniusProducers.isEmpty {
+                    let p = s.geniusProducers.prefix(3).joined(separator: ", ")
+                    parts.append(nl ? "productie: \(p)" : "produced by \(p)")
+                }
+                out.append(parts.joined(separator: "; ") + ".")
+            }
+            if !s.geniusRelations.isEmpty {
+                out.append(s.geniusRelations.prefix(2).joined(separator: " · ") + ".")
             }
         }
 
@@ -525,36 +696,57 @@ public struct EnrichedFactBundle: Sendable, Equatable {
             out.append("\(label): \(members.prefix(4).joined(separator: ", ")).")
         }
 
+        let moodStyleParts = [album?.audiodbMood ?? artist?.audiodbMood, album?.audiodbStyle ?? artist?.audiodbStyle]
+            .compactMap { $0 }.filter { !$0.isEmpty }
+        if !moodStyleParts.isEmpty, album?.discogsStyles.isEmpty ?? true {
+            let joined = moodStyleParts.joined(separator: " · ")
+            out.append(nl ? "Sfeer & stijl: \(joined)." : "Mood & style: \(joined).")
+        }
+
+        // Popularity & similar artists in user's library (Last.fm or free Deezer fallback).
         if let listeners = artist?.lastfmListeners, listeners > 0 {
-            let count = Self.formatListeners(listeners, dutch: nl)
-            var line: String
-            if listeners < 50_000 {
-                line = nl
-                    ? "Een minder bekende parel met \(count) luisteraars op Last.fm"
-                    : "A lesser-known gem with \(count) listeners on Last.fm"
-            } else {
-                line = nl ? "\(count) luisteraars op Last.fm" : "\(count) listeners on Last.fm"
-            }
+            let count = Self.formatCount(listeners, dutch: nl)
+            var line = listeners < 50_000
+                ? (nl ? "Een minder bekende parel met \(count) luisteraars op Last.fm" : "A lesser-known gem with \(count) listeners on Last.fm")
+                : (nl ? "\(count) luisteraars op Last.fm" : "\(count) listeners on Last.fm")
             if !similarInLibrary.isEmpty {
-                let joinWord = nl ? " en " : " and "
-                let peers = Self.humanList(similarInLibrary, lastJoin: joinWord)
+                let peers = Self.humanList(similarInLibrary, lastJoin: nl ? " en " : " and ")
+                line += nl ? "; in je bibliotheek verwant aan \(peers)" : "; in your library alongside \(peers)"
+            }
+            out.append(line + ".")
+        } else if let fans = artist?.deezerFans, fans > 0 {
+            let count = Self.formatCount(fans, dutch: nl)
+            var line = fans < 25_000
+                ? (nl ? "Een minder bekende parel met \(count) fans op Deezer" : "A lesser-known gem with \(count) fans on Deezer")
+                : (nl ? "\(count) fans op Deezer" : "\(count) fans on Deezer")
+            if !similarInLibrary.isEmpty {
+                let peers = Self.humanList(similarInLibrary, lastJoin: nl ? " en " : " and ")
                 line += nl ? "; in je bibliotheek verwant aan \(peers)" : "; in your library alongside \(peers)"
             }
             out.append(line + ".")
         } else if !similarInLibrary.isEmpty {
-            let joinWord = nl ? " en " : " and "
-            let peers = Self.humanList(similarInLibrary, lastJoin: joinWord)
+            let peers = Self.humanList(similarInLibrary, lastJoin: nl ? " en " : " and ")
             out.append(nl ? "In je bibliotheek verwant aan \(peers)." : "In your library alongside \(peers).")
         }
 
         return out
     }
 
-    public func backgroundNotes(includeBio: Bool) -> [String] {
+    public func backgroundNotes(includeBio: Bool, dutch: Bool = false) -> [String] {
         var out = factSentences(dutch: false)
         if includeBio {
+            if let desc = song?.geniusDescription, !desc.isEmpty {
+                out.append("Song story (Genius): \(desc)")
+            }
             if let notes = album?.discogsNotes, !notes.isEmpty {
                 out.append("Release notes: \(notes)")
+            }
+            if let albDesc = album?.audiodbDescription, !albDesc.isEmpty {
+                out.append("Album description (TheAudioDB): \(albDesc)")
+            }
+            let adbBio = dutch ? (artist?.audiodbBioNL ?? artist?.audiodbBioEN) : (artist?.audiodbBioEN ?? artist?.audiodbBioNL)
+            if let adbBio, !adbBio.isEmpty {
+                out.append("Artist bio (TheAudioDB): \(adbBio)")
             }
             if let bio = artist?.lastfmBio, !bio.isEmpty {
                 out.append("Last.fm bio: \(bio)")
@@ -563,7 +755,7 @@ public struct EnrichedFactBundle: Sendable, Equatable {
         return out
     }
 
-    private static func formatListeners(_ n: Int, dutch nl: Bool) -> String {
+    private static func formatCount(_ n: Int, dutch nl: Bool) -> String {
         if n >= 1_000_000 {
             let m = Double(n) / 1_000_000.0
             let formatted = String(format: "%.1f", m)
@@ -591,7 +783,7 @@ public struct EnrichedFactBundle: Sendable, Equatable {
                 return nl ? "op \(parts[2]) \(month) \(year)" : "on \(parts[2]) \(month) \(year)"
             }
         }
-        return nl ? "in \(year)" : "in \(year)"
+        return "in \(year)"
     }
 
     private static func ordinal(_ n: Int) -> String {
@@ -712,7 +904,16 @@ extension DatabaseManager {
                 lastfmBio: r["lastfm_bio"],
                 similar: Self.decodeStringList(r["similar_json"]),
                 mbFetchedAt: r["mb_fetched_at"],
-                lastfmFetchedAt: r["lastfm_fetched_at"]
+                lastfmFetchedAt: r["lastfm_fetched_at"],
+                deezerFans: r["deezer_fans"],
+                deezerSimilar: Self.decodeStringList(r["deezer_similar_json"]),
+                deezerFetchedAt: r["deezer_fetched_at"],
+                audiodbStyle: r["audiodb_style"],
+                audiodbMood: r["audiodb_mood"],
+                audiodbLabel: r["audiodb_label"],
+                audiodbBioNL: r["audiodb_bio_nl"],
+                audiodbBioEN: r["audiodb_bio_en"],
+                audiodbFetchedAt: r["audiodb_fetched_at"]
             )
         }
         return result.flatMap { $0 }
@@ -723,13 +924,16 @@ extension DatabaseManager {
         guard !e.artistKey.isEmpty else { return }
         let membersJSON = Self.encodeStringList(e.members)
         let similarJSON = Self.encodeStringList(e.similar)
+        let dzSimilarJSON = Self.encodeStringList(e.deezerSimilar)
         await writeEnrichment { db in
             try db.execute(sql: """
                 INSERT INTO artist_enrichment (
                     artist_key, artist_name, mbid, country, area, artist_type,
                     begin_year, end_year, disambiguation, members_json, studio_album_count,
-                    lastfm_listeners, lastfm_bio, similar_json, mb_fetched_at, lastfm_fetched_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    lastfm_listeners, lastfm_bio, similar_json, mb_fetched_at, lastfm_fetched_at,
+                    deezer_fans, deezer_similar_json, deezer_fetched_at,
+                    audiodb_style, audiodb_mood, audiodb_label, audiodb_bio_nl, audiodb_bio_en, audiodb_fetched_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(artist_key) DO UPDATE SET
                     artist_name = excluded.artist_name,
                     mbid = COALESCE(excluded.mbid, artist_enrichment.mbid),
@@ -745,11 +949,22 @@ extension DatabaseManager {
                     lastfm_bio = COALESCE(excluded.lastfm_bio, artist_enrichment.lastfm_bio),
                     similar_json = COALESCE(excluded.similar_json, artist_enrichment.similar_json),
                     mb_fetched_at = COALESCE(excluded.mb_fetched_at, artist_enrichment.mb_fetched_at),
-                    lastfm_fetched_at = COALESCE(excluded.lastfm_fetched_at, artist_enrichment.lastfm_fetched_at)
+                    lastfm_fetched_at = COALESCE(excluded.lastfm_fetched_at, artist_enrichment.lastfm_fetched_at),
+                    deezer_fans = COALESCE(excluded.deezer_fans, artist_enrichment.deezer_fans),
+                    deezer_similar_json = COALESCE(excluded.deezer_similar_json, artist_enrichment.deezer_similar_json),
+                    deezer_fetched_at = COALESCE(excluded.deezer_fetched_at, artist_enrichment.deezer_fetched_at),
+                    audiodb_style = COALESCE(excluded.audiodb_style, artist_enrichment.audiodb_style),
+                    audiodb_mood = COALESCE(excluded.audiodb_mood, artist_enrichment.audiodb_mood),
+                    audiodb_label = COALESCE(excluded.audiodb_label, artist_enrichment.audiodb_label),
+                    audiodb_bio_nl = COALESCE(excluded.audiodb_bio_nl, artist_enrichment.audiodb_bio_nl),
+                    audiodb_bio_en = COALESCE(excluded.audiodb_bio_en, artist_enrichment.audiodb_bio_en),
+                    audiodb_fetched_at = COALESCE(excluded.audiodb_fetched_at, artist_enrichment.audiodb_fetched_at)
                 """, arguments: [
                     e.artistKey, e.artistName, e.mbid, e.country, e.area, e.artistType,
                     e.beginYear, e.endYear, e.disambiguation, membersJSON, e.studioAlbumCount,
-                    e.lastfmListeners, e.lastfmBio, similarJSON, e.mbFetchedAt, e.lastfmFetchedAt
+                    e.lastfmListeners, e.lastfmBio, similarJSON, e.mbFetchedAt, e.lastfmFetchedAt,
+                    e.deezerFans, dzSimilarJSON, e.deezerFetchedAt,
+                    e.audiodbStyle, e.audiodbMood, e.audiodbLabel, e.audiodbBioNL, e.audiodbBioEN, e.audiodbFetchedAt
                 ])
         }
     }
@@ -775,7 +990,12 @@ extension DatabaseManager {
                 discogsCredits: Self.decodeStringList(r["discogs_credits_json"]),
                 discogsNotes: r["discogs_notes"],
                 mbFetchedAt: r["mb_fetched_at"],
-                discogsFetchedAt: r["discogs_fetched_at"]
+                discogsFetchedAt: r["discogs_fetched_at"],
+                audiodbStyle: r["audiodb_style"],
+                audiodbMood: r["audiodb_mood"],
+                audiodbLabel: r["audiodb_label"],
+                audiodbDescription: r["audiodb_description"],
+                audiodbFetchedAt: r["audiodb_fetched_at"]
             )
         }
         return result.flatMap { $0 }
@@ -793,8 +1013,9 @@ extension DatabaseManager {
                     studio_album_number, studio_album_total, mb_rg_mbid,
                     discogs_release_id, discogs_label, discogs_country,
                     discogs_styles_json, discogs_credits_json, discogs_notes,
-                    mb_fetched_at, discogs_fetched_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    mb_fetched_at, discogs_fetched_at,
+                    audiodb_style, audiodb_mood, audiodb_label, audiodb_description, audiodb_fetched_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(album_key) DO UPDATE SET
                     artist_name = excluded.artist_name,
                     album_title = excluded.album_title,
@@ -809,13 +1030,73 @@ extension DatabaseManager {
                     discogs_credits_json = COALESCE(excluded.discogs_credits_json, album_enrichment.discogs_credits_json),
                     discogs_notes = COALESCE(excluded.discogs_notes, album_enrichment.discogs_notes),
                     mb_fetched_at = COALESCE(excluded.mb_fetched_at, album_enrichment.mb_fetched_at),
-                    discogs_fetched_at = COALESCE(excluded.discogs_fetched_at, album_enrichment.discogs_fetched_at)
+                    discogs_fetched_at = COALESCE(excluded.discogs_fetched_at, album_enrichment.discogs_fetched_at),
+                    audiodb_style = COALESCE(excluded.audiodb_style, album_enrichment.audiodb_style),
+                    audiodb_mood = COALESCE(excluded.audiodb_mood, album_enrichment.audiodb_mood),
+                    audiodb_label = COALESCE(excluded.audiodb_label, album_enrichment.audiodb_label),
+                    audiodb_description = COALESCE(excluded.audiodb_description, album_enrichment.audiodb_description),
+                    audiodb_fetched_at = COALESCE(excluded.audiodb_fetched_at, album_enrichment.audiodb_fetched_at)
                 """, arguments: [
                     e.albumKey, e.artistName, e.albumTitle, e.firstReleaseDate,
                     e.studioAlbumNumber, e.studioAlbumTotal, e.mbReleaseGroupMBID,
                     e.discogsReleaseID, e.discogsLabel, e.discogsCountry,
                     stylesJSON, creditsJSON, e.discogsNotes,
-                    e.mbFetchedAt, e.discogsFetchedAt
+                    e.mbFetchedAt, e.discogsFetchedAt,
+                    e.audiodbStyle, e.audiodbMood, e.audiodbLabel, e.audiodbDescription, e.audiodbFetchedAt
+                ])
+        }
+    }
+
+    public func songEnrichment(songKey: String) async -> SongEnrichment? {
+        guard !songKey.isEmpty else { return nil }
+        let result: SongEnrichment?? = await readEnrichment { db -> SongEnrichment? in
+            guard let r = try Row.fetchOne(db, sql: "SELECT * FROM song_enrichment WHERE song_key = ?", arguments: [songKey]) else {
+                return nil
+            }
+            return SongEnrichment(
+                songKey: r["song_key"],
+                artistName: r["artist_name"],
+                songTitle: r["song_title"],
+                geniusSongID: r["genius_song_id"],
+                geniusDescription: r["genius_description"],
+                geniusReleaseDate: r["genius_release_date"],
+                geniusRecordingLocation: r["genius_recording_location"],
+                geniusProducers: Self.decodeStringList(r["genius_producers_json"]),
+                geniusWriters: Self.decodeStringList(r["genius_writers_json"]),
+                geniusRelations: Self.decodeStringList(r["genius_relations_json"]),
+                geniusFetchedAt: r["genius_fetched_at"]
+            )
+        }
+        return result.flatMap { $0 }
+    }
+
+    public func upsertSongEnrichment(_ e: SongEnrichment) async {
+        guard !e.songKey.isEmpty else { return }
+        let producersJSON = Self.encodeStringList(e.geniusProducers)
+        let writersJSON = Self.encodeStringList(e.geniusWriters)
+        let relationsJSON = Self.encodeStringList(e.geniusRelations)
+        await writeEnrichment { db in
+            try db.execute(sql: """
+                INSERT INTO song_enrichment (
+                    song_key, artist_name, song_title, genius_song_id, genius_description,
+                    genius_release_date, genius_recording_location, genius_producers_json,
+                    genius_writers_json, genius_relations_json, genius_fetched_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(song_key) DO UPDATE SET
+                    artist_name = excluded.artist_name,
+                    song_title = excluded.song_title,
+                    genius_song_id = COALESCE(excluded.genius_song_id, song_enrichment.genius_song_id),
+                    genius_description = COALESCE(excluded.genius_description, song_enrichment.genius_description),
+                    genius_release_date = COALESCE(excluded.genius_release_date, song_enrichment.genius_release_date),
+                    genius_recording_location = COALESCE(excluded.genius_recording_location, song_enrichment.genius_recording_location),
+                    genius_producers_json = COALESCE(excluded.genius_producers_json, song_enrichment.genius_producers_json),
+                    genius_writers_json = COALESCE(excluded.genius_writers_json, song_enrichment.genius_writers_json),
+                    genius_relations_json = COALESCE(excluded.genius_relations_json, song_enrichment.genius_relations_json),
+                    genius_fetched_at = COALESCE(excluded.genius_fetched_at, song_enrichment.genius_fetched_at)
+                """, arguments: [
+                    e.songKey, e.artistName, e.songTitle, e.geniusSongID, e.geniusDescription,
+                    e.geniusReleaseDate, e.geniusRecordingLocation, producersJSON,
+                    writersJSON, relationsJSON, e.geniusFetchedAt
                 ])
         }
     }
@@ -837,6 +1118,10 @@ extension DatabaseManager {
             stats.mbAlbums = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment WHERE mb_fetched_at IS NOT NULL") ?? 0
             stats.discogsAlbums = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment WHERE discogs_release_id IS NOT NULL") ?? 0
             stats.lastfmArtists = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM artist_enrichment WHERE lastfm_listeners IS NOT NULL") ?? 0
+            stats.deezerArtists = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM artist_enrichment WHERE deezer_fans IS NOT NULL") ?? 0
+            stats.audiodbArtists = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM artist_enrichment WHERE audiodb_fetched_at IS NOT NULL AND (audiodb_bio_nl IS NOT NULL OR audiodb_bio_en IS NOT NULL OR audiodb_style IS NOT NULL)") ?? 0
+            stats.audiodbAlbums = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment WHERE audiodb_fetched_at IS NOT NULL AND (audiodb_description IS NOT NULL OR audiodb_style IS NOT NULL)") ?? 0
+            stats.geniusSongs = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM song_enrichment WHERE genius_song_id IS NOT NULL") ?? 0
             stats.wikiEntries = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM editorial_cache WHERE entity_type LIKE 'dj_%' AND body IS NOT NULL") ?? 0
             return stats
         } ?? EnrichmentOverview()
@@ -867,10 +1152,12 @@ extension DatabaseManager {
         guard !trimmed.isEmpty else { return [] }
         return (try? await pool.read { db in
             var found: [String] = []
+            var seen = Set<String>()
             for name in trimmed {
                 if let hit = try String.fetchOne(db, sql: """
                     SELECT artist FROM tracks WHERE artist = ? COLLATE NOCASE LIMIT 1
-                    """, arguments: [name]) {
+                    """, arguments: [name]),
+                   seen.insert(hit.lowercased()).inserted {
                     found.append(hit)
                     if found.count >= 3 { break }
                 }
@@ -888,22 +1175,27 @@ extension DatabaseManager {
         let wantMB = config.musicBrainzEnabled
         let wantDiscogs = config.discogsEnabled && EnrichmentConfig.hasDiscogsToken
         let wantLastfm = config.lastfmEnabled && EnrichmentConfig.hasLastfmApiKey
+        let wantDeezer = config.deezerEnabled
+        let wantAudioDB = config.audioDBEnabled
         let wantWiki = config.wikipediaEnabled
         let wikiKind = dutch ? "nl" : "en"
 
-        guard wantMB || wantDiscogs || wantLastfm || wantWiki else { return [] }
+        guard wantMB || wantDiscogs || wantLastfm || wantDeezer || wantAudioDB || wantWiki else { return [] }
 
-        let caches = await readEnrichment { db -> ([String: (String?, String?)], [String: (String?, String?)], [String: String]) in
-            var artistCache: [String: (String?, String?)] = [:]
-            for r in try Row.fetchAll(db, sql: "SELECT artist_key, mb_fetched_at, lastfm_fetched_at FROM artist_enrichment") {
+        struct ArtistTimestamps: Sendable { let mb, lf, dz, adb: String? }
+        struct AlbumTimestamps: Sendable { let mb, dc, adb: String? }
+
+        let caches = await readEnrichment { db -> ([String: ArtistTimestamps], [String: AlbumTimestamps], [String: String]) in
+            var artistCache: [String: ArtistTimestamps] = [:]
+            for r in try Row.fetchAll(db, sql: "SELECT artist_key, mb_fetched_at, lastfm_fetched_at, deezer_fetched_at, audiodb_fetched_at FROM artist_enrichment") {
                 if let k = r["artist_key"] as String? {
-                    artistCache[k] = (r["mb_fetched_at"], r["lastfm_fetched_at"])
+                    artistCache[k] = ArtistTimestamps(mb: r["mb_fetched_at"], lf: r["lastfm_fetched_at"], dz: r["deezer_fetched_at"], adb: r["audiodb_fetched_at"])
                 }
             }
-            var albumCache: [String: (String?, String?)] = [:]
-            for r in try Row.fetchAll(db, sql: "SELECT album_key, mb_fetched_at, discogs_fetched_at FROM album_enrichment") {
+            var albumCache: [String: AlbumTimestamps] = [:]
+            for r in try Row.fetchAll(db, sql: "SELECT album_key, mb_fetched_at, discogs_fetched_at, audiodb_fetched_at FROM album_enrichment") {
                 if let k = r["album_key"] as String? {
-                    albumCache[k] = (r["mb_fetched_at"], r["discogs_fetched_at"])
+                    albumCache[k] = AlbumTimestamps(mb: r["mb_fetched_at"], dc: r["discogs_fetched_at"], adb: r["audiodb_fetched_at"])
                 }
             }
             var wikiArtistCache: [String: String] = [:]
@@ -963,12 +1255,15 @@ extension DatabaseManager {
 
                 let aRow = artistCache[aKey]
                 let bRow = albumCache[bKey]
-                let needsMB = wantMB && (!LibraryEnricher.isFresh(aRow?.0, cutoff: cutoff)
-                                         || !LibraryEnricher.isFresh(bRow?.0, cutoff: cutoff))
-                let needsLastfm = wantLastfm && !LibraryEnricher.isFresh(aRow?.1, cutoff: cutoff)
-                let needsDiscogs = wantDiscogs && !LibraryEnricher.isFresh(bRow?.1, cutoff: cutoff)
+                let needsMB = wantMB && (!LibraryEnricher.isFresh(aRow?.mb, cutoff: cutoff)
+                                         || !LibraryEnricher.isFresh(bRow?.mb, cutoff: cutoff))
+                let needsLastfm = wantLastfm && !LibraryEnricher.isFresh(aRow?.lf, cutoff: cutoff)
+                let needsDiscogs = wantDiscogs && !LibraryEnricher.isFresh(bRow?.dc, cutoff: cutoff)
+                let needsDeezer = wantDeezer && !LibraryEnricher.isFresh(aRow?.dz, cutoff: cutoff)
+                let needsAudioDB = wantAudioDB && (!LibraryEnricher.isFresh(aRow?.adb, cutoff: cutoff)
+                                                   || !LibraryEnricher.isFresh(bRow?.adb, cutoff: cutoff))
                 let needsWiki = wantWiki && !LibraryEnricher.isFresh(wikiArtistCache[primary.lowercased()], cutoff: cutoff)
-                if needsMB || needsLastfm || needsDiscogs || needsWiki {
+                if needsMB || needsLastfm || needsDiscogs || needsDeezer || needsAudioDB || needsWiki {
                     out.append((artist, album))
                     if out.count >= limit { break }
                 }
@@ -1006,16 +1301,21 @@ public enum LibraryEnricher {
     ) async -> (bundle: EnrichedFactBundle, sources: [String]) {
         let primary = TrackIdentity.primaryArtist(track.artist).trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanAlbum = TrackIdentity.cleanTitle(track.album).trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanSong = TrackIdentity.cleanTitle(track.title).trimmingCharacters(in: .whitespacesAndNewlines)
         let isCollection = OriginalYears.isCollection(track.album)
         let artistKey = TrackIdentity.normalise(primary)
         let albumKey = (!artistKey.isEmpty && !cleanAlbum.isEmpty && !isCollection)
             ? "\(artistKey)|\(TrackIdentity.normalise(cleanAlbum))"
+            : ""
+        let songKey = (!artistKey.isEmpty && !cleanSong.isEmpty)
+            ? "\(artistKey)|\(TrackIdentity.normalise(cleanSong))"
             : ""
 
         guard !artistKey.isEmpty else { return (EnrichedFactBundle(), []) }
 
         var artistRow = await database.artistEnrichment(artistKey: artistKey)
         var albumRow = albumKey.isEmpty ? nil : await database.albumEnrichment(albumKey: albumKey)
+        var songRow = songKey.isEmpty ? nil : await database.songEnrichment(songKey: songKey)
         var touchedSources: [String] = []
 
         if config.mode != .off {
@@ -1031,17 +1331,21 @@ public enum LibraryEnricher {
                 && !isFresh(artistRow?.lastfmFetchedAt, cutoff: cutoff)
             let needDiscogs = config.discogsEnabled && EnrichmentConfig.hasDiscogsToken
                 && !albumKey.isEmpty && !isFresh(albumRow?.discogsFetchedAt, cutoff: cutoff)
+            let needDeezer = config.deezerEnabled && !isFresh(artistRow?.deezerFetchedAt, cutoff: cutoff)
+            let needADBArtist = config.audioDBEnabled && !isFresh(artistRow?.audiodbFetchedAt, cutoff: cutoff)
+            let needADBAlbum = config.audioDBEnabled && !albumKey.isEmpty && !isFresh(albumRow?.audiodbFetchedAt, cutoff: cutoff)
+            let needGenius = config.geniusEnabled && EnrichmentConfig.hasGeniusToken
+                && !songKey.isEmpty && !isFresh(songRow?.geniusFetchedAt, cutoff: cutoff)
 
-            if needMB || needLastfm || needDiscogs {
+            if needMB || needLastfm || needDiscogs || needDeezer || needADBArtist || needADBAlbum || needGenius {
                 let lfKey = KeychainStore.load(key: "lastfm_api_key") ?? ""
                 let discogsToken = KeychainStore.load(key: "discogs_token") ?? ""
+                let adbKey = KeychainStore.load(key: "audiodb_api_key")
+                let geniusToken = KeychainStore.load(key: "genius_token") ?? ""
 
                 async let mbTask: (ran: Bool, profile: MusicBrainzDiscoveryClient.MBArtistProfile?, studios: [MusicBrainzDiscoveryClient.MBReleaseGroup]) = {
                     guard needMB else { return (false, nil, []) }
-                    if await MusicBrainzDiscoveryClient.shared.isPaused() {
-                        if interactive { return (false, nil, []) }
-                        return (false, nil, [])
-                    }
+                    if await MusicBrainzDiscoveryClient.shared.isPaused() { return (false, nil, []) }
                     guard let profile = await MusicBrainzDiscoveryClient.shared.artistProfile(name: primary, allowWait: !interactive) else {
                         let paused = await MusicBrainzDiscoveryClient.shared.isPaused()
                         return (!paused, nil, [])
@@ -1060,106 +1364,169 @@ public enum LibraryEnricher {
                     return await DiscogsClient.shared.lookupAlbumInfo(artist: primary, album: cleanAlbum, token: discogsToken)
                 }()
 
+                async let dzTask: DeezerFactsClient.LookupResult? = {
+                    guard needDeezer else { return nil }
+                    return await DeezerFactsClient.shared.artistInfo(name: primary)
+                }()
+
+                async let adbArtistTask: AudioDBClient.ArtistResult? = {
+                    guard needADBArtist else { return nil }
+                    return await AudioDBClient.shared.artistInfo(name: primary, apiKey: adbKey)
+                }()
+
+                async let adbAlbumTask: AudioDBClient.AlbumResult? = {
+                    guard needADBAlbum else { return nil }
+                    return await AudioDBClient.shared.albumInfo(artist: primary, album: cleanAlbum, apiKey: adbKey)
+                }()
+
+                async let geniusTask: GeniusClient.LookupResult? = {
+                    guard needGenius, !geniusToken.isEmpty else { return nil }
+                    return await GeniusClient.shared.lookupSong(artist: primary, title: cleanSong, token: geniusToken)
+                }()
+
                 let mbResult = await mbTask
                 let lfResult = await lfTask
                 let dcResult = await dcTask
+                let dzResult = await dzTask
+                let adbArtistResult = await adbArtistTask
+                let adbAlbumResult = await adbAlbumTask
+                let geniusResult = await geniusTask
 
                 if mbResult.ran {
                     if let profile = mbResult.profile {
                         let ordered = mbResult.studios.sorted { ($0.firstReleaseDate ?? "9999") < ($1.firstReleaseDate ?? "9999") }
-                        let updatedArtist = ArtistEnrichment(
-                            artistKey: artistKey,
-                            artistName: primary,
-                            mbid: profile.mbid,
-                            country: profile.country,
-                            area: profile.area,
-                            artistType: profile.type,
-                            beginYear: profile.beginYear,
-                            endYear: profile.endYear,
-                            disambiguation: profile.disambiguation,
-                            members: profile.members,
-                            studioAlbumCount: ordered.isEmpty ? nil : ordered.count,
-                            mbFetchedAt: nowISO
-                        )
-                        await database.upsertArtistEnrichment(updatedArtist)
-                        artistRow = await database.artistEnrichment(artistKey: artistKey)
-
+                        await database.upsertArtistEnrichment(ArtistEnrichment(
+                            artistKey: artistKey, artistName: primary, mbid: profile.mbid,
+                            country: profile.country, area: profile.area, artistType: profile.type,
+                            beginYear: profile.beginYear, endYear: profile.endYear,
+                            disambiguation: profile.disambiguation, members: profile.members,
+                            studioAlbumCount: ordered.isEmpty ? nil : ordered.count, mbFetchedAt: nowISO
+                        ))
                         if !albumKey.isEmpty {
                             let targetNorm = TrackIdentity.normalise(cleanAlbum)
-                            let idx = ordered.firstIndex {
-                                TrackIdentity.normalise(TrackIdentity.cleanTitle($0.title)) == targetNorm
-                            }
+                            let idx = ordered.firstIndex { TrackIdentity.normalise(TrackIdentity.cleanTitle($0.title)) == targetNorm }
                             let matched = idx.map { ordered[$0] }
-                            let updatedAlbum = AlbumEnrichment(
-                                albumKey: albumKey,
-                                artistName: primary,
-                                albumTitle: cleanAlbum,
+                            await database.upsertAlbumEnrichment(AlbumEnrichment(
+                                albumKey: albumKey, artistName: primary, albumTitle: cleanAlbum,
                                 firstReleaseDate: matched?.firstReleaseDate,
                                 studioAlbumNumber: idx.map { $0 + 1 },
                                 studioAlbumTotal: matched != nil ? ordered.count : nil,
-                                mbReleaseGroupMBID: matched?.mbid,
-                                mbFetchedAt: nowISO
-                            )
-                            await database.upsertAlbumEnrichment(updatedAlbum)
-                            albumRow = await database.albumEnrichment(albumKey: albumKey)
+                                mbReleaseGroupMBID: matched?.mbid, mbFetchedAt: nowISO
+                            ))
                         }
                         touchedSources.append("MB")
                     } else {
-                        // Confirmed miss: stamp timestamp so background batches advance past unfound artists/albums.
                         await database.upsertArtistEnrichment(ArtistEnrichment(artistKey: artistKey, artistName: primary, mbFetchedAt: nowISO))
-                        artistRow = await database.artistEnrichment(artistKey: artistKey)
                         if !albumKey.isEmpty {
                             await database.upsertAlbumEnrichment(AlbumEnrichment(albumKey: albumKey, artistName: primary, albumTitle: cleanAlbum, mbFetchedAt: nowISO))
-                            albumRow = await database.albumEnrichment(albumKey: albumKey)
                         }
                         touchedSources.append("MB:miss")
                     }
                 }
 
                 if let lfResult {
-                    let updated = ArtistEnrichment(
-                        artistKey: artistKey,
-                        artistName: primary,
-                        lastfmListeners: lfResult.listeners,
-                        lastfmBio: lfResult.bio,
-                        similar: lfResult.similar,
-                        lastfmFetchedAt: nowISO
-                    )
-                    await database.upsertArtistEnrichment(updated)
-                    artistRow = await database.artistEnrichment(artistKey: artistKey)
+                    await database.upsertArtistEnrichment(ArtistEnrichment(
+                        artistKey: artistKey, artistName: primary,
+                        lastfmListeners: lfResult.listeners, lastfmBio: lfResult.bio,
+                        similar: lfResult.similar, lastfmFetchedAt: nowISO
+                    ))
                     touchedSources.append("Last.fm")
                 }
 
                 if let dcResult, !albumKey.isEmpty {
                     switch dcResult {
                     case let .found(info):
-                        let updated = AlbumEnrichment(
-                            albumKey: albumKey,
-                            artistName: primary,
-                            albumTitle: cleanAlbum,
-                            discogsReleaseID: info.releaseID,
-                            discogsLabel: info.label,
-                            discogsCountry: info.country,
-                            discogsStyles: info.styles,
-                            discogsCredits: info.credits,
-                            discogsNotes: info.notes,
-                            discogsFetchedAt: nowISO
-                        )
-                        await database.upsertAlbumEnrichment(updated)
-                        albumRow = await database.albumEnrichment(albumKey: albumKey)
+                        await database.upsertAlbumEnrichment(AlbumEnrichment(
+                            albumKey: albumKey, artistName: primary, albumTitle: cleanAlbum,
+                            discogsReleaseID: info.releaseID, discogsLabel: info.label,
+                            discogsCountry: info.country, discogsStyles: info.styles,
+                            discogsCredits: info.credits, discogsNotes: info.notes, discogsFetchedAt: nowISO
+                        ))
                         touchedSources.append("Discogs")
                     case .notFound:
                         await database.upsertAlbumEnrichment(AlbumEnrichment(
                             albumKey: albumKey, artistName: primary, albumTitle: cleanAlbum, discogsFetchedAt: nowISO
                         ))
-                        albumRow = await database.albumEnrichment(albumKey: albumKey)
                         touchedSources.append("Discogs:miss")
                     case let .unavailable(err):
-                        if let err, !err.isEmpty {
-                            await LibraryEnricherStatus.shared.recordError(err)
-                        }
+                        if let err, !err.isEmpty { await LibraryEnricherStatus.shared.recordError(err) }
                     }
                 }
+
+                if let dzResult {
+                    switch dzResult {
+                    case let .found(info):
+                        await database.upsertArtistEnrichment(ArtistEnrichment(
+                            artistKey: artistKey, artistName: primary,
+                            deezerFans: info.fans, deezerSimilar: info.similar, deezerFetchedAt: nowISO
+                        ))
+                        touchedSources.append("Deezer")
+                    case .notFound:
+                        await database.upsertArtistEnrichment(ArtistEnrichment(artistKey: artistKey, artistName: primary, deezerFetchedAt: nowISO))
+                        touchedSources.append("Deezer:miss")
+                    case .unavailable:
+                        break
+                    }
+                }
+
+                if let adbArtistResult {
+                    switch adbArtistResult {
+                    case let .found(info):
+                        await database.upsertArtistEnrichment(ArtistEnrichment(
+                            artistKey: artistKey, artistName: primary,
+                            audiodbStyle: info.style, audiodbMood: info.mood, audiodbLabel: info.label,
+                            audiodbBioNL: info.bioNL, audiodbBioEN: info.bioEN, audiodbFetchedAt: nowISO
+                        ))
+                        touchedSources.append("AudioDB")
+                    case .notFound:
+                        await database.upsertArtistEnrichment(ArtistEnrichment(artistKey: artistKey, artistName: primary, audiodbFetchedAt: nowISO))
+                    case .unavailable:
+                        break
+                    }
+                }
+
+                if let adbAlbumResult, !albumKey.isEmpty {
+                    switch adbAlbumResult {
+                    case let .found(info):
+                        await database.upsertAlbumEnrichment(AlbumEnrichment(
+                            albumKey: albumKey, artistName: primary, albumTitle: cleanAlbum,
+                            audiodbStyle: info.style, audiodbMood: info.mood,
+                            audiodbLabel: info.label, audiodbDescription: info.description, audiodbFetchedAt: nowISO
+                        ))
+                        if !touchedSources.contains("AudioDB") { touchedSources.append("AudioDB") }
+                    case .notFound:
+                        await database.upsertAlbumEnrichment(AlbumEnrichment(
+                            albumKey: albumKey, artistName: primary, albumTitle: cleanAlbum, audiodbFetchedAt: nowISO
+                        ))
+                    case .unavailable:
+                        break
+                    }
+                }
+
+                if let geniusResult, !songKey.isEmpty {
+                    switch geniusResult {
+                    case let .found(info):
+                        await database.upsertSongEnrichment(SongEnrichment(
+                            songKey: songKey, artistName: primary, songTitle: cleanSong,
+                            geniusSongID: info.songID, geniusDescription: info.description,
+                            geniusReleaseDate: info.releaseDate, geniusRecordingLocation: info.recordingLocation,
+                            geniusProducers: info.producers, geniusWriters: info.writers,
+                            geniusRelations: info.relations, geniusFetchedAt: nowISO
+                        ))
+                        touchedSources.append("Genius")
+                    case .notFound:
+                        await database.upsertSongEnrichment(SongEnrichment(
+                            songKey: songKey, artistName: primary, songTitle: cleanSong, geniusFetchedAt: nowISO
+                        ))
+                        touchedSources.append("Genius:miss")
+                    case let .unavailable(err):
+                        if let err, !err.isEmpty { await LibraryEnricherStatus.shared.recordError(err) }
+                    }
+                }
+
+                artistRow = await database.artistEnrichment(artistKey: artistKey)
+                albumRow = albumKey.isEmpty ? nil : await database.albumEnrichment(albumKey: albumKey)
+                songRow = songKey.isEmpty ? nil : await database.songEnrichment(songKey: songKey)
             }
         }
 
@@ -1168,42 +1535,42 @@ public enum LibraryEnricher {
 
         var filteredArtist = artistRow
         if !config.musicBrainzEnabled {
-            filteredArtist?.mbid = nil
-            filteredArtist?.country = nil
-            filteredArtist?.area = nil
-            filteredArtist?.artistType = nil
-            filteredArtist?.beginYear = nil
-            filteredArtist?.endYear = nil
-            filteredArtist?.disambiguation = nil
-            filteredArtist?.members = []
-            filteredArtist?.studioAlbumCount = nil
+            filteredArtist?.mbid = nil; filteredArtist?.country = nil; filteredArtist?.area = nil
+            filteredArtist?.artistType = nil; filteredArtist?.beginYear = nil; filteredArtist?.endYear = nil
+            filteredArtist?.disambiguation = nil; filteredArtist?.members = []; filteredArtist?.studioAlbumCount = nil
         }
         if !config.lastfmEnabled {
-            filteredArtist?.lastfmListeners = nil
-            filteredArtist?.lastfmBio = nil
-            filteredArtist?.similar = []
+            filteredArtist?.lastfmListeners = nil; filteredArtist?.lastfmBio = nil; filteredArtist?.similar = []
+        }
+        if !config.deezerEnabled {
+            filteredArtist?.deezerFans = nil; filteredArtist?.deezerSimilar = []
+        }
+        if !config.audioDBEnabled {
+            filteredArtist?.audiodbStyle = nil; filteredArtist?.audiodbMood = nil; filteredArtist?.audiodbLabel = nil
+            filteredArtist?.audiodbBioNL = nil; filteredArtist?.audiodbBioEN = nil
         }
 
         var filteredAlbum = albumRow
         if !config.musicBrainzEnabled {
-            filteredAlbum?.firstReleaseDate = nil
-            filteredAlbum?.studioAlbumNumber = nil
-            filteredAlbum?.studioAlbumTotal = nil
-            filteredAlbum?.mbReleaseGroupMBID = nil
+            filteredAlbum?.firstReleaseDate = nil; filteredAlbum?.studioAlbumNumber = nil
+            filteredAlbum?.studioAlbumTotal = nil; filteredAlbum?.mbReleaseGroupMBID = nil
         }
         if !config.discogsEnabled {
-            filteredAlbum?.discogsReleaseID = nil
-            filteredAlbum?.discogsLabel = nil
-            filteredAlbum?.discogsCountry = nil
-            filteredAlbum?.discogsStyles = []
-            filteredAlbum?.discogsCredits = []
-            filteredAlbum?.discogsNotes = nil
+            filteredAlbum?.discogsReleaseID = nil; filteredAlbum?.discogsLabel = nil; filteredAlbum?.discogsCountry = nil
+            filteredAlbum?.discogsStyles = []; filteredAlbum?.discogsCredits = []; filteredAlbum?.discogsNotes = nil
+        }
+        if !config.audioDBEnabled {
+            filteredAlbum?.audiodbStyle = nil; filteredAlbum?.audiodbMood = nil
+            filteredAlbum?.audiodbLabel = nil; filteredAlbum?.audiodbDescription = nil
         }
 
-        let similarInLibrary = config.lastfmEnabled
-            ? await database.matchingArtistsInLibrary(filteredArtist?.similar ?? [])
-            : []
-        return (EnrichedFactBundle(artist: filteredArtist, album: filteredAlbum, similarInLibrary: similarInLibrary), touchedSources)
+        let filteredSong = config.geniusEnabled ? songRow : nil
+        var candidateSimilar: [String] = []
+        if config.lastfmEnabled { candidateSimilar.append(contentsOf: filteredArtist?.similar ?? []) }
+        if config.deezerEnabled { candidateSimilar.append(contentsOf: filteredArtist?.deezerSimilar ?? []) }
+        let similarInLibrary = await database.matchingArtistsInLibrary(candidateSimilar)
+
+        return (EnrichedFactBundle(artist: filteredArtist, album: filteredAlbum, song: filteredSong, similarInLibrary: similarInLibrary), touchedSources)
     }
 
     /// Background enrichment pass prioritized by play count and library size.
@@ -1219,7 +1586,9 @@ public enum LibraryEnricher {
             ? EnrichmentConfig(mode: .background, scope: config.scope, ttlDays: config.ttlDays,
                                wikipediaEnabled: config.wikipediaEnabled,
                                musicBrainzEnabled: config.musicBrainzEnabled,
-                               discogsEnabled: config.discogsEnabled, lastfmEnabled: config.lastfmEnabled)
+                               discogsEnabled: config.discogsEnabled, lastfmEnabled: config.lastfmEnabled,
+                               deezerEnabled: config.deezerEnabled, audioDBEnabled: config.audioDBEnabled,
+                               geniusEnabled: config.geniusEnabled, storagePath: config.storagePath)
             : config
         let dutch = SmartMixGenerator.playlistLanguage == "dutch"
         let targets = await database.topUnenrichedTargets(config: activeConfig, limit: limit, dutch: dutch)

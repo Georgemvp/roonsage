@@ -21,6 +21,15 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-29, branch `feat/audit-upgrade-3.8`: analyzer 3.11.0 — 3 nieuwe optionele verrijkingsbronnen (Deezer, TheAudioDB, Genius) voor zowel AI- als `Facts`-modus.**
+- **Nieuwe API-clients (`ExtraEnrichmentClients.swift`):**
+  - `DeezerFactsClient` (100% gratis, geen sleutel): haalt fan-aantallen (`nb_fan`) en verwante artiesten (`/artist/{id}/related`) op als gratis alternatief voor Last.fm Pro.
+  - `AudioDBClient` (gratis met ingebouwde publieke sleutel `"123"` of eigen sleutel): levert NL/EN-artiestenbiografieën, albumbeschrijvingen, stijl, sfeer en platenlabel (2,1 s pacing).
+  - `GeniusClient` (optionele gratis ontwikkelaarstoken): voegt song-niveau verhalen, opnamelocatie, schrijvers, producers en sample-/coverrelaties toe.
+- **Schema & opslag (migratie `v62_extra_enrichment_sources`):** `artist_enrichment` (+9 Deezer/TheAudioDB-kolommen), `album_enrichment` (+5 TheAudioDB-kolommen) en nieuwe tabel `song_enrichment` voor Genius. Volledig meegenomen in `EnrichmentStore.ensureSchema` en `migrate` (ook bij eigen `enrichment.db`).
+- **DJ-host, API & Instellingen:** `EnrichedFactBundle` gebruikt Deezer-fans/verwanten (met Last.fm voorrang als aanwezig), TheAudioDB-sfeer/stijl/label/NL-bio en Genius-songfeiten in zowel `Facts`-modus (`ai: false`) als `Warm`/`Expert`/`Night`. `GET`/`POST /api/config` en `GET /api/enrichment/status` (nieuwe tellers `deezer_artists`, `audiodb_artists`, `audiodb_albums`, `genius_songs`) gekoppeld in Webapp (`settings.js`, `i18n.js`) en macOS `AnalyzerSettingsView.swift` (zonder ooit sleutels te lekken).
+- **Bewijs:** `node --check` OK, `i18n.js` 6/6 nieuwe EN/NL-sleutels, `check-localization.sh --strict` 0 missend/wees/geïnterpoleerd op 1.631 keys, SwiftLint 0 waarschuwingen, `swift build -Xswiftc -strict-concurrency=complete` groen, `ListeningRoomTests` + `UnifiedAPITests` + `EditorialClientTests` + `MaintenanceTests`: **60/60** (1 opt-in skip, 0 fouten; incl. `testExtraEnrichmentSourcesPersistMigrateAndFormatFacts`).
+
 **2026-12-29, branch `feat/audit-upgrade-3.8`: analyzer 3.10.0 — provider/model per AI-functie, aan/uit-schakelaars tegen onbedoelde API-kosten met uitleg, en definitieve turntable/cache-bust fix.**
 - **Model & provider per functie (`LLMClient.swift`):** `LLMFeature` (`mix`, `host`, `prompt`, `album`, `discovery`, `chat`), `LLMFeatureSetting` (`enabled`, `provider`, `model`, `baseURL`) en `LLMConfigStore.resolve(for:base:)` / `isEnabled(for:)` / `saveAPIKey(_:for:)`. Harde kostenblokkade (`LLMError.featureDisabled`) bovenaan `complete`, `completeWithUsage` en `chat`.
 - **Alle 7 aanroepplekken gekoppeld:** `DJHost` (incl. `hostCfgTag` in cache-key), `SmartMixGenerator`, `MixScheduler`, `AlbumRecommender`, `Routes+Mixes` (prompt-analyse valt netjes terug zonder AI), `AIPicksProducer`/`RoonClient+Discovery` (slaat AI-picks + Ollama-warmup over als `discovery` uit staat) en `ChatDJSession`.
@@ -342,6 +351,7 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 - CLAPEngine mag NOOIT een dependency van RoonSageCore/RoonSageUI worden: dat blaast elke client weer op met ~746 MB
 
 ## Decisions
+- DECISION: 3 extra optionele verrijkingsbronnen toegevoegd — Deezer (gratis, geen API-sleutel; vervangt Last.fm Pro voor fans & verwante artiesten), TheAudioDB (gratis met publieke sleutel `"123"` of eigen sleutel voor NL/EN-bio, albumbeschrijving, stijl/sfeer/label) en Genius (optionele gratis token voor nummer-verhalen, schrijvers/producers en samples), allemaal per bron schakelbaar (user: "Ja", 2026-12-29).
 - DECISION: elke AI-functie (`mix`, `host`, `prompt`, `album`, `discovery`, `chat`) heeft een eigen aan/uit-schakelaar (harde kostenblokkade in `LLMClient`) plus optionele provider- en modeloverride met uitleg in Instellingen (user: "Voor alles ja en ik wil ook ergens toggles zodat je optioneel de functies aan en uit kan zetten en niet onbewust api kostern krijgt", 2026-12-29).
 - DECISION: alle verrijking (MusicBrainz, Discogs, Last.fm, Wikipedia `dj_%`) mag desgewenst naar een eigen `enrichment.db`-locatie in Instellingen met automatische, verliesvrije heen-en-terug migratie (user: "ja beide", 2026-12-29).
 - DECISION: bibliotheekverrijking ondersteunt nu ook hele-bibliotheekbereik (`all`, geen 120-rijen limiet) en onbeperkte bewaartermijn (`ttlDays = 0`), met live voortgang in `/api/enrichment/status` en de instellingenpagina; Last.fm is gelabeld als `Last.fm (Pro)` omdat een API-key nu een betaald abonnement vereist (user, 2026-12-29).

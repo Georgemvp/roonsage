@@ -130,13 +130,13 @@ public actor DJHost {
 
         let bundle = await enrichedTask
         return TrackContext(
-            label: meta.label ?? bundle.album?.discogsLabel,
+            label: meta.label ?? bundle.album?.discogsLabel ?? bundle.album?.audiodbLabel ?? bundle.artist?.audiodbLabel,
             genres: meta.genres,
             songNote: await songNote,
             albumNote: await albumNote,
             artistNote: await artistNote,
             factSentences: bundle.factSentences(dutch: dutch),
-            extraNotes: bundle.backgroundNotes(includeBio: style != .facts)
+            extraNotes: bundle.backgroundNotes(includeBio: style != .facts, dutch: dutch)
         )
     }
 
