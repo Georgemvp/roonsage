@@ -470,6 +470,7 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 - Metingen 2026-08-23: 85.948 regels eigen Swift / 454 bestanden · 82 views · 50 migraties · 17 externe API's · 1 dependency (GRDB) · 1074 tests.
 
 ## Open items
+- 11 `.m4a`-bestanden (o.a. America - Homecoming) bevatten FLAC: ze spelen goed, maar `MetadataReader` vindt geen artiest/titel ("empty track identity key"), dus staan ze na de controle weer op de probleemlijst. Oplossing: tags lezen naar inhoud in plaats van extensie, en deze reden vertalen in `analyzer.js`.
 - FLAKE: `NotificationServiceTests.testRejectedDeliveryIsCountedNotSwallowed` — faalde één keer in de volledige suite, 3/3 groen geïsoleerd (2026-08-23)
 - Feed: "Beste albums van de 2000's" en "Meer in pop/rock" ontbreken — er is geen generator voor (2026-08-23)
 - Qobuz `playlist/get` geeft 503 → AI-radio-sync landt niet (sinds 2026-07-19)
