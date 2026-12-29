@@ -99,7 +99,7 @@ public enum TrackIdentity {
         guard let raw = artist, !raw.isEmpty else { return [] }
         let sep = "\u{1f}"
         let coarse = raw.replacingOccurrences(
-            of: #"\s+(?:feat\.?|ft\.?|featuring|with)\s+|[;/,×]"#,
+            of: #"\s+(?:feat\.?|ft\.?|featuring|with|_)\s+|[;/,×]"#,
             with: sep,
             options: [.regularExpression, .caseInsensitive]
         )

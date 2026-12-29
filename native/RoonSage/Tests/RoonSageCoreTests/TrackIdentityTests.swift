@@ -67,6 +67,7 @@ final class TrackIdentityTests: XCTestCase {
     func testCreditedArtistsSplitsCollaborationsAndKeepsBackingBands() {
         XCTAssertEqual(TrackIdentity.creditedArtists("Mark Knopfler and Emmylou Harris"), ["mark knopfler", "emmylou harris"])
         XCTAssertEqual(TrackIdentity.creditedArtists("J.J. Cale & Eric Clapton"), ["j j cale", "eric clapton"])
+        XCTAssertEqual(TrackIdentity.creditedArtists("Chet Atkins _ Mark Knopfler"), ["chet atkins", "mark knopfler"])
         XCTAssertEqual(
             TrackIdentity.creditedArtists("Purple Disco Machine feat. Nile Rodgers & Shenseea"),
             ["purple disco machine", "nile rodgers", "shenseea"]
