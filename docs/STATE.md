@@ -21,6 +21,11 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-29: analyzer 3.14.2 live op de mini — een beschadigde `library.db` komt terug uit de nieuwste goede back-up.**
+- `DatabaseManager.open` begon na schade leeg; nu zet hij de nieuwste gecontroleerde back-up terug. Een back-up telt pas na controle; `/health/detail` heeft een controle `backup`.
+- Grens: schade die pas bij `quick_check` blijkt staat als fout in het log; terugzetten is dan handwerk.
+- Bewijs: 1432 tests, 10 overgeslagen, 0 fouten; `check-local.sh` groen op `ad537ac`; live 8 controles `ok` en back-up `library-20261229-192139.db` geschreven via de nieuwe route. Herstel zelf is getest op een kopie van de echte back-up (3,1 s), niet op de live database.
+
 **2026-12-29: analyzer 3.14.1 live op de mini — layoutfix Luisterkamer (`#speelt`) zonder lyrics.**
 - Oorzaak: de nieuwe wrapper `.st-lyrics-col` werd niet verborgen onder `.no-lyrics` (alleen `.st-lyrics`), waardoor `.st-main` bij nummers zonder songtekst toch een tweede rij kreeg en zowel de bovenkant van de albumhoes als de onderkant van de AI DJ-kaart afsneed.
 - Opgelost in `style.css`, `nowplaying.js` en `index.html` (`?v=3.14.1` cache-bust): `.no-lyrics .st-lyrics-col { display: none; }`, `.st-left` met `overflow: visible` en `justify-content: safe center`, kleinere hoes (`27dvh`) zodra `.st-host` zichtbaar is, gecentreerde **Stats for Nerds**-chip met opwaartse popover en samengevoegd met jaar/BPM/Camelot (geen dubbele metadata-regel meer), en donkere glass-styling op `.st-lyr-tools`.
@@ -380,10 +385,7 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 `sqlite3 "file:$HOME/Library/Application Support/RoonSage/library.db?mode=ro" "SELECT source, COUNT(*) FROM tracks GROUP BY source;"`
 
 ## Next
-**Navidrome-audit 2026-12-29 — branch `feat/navidrome-lessen` (`e24b65f`), lokaal, NIET gepusht en NIET uitgerold.**
-- Beschadigde `library.db` komt terug uit de nieuwste goede back-up in plaats van leeg te beginnen; back-up telt pas na controle; health-check `backup`. Bewijs: `check-local.sh HEAD --no-report` -> `all checks passed`.
-- Uitrollen pas samen met het nog ongecommitte 3.14-werk: deze branch mist migratie `v63`, die al op de mini draait.
-- Kandidaten en afgewezen ideeën: `docs/NAVIDROME_AUDIT.md` (op die branch). Navidrome is GPL-3.0: geen code overnemen zolang RoonSage MIT is.
+**Navidrome-audit 2026-12-29:** kandidaten en afgewezen ideeën staan in `docs/NAVIDROME_AUDIT.md`; de eerste is een OpenSubsonic-API. Navidrome is GPL-3.0: geen code overnemen zolang RoonSage MIT is.
 
 **Audit 2026-12-29, wat nog open staat:**
 - Mixtijd: Flash schrijft ~10-16k tokens (vooral denkwerk), het antwoord zelf ~2,4k. `mistral-small-latest` denkt niet: ~30 s per keuze. Keuze van model is aan Casper.
