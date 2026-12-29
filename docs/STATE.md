@@ -21,6 +21,13 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-29: analyzer 3.12.2 live op de mini — zoeklijst van de nummerkiezer (Muzikale reis) viel achter de knop en werd afgekapt.**
+- Oorzaak: `.glow-aan > *` gaf alles in de kaart dezelfde `z-index`, en `.ai-hero` had `overflow: hidden`. Nu: open `.found` tilt zijn kaart op, en alleen de gloed wordt geknipt (`.hero-clip` in `mixes.js`).
+- Bewijs: headless browser op de live webapp, desktop en mobiel, lijst 78/78 meetpunten zichtbaar (was 12/78 en 51/78). Vorige app: `.bak-3.12.1-*`. Client-app NIET gedeployd.
+
+**2026-12-29: `deploy-analyzer-local.sh` ruimt na een geslaagde uitrol oude app-back-ups op en houdt de nieuwste twee `/Applications/RoonSage Analyzer.app.bak-*`.**
+- `prune_backups` sorteert op de tijdstempel in de naam; namen zonder tijdstempel blijven staan. Bewijs: `bash -n` OK en getest op proefmappen; gebruikt bij de uitrol van 3.12.2. De DMG van die versie gaat daarna ook weg uit `native/build` (UNVERIFIED in een echte uitrol).
+
 **2026-12-29, branch `feat/audit-upgrade-3.8`: analyzer 3.12.1 — overlapfix voor lange titels & DJ-hostkaart achter de voortgangsbalk.**
 - **Verticale stage-overflow opgelost (`style.css`, `index.html`):** `.st-main` (`overflow: hidden; padding: 16px … 16px`), `.st-left` (flex-kolom met `height: 100%; overflow: hidden`), compactere `.st-art` (`min(100%, 33dvh, 360px)`), `.st-title` en `.st-artist` afgekapt op max. 2 regels (`-webkit-line-clamp: 2`) en `.st-sound:empty { display: none; }`. Cache-buster `/style.css?v=3.12.1`.
 

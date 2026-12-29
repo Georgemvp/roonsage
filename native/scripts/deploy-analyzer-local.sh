@@ -52,11 +52,23 @@ running() { pgrep -f "RoonSage Analyzer.app/Contents/MacOS/RoonSageAnalyzerApp" 
 healthy() { curl -sf -m 5 http://127.0.0.1:5766/health >/dev/null && curl -sf -m 5 http://127.0.0.1:5767/health >/dev/null; }
 stop() { launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true; for _ in $(seq 1 60); do running || return 0; sleep 1; done; return 1; }
 start() { sleep 2; launchctl bootstrap "gui/$(id -u)" "$PLIST"; for _ in $(seq 1 60); do healthy && return 0; sleep 2; done; return 1; }
+# Keep the newest two backups (~0.8 GB each). Sorted on the timestamp in the name: versions sort wrong (3.10 < 3.9) and mv keeps the old mtime.
+prune_backups() {
+  local b
+  for b in "$TARGET".bak-*; do
+    [[ -d "$b" && ! -L "$b" && "$b" =~ -([0-9]{14})$ ]] && printf '%s\t%s\n' "${BASH_REMATCH[1]}" "$b"
+  done | sort -r | tail -n +3 | cut -f2- | while IFS= read -r b; do
+    if rm -rf "$b"; then echo "  removed old backup: $b"; else echo "⚠ could not remove $b" >&2; fi
+  done
+}
 OLD="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$TARGET/Contents/Info.plist")"
 BAK="$TARGET.bak-$OLD-$(date +%Y%m%d%H%M%S)"
 stop || { launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || true; die "The analyzer does not stop; nothing replaced"; }
 mv "$TARGET" "$BAK"
-if ditto "$APP" "$TARGET" && start; then echo "✓ analyzer $OLD → $VERSION, both servers answer (previous: $BAK)"; exit 0; fi
+if ditto "$APP" "$TARGET" && start; then echo "✓ analyzer $OLD → $VERSION, both servers answer (previous: $BAK)"; prune_backups || true
+  rm -f "$NATIVE/build/RoonSage-Analyzer-$VERSION.dmg"{,.sha256} || true  # 0.7 GB, only releases need it
+  exit 0
+fi
 echo "✗ $VERSION does not come up; putting $OLD back" >&2
 stop || true; rm -rf "$TARGET"; mv "$BAK" "$TARGET"; start || die "$OLD does not answer either"
 exit 1
