@@ -41,11 +41,14 @@ export async function refreshRoon() {
   draw();
 }
 
+const artKeyOf = (np) => np?.art_key || np?.album_key || (np?.image_key ? `roon-img::${np.image_key}` : '');
+
 function draw() {
   listeners.forEach(fn => fn());
   const bar = $('#roon-bar'), z = zone(), np = playing.get(zoneID), on = z?.state === 'playing';
+  const artKey = artKeyOf(np);
   const v = z?.volume;
-  const state = JSON.stringify([connected, zoneID, np?.title, np?.artist, np?.album_key, on, v?.value, zones.map(x => x.name)]);
+  const state = JSON.stringify([connected, zoneID, np?.title, np?.artist, artKey, on, v?.value, zones.map(x => x.name)]);
   if (state === drawn || (bar.contains(document.activeElement) && document.activeElement.matches('input, select'))) return;
   drawn = state;
   bar.classList.toggle('playing', Boolean(on));
@@ -55,11 +58,11 @@ function draw() {
     document.documentElement.style.setProperty('--player-h', `${Math.max(bar.offsetHeight || 68, 68)}px`);
     return;
   }
-  const glowStyle = np?.album_key ? `style="background-image:url('/api/art/${encodeURIComponent(np.album_key)}')"` : '';
+  const glowStyle = artKey ? `style="background-image:url('/api/art/${encodeURIComponent(artKey)}')"` : '';
   bar.innerHTML = `
     <div class="roon-bar-glow" ${glowStyle} aria-hidden="true"></div>
     <button class="np" data-open aria-label="${esc(t('roon.zoneAndVolume'))}">
-      ${cover(np?.album_key, '', np?.artist)}
+      ${cover(artKey, '', np?.artist)}
       <div><b>${esc(np?.title || t('roon.nothingPlaying'))}</b>
       <small>${esc([np?.artist, z.name].filter(Boolean).join(' · '))}</small></div>
       <span class="np-eq" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -107,7 +110,7 @@ function wire(root) {
 function sheet() {
   const z = zone(), np = playing.get(zoneID);
   if (!z) return;
-  const d = openSheet(`<div class="sheet-head">${cover(np?.album_key, 'big', np?.artist)}<div><h3>${esc(np?.title || t('roon.nothingPlaying'))}</h3>
+  const d = openSheet(`<div class="sheet-head">${cover(artKeyOf(np), 'big', np?.artist)}<div><h3>${esc(np?.title || t('roon.nothingPlaying'))}</h3>
     <p class="muted">${esc(np?.artist || '')}${np?.album ? `<br>${esc(np.album)}` : ''}</p></div></div>
     <label class="field">${esc(t('roon.zone'))}<select>${zones.map(x => `<option value="${esc(x.id)}" ${x.id === zoneID ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
     ${volume(z.volume)}

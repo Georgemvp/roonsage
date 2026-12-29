@@ -812,6 +812,50 @@ final class ListeningRoomTests: XCTestCase {
         }
     }
 
+    func testDJHostWorksForNonLibraryAutoplayTrackViaTitleAndArtist() async throws {
+        try await withSavedEnrichmentDefaults {
+            let prevGenius = KeychainStore.load(key: "genius_token")
+            defer {
+                if let prevGenius { KeychainStore.save(key: "genius_token", value: prevGenius) }
+                else { KeychainStore.delete(key: "genius_token") }
+            }
+            KeychainStore.save(key: "genius_token", value: "test-token")
+            EnrichmentConfig.save(EnrichmentConfig(
+                mode: .onDemand, scope: .all, ttlDays: 0,
+                wikipediaEnabled: false, musicBrainzEnabled: true,
+                discogsEnabled: false, lastfmEnabled: false,
+                deezerEnabled: false, audioDBEnabled: false, geniusEnabled: true
+            ))
+            await db.upsertArtistEnrichment(ArtistEnrichment(
+                artistKey: "kris kristofferson", artistName: "Kris Kristofferson",
+                country: "US", area: "Brownsville", beginYear: 1966,
+                mbFetchedAt: "2026-12-29T10:00:00Z"
+            ))
+            await db.upsertSongEnrichment(SongEnrichment(
+                songKey: "kris kristofferson|why me", artistName: "Kris Kristofferson", songTitle: "Why Me",
+                geniusSongID: 12345, geniusRecordingLocation: "Columbia Studio B, Nashville",
+                geniusFetchedAt: "2026-12-29T10:00:00Z"
+            ))
+
+            let res = try await call(
+                "GET",
+                "/api/dj/host?style=facts&lang=nl&title=Why%20Me%20(Album%20Version)&artist=Kris%20Kristofferson&album=The%20Essential%20Kris%20Kristofferson"
+            )
+            let text = (res["text"] as? String) ?? ""
+            XCTAssertFalse(text.isEmpty)
+            XCTAssertTrue(text.contains("Brownsville") || text.contains("Columbia Studio B"), "Unexpected host text: \(text)")
+
+            // Strict allowlist check: path traversal in roon-img:: must return 404.
+            let badArt = await router.handle(
+                method: "GET",
+                path: "/api/art/roon-img::../etc/passwd",
+                target: "/api/art/roon-img::../etc/passwd",
+                body: Data()
+            )
+            XCTAssertEqual(badArt?.0, "404 Not Found")
+        }
+    }
+
     // MARK: - Starting by itself
 
     func testOnlyAScheduleWithAZoneStartsTheMusic() {

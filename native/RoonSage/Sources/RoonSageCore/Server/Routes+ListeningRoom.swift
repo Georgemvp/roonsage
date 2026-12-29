@@ -1,3 +1,4 @@
+import AudioAnalysis
 import Foundation
 
 /// What the listening pages need: lyrics, the host's line, the map of the library and how songs follow each other.
@@ -14,9 +15,23 @@ extension UnifiedAPIRouter {
         if method == "GET", path == "/api/dj/host" {
             let ids = [query["key"], query["previous"]].map { TrackKey.internalID($0 ?? "") }
             let byID = await database.unifiedTracks(ids: ids.filter { !$0.isEmpty })
-            guard let track = byID[ids[0]] else { return Self.jsonResponse(["text": NSNull(), "ai": false]) }
+            var track = byID[ids[0]]
+            if track == nil {
+                let rawTitle = (query["title"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !rawTitle.isEmpty {
+                    let rawArtist = (query["artist"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let rawAlbum = (query["album"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let hit = await database.libraryTrack(artist: rawArtist.isEmpty ? nil : rawArtist, title: rawTitle) {
+                        track = hit
+                    } else {
+                        let syntheticID = "live::\(TrackIdentity.normalise(rawArtist))|\(TrackIdentity.normalise(rawTitle))"
+                        track = UnifiedTrackMeta(id: syntheticID, title: rawTitle, artist: rawArtist, album: rawAlbum)
+                    }
+                }
+            }
+            guard let resolved = track else { return Self.jsonResponse(["text": NSNull(), "ai": false]) }
             let style = query["style"].flatMap(DJHost.Style.init) ?? .facts
-            let line = await host.line(for: track, after: byID[ids[1]], style: style, dutch: query["lang"] == "nl", database: database)
+            let line = await host.line(for: resolved, after: byID[ids[1]], style: style, dutch: query["lang"] == "nl", database: database)
             return Self.jsonResponse(["text": Self.orNull(line?.text), "ai": line?.ai ?? false])
         }
 

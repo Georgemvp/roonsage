@@ -114,10 +114,18 @@ extension UnifiedAPIRouter {
             return ("200 OK", data, Self.audioMimeType(for: filePath))
         }
 
-        // Artwork proxy (avoids exposing Plex token to browser; falls back to local embedded/sidecar art)
+        // Artwork proxy (avoids exposing Plex token to browser; supports Roon Core images and local embedded/sidecar art)
         if method == "GET", path.hasPrefix("/api/art/") {
             let rawID = String(path.dropFirst("/api/art/".count)).removingPercentEncoding ?? ""
-            let size = Int(query["size"] ?? "300") ?? 300
+            let size = max(64, min(Int(query["size"] ?? "300") ?? 300, 1200))
+            if rawID.hasPrefix("roon-img::") {
+                let roonKey = String(rawID.dropFirst("roon-img::".count))
+                guard Self.isSafeRoonImageKey(roonKey),
+                      let art = await Self.fetchRoonArtwork(imageKey: roonKey, size: size) else {
+                    return ("404 Not Found", Data(), "text/plain")
+                }
+                return ("200 OK", art.data, art.contentType)
+            }
             // A track's own picture is often empty; its album has the cover.
             let id = TrackKey.internalID(rawID)
             let track = await database.unifiedTracks(ids: [id])[id]
@@ -130,10 +138,40 @@ extension UnifiedAPIRouter {
             if !artKey.isEmpty, let art = bridge.artworkData?(artKey, size) {
                 return ("200 OK", art.data, art.contentType)
             }
+            if let rk = track?.imageKey, Self.isSafeRoonImageKey(rk),
+               let art = await Self.fetchRoonArtwork(imageKey: rk, size: size) {
+                return ("200 OK", art.data, art.contentType)
+            }
             return ("404 Not Found", Data(), "text/plain")
         }
 
         return await handleRoonRoutes(method: method, path: path, query: query, body: body)
+    }
+
+    private static func isSafeRoonImageKey(_ key: String) -> Bool {
+        guard !key.isEmpty else { return false }
+        return key.unicodeScalars.allSatisfy { s in
+            (s.value >= 48 && s.value <= 57)   // 0-9
+                || (s.value >= 65 && s.value <= 90) // A-Z
+                || (s.value >= 97 && s.value <= 122) // a-z
+                || s == "-" || s == "_"
+        }
+    }
+
+    private static func fetchRoonArtwork(imageKey: String, size: Int) async -> (data: Data, contentType: String)? {
+        guard let url = await MainActor.run(body: { RoonClient.shared.imageURL(forKey: imageKey, size: size) }) else {
+            return nil
+        }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 5
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              http.statusCode == 200,
+              !data.isEmpty else {
+            return nil
+        }
+        let mime = (http.mimeType?.hasPrefix("image/") == true ? http.mimeType : nil) ?? "image/jpeg"
+        return (data, mime)
     }
 
     // MARK: - Roon
@@ -181,11 +219,14 @@ extension UnifiedAPIRouter {
             for z in zones.sorted(by: { ($0.state == .playing ? 0 : 1, $0.displayName) < ($1.state == .playing ? 0 : 1, $1.displayName) }) {
                 guard let np = z.nowPlaying, !np.title.isEmpty else { continue }
                 let track = await database.libraryTrack(artist: np.artist, title: np.title)
+                let roonArtKey: String? = np.imageKey.flatMap { $0.isEmpty ? nil : "roon-img::\($0)" }
                 rows.append([
                     "zone_id": z.id, "zone": z.displayName, "display_name": z.displayName, "state": z.state.rawValue,
                     "title": np.title, "artist": np.artist ?? "", "album": np.album ?? "",
                     "length": Self.orNull(np.length), "position": Self.orNull(z.seekPosition.map { Int($0) }),
                     "rating_key": Self.orNull(track?.id), "album_key": Self.orNull(track?.albumKey),
+                    "image_key": Self.orNull(np.imageKey),
+                    "art_key": Self.orNull(track?.albumKey ?? roonArtKey),
                     "volume": Self.volumeDict(z),
                 ])
             }

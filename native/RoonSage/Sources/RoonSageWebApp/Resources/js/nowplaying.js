@@ -227,7 +227,14 @@ function update() {
     if (!same(track, next) || !base.on === now.on || Math.abs(guess - next.position) > 1.6) base = { at: now.polledAt, position: next.position };
     base.on = now.on;
   }
-  if (same(track, next) || (!track && !next && $('.st-title').textContent)) return;
+  if (same(track, next) || (!track && !next && $('.st-title').textContent)) {
+    if (same(track, next) && !artKeyOf(track) && artKeyOf(next)) {
+      track = next;
+      drawArt();
+      colour();
+    }
+    return;
+  }
   if (track) last = track;
   track = next || null;
   trackMeta = { bpm: 110, energy: 0.55, camelot: '', year: null };
@@ -246,7 +253,11 @@ const position = (on = base.on) => base.position + (on ? (performance.now() - ba
 
 // MARK: the looks
 
-const art = () => (track?.album_key ? `/api/art/${encodeURIComponent(track.album_key)}` : '');
+const artKeyOf = (tr) => tr?.art_key || tr?.album_key || (tr?.image_key ? `roon-img::${tr.image_key}` : '');
+const art = () => {
+  const k = artKeyOf(track);
+  return k ? `/api/art/${encodeURIComponent(k)}?size=600` : '';
+};
 
 function hashSeed(str) {
   let h = 2166136261;
@@ -586,9 +597,13 @@ async function host() {
   const box = $('.st-host'), mine = track, asked = voice;
   box.textContent = '';
   window.speechSynthesis?.cancel();
-  if (voice === 'off' || !track?.rating_key) return;
+  if (voice === 'off' || (!track?.rating_key && !track?.title)) return;
   if (voice !== 'facts') box.textContent = '…';
-  const q = new URLSearchParams({ key: track.rating_key, style: voice, lang: lang() });
+  const q = new URLSearchParams({ style: voice, lang: lang() });
+  if (track.rating_key) q.set('key', track.rating_key);
+  if (track.title) q.set('title', track.title);
+  if (track.artist) q.set('artist', track.artist);
+  if (track.album) q.set('album', track.album);
   if (last?.rating_key && last.zone_id === track.zone_id) q.set('previous', last.rating_key);
   try {
     const d = await apiGet(`/api/dj/host?${q}`);

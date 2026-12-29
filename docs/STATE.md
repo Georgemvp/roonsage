@@ -21,6 +21,12 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-29, branch `feat/audit-upgrade-3.8`: analyzer 3.11.2 — artwork en DJ-host werken nu ook tijdens Roon Autoplay / Roon Radio (niet-bibliotheeknummers).**
+- **Roon-artworkproxy (`Routes+RoonAndLibrary.swift`):** `GET /api/roon/now` geeft nu `image_key` en `art_key` (`album_key` of fallback `roon-img::<np.imageKey>`) terug. `GET /api/art/roon-img::<key>` proxyt rechtstreeks naar Roon Core's `/api/image/<key>` (strikte ASCII allowlist tegen path traversal, 5 s timeout, maat `64–1200`) en fungeert ook als laatste fallback voor `track.imageKey`.
+- **DJ-host zonder `rating_key` (`Routes+ListeningRoom.swift`):** `GET /api/dj/host` valt terug op `title`/`artist`/`album` (eerst `libraryTrack`, anders synthetische `UnifiedTrackMeta` met `live::...`), zodat verrijking (Wikipedia, MusicBrainz, Discogs, Deezer, TheAudioDB, Genius) en `listening_history` ook werken bij Roon Radio/Qobuz-nummers buiten `library.db`.
+- **Webapp (`nowplaying.js`, `roon.js`):** `artKeyOf()` kiest `art_key → album_key → roon-img::<image_key>`, hertekent laat binnenkomend artwork in de stage, en stuurt `title`/`artist`/`album` mee naar `/api/dj/host` ook zonder `rating_key`.
+- **Bewijs:** `node --check` OK, `check-localization.sh --strict` 0/0/0 op 1.633 keys, SwiftLint 0 waarschuwingen, `swift build -Xswiftc -strict-concurrency=complete` groen, `ListeningRoomTests` + `UnifiedAPITests` + `EditorialClientTests` + `MaintenanceTests`: **62/62** (1 opt-in skip, 0 fouten; incl. `testDJHostWorksForNonLibraryAutoplayTrackViaTitleAndArtist` en path-traversal check `404`).
+
 **2026-12-29, branch `feat/audit-upgrade-3.8`: analyzer 3.11.1 — werkelijke opslagruimte van verrijkingsdata in Instellingen + Genius-achtergrondbatches.**
 - **Werkelijke verrijkingsgrootte (`LibraryEnrichment.swift`):** `DatabaseManager.enrichmentDataBytes(in:)` meet via SQLite `dbstat` (met payload-fallback) de echte paginagrootte van `artist_enrichment`, `album_enrichment`, `song_enrichment` en `dj_%`-rijen in `editorial_cache` i.p.v. de volledige 825 MB `library.db`. Toegevoegd aan `EnrichmentOverview` (`songsEnriched`, `songsTotal`, `dataBytes`) en `enrichmentSummaryCounts()`.
 - **Genius op de achtergrond:** `topUnenrichedSongs(config:limit:)` + tweede lus in `LibraryEnricher.enrichBatch` (max. 15 nummers per ronde, gesorteerd op `listening_history`-plays) zodat Genius-songverhalen, opnamelocaties en credits ook automatisch in `background`-modus worden aangevuld.
