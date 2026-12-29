@@ -30,6 +30,8 @@ struct AnalyzerSettingsView: View {
     @State private var enrichMusicBrainz = true
     @State private var enrichDiscogs = false
     @State private var enrichLastfm = false
+    @State private var enrichStoragePath = ""
+    @State private var enrichStorageError: String?
 
     // Plex
     @State private var plexPinCode: String?
@@ -493,6 +495,30 @@ struct AnalyzerSettingsView: View {
             Toggle("MusicBrainz", isOn: $enrichMusicBrainz)
             Toggle("Discogs", isOn: $enrichDiscogs)
             Toggle("Last.fm (Pro)", isOn: $enrichLastfm)
+            HStack {
+                TextField(LS("analyzer.enrichment.storageHint"), text: $enrichStoragePath)
+                Button(LS("analyzer.enrichment.chooseFolder")) {
+                    let panel = NSOpenPanel()
+                    panel.canChooseFiles = false
+                    panel.canChooseDirectories = true
+                    panel.canCreateDirectories = true
+                    if panel.runModal() == .OK, let url = panel.url {
+                        enrichStoragePath = url.path
+                    }
+                }
+                Button(LS("settings.save")) {
+                    Task { await applyEnrichmentStorage() }
+                }
+                if !enrichStoragePath.isEmpty {
+                    Button(LS("analyzer.enrichment.useDefault")) {
+                        enrichStoragePath = ""
+                        Task { await applyEnrichmentStorage() }
+                    }
+                }
+            }
+            if let err = enrichStorageError {
+                Text(err).font(.caption).foregroundStyle(.red)
+            }
             Text(LS("analyzer.enrichment.help")).font(.caption).foregroundStyle(.secondary)
             .onChange(of: enrichMode) { _, _ in saveEnrichment() }
             .onChange(of: enrichScope) { _, _ in saveEnrichment() }
@@ -703,6 +729,7 @@ struct AnalyzerSettingsView: View {
         enrichMusicBrainz = enrich.musicBrainzEnabled
         enrichDiscogs = enrich.discogsEnabled
         enrichLastfm = enrich.lastfmEnabled
+        enrichStoragePath = enrich.storagePath
     }
 
     private func saveEnrichment() {
@@ -713,8 +740,29 @@ struct AnalyzerSettingsView: View {
             wikipediaEnabled: enrichWikipedia,
             musicBrainzEnabled: enrichMusicBrainz,
             discogsEnabled: enrichDiscogs,
-            lastfmEnabled: enrichLastfm
+            lastfmEnabled: enrichLastfm,
+            storagePath: EnrichmentConfig.load().storagePath
         ))
+    }
+
+    private func applyEnrichmentStorage() async {
+        let trimmed = enrichStoragePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = EnrichmentConfig.load().storagePath
+        guard trimmed != current else { return }
+        do {
+            _ = try await EnrichmentStore.shared.validateAndPrepare(rawPath: trimmed)
+            if let db = client.database {
+                _ = try await EnrichmentStore.shared.migrate(from: current, to: trimmed, libraryDB: db)
+            }
+            var updated = EnrichmentConfig.load()
+            updated.storagePath = trimmed
+            EnrichmentConfig.save(updated)
+            enrichStoragePath = trimmed
+            enrichStorageError = nil
+            await client.unifiedRouter?.clearHostCache()
+        } catch {
+            enrichStorageError = error.localizedDescription
+        }
     }
 
     private func lfStartAuth() async {

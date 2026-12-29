@@ -23,6 +23,7 @@ extension UnifiedAPIRouter {
         if method == "GET", path == "/api/enrichment/status" {
             let snap = await LibraryEnricherStatus.shared.snapshot()
             let overview = await database.enrichmentOverview()
+            let storage = database.enrichmentStorageInfo()
             let cfg = EnrichmentConfig.load()
             let task = await TaskScheduler.shared.info().first { $0.name == "library-enrichment" }
             let iso = DatabaseManager.isoFormatter
@@ -49,6 +50,9 @@ extension UnifiedAPIRouter {
                 "discogs_albums": overview.discogsAlbums,
                 "lastfm_artists": overview.lastfmArtists,
                 "wiki_entries": overview.wikiEntries,
+                "storage_path": storage.resolvedPath,
+                "storage_configured": storage.configuredPath,
+                "db_bytes": storage.bytes,
                 "task_running": task?.isRunning ?? false,
                 "task_run_count": task?.runCount ?? 0,
                 "task_last_status": Self.orNull(task?.lastStatus),

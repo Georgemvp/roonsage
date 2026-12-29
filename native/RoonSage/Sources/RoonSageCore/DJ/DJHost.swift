@@ -182,7 +182,7 @@ public actor DJHost {
         fetch: @Sendable () async -> String?
     ) async -> String? {
         guard !skip, !entityKey.isEmpty else { return nil }
-        switch await database.cachedEditorial(entityType: entityType, entityKey: entityKey, kind: kind, maxAgeDays: maxAgeDays) {
+        switch await database.cachedEnrichmentEditorial(entityType: entityType, entityKey: entityKey, kind: kind, maxAgeDays: maxAgeDays) {
         case .fresh(let editorial):
             return editorial?.body
         case .stale, .missing:
@@ -190,7 +190,7 @@ public actor DJHost {
         }
         let body = await fetch().map { trimExtract($0) }
         let editorial = body.flatMap { $0.isEmpty ? nil : Editorial(body: $0, source: "Wikipedia") }
-        await database.saveEditorial(entityType: entityType, entityKey: entityKey, kind: kind, editorial: editorial)
+        await database.saveEnrichmentEditorial(entityType: entityType, entityKey: entityKey, kind: kind, editorial: editorial)
         return editorial?.body
     }
 

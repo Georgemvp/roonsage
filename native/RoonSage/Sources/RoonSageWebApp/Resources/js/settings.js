@@ -83,11 +83,14 @@ async function status() {
       bt: num(enrich.albums_total || 0),
     }));
     const srcLine = `MusicBrainz: ${num(enrich.mb_artists || 0)}/${num(enrich.mb_albums || 0)} · Discogs: ${num(enrich.discogs_albums || 0)} · Wikipedia: ${num(enrich.wiki_entries || 0)}`;
+    const bytes = Number(enrich.db_bytes || 0);
+    const sizeText = bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`;
+    const storageLine = enrich.storage_path ? `<div class="muted" style="font-size:11.5px;overflow-wrap:anywhere">${esc(t('set.enrichStorageLine', { path: enrich.storage_path, size: sizeText }))}</div>` : '';
     const errLine = enrich.last_error ? `<div style="color:var(--warn)">${esc(enrich.last_error)}</div>` : '';
     const logItems = (enrich.recent_log || []).slice(0, 6).map(entry =>
       `<li>${esc(entry.target)}${entry.sources?.length ? ` <span class="muted">(${esc(entry.sources.join(', '))})</span>` : ''}</li>`
     ).join('');
-    enrichEl.innerHTML = `<div>${stateLine}</div><div>${countsLine}</div><div style="font-size:12px">${esc(srcLine)}</div>${errLine}${logItems ? `<ul class="lines" style="margin-top:6px;font-size:12px">${logItems}</ul>` : ''}`;
+    enrichEl.innerHTML = `<div>${stateLine}</div><div>${countsLine}</div><div style="font-size:12px">${esc(srcLine)}</div>${storageLine}${errLine}${logItems ? `<ul class="lines" style="margin-top:6px;font-size:12px">${logItems}</ul>` : ''}`;
   } else {
     enrichEl.textContent = t('set.enrichCounts', { a: num(cfg?.enrichment_artists_count || 0), b: num(cfg?.enrichment_albums_count || 0) });
   }
@@ -215,7 +218,8 @@ function form() {
     <label class="check"><input type="checkbox" name="enrichment_discogs" ${c.enrichment_discogs ? 'checked' : ''}> Discogs</label>
     <label class="check"><input type="checkbox" name="enrichment_lastfm" ${c.enrichment_lastfm ? 'checked' : ''}> ${esc(t('set.lastfmPro'))}</label>
     <label class="field">${esc(t('set.discogsToken'))}<input name="discogs_token" type="password" autocomplete="new-password" placeholder="${esc(c.has_discogs_token ? t('set.keySet') : t('set.keyEmpty'))}"></label>
-    <label class="field">${esc(t('set.lastfmKey'))}<input name="lastfm_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_lastfm_api_key ? t('set.keySet') : t('set.keyEmpty'))}"></label></div>
+    <label class="field">${esc(t('set.lastfmKey'))}<input name="lastfm_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_lastfm_api_key ? t('set.keySet') : t('set.keyEmpty'))}"></label>
+    <label class="field wide">${esc(t('set.enrichStorage'))}<input name="enrichment_storage_path" value="${esc(c.enrichment_storage_path || '')}" placeholder="${esc(t('set.enrichStorageHint'))}" autocapitalize="off" autocomplete="off"></label></div>
     <h2>AI</h2><div class="fields"><label class="field">${esc(t('set.provider'))}<select name="llm_provider">${(c.llm_providers || []).map(p => opt(p, p === 'Custom' ? t('set.custom') : p, c.llm_provider)).join('')}</select></label>
     <label class="field">${esc(t('set.model'))}<input name="llm_model" value="${esc(c.llm_model)}" list="i-models" autocapitalize="off" autocomplete="off"><datalist id="i-models"></datalist></label>
     <label class="field wide" id="i-url">${esc(t('set.baseUrl'))}<input name="llm_base_url" value="${esc(c.llm_base_url)}" inputmode="url" autocapitalize="off"></label>
@@ -246,6 +250,7 @@ async function save() {
   body.enrichment_discogs = f.has('enrichment_discogs');
   body.enrichment_lastfm = f.has('enrichment_lastfm');
   body.enrichment_ttl_days = Number(body.enrichment_ttl_days ?? 0);
+  body.enrichment_storage_path = String(body.enrichment_storage_path ?? '').trim();
   for (const [k, max] of [['weather_lat', 90], ['weather_lon', 180]]) {
     const raw = String(body[k] ?? '').trim();
     if (raw === '') { delete body[k]; continue; }

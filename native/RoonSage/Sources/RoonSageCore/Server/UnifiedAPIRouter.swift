@@ -35,6 +35,10 @@ public final class UnifiedAPIRouter: Sendable {
         bridgeLock.withLock { $0 = newBridge }
     }
 
+    public func clearHostCache() async {
+        await host.clearCache()
+    }
+
     public static func jsonResponse(_ obj: Any, status: String = "200 OK") -> (String, Data, String) {
         let data = (try? JSONSerialization.data(withJSONObject: obj, options: [])) ?? Data("{}".utf8)
         return (status, data, "application/json")
@@ -154,6 +158,7 @@ public final class UnifiedAPIRouter: Sendable {
                 let plexOK = await plexConnected()
                 let enrich = EnrichmentConfig.load()
                 let counts = await database.enrichmentCounts()
+                let storage = database.enrichmentStorageInfo()
                 return Self.jsonResponse([
                     "version": Self.appVersion,
                     "llm_provider": llm.provider.rawValue,
@@ -182,6 +187,9 @@ public final class UnifiedAPIRouter: Sendable {
                     "has_lastfm_api_key": EnrichmentConfig.hasLastfmApiKey,
                     "enrichment_artists_count": counts.artists,
                     "enrichment_albums_count": counts.albums,
+                    "enrichment_storage_path": storage.configuredPath,
+                    "enrichment_resolved_path": storage.resolvedPath,
+                    "enrichment_db_bytes": storage.bytes,
                 ])
             }
             if method == "POST" {
@@ -221,6 +229,19 @@ public final class UnifiedAPIRouter: Sendable {
                 if let key = d["lastfm_api_key"] as? String {
                     let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty { KeychainStore.save(key: "lastfm_api_key", value: trimmed); enrichChanged = true }
+                }
+                if let rawStorage = d["enrichment_storage_path"] as? String {
+                    let trimmed = rawStorage.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed != enrich.storagePath {
+                        do {
+                            _ = try await EnrichmentStore.shared.validateAndPrepare(rawPath: trimmed)
+                        } catch {
+                            return Self.errorResponse("400 Bad Request", "Cannot use enrichment storage path: \(error.localizedDescription)")
+                        }
+                        _ = try? await EnrichmentStore.shared.migrate(from: enrich.storagePath, to: trimmed, libraryDB: database)
+                        enrich.storagePath = trimmed
+                        enrichChanged = true
+                    }
                 }
                 if enrichChanged {
                     EnrichmentConfig.save(enrich)

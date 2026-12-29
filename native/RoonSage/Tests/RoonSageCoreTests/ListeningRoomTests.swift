@@ -382,6 +382,7 @@ final class ListeningRoomTests: XCTestCase {
         let keys = [
             "enrichment_mode", "enrichment_scope", "enrichment_ttl_days",
             "enrichment_wikipedia", "enrichment_musicbrainz", "enrichment_discogs", "enrichment_lastfm",
+            "enrichment_storage_path",
         ]
         let d = UserDefaults.standard
         let saved = Dictionary(uniqueKeysWithValues: keys.map { ($0, d.object(forKey: $0)) })
@@ -389,6 +390,7 @@ final class ListeningRoomTests: XCTestCase {
             for (k, v) in saved {
                 if let v { d.set(v, forKey: k) } else { d.removeObject(forKey: k) }
             }
+            Task { await EnrichmentStore.shared.reset() }
         }
         try await body()
     }
@@ -588,6 +590,64 @@ final class ListeningRoomTests: XCTestCase {
         XCTAssertEqual(status["mb_artists"] as? Int, 1)
         XCTAssertEqual(status["discogs_albums"] as? Int, 1)
         XCTAssertNotNil(status["recent_log"] as? [[String: Any]])
+    }
+
+    func testCustomEnrichmentStorageMigratesAndStoresWikiAndMetadata() async throws {
+        try await withSavedEnrichmentDefaults {
+            await EnrichmentStore.shared.reset()
+            UserDefaults.standard.set("", forKey: "enrichment_storage_path")
+
+            await db.upsertArtistEnrichment(ArtistEnrichment(
+                artistKey: "pink floyd", artistName: "Pink Floyd", mbid: "mbid-pf", mbFetchedAt: "2026-12-29T10:00:00Z"
+            ))
+            await db.upsertAlbumEnrichment(AlbumEnrichment(
+                albumKey: "pink floyd|animals", artistName: "Pink Floyd", albumTitle: "Animals",
+                discogsReleaseID: 42, discogsLabel: "Harvest", discogsFetchedAt: "2026-12-29T10:00:00Z"
+            ))
+            await db.saveEnrichmentEditorial(
+                entityType: "dj_artist", entityKey: "pink floyd", kind: "nl",
+                editorial: Editorial(body: "Pink Floyd was een Britse band.", source: "Wikipedia")
+            )
+
+            let extDir = dir.appendingPathComponent("external", isDirectory: true)
+            let expectedFile = extDir.appendingPathComponent("enrichment.db")
+            _ = try await call("POST", "/api/config", ["enrichment_storage_path": extDir.path])
+
+            XCTAssertTrue(FileManager.default.fileExists(atPath: expectedFile.path))
+            let status = try await call("GET", "/api/enrichment/status")
+            XCTAssertEqual(status["storage_path"] as? String, expectedFile.path)
+            XCTAssertGreaterThan((status["db_bytes"] as? Int64) ?? Int64(status["db_bytes"] as? Int ?? 0), 0)
+
+            let migratedArtist = await db.artistEnrichment(artistKey: "pink floyd")
+            XCTAssertEqual(migratedArtist?.mbid, "mbid-pf")
+            let migratedAlbum = await db.albumEnrichment(albumKey: "pink floyd|animals")
+            XCTAssertEqual(migratedAlbum?.discogsLabel, "Harvest")
+            if case let .fresh(wiki) = await db.cachedEnrichmentEditorial(entityType: "dj_artist", entityKey: "pink floyd", kind: "nl", maxAgeDays: 0) {
+                XCTAssertEqual(wiki?.body, "Pink Floyd was een Britse band.")
+            } else {
+                XCTFail("Expected migrated Wikipedia entry in external enrichment.db")
+            }
+
+            // Write new data directly to external enrichment.db.
+            await db.upsertAlbumEnrichment(AlbumEnrichment(
+                albumKey: "pink floyd|wish you were here", artistName: "Pink Floyd", albumTitle: "Wish You Were Here",
+                discogsReleaseID: 77, discogsLabel: "Harvest", discogsFetchedAt: "2026-12-29T10:10:00Z"
+            ))
+            await db.saveEnrichmentEditorial(
+                entityType: "dj_song", entityKey: "pink floyd|dogs", kind: "nl",
+                editorial: Editorial(body: "Dogs staat op Animals.", source: "Wikipedia")
+            )
+
+            // Switch back to default library.db and verify new rows migrated back.
+            _ = try await call("POST", "/api/config", ["enrichment_storage_path": ""])
+            let backAlbum = await db.albumEnrichment(albumKey: "pink floyd|wish you were here")
+            XCTAssertEqual(backAlbum?.discogsReleaseID, 77)
+            if case let .fresh(backSong) = await db.cachedEnrichmentEditorial(entityType: "dj_song", entityKey: "pink floyd|dogs", kind: "nl", maxAgeDays: 0) {
+                XCTAssertEqual(backSong?.body, "Dogs staat op Animals.")
+            } else {
+                XCTFail("Expected dj_song entry migrated back to library.db")
+            }
+        }
     }
 
     // MARK: - Starting by itself

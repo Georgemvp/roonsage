@@ -24,10 +24,13 @@ public struct EnrichmentConfig: Sendable, Equatable {
     public var musicBrainzEnabled: Bool
     public var discogsEnabled: Bool
     public var lastfmEnabled: Bool
+    /// Optional custom file or directory path for `enrichment.db` (`""` = default `library.db`).
+    public var storagePath: String
 
     public init(mode: Mode = .onDemand, scope: Scope = .all, ttlDays: Int = 0,
                 wikipediaEnabled: Bool = true, musicBrainzEnabled: Bool = true,
-                discogsEnabled: Bool = false, lastfmEnabled: Bool = false) {
+                discogsEnabled: Bool = false, lastfmEnabled: Bool = false,
+                storagePath: String = "") {
         self.mode = mode
         self.scope = scope
         self.ttlDays = max(0, ttlDays)
@@ -35,6 +38,7 @@ public struct EnrichmentConfig: Sendable, Equatable {
         self.musicBrainzEnabled = musicBrainzEnabled
         self.discogsEnabled = discogsEnabled
         self.lastfmEnabled = lastfmEnabled
+        self.storagePath = storagePath.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public static var hasDiscogsToken: Bool {
@@ -54,9 +58,11 @@ public struct EnrichmentConfig: Sendable, Equatable {
         let mb = d.object(forKey: "enrichment_musicbrainz") as? Bool ?? true
         let discogs = d.object(forKey: "enrichment_discogs") as? Bool ?? hasDiscogsToken
         let lastfm = d.object(forKey: "enrichment_lastfm") as? Bool ?? hasLastfmApiKey
+        let storagePath = d.string(forKey: "enrichment_storage_path") ?? ""
         return EnrichmentConfig(mode: mode, scope: scope, ttlDays: ttlDays,
                                 wikipediaEnabled: wiki, musicBrainzEnabled: mb,
-                                discogsEnabled: discogs, lastfmEnabled: lastfm)
+                                discogsEnabled: discogs, lastfmEnabled: lastfm,
+                                storagePath: storagePath)
     }
 
     public static func save(_ config: EnrichmentConfig) {
@@ -68,6 +74,7 @@ public struct EnrichmentConfig: Sendable, Equatable {
         d.set(config.musicBrainzEnabled, forKey: "enrichment_musicbrainz")
         d.set(config.discogsEnabled, forKey: "enrichment_discogs")
         d.set(config.lastfmEnabled, forKey: "enrichment_lastfm")
+        d.set(config.storagePath.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "enrichment_storage_path")
     }
 
     /// Compact signature representing active options so DJHost caches invalidate when toggles change.
@@ -79,8 +86,195 @@ public struct EnrichmentConfig: Sendable, Equatable {
             wikipediaEnabled ? "w" : "-",
             musicBrainzEnabled ? "m" : "-",
             discogsEnabled ? "d" : "-",
-            lastfmEnabled ? "l" : "-"
+            lastfmEnabled ? "l" : "-",
+            String(storagePath.hashValue)
         ].joined(separator: "")
+    }
+}
+
+// MARK: - Optional custom storage location (`enrichment.db`)
+
+public actor EnrichmentStore {
+    public static let shared = EnrichmentStore()
+
+    private var currentPath: String?
+    private var currentQueue: DatabaseQueue?
+
+    public nonisolated static func resolveFileURL(rawPath: String) -> URL? {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        let lower = expanded.lowercased()
+        if lower.hasSuffix(".db") || lower.hasSuffix(".sqlite") || lower.hasSuffix(".sqlite3") {
+            return URL(fileURLWithPath: expanded)
+        }
+        return URL(fileURLWithPath: expanded, isDirectory: true).appendingPathComponent("enrichment.db")
+    }
+
+    public nonisolated static func fileSizeBytes(for path: String) -> Int64 {
+        let fm = FileManager.default
+        var total: Int64 = 0
+        for candidate in [path, path + "-wal"] {
+            if let attrs = try? fm.attributesOfItem(atPath: candidate),
+               let size = attrs[.size] as? NSNumber {
+                total += size.int64Value
+            }
+        }
+        return total
+    }
+
+    public func reset() {
+        currentPath = nil
+        currentQueue = nil
+    }
+
+    public func queue(for rawPath: String) throws -> DatabaseQueue? {
+        guard let url = Self.resolveFileURL(rawPath: rawPath) else {
+            currentPath = nil
+            currentQueue = nil
+            return nil
+        }
+        if currentPath == url.path, let currentQueue {
+            return currentQueue
+        }
+        let parent = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        var config = Configuration()
+        config.busyMode = .timeout(5)
+        config.prepareDatabase { db in
+            try db.execute(sql: "PRAGMA journal_mode=WAL")
+            try db.execute(sql: "PRAGMA synchronous=NORMAL")
+        }
+        let q = try DatabaseQueue(path: url.path, configuration: config)
+        try Self.ensureSchema(q)
+        currentPath = url.path
+        currentQueue = q
+        return q
+    }
+
+    public func validateAndPrepare(rawPath: String) throws -> URL? {
+        guard let url = Self.resolveFileURL(rawPath: rawPath) else {
+            reset()
+            return nil
+        }
+        _ = try queue(for: rawPath)
+        return url
+    }
+
+    private static func ensureSchema(_ dbQueue: DatabaseQueue) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: """
+                CREATE TABLE IF NOT EXISTS artist_enrichment (
+                    artist_key TEXT PRIMARY KEY,
+                    artist_name TEXT NOT NULL,
+                    mbid TEXT,
+                    country TEXT,
+                    area TEXT,
+                    artist_type TEXT,
+                    begin_year INTEGER,
+                    end_year INTEGER,
+                    disambiguation TEXT,
+                    members_json TEXT,
+                    studio_album_count INTEGER,
+                    lastfm_listeners INTEGER,
+                    lastfm_bio TEXT,
+                    similar_json TEXT,
+                    mb_fetched_at TEXT,
+                    lastfm_fetched_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS album_enrichment (
+                    album_key TEXT PRIMARY KEY,
+                    artist_name TEXT NOT NULL,
+                    album_title TEXT NOT NULL,
+                    first_release_date TEXT,
+                    studio_album_number INTEGER,
+                    studio_album_total INTEGER,
+                    mb_rg_mbid TEXT,
+                    discogs_release_id INTEGER,
+                    discogs_label TEXT,
+                    discogs_country TEXT,
+                    discogs_styles_json TEXT,
+                    discogs_credits_json TEXT,
+                    discogs_notes TEXT,
+                    mb_fetched_at TEXT,
+                    discogs_fetched_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS editorial_cache (
+                    entity_type TEXT NOT NULL,
+                    entity_key TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    body TEXT,
+                    source TEXT,
+                    fetched_at TEXT NOT NULL,
+                    PRIMARY KEY (entity_type, entity_key, kind)
+                );
+                """)
+        }
+    }
+
+    /// Copies all enrichment rows (artists, albums, and `dj_%` Wikipedia entries) between stores without deleting source data.
+    @discardableResult
+    public func migrate(from oldRawPath: String, to newRawPath: String,
+                        libraryDB: DatabaseManager) async throws -> (artists: Int, albums: Int, wiki: Int) {
+        let oldURL = Self.resolveFileURL(rawPath: oldRawPath)
+        let newURL = Self.resolveFileURL(rawPath: newRawPath)
+        let srcPath = oldURL?.path ?? libraryDB.pool.path
+        let dstPath = newURL?.path ?? libraryDB.pool.path
+        guard srcPath != dstPath else { return (0, 0, 0) }
+
+        let srcQueue: DatabaseQueue? = try oldURL != nil ? queue(for: oldRawPath) : nil
+        let dstQueue: DatabaseQueue? = try newURL != nil ? queue(for: newRawPath) : nil
+
+        let artistCols = [
+            "artist_key", "artist_name", "mbid", "country", "area", "artist_type",
+            "begin_year", "end_year", "disambiguation", "members_json", "studio_album_count",
+            "lastfm_listeners", "lastfm_bio", "similar_json", "mb_fetched_at", "lastfm_fetched_at",
+        ]
+        let albumCols = [
+            "album_key", "artist_name", "album_title", "first_release_date",
+            "studio_album_number", "studio_album_total", "mb_rg_mbid",
+            "discogs_release_id", "discogs_label", "discogs_country",
+            "discogs_styles_json", "discogs_credits_json", "discogs_notes",
+            "mb_fetched_at", "discogs_fetched_at",
+        ]
+        let wikiCols = ["entity_type", "entity_key", "kind", "body", "source", "fetched_at"]
+
+        let fetchAll: @Sendable (Database) throws -> ([[DatabaseValue]], [[DatabaseValue]], [[DatabaseValue]]) = { db in
+            let artists = try Row.fetchAll(db, sql: "SELECT \(artistCols.joined(separator: ", ")) FROM artist_enrichment")
+                .map { row in artistCols.map { row[$0] as DatabaseValue } }
+            let albums = try Row.fetchAll(db, sql: "SELECT \(albumCols.joined(separator: ", ")) FROM album_enrichment")
+                .map { row in albumCols.map { row[$0] as DatabaseValue } }
+            let wiki = try Row.fetchAll(db, sql: "SELECT \(wikiCols.joined(separator: ", ")) FROM editorial_cache WHERE entity_type LIKE 'dj_%'")
+                .map { row in wikiCols.map { row[$0] as DatabaseValue } }
+            return (artists, albums, wiki)
+        }
+        let artistRows: [[DatabaseValue]]
+        let albumRows: [[DatabaseValue]]
+        let wikiRows: [[DatabaseValue]]
+        if let srcQueue {
+            (artistRows, albumRows, wikiRows) = try await srcQueue.read(fetchAll)
+        } else {
+            (artistRows, albumRows, wikiRows) = try await libraryDB.pool.read(fetchAll)
+        }
+
+        let artistPlaceholders = Array(repeating: "?", count: artistCols.count).joined(separator: ", ")
+        let albumPlaceholders = Array(repeating: "?", count: albumCols.count).joined(separator: ", ")
+        let wikiPlaceholders = Array(repeating: "?", count: wikiCols.count).joined(separator: ", ")
+        let artistSQL = "INSERT OR IGNORE INTO artist_enrichment (\(artistCols.joined(separator: ", "))) VALUES (\(artistPlaceholders))"
+        let albumSQL = "INSERT OR IGNORE INTO album_enrichment (\(albumCols.joined(separator: ", "))) VALUES (\(albumPlaceholders))"
+        let wikiSQL = "INSERT OR IGNORE INTO editorial_cache (\(wikiCols.joined(separator: ", "))) VALUES (\(wikiPlaceholders))"
+
+        let insertAll: @Sendable (Database) throws -> Void = { db in
+            for values in artistRows { try db.execute(sql: artistSQL, arguments: StatementArguments(values)) }
+            for values in albumRows { try db.execute(sql: albumSQL, arguments: StatementArguments(values)) }
+            for values in wikiRows { try db.execute(sql: wikiSQL, arguments: StatementArguments(values)) }
+        }
+        if let dstQueue {
+            try await dstQueue.write(insertAll)
+        } else {
+            try await libraryDB.pool.write(insertAll)
+        }
+        return (artistRows.count, albumRows.count, wikiRows.count)
     }
 }
 
@@ -432,9 +626,73 @@ extension DatabaseManager {
         return list
     }
 
+    private func activeEnrichmentQueue() async -> DatabaseQueue? {
+        let path = EnrichmentConfig.load().storagePath
+        guard !path.isEmpty else { return nil }
+        do {
+            return try await EnrichmentStore.shared.queue(for: path)
+        } catch {
+            await LibraryEnricherStatus.shared.recordError("Enrichment storage error: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    public func enrichmentStorageInfo() -> (configuredPath: String, resolvedPath: String, bytes: Int64) {
+        let configured = EnrichmentConfig.load().storagePath
+        let resolved = EnrichmentStore.resolveFileURL(rawPath: configured)?.path ?? pool.path
+        return (configured, resolved, EnrichmentStore.fileSizeBytes(for: resolved))
+    }
+
+    private func readEnrichment<T: Sendable>(_ block: @Sendable @escaping (Database) throws -> T) async -> T? {
+        if let q = await activeEnrichmentQueue() {
+            return try? await q.read(block)
+        }
+        return try? await pool.read(block)
+    }
+
+    private func writeEnrichment(_ block: @Sendable @escaping (Database) throws -> Void) async {
+        if let q = await activeEnrichmentQueue() {
+            try? await q.write(block)
+            return
+        }
+        try? await pool.write(block)
+    }
+
+    public func cachedEnrichmentEditorial(entityType: String, entityKey: String, kind: String,
+                                          maxAgeDays: Int) async -> CachedEditorial {
+        await readEnrichment { db -> CachedEditorial in
+            guard let row = try Row.fetchOne(db, sql: """
+                SELECT body, source, fetched_at FROM editorial_cache
+                WHERE entity_type = ? AND entity_key = ? AND kind = ?
+                """, arguments: [entityType, entityKey, kind]) else { return .missing }
+            if maxAgeDays > 0 {
+                let fetched = (row["fetched_at"] as String?).flatMap { Self.isoFormatter.date(from: $0) }
+                let age = fetched.map { Date().timeIntervalSince($0) } ?? .infinity
+                guard age < Double(maxAgeDays) * 86_400 else { return .stale }
+            }
+            if let body = row["body"] as String? {
+                return .fresh(Editorial(body: body, source: (row["source"] as String?) ?? ""))
+            }
+            return .fresh(nil)
+        } ?? .missing
+    }
+
+    public func saveEnrichmentEditorial(entityType: String, entityKey: String, kind: String,
+                                        editorial: Editorial?) async {
+        let now = Self.isoFormatter.string(from: Date())
+        await writeEnrichment { db in
+            try db.execute(sql: """
+                INSERT INTO editorial_cache (entity_type, entity_key, kind, body, source, fetched_at)
+                VALUES (?,?,?,?,?,?)
+                ON CONFLICT(entity_type, entity_key, kind)
+                DO UPDATE SET body = excluded.body, source = excluded.source, fetched_at = excluded.fetched_at
+                """, arguments: [entityType, entityKey, kind, editorial?.body, editorial?.source, now])
+        }
+    }
+
     public func artistEnrichment(artistKey: String) async -> ArtistEnrichment? {
         guard !artistKey.isEmpty else { return nil }
-        return try? await pool.read { db in
+        let result: ArtistEnrichment?? = await readEnrichment { db -> ArtistEnrichment? in
             guard let r = try Row.fetchOne(db, sql: "SELECT * FROM artist_enrichment WHERE artist_key = ?", arguments: [artistKey]) else {
                 return nil
             }
@@ -457,6 +715,7 @@ extension DatabaseManager {
                 lastfmFetchedAt: r["lastfm_fetched_at"]
             )
         }
+        return result.flatMap { $0 }
     }
 
     /// Upserts artist enrichment, preserving columns belonging to whichever source was not refreshed.
@@ -464,7 +723,7 @@ extension DatabaseManager {
         guard !e.artistKey.isEmpty else { return }
         let membersJSON = Self.encodeStringList(e.members)
         let similarJSON = Self.encodeStringList(e.similar)
-        try? await pool.write { db in
+        await writeEnrichment { db in
             try db.execute(sql: """
                 INSERT INTO artist_enrichment (
                     artist_key, artist_name, mbid, country, area, artist_type,
@@ -497,7 +756,7 @@ extension DatabaseManager {
 
     public func albumEnrichment(albumKey: String) async -> AlbumEnrichment? {
         guard !albumKey.isEmpty else { return nil }
-        return try? await pool.read { db in
+        let result: AlbumEnrichment?? = await readEnrichment { db -> AlbumEnrichment? in
             guard let r = try Row.fetchOne(db, sql: "SELECT * FROM album_enrichment WHERE album_key = ?", arguments: [albumKey]) else {
                 return nil
             }
@@ -519,6 +778,7 @@ extension DatabaseManager {
                 discogsFetchedAt: r["discogs_fetched_at"]
             )
         }
+        return result.flatMap { $0 }
     }
 
     /// Upserts album enrichment, preserving columns belonging to whichever source was not refreshed.
@@ -526,7 +786,7 @@ extension DatabaseManager {
         guard !e.albumKey.isEmpty else { return }
         let stylesJSON = Self.encodeStringList(e.discogsStyles)
         let creditsJSON = Self.encodeStringList(e.discogsCredits)
-        try? await pool.write { db in
+        await writeEnrichment { db in
             try db.execute(sql: """
                 INSERT INTO album_enrichment (
                     album_key, artist_name, album_title, first_release_date,
@@ -561,28 +821,32 @@ extension DatabaseManager {
     }
 
     public func enrichmentCounts() async -> (artists: Int, albums: Int) {
-        (try? await pool.read { db in
+        await readEnrichment { db in
             let a = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM artist_enrichment") ?? 0
             let b = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment") ?? 0
             return (a, b)
-        }) ?? (0, 0)
+        } ?? (0, 0)
     }
 
     public func enrichmentOverview() async -> EnrichmentOverview {
-        (try? await pool.read { db in
-            var out = EnrichmentOverview()
-            out.artistsEnriched = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM artist_enrichment") ?? 0
-            out.albumsEnriched = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment") ?? 0
-            out.mbArtists = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM artist_enrichment WHERE mb_fetched_at IS NOT NULL") ?? 0
-            out.mbAlbums = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment WHERE mb_fetched_at IS NOT NULL") ?? 0
-            out.discogsAlbums = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment WHERE discogs_release_id IS NOT NULL") ?? 0
-            out.lastfmArtists = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM artist_enrichment WHERE lastfm_listeners IS NOT NULL") ?? 0
-            out.wikiEntries = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM editorial_cache WHERE entity_type LIKE 'dj_%' AND body IS NOT NULL") ?? 0
-            out.artistsTotal = try Int.fetchOne(db, sql: """
+        var out = await readEnrichment { db -> EnrichmentOverview in
+            var stats = EnrichmentOverview()
+            stats.artistsEnriched = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM artist_enrichment") ?? 0
+            stats.albumsEnriched = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment") ?? 0
+            stats.mbArtists = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM artist_enrichment WHERE mb_fetched_at IS NOT NULL") ?? 0
+            stats.mbAlbums = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment WHERE mb_fetched_at IS NOT NULL") ?? 0
+            stats.discogsAlbums = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment WHERE discogs_release_id IS NOT NULL") ?? 0
+            stats.lastfmArtists = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM artist_enrichment WHERE lastfm_listeners IS NOT NULL") ?? 0
+            stats.wikiEntries = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM editorial_cache WHERE entity_type LIKE 'dj_%' AND body IS NOT NULL") ?? 0
+            return stats
+        } ?? EnrichmentOverview()
+
+        let totals = (try? await pool.read { db -> (Int, Int) in
+            let artistsTotal = try Int.fetchOne(db, sql: """
                 SELECT COUNT(DISTINCT LOWER(artist)) FROM tracks
                 WHERE artist IS NOT NULL AND artist != '' AND LOWER(artist) != 'various artists'
                 """) ?? 0
-            out.albumsTotal = try Int.fetchOne(db, sql: """
+            let albumsTotal = try Int.fetchOne(db, sql: """
                 SELECT COUNT(*) FROM (
                     SELECT 1 FROM tracks
                     WHERE artist IS NOT NULL AND artist != '' AND LOWER(artist) != 'various artists'
@@ -590,8 +854,11 @@ extension DatabaseManager {
                     GROUP BY LOWER(artist), LOWER(album)
                 )
                 """) ?? 0
-            return out
-        }) ?? EnrichmentOverview()
+            return (artistsTotal, albumsTotal)
+        }) ?? (0, 0)
+        out.artistsTotal = totals.0
+        out.albumsTotal = totals.1
+        return out
     }
 
     /// Returns up to 3 candidate artist names that exist in the user's library.
@@ -626,14 +893,14 @@ extension DatabaseManager {
 
         guard wantMB || wantDiscogs || wantLastfm || wantWiki else { return [] }
 
-        return (try? await pool.read { db -> [(String, String)] in
-            var artistCache: [String: (mb: String?, lf: String?)] = [:]
+        let caches = await readEnrichment { db -> ([String: (String?, String?)], [String: (String?, String?)], [String: String]) in
+            var artistCache: [String: (String?, String?)] = [:]
             for r in try Row.fetchAll(db, sql: "SELECT artist_key, mb_fetched_at, lastfm_fetched_at FROM artist_enrichment") {
                 if let k = r["artist_key"] as String? {
                     artistCache[k] = (r["mb_fetched_at"], r["lastfm_fetched_at"])
                 }
             }
-            var albumCache: [String: (mb: String?, dc: String?)] = [:]
+            var albumCache: [String: (String?, String?)] = [:]
             for r in try Row.fetchAll(db, sql: "SELECT album_key, mb_fetched_at, discogs_fetched_at FROM album_enrichment") {
                 if let k = r["album_key"] as String? {
                     albumCache[k] = (r["mb_fetched_at"], r["discogs_fetched_at"])
@@ -647,7 +914,13 @@ extension DatabaseManager {
                     }
                 }
             }
+            return (artistCache, albumCache, wikiArtistCache)
+        } ?? ([:], [:], [:])
+        let artistCache = caches.0
+        let albumCache = caches.1
+        let wikiArtistCache = caches.2
 
+        return (try? await pool.read { db -> [(String, String)] in
             let sql = config.scope == .favorites
                 ? """
                     SELECT t.artist, t.album,
@@ -690,10 +963,10 @@ extension DatabaseManager {
 
                 let aRow = artistCache[aKey]
                 let bRow = albumCache[bKey]
-                let needsMB = wantMB && (!LibraryEnricher.isFresh(aRow?.mb, cutoff: cutoff)
-                                         || !LibraryEnricher.isFresh(bRow?.mb, cutoff: cutoff))
-                let needsLastfm = wantLastfm && !LibraryEnricher.isFresh(aRow?.lf, cutoff: cutoff)
-                let needsDiscogs = wantDiscogs && !LibraryEnricher.isFresh(bRow?.dc, cutoff: cutoff)
+                let needsMB = wantMB && (!LibraryEnricher.isFresh(aRow?.0, cutoff: cutoff)
+                                         || !LibraryEnricher.isFresh(bRow?.0, cutoff: cutoff))
+                let needsLastfm = wantLastfm && !LibraryEnricher.isFresh(aRow?.1, cutoff: cutoff)
+                let needsDiscogs = wantDiscogs && !LibraryEnricher.isFresh(bRow?.1, cutoff: cutoff)
                 let needsWiki = wantWiki && !LibraryEnricher.isFresh(wikiArtistCache[primary.lowercased()], cutoff: cutoff)
                 if needsMB || needsLastfm || needsDiscogs || needsWiki {
                     out.append((artist, album))

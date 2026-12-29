@@ -1693,6 +1693,9 @@
 "analyzer.enrichment.ttlUnlimited" = "Onbeperkt (verloopt nooit)";
 "analyzer.enrichment.ttl90" = "90 dagen";
 "analyzer.enrichment.ttl365" = "1 jaar";
+"analyzer.enrichment.storageHint" = "Standaard: library.db (of kies map voor enrichment.db)";
+"analyzer.enrichment.chooseFolder" = "Kies…";
+"analyzer.enrichment.useDefault" = "Standaard";
 "analyzer.enrichment.help" = "Gebruikt in zowel de AI DJ-host als de Feiten-modus zonder AI. Discogs en Last.fm Pro gebruiken de sleutels hierboven.";
 "unified.tabMixes" = "Mixen";
 "unified.searchSonicTab" = "Op klank";

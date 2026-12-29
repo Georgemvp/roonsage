@@ -1693,6 +1693,9 @@
 "analyzer.enrichment.ttlUnlimited" = "Unlimited (never expire)";
 "analyzer.enrichment.ttl90" = "90 days";
 "analyzer.enrichment.ttl365" = "1 year";
+"analyzer.enrichment.storageHint" = "Default: library.db (or choose folder for enrichment.db)";
+"analyzer.enrichment.chooseFolder" = "Choose…";
+"analyzer.enrichment.useDefault" = "Default";
 "analyzer.enrichment.help" = "Used in both AI DJ-host stories and non-AI Facts mode. Discogs and Last.fm Pro use the keys configured above.";
 "unified.tabMixes" = "Mixes";
 "unified.searchSonicTab" = "By sound";
