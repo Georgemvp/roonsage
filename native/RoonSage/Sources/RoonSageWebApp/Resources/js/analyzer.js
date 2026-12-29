@@ -1,6 +1,6 @@
 import { apiGet, apiPost } from './api.js';
 import { t, locale } from './i18n.js';
-import { $, $$, esc, num, toast, failed, busy, ask, loading, problem, when } from './ui.js';
+import { $, $$, esc, num, toast, failed, busy, ask, loading, problem, when, foldClass, foldMore } from './ui.js';
 
 let root;
 let activeSubTab = 'pipeline';
@@ -160,7 +160,7 @@ function selectSubTab(sub, { focus = false } = {}) {
     p.hidden = p.id !== `an-panel-${sub}`;
   });
   const activeTabBtn = $(`#an-tab-${sub}`, root);
-  activeTabBtn?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  activeTabBtn?.scrollIntoView({ block: 'nearest', inline: 'center' });
   renderActiveSubTab();
   if (inTab) fetchSubTabData(sub);
 }
@@ -682,9 +682,9 @@ function renderProblems() {
                 <th scope="col">${esc(t('an.colLastSeen'))}</th>
                 <th scope="col">${esc(t('an.colAction'))}</th>
               </tr></thead>
-              <tbody>${tableRows}</tbody>
+              <tbody class="${foldClass('problems', list.length, 6)}">${tableRows}</tbody>
             </table>
-          </div>`}
+          </div>${foldMore('problems', list.length, 6)}`}
     </section>`;
 
   const sInput = $('#an-prob-search', panel);
@@ -1000,7 +1000,7 @@ function renderDiagnostics() {
           <div class="an-alert-row warning">
             <div class="row between">
               <span class="pill bad">${esc(c.category)}</span>
-              <span class="mono muted">×${esc(num(c.count))} · ${esc(c.lastSeen)}</span>
+              <span class="mono muted">×${esc(num(c.count))} · ${esc(when(c.lastSeen) || c.lastSeen)}</span>
             </div>
             <p class="mono" style="font-size:12px;color:var(--tekst-2)">${esc(c.sampleMessage)}</p>
           </div>`).join('')}

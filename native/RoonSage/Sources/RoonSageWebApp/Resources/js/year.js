@@ -1,5 +1,5 @@
 import { apiGet, apiPost } from './api.js';
-import { t } from './i18n.js';
+import { t, locale } from './i18n.js';
 import { play, canPlay } from './roon.js';
 import { openArtistModal } from './artist.js';
 import { $, esc, num, toast, busy, skeletonKpis, skeletonCards, empty, cover } from './ui.js';
@@ -9,10 +9,10 @@ let root, data = null, curYear = new Date().getFullYear();
 export function initYear() {
   root = $('#tab-jaar');
   if (!root) return;
-  root.innerHTML = `<div class="page-head">
+  root.innerHTML = `<div class="page-head year-head">
       <div><h1 id="y-heading">${esc(t('year.heading'))}</h1></div>
       <div class="row" id="y-actions">
-        <select id="y-year" aria-label="Year" style="width:auto"></select>
+        <select id="y-year" aria-label="${esc(t('year.pick'))}"></select>
         <button type="button" class="btn sm" id="y-play" disabled>▶ ${esc(t('year.playTop'))}</button>
         <button type="button" class="btn sm" id="y-save" disabled>${esc(t('year.savePlaylist'))}</button>
         <button type="button" class="btn primary sm" id="y-export" disabled>↓ ${esc(t('year.exportCard'))}</button>
@@ -59,18 +59,31 @@ export async function loadYear() {
 
 function renderHeatmap(year, daily) {
   const map = new Map((daily || []).map(d => [d.date, d.count]));
-  const max = Math.max(1, ...map.values());
-  const start = new Date(`${year}-01-01T12:00:00Z`);
-  const cells = [];
+  // Shades by rank, not by the busiest day: one day of 255 plays would turn all others pale.
+  const ranked = [...map.values()].filter(Boolean).sort((a, b) => a - b);
+  const step = [0.25, 0.5, 0.8].map(q => ranked[Math.floor(ranked.length * q)]);
+  const start = new Date(`${year}-01-01T12:00:00Z`), today = new Date().toISOString().slice(0, 10);
+  const lead = (start.getUTCDay() + 6) % 7;   // days of the first week that belong to last year
+  const cells = [], months = [];
   for (let i = 0; i < 366; i += 1) {
     const dt = new Date(start.getTime() + i * 86400000);
     if (dt.getUTCFullYear() !== year) break;
     const key = dt.toISOString().slice(0, 10);
     const c = map.get(key) || 0;
-    const lvl = c === 0 ? 0 : Math.min(4, Math.ceil((c / max) * 4));
-    cells.push(`<i class="hm-${lvl}" title="${esc(key)}: ${c}"></i>`);
+    const lvl = c === 0 ? 0 : 1 + step.filter(s => c > s).length;
+    const col = Math.floor((i + lead) / 7) + 1;
+    if (dt.getUTCDate() === 1) months.push(`<span style="grid-column:${col} / span 4">${esc(dt.toLocaleDateString(locale(), { month: 'short', timeZone: 'UTC' }))}</span>`);
+    cells.push(`<i class="hm-${lvl}${key > today ? ' later' : ''}" style="grid-area:${((i + lead) % 7) + 2} / ${col}" title="${esc(dayLabel(key))}: ${c}"></i>`);
   }
-  return `<div class="year-heatmap" role="img" aria-label="${esc(t('year.heatmap'))}">${cells.join('')}</div>`;
+  return `<div class="year-heatmap" role="img" aria-label="${esc(t('year.heatmap'))}">${months.join('')}${cells.join('')}</div>`;
+}
+
+const dayLabel = (key) => new Date(`${key}T12:00:00Z`).toLocaleDateString(locale(), { day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+/// A narrow screen shows part of the calendar: start at the newest weeks of a running year.
+function showNewest() {
+  const box = $('.year-heatmap', root);
+  if (box && data.year === new Date().getFullYear()) box.scrollLeft = box.scrollWidth * ((new Date().getMonth() + 1) / 12) - box.clientWidth;
 }
 
 function render() {
@@ -83,9 +96,9 @@ function render() {
   $('#y-body').innerHTML = `
     <div class="kpis">
       <div class="kpi"><span class="kpi-label">${esc(t('year.plays'))}</span><span class="kpi-val">${num(data.total_plays)}</span></div>
-      <div class="kpi"><span class="kpi-label">${esc(t('year.hours'))}</span><span class="kpi-val">${num(hours)}h</span></div>
+      <div class="kpi"><span class="kpi-label">${esc(t('year.hours'))}</span><span class="kpi-val">${esc(t('common.hoursShort', { n: num(hours) }))}</span></div>
       <div class="kpi"><span class="kpi-label">${esc(t('year.artists'))}</span><span class="kpi-val">${num(data.distinct_artists)}</span></div>
-      <div class="kpi ok"><span class="kpi-label">${esc(t('year.streak'))}</span><span class="kpi-val">${esc(t('year.days', { n: data.longest_streak || 0 }))}</span>${data.biggest_day ? `<span class="kpi-sub">${esc(t('year.biggestDay'))}: ${esc(data.biggest_day.date)} (${data.biggest_day.count})</span>` : ''}</div>
+      <div class="kpi ok"><span class="kpi-label">${esc(t('year.streak'))}</span><span class="kpi-val">${esc(t('year.days', { n: data.longest_streak || 0 }))}</span>${data.biggest_day ? `<span class="kpi-sub">${esc(t('year.biggestDay'))}: ${esc(dayLabel(data.biggest_day.date))} (${num(data.biggest_day.count)})</span>` : ''}</div>
     </div>
     <section class="card">
       <h2>${esc(t('year.heatmap'))}</h2>
@@ -94,13 +107,13 @@ function render() {
     <div class="taste-bento">
       <section class="card">
         <h2>${esc(t('year.topArtists'))}</h2>
-        <div class="covers small">${(data.top_artists || []).slice(0, 6).map((a, i) => `<article class="album artist-card"><button type="button" class="open" data-yr-artist="${esc(a.artist)}">${cover(a.album_key, 'big circle', a.artist)}<b>#${i + 1} ${esc(a.artist)}</b><small>${num(a.plays)}×</small></button></article>`).join('')}</div>
+        <div class="covers small">${(data.top_artists || []).slice(0, 6).map((a, i) => `<article class="album artist-card"><button type="button" class="open" data-yr-artist="${esc(a.artist)}">${cover(a.album_key, 'big circle', a.artist)}<b>${esc(a.artist)}</b><small>#${i + 1} · ${num(a.plays)}×</small></button></article>`).join('')}</div>
       </section>
       <section class="card">
         <h2>${esc(t('year.topTracks'))}</h2>
         <ul class="artist-top-list">${(data.top_tracks || []).slice(0, 8).map((tr, i) => `<li>
           <span class="mono muted">${i + 1}</span>
-          <span class="artist-tr-title">${esc(tr.title)}<small>${esc(tr.artist)}</small></span>
+          <span class="artist-tr-title"><b>${esc(tr.title)}</b><small>${esc(tr.artist)}</small></span>
           <span class="mono muted">${num(tr.plays)}×</span>
         </li>`).join('')}</ul>
       </section>
@@ -109,6 +122,7 @@ function render() {
       <h2>${esc(t('year.topGenres'))}</h2>
       ${data.top_genres.map(g => `<div class="usage-bd-row"><div><span>${esc(g.genre)}</span><b>${num(g.plays)}</b></div><div class="usage-bd-track"><i style="width:${Math.max(5, Math.round((g.plays / maxG) * 100))}%"></i></div></div>`).join('')}
     </section>` : ''}`;
+  showNewest();
 }
 
 function exportPNG() {

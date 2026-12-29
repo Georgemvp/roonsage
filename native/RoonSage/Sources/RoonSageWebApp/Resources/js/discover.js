@@ -3,7 +3,7 @@ import { t } from './i18n.js';
 import { pauseDevice } from './device.js';
 import { searchSound } from './search.js';
 import { openArtistModal } from './artist.js';
-import { $, $$, esc, toast, busy, skeletonCards, empty, problem, initials, when } from './ui.js';
+import { $, $$, esc, toast, busy, skeletonCards, empty, problem, initials, when, foldClass, foldMore } from './ui.js';
 
 const PLAY_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z"/></svg>';
 const PAUSE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg>';
@@ -30,7 +30,7 @@ export function initDiscover() {
         <label class="sr" for="d-vibe">${esc(t('disc.vibeLabel'))}</label>
         <input id="d-vibe" type="text" placeholder="${esc(t('disc.vibePlaceholder'))}" autocomplete="off">
         <div class="ai-prompt-foot">
-          <div class="chips" id="d-chips"></div>
+          <div class="ideas" id="d-chips"></div>
           <button class="btn primary" id="d-run">${esc(t('disc.findBtn'))}</button>
         </div>
       </form>
@@ -138,7 +138,7 @@ async function loadExtras() {
       <div class="row between"><h2>${esc(t('disc.news'))}</h2>
         <div class="segments"><button type="button" data-nfilt="you" aria-pressed="${newsOnlyForYou}">${esc(t('disc.newsForYou'))}</button><button type="button" data-nfilt="all" aria-pressed="${!newsOnlyForYou}">${esc(t('disc.newsAll'))}</button></div>
       </div>
-      <ul class="news-list">${list.slice(0, 12).map(n => `<li><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a><small>${esc(n.source)}${n.artist ? ` · ✦ ${esc(n.artist)}` : ''}</small></li>`).join('')}</ul>
+      <ul class="news-list${foldClass('news', Math.min(12, list.length), 6)}">${list.slice(0, 12).map(n => `<li><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(plain(n.title))}</a><small>${esc(n.source)}${n.artist ? ` · ✦ ${esc(n.artist)}` : ''}</small></li>`).join('')}</ul>${foldMore('news', Math.min(12, list.length), 6)}
     </section>`);
   }
   box.innerHTML = parts.join('');
@@ -194,19 +194,22 @@ function render() {
   const rest = filtered.filter(it => !shown.has(it));
   const newList = rest.length ? [...newArtists, ...rest] : newArtists;
   $('#d-body').innerHTML = [
-    newList.length ? group(t('disc.newArtists'), t('disc.newArtistsSub'), newList) : '',
-    missingAlbums.length ? group(t('disc.missingAlbums'), t('disc.missingAlbumsSub'), missingAlbums) : '',
+    newList.length ? group('new', t('disc.newArtists'), t('disc.newArtistsSub'), newList) : '',
+    missingAlbums.length ? group('missing', t('disc.missingAlbums'), t('disc.missingAlbumsSub'), missingAlbums) : '',
   ].filter(Boolean).join('');
   syncPreviewButtons();
 }
 
-function group(title, sub, list) {
+/// Feeds send titles with their HTML codes still in them (&#8217;).
+const plain = (s) => new DOMParser().parseFromString(String(s || ''), 'text/html').body.textContent;
+
+function group(key, title, sub, list) {
   return `<section class="panel-group" style="display:grid;gap:14px">
     <div class="section-head">
       <div class="sec-title"><h2>${esc(title)}</h2><span class="pill accent">${list.length}</span></div>
       <small>${esc(sub)}</small>
     </div>
-    <div class="discover-grid">${list.map(card).join('')}</div>
+    <div class="discover-grid${foldClass(`disc-${key}`, list.length, 6)}">${list.map(card).join('')}</div>${foldMore(`disc-${key}`, list.length, 6)}
   </section>`;
 }
 

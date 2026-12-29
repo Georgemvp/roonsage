@@ -257,6 +257,21 @@ export function initials(name) {
   return parts.slice(0, 2).map(w => w[0]).join('').toUpperCase() || '♪';
 }
 
+/// A phone shows the first few of a long list and a button for the rest; wider screens show everything.
+const unfolded = new Set();
+export const foldClass = (key, total, first) => (total > first && !unfolded.has(key) ? ` folded fold-${first}` : '');
+export const foldMore = (key, total, first) => (total > first && !unfolded.has(key)
+  ? `<button type="button" class="btn fold-more" data-unfold="${esc(key)}">${esc(t('common.showAll', { n: num(total) }))}</button>` : '');
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-unfold]');
+  if (!b) return;
+  unfolded.add(b.dataset.unfold);
+  const box = b.previousElementSibling;
+  (box?.matches('.folded') ? box : box?.querySelector('.folded'))?.classList.remove('folded');
+  b.remove();
+});
+
 // MARK: covers
 
 export const albumKey = (tr) => tr?.album_key || String(tr?.image_key || '').split('|')[0] || '';

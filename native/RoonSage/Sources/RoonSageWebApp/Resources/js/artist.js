@@ -178,6 +178,9 @@ export async function resolveAndShowLink(url) {
 
 // MARK: Global Activity Drawer & Provider Outage Pauses
 
+/// A task or status the server added later is shown under its own name.
+const known = (key, fallback) => { const text = t(key); return text === key ? fallback : text; };
+
 export function initActivityDrawer() {
   const btn = $('#activity-btn');
   const drawer = $('#activity-drawer');
@@ -207,7 +210,7 @@ export function initActivityDrawer() {
           <section class="act-sec">
             <h4>${esc(t('act.tasks'))}</h4>
             ${tasks.length ? tasks.map(tk => `<div class="act-row${tk.running ? ' running' : ''}">
-              <div><b>${esc(tk.name)}</b><small>${tk.running ? '● Running' : esc([tk.last_status, when(tk.last_run_at)].filter(Boolean).join(' · ') || 'Idle')}</small></div>
+              <div><b>${esc(known(`act.task.${tk.name}`, tk.name))}</b><small>${esc(tk.running ? `● ${t('act.running')}` : [known(`act.status.${tk.last_status}`, tk.last_status), when(tk.last_run_at)].filter(Boolean).join(' · '))}</small></div>
               <button type="button" class="btn sm ghost" data-run-task="${esc(tk.name)}" ${tk.running ? 'disabled' : ''}>${esc(t('act.retry'))}</button>
             </div>`).join('') : `<p class="muted" style="font-size:12.5px">${esc(t('act.none'))}</p>`}
           </section>

@@ -12,7 +12,7 @@ export function initSettings(opts = {}) {
   root.innerHTML = `
     <div class="page-head"><div><h1>${esc(t('set.heading'))}</h1></div></div>
     <div class="an-tabs-bar" role="tablist" aria-label="${esc(t('set.heading'))}">
-      ${['general', 'ai', 'enrichment', 'system'].map(id => `<button type="button" role="tab" id="set-tab-${id}" class="an-tab" data-set-tab="${id}" aria-selected="${id === activeSetTab}" tabindex="${id === activeSetTab ? 0 : -1}">${esc(t(`set.tab${id === 'ai' ? 'AI' : (id[0].toUpperCase() + id.slice(1))}`))}</button>`).join('')}
+      ${['general', 'ai', 'enrichment', 'system'].map(id => `<button type="button" role="tab" id="set-tab-${id}" class="an-tab" data-set-tab="${id}" aria-selected="${id === activeSetTab}" tabindex="${id === activeSetTab ? 0 : -1}">${esc(t(`set.tab${{ general: 'General', ai: 'AI', enrichment: 'Enrich', system: 'System' }[id]}`))}</button>`).join('')}
     </div>
     <form id="i-form" style="display:contents">
       <div role="tabpanel" id="set-panel-general" class="an-tabpanel"${activeSetTab === 'general' ? '' : ' hidden'}>
@@ -89,6 +89,7 @@ export function initSettings(opts = {}) {
       b.setAttribute('aria-selected', on ? 'true' : 'false');
       b.tabIndex = on ? 0 : -1;
       if (on && focus) b.focus();
+      if (on) b.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
     });
     ['general', 'ai', 'enrichment', 'system'].forEach(k => {
       const p = $(`#set-panel-${k}`, root);

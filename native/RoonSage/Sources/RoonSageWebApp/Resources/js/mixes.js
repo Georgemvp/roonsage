@@ -4,7 +4,7 @@ import { streamSSE } from './sse.js';
 import { play, playAlbum } from './roon.js';
 import {
   $, $$, esc, toast, failed, busy, loading, skeletonCards, empty, problem, ask, when, plural, money, duration, num,
-  cover, mosaic, albumKey, mixBalanceBar, trackList, trackPicker, segments, energyLine, wireEnergyLine, showFits, momentName, openSheet, closeSheet, dayNames,
+  foldClass, foldMore, cover, mosaic, albumKey, mixBalanceBar, trackList, trackPicker, segments, energyLine, wireEnergyLine, showFits, momentName, openSheet, closeSheet, dayNames,
 } from './ui.js';
 
 const STEPS = { fetching: 1, ai_working: 3, matching: 4, narrative: 5 };
@@ -71,7 +71,7 @@ export function initMixes() {
       <form id="m-albums" class="ai-prompt-box" hidden>
         <label class="sr" for="m-album-wish">${esc(t('mix.albumLabel'))}</label>
         <input id="m-album-wish" type="text" placeholder="${esc(t('mix.albumPlaceholder'))}">
-        <div class="chips" id="m-album-ideas"></div>
+        <div class="ideas" id="m-album-ideas"></div>
         <div class="ai-prompt-foot">
           <span class="muted" style="font-size:12.5px">${esc(t('mix.albumHint'))}</span>
           <button type="submit" class="btn primary big">${esc(t('mix.albumBtn'))}</button>
@@ -94,7 +94,7 @@ export function initMixes() {
     <div id="m-busy" class="card ai-busy" role="status" hidden></div>
     <article id="m-result" hidden></article>
     <div class="section-head"><div class="sec-title"><span class="sec-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg></span><h2>${esc(t('mix.historyHeading'))}</h2></div></div>
-    <div id="m-history">${skeletonCards(6)}</div>`;
+    <div id="m-history">${skeletonCards(6)}</div><div id="m-history-more"></div>`;
 
   setMode = segments($('#m-mode'), [
     ['wish', t('mix.mode.wish')],
@@ -483,7 +483,10 @@ export async function loadHistory() {
   const el = $('#m-history');
   try {
     const { results } = await apiGet('/api/results?limit=24');
-    el.className = 'covers';
+    const total = results?.length || 0;
+    el.className = `covers${foldClass('history', total, 6)}`;
+    $('#m-history-more').innerHTML = foldMore('history', total, 6);
+    $('#m-history-more').onclick = () => el.classList.remove('folded');
     if (results?.length && !mix) updateHeroGlow(results.slice(0, 4).map(r => ({ album_key: r.art_key })));
     el.innerHTML = (results || []).map(r => `<article class="album">
       <div class="album-art-wrap">

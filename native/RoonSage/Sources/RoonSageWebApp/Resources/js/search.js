@@ -27,7 +27,7 @@ export function initSearch() {
           <input id="z-sound" type="text" placeholder="${esc(t('search.soundPlaceholder'))}" autocomplete="off">
           <button class="btn primary">${esc(t('search.btn'))}</button>
         </div>
-        <div class="chips" id="z-sound-chips"></div>
+        <div class="ideas" id="z-sound-chips"></div>
       </form>
 
       <div data-mode="name" hidden>

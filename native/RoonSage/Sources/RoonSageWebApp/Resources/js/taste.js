@@ -20,7 +20,7 @@ export function initTaste() {
   root.addEventListener('click', (e) => {
     const delEx = e.target.closest('[data-del-excl]');
     if (delEx) {
-      apiDelete(`/api/taste/exclusions/${encodeURIComponent(delEx.dataset.delEx)}`).then(() => { toast(t('common.deleted')); loadTaste(); });
+      apiDelete(`/api/taste/exclusions/${encodeURIComponent(delEx.dataset.delExcl)}`).then(() => { toast(t('common.deleted')); loadTaste(); });
       return;
     }
     const per = e.target.closest('[data-days]');
@@ -60,7 +60,7 @@ export async function loadTaste() {
       <div class="kpi"><span class="kpi-label">${esc(t('taste.weekListens'))}</span><span class="kpi-val" data-count="${Number(w.listens || 0)}">${num(w.listens)}</span></div>
       <div class="kpi"><span class="kpi-label">${esc(t('taste.weekMixes'))}</span><span class="kpi-val" data-count="${Number(w.from_mixes || 0)}">${num(w.from_mixes)}</span></div>
       <div class="kpi"><span class="kpi-label">${esc(t('taste.weekSkipped'))}</span><span class="kpi-val" data-count="${Number(w.by_outcome?.skipped || 0)}">${num(w.by_outcome?.skipped)}</span></div>
-      <div class="kpi"><span class="kpi-label">${esc(t('taste.weekBest'))}</span><span class="kpi-val" style="font-size:22px">${esc(w.best_moment || '—')}</span></div>
+      <div class="kpi"><span class="kpi-label">${esc(t('taste.weekBest'))}</span><span class="kpi-val kpi-word">${esc(w.best_moment || '—')}</span></div>
     </div>${most?.heard ? `<p class="muted" style="margin-top:8px;font-size:13.5px">${esc(t('taste.mostPlayed', { name: most.name, tracks: plural(most.heard, t('mix.trackOne'), t('mix.trackMany')) }))}</p>` : ''}`;
     animateCounters($('#s-week'));
   }
