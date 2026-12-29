@@ -21,6 +21,12 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-29, branch `feat/audit-upgrade-3.8`: analyzer 3.11.1 — werkelijke opslagruimte van verrijkingsdata in Instellingen + Genius-achtergrondbatches.**
+- **Werkelijke verrijkingsgrootte (`LibraryEnrichment.swift`):** `DatabaseManager.enrichmentDataBytes(in:)` meet via SQLite `dbstat` (met payload-fallback) de echte paginagrootte van `artist_enrichment`, `album_enrichment`, `song_enrichment` en `dj_%`-rijen in `editorial_cache` i.p.v. de volledige 825 MB `library.db`. Toegevoegd aan `EnrichmentOverview` (`songsEnriched`, `songsTotal`, `dataBytes`) en `enrichmentSummaryCounts()`.
+- **Genius op de achtergrond:** `topUnenrichedSongs(config:limit:)` + tweede lus in `LibraryEnricher.enrichBatch` (max. 15 nummers per ronde, gesorteerd op `listening_history`-plays) zodat Genius-songverhalen, opnamelocaties en credits ook automatisch in `background`-modus worden aangevuld.
+- **API & Instellingen:** `GET /api/config` levert nu `enrichment_songs_count` + `enrichment_data_bytes`; `GET /api/enrichment/status` levert `songs_enriched`, `songs_total` en `data_bytes`. Webapp (`settings.js`, `i18n.js`) en macOS `AnalyzerSettingsView.swift` tonen de live opslagruimte (KB/MB) incl. aantallen artiesten/albums/nummers.
+- **Bewijs:** `node --check` OK, `i18n.js` EN/NL parity OK, `check-localization.sh --strict` 0 missend/wees/geïnterpoleerd op 1.633 keys, SwiftLint 0 waarschuwingen, `swift build -Xswiftc -strict-concurrency=complete` groen, `ListeningRoomTests` + `UnifiedAPITests` + `EditorialClientTests` + `MaintenanceTests`: **61/61** (1 opt-in skip, 0 fouten; incl. `testEnrichmentDataBytesAndBackgroundGeniusTargets`).
+
 **2026-12-29, branch `feat/audit-upgrade-3.8`: analyzer 3.11.0 — 3 nieuwe optionele verrijkingsbronnen (Deezer, TheAudioDB, Genius) voor zowel AI- als `Facts`-modus.**
 - **Nieuwe API-clients (`ExtraEnrichmentClients.swift`):**
   - `DeezerFactsClient` (100% gratis, geen sleutel): haalt fan-aantallen (`nb_fan`) en verwante artiesten (`/artist/{id}/related`) op als gratis alternatief voor Last.fm Pro.

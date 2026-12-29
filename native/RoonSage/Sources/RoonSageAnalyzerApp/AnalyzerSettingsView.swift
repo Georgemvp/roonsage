@@ -37,6 +37,7 @@ struct AnalyzerSettingsView: View {
     @State private var audioDBKey = ""
     @State private var enrichStoragePath = ""
     @State private var enrichStorageError: String?
+    @State private var enrichSpaceSummary = ""
 
     // Plex
     @State private var plexPinCode: String?
@@ -570,6 +571,9 @@ struct AnalyzerSettingsView: View {
                     saveEnrichment()
                 }
             }
+            if !enrichSpaceSummary.isEmpty {
+                LabeledContent(LS("analyzer.enrichment.spaceUsed"), value: enrichSpaceSummary)
+            }
             HStack {
                 TextField(LS("analyzer.enrichment.storageHint"), text: $enrichStoragePath)
                 Button(LS("analyzer.enrichment.chooseFolder")) {
@@ -814,6 +818,14 @@ struct AnalyzerSettingsView: View {
         geniusToken = KeychainStore.load(key: "genius_token") ?? ""
         audioDBKey = KeychainStore.load(key: "audiodb_api_key") ?? ""
         enrichStoragePath = enrich.storagePath
+        Task { await refreshEnrichmentSpace() }
+    }
+
+    private func refreshEnrichmentSpace() async {
+        guard let db = client.database else { return }
+        let s = await db.enrichmentSummaryCounts()
+        let size = ByteCountFormatter.string(fromByteCount: s.dataBytes, countStyle: .file)
+        enrichSpaceSummary = String(format: LS("analyzer.enrichment.spaceSummary"), size, s.artists, s.albums, s.songs)
     }
 
     private func saveEnrichment() {
@@ -846,6 +858,7 @@ struct AnalyzerSettingsView: View {
             EnrichmentConfig.save(updated)
             enrichStoragePath = trimmed
             enrichStorageError = nil
+            await refreshEnrichmentSpace()
             await client.unifiedRouter?.clearHostCache()
         } catch {
             enrichStorageError = error.localizedDescription

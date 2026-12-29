@@ -47,6 +47,14 @@ export async function loadSettings() {
   } catch (e) { $('#i-form').innerHTML = problem(e); }
 }
 
+const fmtBytes = (raw) => {
+  const bytes = Number(raw || 0);
+  if (bytes < 1024) return `${Math.max(0, Math.round(bytes))} B`;
+  if (bytes < 1048576) return `${Math.round(bytes / 1024)} KB`;
+  if (bytes < 1073741824) return `${(bytes / 1048576).toFixed(1)} MB`;
+  return `${(bytes / 1073741824).toFixed(2)} GB`;
+};
+
 const kpi = (ok, label, val, sub) => `<div class="kpi status-kpi ${ok ? 'ok' : 'warn'}">
   <span class="kpi-label">${esc(label)}</span>
   <span class="kpi-val"><span class="kpi-dot" aria-hidden="true"></span>${esc(val)}</span>
@@ -89,11 +97,23 @@ async function status() {
       `AudioDB: ${num(enrich.audiodb_artists || 0)}/${num(enrich.audiodb_albums || 0)}`,
       `Wikipedia: ${num(enrich.wiki_entries || 0)}`,
     ];
-    if (enrich.genius_songs) srcParts.push(`Genius: ${num(enrich.genius_songs)}`);
+    if (cfg?.enrichment_genius || enrich.genius_songs) srcParts.push(`Genius: ${num(enrich.genius_songs || 0)}`);
     const srcLine = srcParts.join(' · ');
-    const bytes = Number(enrich.db_bytes || 0);
-    const sizeText = bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`;
-    const storageLine = enrich.storage_path ? `<div class="muted" style="font-size:11.5px;overflow-wrap:anywhere">${esc(t('set.enrichStorageLine', { path: enrich.storage_path, size: sizeText }))}</div>` : '';
+    const dataBytes = Number(enrich.data_bytes ?? enrich.db_bytes ?? 0);
+    const dataSize = fmtBytes(dataBytes);
+    const sizeNote = $('#i-enrich-size');
+    if (sizeNote) {
+      sizeNote.textContent = t('set.enrichSpaceLine', {
+        size: dataSize,
+        a: num(enrich.artists_enriched || 0),
+        b: num(enrich.albums_enriched || 0),
+        s: num(enrich.songs_enriched || enrich.genius_songs || 0),
+      });
+    }
+    const isCustom = Boolean(enrich.storage_configured);
+    const storageLine = enrich.storage_path
+      ? `<div class="muted" style="font-size:11.5px;overflow-wrap:anywhere">${esc(t(isCustom ? 'set.enrichStorageLine' : 'set.enrichStorageDataLine', { path: enrich.storage_path, size: dataSize }))}</div>`
+      : '';
     const errLine = enrich.last_error ? `<div style="color:var(--warn)">${esc(enrich.last_error)}</div>` : '';
     const logItems = (enrich.recent_log || []).slice(0, 6).map(entry =>
       `<li>${esc(entry.target)}${entry.sources?.length ? ` <span class="muted">(${esc(entry.sources.join(', '))})</span>` : ''}</li>`
@@ -232,7 +252,8 @@ function form() {
     <label class="field">${esc(t('set.geniusToken'))}<input name="genius_token" type="password" autocomplete="new-password" placeholder="${esc(c.has_genius_token ? t('set.keySet') : t('set.keyEmpty'))}"></label>
     <label class="field">${esc(t('set.audiodbKey'))}<input name="audiodb_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_audiodb_key ? t('set.keySet') : t('set.audiodbDefault'))}"></label>
     <label class="field">${esc(t('set.lastfmKey'))}<input name="lastfm_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_lastfm_api_key ? t('set.keySet') : t('set.keyEmpty'))}"></label>
-    <label class="field wide">${esc(t('set.enrichStorage'))}<input name="enrichment_storage_path" value="${esc(c.enrichment_storage_path || '')}" placeholder="${esc(t('set.enrichStorageHint'))}" autocapitalize="off" autocomplete="off"></label></div>
+    <label class="field wide">${esc(t('set.enrichStorage'))}<input name="enrichment_storage_path" value="${esc(c.enrichment_storage_path || '')}" placeholder="${esc(t('set.enrichStorageHint'))}" autocapitalize="off" autocomplete="off"></label>
+    <p class="muted" id="i-enrich-size" style="grid-column:1/-1;margin:0;font-size:12px">${esc(t('set.enrichSpaceLine', { size: fmtBytes(c.enrichment_data_bytes ?? 0), a: num(c.enrichment_artists_count || 0), b: num(c.enrichment_albums_count || 0), s: num(c.enrichment_songs_count || 0) }))}</p></div>
     <h2>AI</h2><div class="fields"><label class="field">${esc(t('set.provider'))}<select name="llm_provider">${(c.llm_providers || []).map(p => opt(p, p === 'Custom' ? t('set.custom') : p, c.llm_provider)).join('')}</select></label>
     <label class="field">${esc(t('set.model'))}<input name="llm_model" value="${esc(c.llm_model)}" list="i-models" autocapitalize="off" autocomplete="off"><datalist id="i-models"></datalist></label>
     <label class="field wide" id="i-url">${esc(t('set.baseUrl'))}<input name="llm_base_url" value="${esc(c.llm_base_url)}" inputmode="url" autocapitalize="off"></label>

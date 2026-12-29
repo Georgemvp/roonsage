@@ -1698,6 +1698,8 @@
 "analyzer.enrichment.useDefault" = "Default";
 "analyzer.enrichment.geniusToken" = "Genius access token (optional)";
 "analyzer.enrichment.audiodbKey" = "TheAudioDB API key (optional, free built-in)";
+"analyzer.enrichment.spaceUsed" = "Enrichment storage";
+"analyzer.enrichment.spaceSummary" = "%@ (%d artists · %d albums · %d songs)";
 "analyzer.enrichment.help" = "Used in both AI DJ-host stories and non-AI Facts mode. Discogs and Last.fm Pro use the keys configured above.";
 "analyzer.llm.featuresTitle" = "AI Features & Model per Task";
 "analyzer.llm.featuresIntro" = "Toggle any feature off to avoid API costs, or assign a cheaper or local model per task.";

@@ -434,6 +434,8 @@ public struct EnrichmentOverview: Sendable, Equatable {
     public var artistsTotal = 0
     public var albumsEnriched = 0
     public var albumsTotal = 0
+    public var songsEnriched = 0
+    public var songsTotal = 0
     public var mbArtists = 0
     public var mbAlbums = 0
     public var discogsAlbums = 0
@@ -443,6 +445,7 @@ public struct EnrichmentOverview: Sendable, Equatable {
     public var audiodbAlbums = 0
     public var geniusSongs = 0
     public var wikiEntries = 0
+    public var dataBytes: Int64 = 0
 }
 
 // MARK: - Cached enrichment records
@@ -1109,11 +1112,55 @@ extension DatabaseManager {
         } ?? (0, 0)
     }
 
+    public func enrichmentSummaryCounts() async -> (artists: Int, albums: Int, songs: Int, dataBytes: Int64) {
+        await readEnrichment { db in
+            let a = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM artist_enrichment") ?? 0
+            let b = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment") ?? 0
+            let s = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM song_enrichment") ?? 0
+            let bytes = Self.enrichmentDataBytes(in: db)
+            return (a, b, s, bytes)
+        } ?? (0, 0, 0, 0)
+    }
+
+    private static func enrichmentDataBytes(in db: Database) -> Int64 {
+        let dedicatedTables = ["artist_enrichment", "album_enrichment", "song_enrichment"]
+        // Prefer SQLite dbstat page sizes (actual disk footprint inside library.db or enrichment.db).
+        let dedicatedSQL = """
+            SELECT COALESCE(SUM(pgsize), 0) FROM dbstat
+            WHERE name IN ('artist_enrichment', 'album_enrichment', 'song_enrichment')
+            """
+        if let dedicatedPages = try? Int64.fetchOne(db, sql: dedicatedSQL) {
+            let nonDJCount = (try? Int.fetchOne(db, sql: "SELECT COUNT(*) FROM editorial_cache WHERE entity_type NOT LIKE 'dj_%'")) ?? 0
+            let wikiBytes: Int64
+            if nonDJCount == 0 {
+                wikiBytes = (try? Int64.fetchOne(db, sql: "SELECT COALESCE(SUM(pgsize), 0) FROM dbstat WHERE name = 'editorial_cache'")) ?? 0
+            } else {
+                wikiBytes = Self.payloadBytes(in: db, table: "editorial_cache", whereClause: "WHERE entity_type LIKE 'dj_%'")
+            }
+            return dedicatedPages + wikiBytes
+        }
+        var total: Int64 = 0
+        for table in dedicatedTables {
+            total += Self.payloadBytes(in: db, table: table, whereClause: "")
+        }
+        total += Self.payloadBytes(in: db, table: "editorial_cache", whereClause: "WHERE entity_type LIKE 'dj_%'")
+        return total
+    }
+
+    private static func payloadBytes(in db: Database, table: String, whereClause: String) -> Int64 {
+        guard let rows = try? Row.fetchAll(db, sql: "PRAGMA table_info(\(table))") else { return 0 }
+        let cols: [String] = rows.compactMap { $0["name"] }
+        guard !cols.isEmpty else { return 0 }
+        let expr = cols.map { "COALESCE(LENGTH(CAST(\($0) AS BLOB)), 0)" }.joined(separator: " + ")
+        return (try? Int64.fetchOne(db, sql: "SELECT COALESCE(SUM(\(expr)), 0) FROM \(table) \(whereClause)")) ?? 0
+    }
+
     public func enrichmentOverview() async -> EnrichmentOverview {
         var out = await readEnrichment { db -> EnrichmentOverview in
             var stats = EnrichmentOverview()
             stats.artistsEnriched = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM artist_enrichment") ?? 0
             stats.albumsEnriched = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment") ?? 0
+            stats.songsEnriched = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM song_enrichment") ?? 0
             stats.mbArtists = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM artist_enrichment WHERE mb_fetched_at IS NOT NULL") ?? 0
             stats.mbAlbums = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment WHERE mb_fetched_at IS NOT NULL") ?? 0
             stats.discogsAlbums = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment WHERE discogs_release_id IS NOT NULL") ?? 0
@@ -1123,10 +1170,11 @@ extension DatabaseManager {
             stats.audiodbAlbums = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment WHERE audiodb_fetched_at IS NOT NULL AND (audiodb_description IS NOT NULL OR audiodb_style IS NOT NULL)") ?? 0
             stats.geniusSongs = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM song_enrichment WHERE genius_song_id IS NOT NULL") ?? 0
             stats.wikiEntries = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM editorial_cache WHERE entity_type LIKE 'dj_%' AND body IS NOT NULL") ?? 0
+            stats.dataBytes = Self.enrichmentDataBytes(in: db)
             return stats
         } ?? EnrichmentOverview()
 
-        let totals = (try? await pool.read { db -> (Int, Int) in
+        let totals = (try? await pool.read { db -> (Int, Int, Int) in
             let artistsTotal = try Int.fetchOne(db, sql: """
                 SELECT COUNT(DISTINCT LOWER(artist)) FROM tracks
                 WHERE artist IS NOT NULL AND artist != '' AND LOWER(artist) != 'various artists'
@@ -1139,10 +1187,19 @@ extension DatabaseManager {
                     GROUP BY LOWER(artist), LOWER(album)
                 )
                 """) ?? 0
-            return (artistsTotal, albumsTotal)
-        }) ?? (0, 0)
+            let songsTotal = try Int.fetchOne(db, sql: """
+                SELECT COUNT(*) FROM (
+                    SELECT 1 FROM tracks
+                    WHERE artist IS NOT NULL AND artist != '' AND LOWER(artist) != 'various artists'
+                      AND title IS NOT NULL AND title != ''
+                    GROUP BY LOWER(artist), LOWER(title)
+                )
+                """) ?? 0
+            return (artistsTotal, albumsTotal, songsTotal)
+        }) ?? (0, 0, 0)
         out.artistsTotal = totals.0
         out.albumsTotal = totals.1
+        out.songsTotal = totals.2
         return out
     }
 
@@ -1267,6 +1324,68 @@ extension DatabaseManager {
                     out.append((artist, album))
                     if out.count >= limit { break }
                 }
+            }
+            return out
+        }) ?? []
+    }
+
+    /// Picks distinct songs missing or stale in `song_enrichment` for Genius background enrichment,
+    /// ordered by play count. Uses no row cap when `config.scope == .all`, and top 500 for `.favorites`.
+    func topUnenrichedSongs(config: EnrichmentConfig, limit: Int) async -> [(artist: String, album: String, title: String)] {
+        guard config.geniusEnabled && EnrichmentConfig.hasGeniusToken, limit > 0 else { return [] }
+        let cutoff: String? = config.ttlDays > 0
+            ? Self.isoFormatter.string(from: Date().addingTimeInterval(-Double(config.ttlDays) * 86_400))
+            : nil
+        let songCache = await readEnrichment { db -> [String: String] in
+            var map: [String: String] = [:]
+            for r in try Row.fetchAll(db, sql: "SELECT song_key, genius_fetched_at FROM song_enrichment WHERE genius_fetched_at IS NOT NULL") {
+                if let k = r["song_key"] as String?, let ts = r["genius_fetched_at"] as String? {
+                    map[k] = ts
+                }
+            }
+            return map
+        } ?? [:]
+
+        return (try? await pool.read { db -> [(String, String, String)] in
+            let sql = config.scope == .favorites
+                ? """
+                    SELECT t.artist, COALESCE(t.album, '') AS album, t.title, COALESCE(h.plays, 0) AS plays
+                    FROM tracks t
+                    LEFT JOIN (
+                        SELECT LOWER(artist) AS a, LOWER(title) AS ti, COUNT(*) AS plays
+                        FROM listening_history
+                        GROUP BY LOWER(artist), LOWER(title)
+                    ) h ON h.a = LOWER(t.artist) AND h.ti = LOWER(t.title)
+                    ORDER BY plays DESC, t.id ASC
+                    LIMIT 500
+                    """
+                : """
+                    SELECT t.artist, COALESCE(t.album, '') AS album, t.title, COALESCE(h.plays, 0) AS plays
+                    FROM tracks t
+                    LEFT JOIN (
+                        SELECT LOWER(artist) AS a, LOWER(title) AS ti, COUNT(*) AS plays
+                        FROM listening_history
+                        GROUP BY LOWER(artist), LOWER(title)
+                    ) h ON h.a = LOWER(t.artist) AND h.ti = LOWER(t.title)
+                    ORDER BY plays DESC, t.id ASC
+                    """
+            var out: [(String, String, String)] = []
+            var seen = Set<String>()
+            let cursor = try Row.fetchCursor(db, sql: sql)
+            while let r = try cursor.next() {
+                guard let artist = r["artist"] as String?, let title = r["title"] as String? else { continue }
+                let album = (r["album"] as String?) ?? ""
+                let trimmedArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedArtist.isEmpty, trimmedArtist.lowercased() != "various artists", !trimmedTitle.isEmpty else { continue }
+                let primary = TrackIdentity.primaryArtist(trimmedArtist).trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleanSong = TrackIdentity.cleanTitle(trimmedTitle).trimmingCharacters(in: .whitespacesAndNewlines)
+                let aKey = TrackIdentity.normalise(primary)
+                let sKey = "\(aKey)|\(TrackIdentity.normalise(cleanSong))"
+                guard !aKey.isEmpty, !cleanSong.isEmpty, seen.insert(sKey).inserted else { continue }
+                if LibraryEnricher.isFresh(songCache[sKey], cutoff: cutoff) { continue }
+                out.append((trimmedArtist, album, trimmedTitle))
+                if out.count >= limit { break }
             }
             return out
         }) ?? []
@@ -1592,7 +1711,8 @@ public enum LibraryEnricher {
             : config
         let dutch = SmartMixGenerator.playlistLanguage == "dutch"
         let targets = await database.topUnenrichedTargets(config: activeConfig, limit: limit, dutch: dutch)
-        guard !targets.isEmpty else {
+        let songTargets = await database.topUnenrichedSongs(config: activeConfig, limit: min(limit, 15))
+        guard !targets.isEmpty || !songTargets.isEmpty else {
             await LibraryEnricherStatus.shared.finish()
             return 0
         }
@@ -1609,6 +1729,16 @@ public enum LibraryEnricher {
                                                          database: database, maxAgeDays: activeConfig.ttlDays)
                 if gotWiki { sources.append("Wiki") }
             }
+            await LibraryEnricherStatus.shared.recordCompleted(target: label, sources: sources)
+            done += 1
+        }
+        for (artist, album, title) in songTargets {
+            if Task.isCancelled { break }
+            let label = "\(artist) — \(title)"
+            await LibraryEnricherStatus.shared.setCurrent(label)
+            let meta = UnifiedTrackMeta(id: "", title: title, artist: artist, album: album)
+            let sources = await enrichWithSources(track: meta, dutch: dutch, database: database,
+                                                  config: activeConfig, interactive: false).sources
             await LibraryEnricherStatus.shared.recordCompleted(target: label, sources: sources)
             done += 1
         }

@@ -157,7 +157,7 @@ public final class UnifiedAPIRouter: Sendable {
                 let llm = LLMConfigStore.load()
                 let plexOK = await plexConnected()
                 let enrich = EnrichmentConfig.load()
-                let counts = await database.enrichmentCounts()
+                let summary = await database.enrichmentSummaryCounts()
                 let storage = database.enrichmentStorageInfo()
                 let featureSettings = LLMConfigStore.loadFeatureSettings()
                 var featuresDict: [String: [String: Any]] = [:]
@@ -207,8 +207,10 @@ public final class UnifiedAPIRouter: Sendable {
                     "has_lastfm_api_key": EnrichmentConfig.hasLastfmApiKey,
                     "has_audiodb_key": EnrichmentConfig.hasAudioDBKey,
                     "has_genius_token": EnrichmentConfig.hasGeniusToken,
-                    "enrichment_artists_count": counts.artists,
-                    "enrichment_albums_count": counts.albums,
+                    "enrichment_artists_count": summary.artists,
+                    "enrichment_albums_count": summary.albums,
+                    "enrichment_songs_count": summary.songs,
+                    "enrichment_data_bytes": summary.dataBytes,
                     "enrichment_storage_path": storage.configuredPath,
                     "enrichment_resolved_path": storage.resolvedPath,
                     "enrichment_db_bytes": storage.bytes,

@@ -591,7 +591,56 @@ final class ListeningRoomTests: XCTestCase {
         XCTAssertEqual(status["albums_total"] as? Int, 1)
         XCTAssertEqual(status["mb_artists"] as? Int, 1)
         XCTAssertEqual(status["discogs_albums"] as? Int, 1)
+        XCTAssertEqual(status["songs_total"] as? Int, 1)
+        XCTAssertGreaterThan((status["data_bytes"] as? Int64) ?? Int64(status["data_bytes"] as? Int ?? 0), 0)
         XCTAssertNotNil(status["recent_log"] as? [[String: Any]])
+    }
+
+    func testEnrichmentDataBytesAndBackgroundGeniusTargets() async throws {
+        let prevGenius = KeychainStore.load(key: "genius_token")
+        defer {
+            if let prevGenius { KeychainStore.save(key: "genius_token", value: prevGenius) }
+            else { KeychainStore.delete(key: "genius_token") }
+        }
+        KeychainStore.save(key: "genius_token", value: "test-token")
+
+        try await db.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO tracks (id, title, artist, album, album_key, year, is_live, match_key, source)
+                VALUES
+                  ('plex::1', 'First Song', 'Artist A', 'Album A', 'plex::a1', 2000, 0, 'mk-1', 'plex'),
+                  ('plex::2', 'Most Played', 'Artist B', 'Album B', 'plex::a2', 2001, 0, 'mk-2', 'plex'),
+                  ('plex::3', 'Already Enriched', 'Artist C', 'Album C', 'plex::a3', 2002, 0, 'mk-3', 'plex')
+                """)
+            try db.execute(sql: """
+                INSERT INTO listening_history (title, artist, album, played_at, source)
+                VALUES
+                  ('Most Played', 'Artist B', 'Album B', '2026-12-28T10:00:00Z', 'roon'),
+                  ('Most Played', 'Artist B', 'Album B', '2026-12-29T10:00:00Z', 'roon'),
+                  ('Already Enriched', 'Artist C', 'Album C', '2026-12-29T11:00:00Z', 'roon'),
+                  ('Already Enriched', 'Artist C', 'Album C', '2026-12-29T11:10:00Z', 'roon'),
+                  ('Already Enriched', 'Artist C', 'Album C', '2026-12-29T11:20:00Z', 'roon')
+                """)
+        }
+        await db.upsertSongEnrichment(SongEnrichment(
+            songKey: "artist c|already enriched", artistName: "Artist C", songTitle: "Already Enriched",
+            geniusSongID: 777, geniusDescription: "Recorded in London.", geniusFetchedAt: "2026-12-29T10:00:00Z"
+        ))
+
+        let cfg = EnrichmentConfig(mode: .background, scope: .all, ttlDays: 0,
+                                   wikipediaEnabled: false, musicBrainzEnabled: false,
+                                   discogsEnabled: false, lastfmEnabled: false,
+                                   deezerEnabled: false, audioDBEnabled: false, geniusEnabled: true)
+        let targets = await db.topUnenrichedSongs(config: cfg, limit: 10)
+        XCTAssertEqual(targets.map(\.title), ["Most Played", "First Song"])
+
+        let apiCfg = try await call("GET", "/api/config")
+        XCTAssertEqual(apiCfg["enrichment_songs_count"] as? Int, 1)
+        XCTAssertGreaterThan((apiCfg["enrichment_data_bytes"] as? Int64) ?? Int64(apiCfg["enrichment_data_bytes"] as? Int ?? 0), 0)
+        let status = try await call("GET", "/api/enrichment/status")
+        XCTAssertEqual(status["songs_enriched"] as? Int, 1)
+        XCTAssertEqual(status["songs_total"] as? Int, 3)
+        XCTAssertGreaterThan((status["data_bytes"] as? Int64) ?? Int64(status["data_bytes"] as? Int ?? 0), 0)
     }
 
     func testCustomEnrichmentStorageMigratesAndStoresWikiAndMetadata() async throws {
