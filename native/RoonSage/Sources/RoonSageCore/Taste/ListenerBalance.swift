@@ -54,7 +54,9 @@ public enum ListenerBalance {
         let a = TrackIdentity.normalisedPrimaryArtist(artist)
         let sk = "\(a)|\(TrackIdentity.normalise(title))"
         if heardSongs.contains(sk) { return heard }
-        if (artistCounts[a] ?? 0) >= knownArtistThreshold { return Self.artist }
+        if TrackIdentity.creditedArtists(artist).contains(where: { (artistCounts[$0] ?? 0) >= knownArtistThreshold }) {
+            return Self.artist
+        }
         return new
     }
 
@@ -67,14 +69,21 @@ public enum ListenerBalance {
         var mixCounts: [String: Int] = [heard: 0, artist: 0, new: 0]
         for l in listens {
             let a = TrackIdentity.normalisedPrimaryArtist(l.artist)
+            let credited = TrackIdentity.creditedArtists(l.artist)
             let sk = "\(a)|\(TrackIdentity.normalise(l.title))"
             if l.timestamp >= since {
                 let g: String
-                if songs.contains(sk) { g = heard } else if (artists[a] ?? 0) >= knownArtistThreshold { g = artist } else { g = new }
+                if songs.contains(sk) {
+                    g = heard
+                } else if credited.contains(where: { (artists[$0] ?? 0) >= knownArtistThreshold }) {
+                    g = artist
+                } else {
+                    g = new
+                }
                 mixCounts[g, default: 0] += 1
             }
             songs.insert(sk)
-            artists[a, default: 0] += 1
+            for c in credited { artists[c, default: 0] += 1 }
         }
         let total = mixCounts.values.reduce(0, +)
         let own: [String: Double]

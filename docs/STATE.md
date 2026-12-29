@@ -21,6 +21,13 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-29, branch `feat/audit-upgrade-3.8`: analyzer 3.8.3 — 4 audit-verbeteringen (duo-artiesten & cooldown, strakkere `build`-boog, remix-filter & eigen-bibliotheek jaartallen, `runs.jsonl` momenttitel).**
+- **Artiest-spreiding & duo's:** `TrackIdentity.creditedArtists(_:)` splitst samenwerkingen (`feat.`, `&`, `+`, `and`, `,`, `;`, `/`, `×`) en laat begeleidingsbands (`& His ...`, `and the ...`, `+ The ...`) heel. `ListenerBalance`, `VarietyEngine` (`artistPenaltyPerRun` `0.6 → 1.0`, `artistPenaltyMax` `2.0 → 4.0`, `artistOlderFactor` `0.5 → 0.6`, nieuwe `recentArtists(from:withinHours:)`) en `MixSelection` gebruiken nu alle gecrediteerde artiesten; geplande mixen krijgen een zachte 24-uurs artiest-cooldown (met `wantCount * 8`-vangnet).
+- **Song-level `avoid` & `recentlyHeard`:** compilatiekopieën (`songKey`) omzeilen niet langer `leaveOutKeys` of de 14-daagse luisterhistorie.
+- **Remix-filter & eigen-bibliotheek jaartallen:** `TrackIdentity.looksLikeRemix(title:)` weert clubmixen/remixes/diskomiks/dubs/extended edits in `SmartMixGenerator` tenzij de prompt erom vraagt (`MixSelection.asksForRemixes`). `takeOriginalYearsFromReleaseDates()` vult `track_original_year` nu ook lokaal aan uit eerdere eigen edities (`source = 'library'`) en ruimt alleen nog op bij `HAVING MAX(t.year) <= oy.year`.
+- **Strakkere `build`-boog & lognaam:** `targetEnergy` dempt de wave aan begin en eind (`sin(fraction * .pi)`), `arcPenalty` is convex (`d * 2.0 + d * d * 4.0`), en `orderByFlow`/`smoothed` houden rekening met gecrediteerde artiesten. `runs.jsonl` logt nu de nieuwe opgeloste momenttitel i.p.v. de vorige.
+- **Bewijs:** SwiftLint 0 nieuwe waarschuwingen, `check-localization.sh --strict` 0 missend op 1.597 keys, `swift build -Xswiftc -strict-concurrency=complete` groen, `RoonProtocol` 12/12, `RoonSage` **1.403/1.403** (10 opt-in skips, 0 fouten; incl. 8 nieuwe tests), release build `RoonSageAnalyzerApp` groen (111,84 s).
+
 **2026-12-29, branch `feat/audit-upgrade-3.8`: analyzer 3.8.2 — AI-playlistkwaliteit (CLAP moods/valence, timbre-cues, multi-anchor retrieval, CLAP sonic flow).**
 - **Dekking gecontroleerd op de echte database:** `plex::` heeft al **76.328 / 76.357 (99,96%)** CLAP-embeddings, CLAP-moods en gekalibreerde attributes (`valence` AUC 0,842, `energy` AUC 0,917); `plex_moods` dekt maar **14.083 / 76.357 (18,4%)**. De 29 resterende Plex-rijen zijn o.a. `.opus`, testsignalen en kapotte bestanden.
 - **Vier verbeteringen:**

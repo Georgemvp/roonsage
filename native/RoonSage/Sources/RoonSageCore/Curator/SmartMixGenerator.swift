@@ -294,6 +294,9 @@ public enum SmartMixGenerator {
         if !MixSelection.asksForOuttakes(request.prompt ?? "") {
             library = library.filter { keepSet.contains($0.id) || $0.id == seedID || !TrackIdentity.looksLikeOuttake(title: $0.title) }
         }
+        if !MixSelection.asksForRemixes(prompt) {
+            library = library.filter { keepSet.contains($0.id) || $0.id == seedID || !TrackIdentity.looksLikeRemix(title: $0.title) }
+        }
         let banned = Set(await database.bannedTrackIDs(for: request.scheduleID).map(canonical))
         let avoid = Set((request.leaveOutKeys ?? []).map(canonical)).union(banned).subtracting(keepSet)
         let genresByID = await database.trackGenresMap()
@@ -358,7 +361,16 @@ public enum SmartMixGenerator {
                               "artists_named": brief.artists.count, "genres": brief.genres])
 
         // 3. Discovery corner, or everything that fits the chosen filters
-        var pool = library.filter { !avoid.contains($0.id) }
+        let keepSongs = Set(library.lazy.filter { keepSet.contains($0.id) || $0.id == seedID }.map {
+            VarietyEngine.songKey(artist: $0.artist, title: $0.title)
+        })
+        let avoidSongs = Set(library.lazy.filter { avoid.contains($0.id) }.map {
+            VarietyEngine.songKey(artist: $0.artist, title: $0.title)
+        }).subtracting(keepSongs)
+        var pool = library.filter {
+            keepSet.contains($0.id) || $0.id == seedID
+                || (!avoid.contains($0.id) && !avoidSongs.contains(VarietyEngine.songKey(artist: $0.artist, title: $0.title)))
+        }
         let namedArtists = Set((request.artists ?? []).map { TrackIdentity.normalisedPrimaryArtist($0) })
         let artistsAreFilter = !namedArtists.isEmpty
         let wantedGenres = Set((request.genres ?? []).map { $0.lowercased() })
@@ -414,11 +426,25 @@ public enum SmartMixGenerator {
             avoid: avoid.union(keepSet), needed: wantCount * 8
         )
         if !artistsAreFilter { pool = pool.filter { !skipSongs.contains($0.id) } }
-        // Played in the last two weeks: leave it out while enough others remain.
-        let recentlyHeard = Set(listens.lazy.filter { $0.timestamp >= started.timeIntervalSince1970 - 14 * 86_400 }
-            .compactMap(\.trackID).map(canonical))
-        let fresh = pool.filter { !recentlyHeard.contains($0.id) || keepSet.contains($0.id) }
+        // Played in the last two weeks: leave it out while enough others remain (by id or song key).
+        let recentListens = listens.filter { $0.timestamp >= started.timeIntervalSince1970 - 14 * 86_400 }
+        let recentlyHeard = Set(recentListens.compactMap(\.trackID).map(canonical))
+        let recentlyHeardSongs = Set(recentListens.map { VarietyEngine.songKey(artist: $0.artist, title: $0.title) })
+        let fresh = pool.filter {
+            keepSet.contains($0.id) || $0.id == seedID
+                || (!recentlyHeard.contains($0.id) && !recentlyHeardSongs.contains(VarietyEngine.songKey(artist: $0.artist, title: $0.title)))
+        }
         if fresh.count >= wantCount * 8 { pool = fresh }
+        if isScheduled, !artistsAreFilter {
+            let cooldownArtists = VarietyEngine.recentArtists(from: recentRefs, withinHours: 24)
+            if !cooldownArtists.isEmpty {
+                let cooled = pool.filter {
+                    keepSet.contains($0.id) || $0.id == seedID
+                        || cooldownArtists.isDisjoint(with: TrackIdentity.creditedArtists($0.artist))
+                }
+                if cooled.count >= wantCount * 8 { pool = cooled }
+            }
+        }
         let artistPens = VarietyEngine.artistPenalties(pool: pool, recent: recentRefs)
 
         var sound: [String: Double] = [:]
@@ -737,9 +763,16 @@ public enum SmartMixGenerator {
                 "taste": d.taste as Any? ?? NSNull(), "lb": lbBonuses[d.ratingKey] != nil,
             ]
         }
+        let loggedSchedule: String = {
+            guard let name = request.scheduleName, !name.isEmpty else { return "ui" }
+            if request.momentAuto == true, request.momentTitle != false, let ml = momentLabel {
+                return MixScheduler.momentTitle(name, label: ml)
+            }
+            return name
+        }()
         runLog.write(kind: "runs", record: [
             "run_id": runID,
-            "schedule": request.scheduleName ?? "ui",
+            "schedule": loggedSchedule,
             "schedule_id": request.scheduleID as Any? ?? NSNull(),
             "outcome": "ok",
             "test": isTest,
@@ -929,8 +962,13 @@ public enum SmartMixGenerator {
         case "high": base = 0.78
         default: base = 0.55
         }
-        let zig = waveAmplitude > 0 ? sin(fraction * .pi * 6.0) * waveAmplitude : 0
+        let zig = waveAmplitude > 0 ? sin(fraction * .pi * 6.0) * sin(fraction * .pi) * waveAmplitude : 0
         return min(1.0, max(0.0, base + zig))
+    }
+
+    static func arcPenalty(energy: Double, target: Double) -> Double {
+        let d = abs(energy - target)
+        return d * 2.0 + d * d * 4.0
     }
 
     static func unitVector(_ v: [Float]) -> [Float]? {
@@ -967,16 +1005,16 @@ public enum SmartMixGenerator {
             let pos = Double(ordered.count) / Double(max(1, tracks.count - 1))
             let targetE = targetEnergy(position: pos, arc: arc, waveAmplitude: waveAmplitude)
             let prev = ordered.last!
-            let prevArtist = TrackIdentity.normalisedPrimaryArtist(prev.artist)
+            let prevArtists = Set(TrackIdentity.creditedArtists(prev.artist))
             let prevVec = unitByID[prev.id]
             let bestIdx = remaining.indices.min { i, j in
                 func cost(_ t: UnifiedTrackMeta) -> Double {
-                    var c = abs((t.energy ?? 0.5) - targetE) * 2.0
+                    var c = Self.arcPenalty(energy: t.energy ?? 0.5, target: targetE)
                     c += JourneyEngine.transitionPenalty(prev, t)
                     if let d = Self.sonicDistance(prevVec, unitByID[t.id]) {
                         c += d * sonicWeight
                     }
-                    if TrackIdentity.normalisedPrimaryArtist(t.artist) == prevArtist { c += 5.0 }
+                    if !prevArtists.isDisjoint(with: TrackIdentity.creditedArtists(t.artist)) { c += 5.0 }
                     return c
                 }
                 return cost(remaining[i]) < cost(remaining[j])
@@ -998,15 +1036,15 @@ public enum SmartMixGenerator {
         let unitByID = embeddings.compactMapValues(Self.unitVector)
         let unitVecs = tracks.map { unitByID[$0.id] }
         let targets = (0..<n).map { target(Double($0) / Double(n - 1)) }
-        let artists = tracks.map { TrackIdentity.normalisedPrimaryArtist($0.artist) }
-        let place = tracks.map { t in targets.map { abs((t.energy ?? 0.5) - $0) * 2.0 } }
+        let artistSets = tracks.map { Set(TrackIdentity.creditedArtists($0.artist)) }
+        let place = tracks.map { t in targets.map { Self.arcPenalty(energy: t.energy ?? 0.5, target: $0) } }
         let link = tracks.indices.map { i in
             tracks.indices.map { j -> Double in
                 guard i != j else { return 0 }
                 return JourneyEngine.transitionPenalty(tracks[i], tracks[j])
                     + (1 - (MixFit(from: tracks[i], to: tracks[j]).score ?? 0.5)) * fitWeight
                     + (sonicDistance(unitVecs[i], unitVecs[j]) ?? 0) * sonicWeight
-                    + (artists[i] == artists[j] ? 5.0 : 0)
+                    + (!artistSets[i].isDisjoint(with: artistSets[j]) ? 5.0 : 0)
             }
         }
         var order = Array(0..<n)

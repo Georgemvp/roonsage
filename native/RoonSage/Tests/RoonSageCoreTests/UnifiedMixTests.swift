@@ -485,6 +485,70 @@ final class UnifiedMixTests: XCTestCase {
         XCTAssertNotNil(flow["sonic_avg_sim"] as? Double)
     }
 
+    func testRemixesFilteredUnlessAskedFor() async throws {
+        try await seed(12)
+        try await db.pool.write { db in
+            try db.execute(sql: "UPDATE tracks SET title = title || ' (Club Mix)' WHERE id = 'plex::2'")
+        }
+        let plain = try await generate(request("rustige ochtendmuziek", count: 12), ask: ai())
+        XCTAssertFalse(plain.tracks.contains { $0.ratingKey == "plex::2" })
+        let asked = try await generate(request("vrolijke disco en club remix", count: 12), ask: ai())
+        XCTAssertTrue(asked.tracks.contains { $0.ratingKey == "plex::2" })
+    }
+
+    func testDuoCollaborationSharesCooldownAndListenerBalance() {
+        let classified = ListenerBalance.classify(
+            artist: "Mark Knopfler and Emmylou Harris",
+            title: "All the Roadrunning",
+            heardSongs: [],
+            artistCounts: ["mark knopfler": 5]
+        )
+        XCTAssertEqual(classified, ListenerBalance.artist)
+
+        let duo = UnifiedTrackMeta(id: "plex::10", title: "All the Roadrunning", artist: "Mark Knopfler and Emmylou Harris")
+        let recent = [VarietyEngine.RecentTrackRef(trackID: "plex::1", artist: "Mark Knopfler", title: "Local Hero", runID: "r1", scheduleID: "s1", hoursAgo: 2)]
+        let pens = VarietyEngine.artistPenalties(pool: [duo], recent: recent)
+        XCTAssertEqual(pens["plex::10"] ?? 0, -VarietyEngine.artistPenaltyPerRun, accuracy: 1e-6)
+        XCTAssertTrue(VarietyEngine.recentArtists(from: recent, withinHours: 24).contains("mark knopfler"))
+
+        let solo = UnifiedTrackMeta(id: "plex::1", title: "Local Hero", artist: "Mark Knopfler")
+        let other = UnifiedTrackMeta(id: "plex::2", title: "Blue", artist: "Other Band")
+        let chosen = MixSelection.choose(
+            picks: [.init(number: 1), .init(number: 2), .init(number: 3)],
+            candidates: [solo, duo, other],
+            count: 2
+        )
+        XCTAssertEqual(Set(chosen.tracks.map(\.id)), ["plex::1", "plex::2"])
+    }
+
+    func testCompilationCopyCannotBypassAvoid() async throws {
+        try await seed(14)
+        try await db.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO tracks (id, title, artist, album, album_key, year, is_live, match_key, source)
+                VALUES
+                  ('plex::901', 'Lovely Day', 'Bill Withers', 'Menagerie', 'plex::9001', 1977, 0, 'bill withers\u{1f}lovely day', 'plex'),
+                  ('plex::902', 'Lovely Day', 'Bill Withers', 'Lean on Me: The Best of Bill Withers', 'plex::9002', 1994, 0, 'bill withers\u{1f}lovely day', 'plex')
+                """)
+        }
+        var r = request("warme soul", count: 10)
+        r.leaveOutKeys = ["plex::901"]
+        let out = try await generate(r, ask: ai())
+        XCTAssertFalse(out.tracks.contains { $0.ratingKey == "plex::901" || $0.ratingKey == "plex::902" })
+    }
+
+    func testScheduledMixLogsResolvedMomentTitleInRunsLog() async throws {
+        try await seed()
+        PlexStub.reset(.init(playlists: ["7": ("Dagdeelmix · Maandagnacht", [])]))
+        _ = try await schedule(playlist: "7", title: "Dagdeelmix · Maandagnacht", frequency: "dayparts", moment: true)
+        let done = try await run()
+        let out = try XCTUnwrap(done)
+        let label = try XCTUnwrap(out.momentLabel)
+        let expectedTitle = MixScheduler.momentTitle("Dagdeelmix · Maandagnacht", label: label)
+        let logged = try XCTUnwrap(log.read(kind: "runs", limit: 1).first)
+        XCTAssertEqual(logged["schedule"] as? String, expectedTitle)
+    }
+
     func testReasoningModelGetsNoTemperature() {
         var body: [String: Any] = [:]
         LLMClient.applySampling(to: &body, model: "mistral-5-flash", temperature: 0.4, maxTokens: 2000)

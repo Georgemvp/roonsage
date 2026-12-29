@@ -62,6 +62,25 @@ final class ListeningRoomTests: XCTestCase {
         XCTAssertEqual(left, 0)
     }
 
+    func testOwnLibraryEarlierEditionBackfillsOriginalYearForCompilation() async throws {
+        try await db.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO tracks (id, title, artist, album, year, is_live, match_key, source)
+                VALUES
+                  ('plex::101', 'Rain Must Fall', 'Queen', 'The Miracle', 1989, 0, 'queen\u{1f}rain must fall', 'plex'),
+                  ('plex::102', 'Rain Must Fall', 'Queen', 'Funk', 2025, 0, 'queen\u{1f}rain must fall', 'plex')
+                """)
+        }
+        await db.takeOriginalYearsFromReleaseDates()
+        let orig = await db.unifiedTracks(ids: ["plex::101", "plex::102"])
+        XCTAssertEqual(orig["plex::101"]?.year, 1989)
+        XCTAssertEqual(orig["plex::102"]?.year, 1989)
+        // Running a second time must keep the stored original year while the 2025 edition still exists.
+        await db.takeOriginalYearsFromReleaseDates()
+        let again = await db.unifiedTracks(ids: ["plex::101", "plex::102"])
+        XCTAssertEqual(again["plex::102"]?.year, 1989)
+    }
+
     func testAlbumLookupCoversEditionsAndSkipsWhatHasNoYearOfItsOwn() async throws {
         try await add(1, album: "Animals", year: 2018)
         try await add(2, album: "Animals (Deluxe Edition)", year: 2018)
@@ -178,6 +197,28 @@ final class ListeningRoomTests: XCTestCase {
         XCTAssertEqual(Set(ordered.map(\.id)), Set(mixed.map(\.id)))
         let clusterJumps = zip(ordered, ordered.dropFirst()).filter { embeds[$0.id] != embeds[$1.id] }.count
         XCTAssertEqual(clusterJumps, 1)
+    }
+
+    func testBuildArcDoesNotSagAtFinaleWithWaveAndSonicEmbeddings() {
+        let energies = [0.25, 0.30, 0.35, 0.42, 0.48, 0.55, 0.62, 0.68, 0.75, 0.80, 0.85, 0.90]
+        let tracks = energies.enumerated().map { idx, e in
+            UnifiedTrackMeta(id: "\(idx)", title: "T\(idx)", artist: "Artist \(idx)", album: "A", bpm: 112, camelot: "8A", energy: e)
+        }
+        // Adversarial embeddings: quietest tracks share vector with loudest tracks
+        var embeds: [String: [Float]] = [:]
+        for idx in 0..<tracks.count {
+            embeds["\(idx)"] = (idx <= 1 || idx >= 9) ? [1, 0, 0, 0] : [0, 1, 0, 0]
+        }
+        let ordered = SmartMixGenerator.orderByFlow(tracks: tracks, arc: "build", waveAmplitude: 0.12, embeddings: embeds)
+        let avg: (ArraySlice<UnifiedTrackMeta>) -> Double = { slice in
+            slice.compactMap(\.energy).reduce(0, +) / Double(slice.count)
+        }
+        let first3 = avg(ordered.prefix(3))
+        let mid3 = avg(ordered[4..<7])
+        let last3 = avg(ordered.suffix(3))
+        XCTAssertLessThan(first3, mid3)
+        XCTAssertLessThan(mid3, last3)
+        XCTAssertGreaterThan(last3, 0.75)
     }
 
     func testFitAndTracksRoutes() async throws {

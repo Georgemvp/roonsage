@@ -345,7 +345,7 @@ public enum MixSelection {
         func add(_ t: UnifiedTrackMeta) {
             usedIDs.insert(t.id)
             usedSongs.insert(VarietyEngine.songKey(artist: t.artist, title: t.title))
-            perArtist[TrackIdentity.normalisedPrimaryArtist(t.artist), default: 0] += 1
+            for a in TrackIdentity.creditedArtists(t.artist) { perArtist[a, default: 0] += 1 }
             out.tracks.append(t)
         }
         func isDuplicate(_ t: UnifiedTrackMeta) -> Bool {
@@ -353,8 +353,9 @@ public enum MixSelection {
         }
         func hasRoom(_ t: UnifiedTrackMeta) -> Bool {
             guard onePerArtist else { return true }
-            let artist = TrackIdentity.normalisedPrimaryArtist(t.artist)
-            return (perArtist[artist] ?? 0) < (namedArtists.contains(artist) ? namedArtistMax : 1)
+            return TrackIdentity.creditedArtists(t.artist).allSatisfy { a in
+                (perArtist[a] ?? 0) < (namedArtists.contains(a) ? namedArtistMax : 1)
+            }
         }
 
         for t in keep.prefix(count) { add(t) }
@@ -394,7 +395,8 @@ public enum MixSelection {
         }
         // A second track by the same artist the AI did choose beats one it never looked at.
         for item in spares where !isDuplicate(item.track) {
-            guard out.tracks.count < count, perArtist[TrackIdentity.normalisedPrimaryArtist(item.track.artist), default: 0] < sameArtistMax else {
+            guard out.tracks.count < count,
+                  TrackIdentity.creditedArtists(item.track.artist).allSatisfy({ perArtist[$0, default: 0] < sameArtistMax }) else {
                 out.leftOver.append(.init(track: item.track, reason: item.reason))
                 continue
             }
@@ -442,15 +444,16 @@ public enum MixSelection {
         guard outcome.tracks.count < count else { return 0 }
         var ids = Set(outcome.tracks.map(\.id))
         var songs = Set(outcome.tracks.map { VarietyEngine.songKey(artist: $0.artist, title: $0.title) })
-        var artists = Set(outcome.tracks.map { TrackIdentity.normalisedPrimaryArtist($0.artist) })
+        var artists = Set(outcome.tracks.flatMap { TrackIdentity.creditedArtists($0.artist) })
         var added = 0
         for t in candidates.sorted(by: { (scores[$0.id] ?? 0) > (scores[$1.id] ?? 0) }) {
             if outcome.tracks.count >= count { break }
+            let credited = TrackIdentity.creditedArtists(t.artist)
             guard !ids.contains(t.id),
-                  !artists.contains(TrackIdentity.normalisedPrimaryArtist(t.artist)),
+                  artists.isDisjoint(with: credited),
                   !songs.contains(VarietyEngine.songKey(artist: t.artist, title: t.title)) else { continue }
             ids.insert(t.id)
-            artists.insert(TrackIdentity.normalisedPrimaryArtist(t.artist))
+            artists.formUnion(credited)
             songs.insert(VarietyEngine.songKey(artist: t.artist, title: t.title))
             outcome.tracks.append(t)
             outcome.reasons[t.id] = reason
@@ -479,6 +482,12 @@ public enum MixSelection {
     /// Whether a request is about demos, takes and rarities itself.
     static func asksForOuttakes(_ prompt: String) -> Bool {
         prompt.range(of: #"\b(demo|out-?take|alternat|sess(ie|ion)|rarit|zeldza|onuitgebracht|unreleased|karaoke|backing)"#,
+                     options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Whether a request asks for remixes, club versions or dancefloor edits.
+    static func asksForRemixes(_ prompt: String) -> Bool {
+        prompt.range(of: #"\b(re-?mix|club|dj|dance|dans|disco|house|techno|elektron|electronic|rave|feest|party|extended|dub)\b"#,
                      options: [.regularExpression, .caseInsensitive]) != nil
     }
 

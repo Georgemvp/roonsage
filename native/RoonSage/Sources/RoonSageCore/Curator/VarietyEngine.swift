@@ -7,9 +7,9 @@ public enum VarietyEngine {
 
     public static let memoryDays: Double = 14
     public static let freshHours: Double = 36
-    public static let artistPenaltyPerRun = 0.6
-    public static let artistPenaltyMax = 2.0
-    public static let artistOlderFactor = 0.5
+    public static let artistPenaltyPerRun = 1.0
+    public static let artistPenaltyMax = 4.0
+    public static let artistOlderFactor = 0.6
     public static let longTitleWords = 3
     public static let instrumentalThreshold = 0.55
 
@@ -165,6 +165,15 @@ public enum VarietyEngine {
         return out
     }
 
+    /// All credited artists that appeared in runs within `withinHours`.
+    public static func recentArtists(from recent: [RecentTrackRef], withinHours: Double = 24) -> Set<String> {
+        var out: Set<String> = []
+        for r in recent where r.hoursAgo <= withinHours {
+            out.formUnion(TrackIdentity.creditedArtists(r.artist))
+        }
+        return out
+    }
+
     public static func artistPenalties(
         pool: [UnifiedTrackMeta],
         recent: [RecentTrackRef],
@@ -172,9 +181,10 @@ public enum VarietyEngine {
     ) -> [String: Double] {
         var earliestPerRun: [String: Double] = [:]
         for r in recent {
-            let a = TrackIdentity.normalisedPrimaryArtist(r.artist)
-            let key = "\(r.runID)|\(a)"
-            earliestPerRun[key] = min(earliestPerRun[key] ?? .greatestFiniteMagnitude, r.hoursAgo)
+            for a in TrackIdentity.creditedArtists(r.artist) {
+                let key = "\(r.runID)|\(a)"
+                earliestPerRun[key] = min(earliestPerRun[key] ?? .greatestFiniteMagnitude, r.hoursAgo)
+            }
         }
         var perArtist: [String: Double] = [:]
         for (key, hrs) in earliestPerRun {
@@ -185,8 +195,8 @@ public enum VarietyEngine {
         }
         var out: [String: Double] = [:]
         for t in pool {
-            let a = TrackIdentity.normalisedPrimaryArtist(t.artist)
-            if let n = perArtist[a], n > 0 {
+            let n = TrackIdentity.creditedArtists(t.artist).compactMap { perArtist[$0] }.max() ?? 0
+            if n > 0 {
                 out[t.id] = -min(artistPenaltyMax, artistPenaltyPerRun * n)
             }
         }

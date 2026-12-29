@@ -61,4 +61,40 @@ final class TrackIdentityTests: XCTestCase {
         let boxset = TrackIdentity.matchKey(artist: "10cc", album: "Classic Album Selection", title: "Rubber Bullets")
         XCTAssertEqual(original, boxset)
     }
+
+    // MARK: creditedArtists & looksLikeRemix
+
+    func testCreditedArtistsSplitsCollaborationsAndKeepsBackingBands() {
+        XCTAssertEqual(TrackIdentity.creditedArtists("Mark Knopfler and Emmylou Harris"), ["mark knopfler", "emmylou harris"])
+        XCTAssertEqual(TrackIdentity.creditedArtists("J.J. Cale & Eric Clapton"), ["j j cale", "eric clapton"])
+        XCTAssertEqual(
+            TrackIdentity.creditedArtists("Purple Disco Machine feat. Nile Rodgers & Shenseea"),
+            ["purple disco machine", "nile rodgers", "shenseea"]
+        )
+        let brood = TrackIdentity.creditedArtists("Herman Brood & His Wild Romance")
+        XCTAssertFalse(brood.contains("his wild romance"))
+        XCTAssertTrue(brood.contains("herman brood his wild romance"))
+        XCTAssertEqual(TrackIdentity.creditedArtists("Tom Petty and the Heartbreakers"), ["tom petty and the heartbreakers"])
+        XCTAssertEqual(TrackIdentity.creditedArtists("Florence + The Machine"), ["florence the machine"])
+    }
+
+    func testLooksLikeRemixFlagsClubAndRemixEditsOnly() {
+        for title in [
+            "Our Favorite Shop (Club Mix)",
+            "Coffee in the Morning (Prins Thomas Diskomiks)",
+            "Often (Kygo Remix)",
+            "Blue Monday (Extended Mix)",
+            "Song - Dub Mix",
+        ] {
+            XCTAssertTrue(TrackIdentity.looksLikeRemix(title: title), title)
+        }
+        for title in [
+            "Sleepless Nights (2018 Remaster)",
+            "Someday (Acoustic Version)",
+            "Hotel California (Live)",
+            "Remix",
+        ] {
+            XCTAssertFalse(TrackIdentity.looksLikeRemix(title: title), title)
+        }
+    }
 }

@@ -93,6 +93,59 @@ public enum TrackIdentity {
         normalise(primaryArtist(artist))
     }
 
+    /// Every normalised artist credited on a track, splitting collaborations (`feat.`, `&`, `+`, `and`, `,`, `;`, `/`, `×`)
+    /// while keeping backing-band names (`& His ...`, `and the ...`, `+ The ...`) intact.
+    public static func creditedArtists(_ artist: String?) -> [String] {
+        guard let raw = artist, !raw.isEmpty else { return [] }
+        let sep = "\u{1f}"
+        let coarse = raw.replacingOccurrences(
+            of: #"\s+(?:feat\.?|ft\.?|featuring|with)\s+|[;/,×]"#,
+            with: sep,
+            options: [.regularExpression, .caseInsensitive]
+        )
+        var rawParts: [String] = []
+        for chunk in coarse.components(separatedBy: sep) {
+            let trimmed = chunk.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            rawParts.append(contentsOf: splitCollabConnectors(trimmed))
+        }
+        var out: [String] = []
+        var seen: Set<String> = []
+        func appendIfValid(_ name: String) {
+            let norm = normalise(name)
+            guard norm.count >= 2, norm != "various artists", seen.insert(norm).inserted else { return }
+            out.append(norm)
+        }
+        for part in rawParts { appendIfValid(part) }
+        let primaryNorm = normalisedPrimaryArtist(raw)
+        if primaryNorm != normalise(raw) {
+            appendIfValid(primaryNorm)
+        }
+        return out
+    }
+
+    private static let collabConnector = pattern(#"\s*(?:&|\+)\s*|\s+and\s+"#)
+    private static let backingBandPrefix = pattern(#"^(?:the|his|her|their)\s+"#)
+
+    private static func splitCollabConnectors(_ text: String) -> [String] {
+        let matches = collabConnector.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        guard !matches.isEmpty else { return [text] }
+        var parts: [String] = []
+        var segmentStart = text.startIndex
+        for m in matches {
+            guard let range = Range(m.range, in: text) else { continue }
+            let after = String(text[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+            let isBackingBand = backingBandPrefix.firstMatch(in: after, range: NSRange(after.startIndex..., in: after)) != nil
+            if isBackingBand { continue }
+            let before = String(text[segmentStart..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+            if !before.isEmpty { parts.append(before) }
+            segmentStart = range.upperBound
+        }
+        let tail = String(text[segmentStart...]).trimmingCharacters(in: .whitespaces)
+        if !tail.isEmpty { parts.append(tail) }
+        return parts.isEmpty ? [text] : parts
+    }
+
     public static func matchKey(artist: String?, album: String?, title: String?) -> String {
         "\(normalise(primaryArtist(artist)))\u{1f}\(normalise(cleanTitle(title)))"
     }
@@ -117,6 +170,9 @@ public enum TrackIdentity {
     /// somebody means when they ask for a song. Only looks behind a bracket or dash, so a song may be called "Demo".
     public static func looksLikeOuttake(title: String?) -> Bool { matches(outtake, title) }
 
+    /// Club edits, remixes, dubs and extended versions: only matches behind a bracket or dash, just like `looksLikeOuttake`.
+    public static func looksLikeRemix(title: String?) -> Bool { matches(remix, title) }
+
     // As words, never as letters: "Stayin' Alive", "Olivia" and every piano concerto are studio recordings.
     private static let liveTitle = pattern(
         #"[(\[\-–—:;/,][^(\[]*\blive\b|\blive (?:at|in|from|on|aus|uit) (?!the edge|my|your|a |this|me)"#
@@ -129,6 +185,9 @@ public enum TrackIdentity {
             + #"|(?:alternate|alternative|early) (?:version|mix)|(?:rough|monitor) mix|work(?:ing)? tape|songwriting diary|rehearsals?"#
             + #"|backing track|karaoke|false starts?|unfinished|run-?through|home recording|studio chat|isolated"#
             + #"|(?:bbc|radio|top gear)[^)\]]* sessions?|radio session)\b"#)
+    private static let remix = pattern(
+        #"[(\[\-–—:;/,][^)\]]*\b(?:re-?mix(?:ed)?|club mix|extended(?: mix| version)?|dub(?: mix| version)?"#
+            + #"|diskomiks|disco mix|radio mix|dance mix|house mix|vip mix|mashup|megamix)\b"#)
 
     private static func pattern(_ p: String) -> NSRegularExpression {
         try! NSRegularExpression(pattern: p, options: .caseInsensitive)

@@ -81,11 +81,22 @@ extension DatabaseManager {
                 ON CONFLICT(match_key) DO UPDATE SET year = excluded.year, source = excluded.source, found_at = excluded.found_at
                 WHERE excluded.year < track_original_year.year
                 """, arguments: [OriginalYears.earliest, OriginalYears.margin])
-            // A corrected tag can make a stored year pointless.
+            // Backfill compilation/reissue copies from an earlier non-live edition already in the listener's own library.
+            try db.execute(sql: """
+                INSERT INTO track_original_year (match_key, year, source, found_at)
+                SELECT t.match_key, MIN(t.year) AS y, 'library', strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+                FROM tracks t
+                WHERE t.match_key IS NOT NULL AND t.is_live = 0 AND t.year >= ?
+                GROUP BY t.match_key
+                HAVING MAX(t.year) >= MIN(t.year) + ?
+                ON CONFLICT(match_key) DO UPDATE SET year = excluded.year, source = excluded.source, found_at = excluded.found_at
+                WHERE excluded.year < track_original_year.year
+                """, arguments: [OriginalYears.earliest, OriginalYears.margin])
+            // A corrected tag can make a stored year pointless once every edition already carries it or an earlier year.
             try db.execute(sql: """
                 DELETE FROM track_original_year WHERE match_key IN (
                   SELECT oy.match_key FROM track_original_year oy JOIN tracks t ON t.match_key = oy.match_key
-                  WHERE t.year IS NOT NULL GROUP BY oy.match_key HAVING MIN(t.year) <= oy.year)
+                  WHERE t.year IS NOT NULL GROUP BY oy.match_key HAVING MAX(t.year) <= oy.year)
                 """)
         }
     }
