@@ -46,7 +46,7 @@ export function setRoonWhisper(text, trackObj = null) {
 function whisperEnabled() {
   try {
     if (localStorage.getItem('roonsage_stage_whisper') === 'no') return false;
-    const v = localStorage.getItem('roonsage_stage_voice') || 'facts';
+    const v = localStorage.getItem('roonsage_stage_voice') || 'auto';
     return v !== 'off';
   } catch (_) { return true; }
 }
@@ -62,7 +62,7 @@ function scheduleWhisperFetch(np) {
     const cur = track();
     if (!cur?.title || trackKeyOf(cur) !== key) return;
     try {
-      const style = localStorage.getItem('roonsage_stage_voice') || 'facts';
+      const style = localStorage.getItem('roonsage_stage_voice') || 'auto';
       if (style === 'off') return;
       const q = new URLSearchParams({ style, lang: lang(), zone: cur.zone_id || zoneID || 'default' });
       if (cur.rating_key) q.set('key', cur.rating_key);

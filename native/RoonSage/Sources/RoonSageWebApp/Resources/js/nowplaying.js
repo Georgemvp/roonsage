@@ -13,6 +13,7 @@ import { nowPlaying, onRoon, refreshRoon, chooseZone, zoneList, control, setVolu
 
 const LOOKS = ['cover', 'drift', 'vinyl', 'glass', 'unit', 'retro'];
 const VOICES = ['off', 'facts', 'auto', 'warm', 'expert', 'night'];
+const MOB_VIEWS = ['both', 'dj', 'lyrics'];
 const BOOTH_KEY = 'roonsage_booth_log_v2';
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const safeURL = (u) => (typeof u === 'string' && /^https:\/\//i.test(u) ? u : null);
@@ -27,7 +28,7 @@ const prefRaw = (key, fallback = '') => {
 const keep = (key, v) => { try { localStorage.setItem(`roonsage_stage_${key}`, v); } catch (_) { /* session only */ } };
 
 let el, linerEl, stop, poll, frame, idle, lock;
-let look = pref('look', LOOKS), voice = pref('voice', ['facts', ...VOICES]), aloud = pref('aloud', ['no', 'yes']) === 'yes';
+let look = pref('look', LOOKS), voice = pref('voice', ['auto', ...VOICES]), mobView = pref('mob_view', MOB_VIEWS), aloud = pref('aloud', ['no', 'yes']) === 'yes';
 let speechVoice = prefRaw('speech_voice', ''), speechRate = Math.max(0.85, Math.min(1.25, Number(prefRaw('speech_rate', '1')) || 1));
 let speechTiming = pref('speech_timing', ['auto', 'manual']), duckRoon = pref('duck_roon', ['no', 'yes']) === 'yes';
 let focused = false, logOpen = false;
@@ -348,18 +349,26 @@ function build() {
       <div class="st-pop-row"><span>${esc(t('stage.focus'))}</span><button type="button" class="btn sm" id="st-focus-mob">${esc(t('theme.on'))}</button></div>
       <div class="st-pop-row"><span>${esc(t('stage.boothLog'))}</span><button type="button" class="btn sm" id="st-log-mob">${esc(t('stage.boothLog'))}</button></div>
       <div class="st-pop-row" id="st-aloud-mob-row"><span>${esc(t('stage.aloud'))}</span><button type="button" class="btn sm" id="st-aloud-mob">${esc(aloud ? t('theme.on') : t('theme.off'))}</button></div>
-      <div class="st-pop-speech" id="st-pop-speech">${speechSettingsHTML('st-pop-speech')}</div>
+      <details class="st-pop-details">
+        <summary>${esc(t('stage.voiceChoice'))} &amp; ${esc(t('stage.speechRate'))}</summary>
+        <div class="st-pop-speech" id="st-pop-speech">${speechSettingsHTML('st-pop-speech')}</div>
+      </details>
+    </div>
+    <div class="st-mob-tabs" role="tablist" aria-label="${esc(t('stage.mobViewLabel'))}">
+      ${MOB_VIEWS.map(v => `<button type="button" role="tab" data-mob-view="${v}" aria-selected="${v === mobView}">${esc(t(`stage.mobView.${v}`))}</button>`).join('')}
     </div>
     <main class="st-main">
       <div class="st-left">
-        <div class="st-art"></div>
-        <div class="st-words">
-          <h2 class="st-title"></h2>
-          <p class="st-artist artist-link" role="button" tabindex="0"></p>
-          <p class="st-sound mono"></p>
-          <div class="st-nerds-wrap">
-            <button type="button" class="st-nerds-chip mono" id="st-nerds-btn" hidden aria-expanded="false" aria-controls="st-nerds-pop"></button>
-            <div class="st-nerds-pop" id="st-nerds-pop" hidden></div>
+        <div class="st-track-bar">
+          <div class="st-art"></div>
+          <div class="st-words">
+            <h2 class="st-title"></h2>
+            <p class="st-artist artist-link" role="button" tabindex="0"></p>
+            <p class="st-sound mono"></p>
+            <div class="st-nerds-wrap">
+              <button type="button" class="st-nerds-chip mono" id="st-nerds-btn" hidden aria-expanded="false" aria-controls="st-nerds-pop"></button>
+              <div class="st-nerds-pop" id="st-nerds-pop" hidden></div>
+            </div>
           </div>
         </div>
         <div class="st-host" aria-live="polite" hidden></div>
@@ -391,7 +400,19 @@ function build() {
       </div>
     </footer>`;
   el.dataset.look = look;
+  el.dataset.mobView = mobView;
   el.classList.toggle('focused', focused);
+  const applyMobView = (nextView) => {
+    if (!MOB_VIEWS.includes(nextView)) return;
+    mobView = nextView;
+    keep('mob_view', mobView);
+    el.dataset.mobView = mobView;
+    $$('[data-mob-view]', el).forEach(b => b.setAttribute('aria-selected', String(b.dataset.mobView === mobView)));
+    if (mobView !== 'dj' && lines.length) {
+      line = -1;
+      moveLyrics(Math.max(0, position()));
+    }
+  };
   const applyLook = (nextLook) => {
     look = nextLook;
     keep('look', look);
@@ -422,6 +443,8 @@ function build() {
     if (action) { e.preventDefault(); control(action); }
   };
   el.onclick = (e) => {
+    const mv = e.target.closest('[data-mob-view]');
+    if (mv) { applyMobView(mv.dataset.mobView); return; }
     const lp = e.target.closest('[data-look-pick]');
     if (lp) { applyLook(lp.dataset.lookPick); return; }
     const pop = $('#st-controls-pop');
@@ -447,10 +470,17 @@ function build() {
     voice = v; keep('voice', voice);
     if ($('#st-voice')) $('#st-voice').value = v;
     if ($('#st-voice-mob')) $('#st-voice-mob').value = v;
+    if ($('#st-liner-voice')) $('#st-liner-voice').value = v;
     host();
   };
   $('#st-voice').onchange = (e) => { setVoice(e.target.value); e.target.blur(); };
-  $('#st-voice-mob').onchange = (e) => { setVoice(e.target.value); e.target.blur(); };
+  $('#st-voice-mob').onchange = (e) => {
+    setVoice(e.target.value);
+    e.target.blur();
+    const pop = $('#st-controls-pop');
+    if (pop) pop.hidden = true;
+    $('#st-mob-controls')?.setAttribute('aria-expanded', 'false');
+  };
   $('#st-aloud').hidden = !window.speechSynthesis;
   $('#st-aloud-mob-row').hidden = !window.speechSynthesis;
   const toggleAloud = () => {
@@ -1140,11 +1170,7 @@ function renderHostCard(dir = 0) {
       <div class="st-host-nav">
         ${window.speechSynthesis ? `<button type="button" class="st-host-btn" data-h-speak aria-pressed="${isThisSpeaking}" aria-label="${esc(t(isThisSpeaking ? 'stage.stopSpeaking' : 'stage.speakCard'))}" title="${esc(t(isThisSpeaking ? 'stage.stopSpeaking' : 'stage.speakCard'))}">${isThisSpeaking ? '■' : '♪'}</button>` : ''}
         ${voice !== 'facts' ? `<button type="button" class="st-host-btn" data-h-refresh aria-label="${esc(t('stage.refreshHost'))}" title="${esc(t('stage.refreshHost'))}">↻</button>` : ''}
-        ${multi ? `<button type="button" class="st-host-btn" data-h-pause aria-pressed="${hostPaused}" aria-label="${esc(t(hostPaused ? 'stage.resumeFacts' : 'stage.pauseFacts'))}" title="${esc(t(hostPaused ? 'stage.resumeFacts' : 'stage.pauseFacts'))}">${hostPaused ? '▶' : '❚❚'}</button>` : ''}
         <button type="button" class="st-host-btn" data-h-expand aria-label="${esc(t('stage.linerNotes'))}" title="${esc(t('stage.linerNotes'))}">⤢</button>
-        ${multi ? `<button type="button" class="st-host-btn" data-h="-1" aria-label="${esc(t('stage.prevFact'))}">‹</button>
-          <span class="st-host-cnt mono">${hostIdx + 1}/${hostCards.length}</span>
-          <button type="button" class="st-host-btn" data-h="1" aria-label="${esc(t('stage.nextFact'))}">›</button>` : ''}
       </div>
     </div>
     <p class="st-host-body${swapClass}" title="${esc(t('stage.linerNotes'))}">${esc(card.text)}</p>
@@ -1152,6 +1178,12 @@ function renderHostCard(dir = 0) {
     ${multi ? `<div class="st-host-foot">
       <div class="st-host-dots">${hostCards.map((_, i) => `<button type="button" data-hi="${i}" class="${i === hostIdx ? 'on' : ''}" aria-label="${i + 1} / ${hostCards.length}"></button>`).join('')}</div>
       <span class="st-host-prog" aria-hidden="true"><i style="animation-duration:${durSec}s"></i></span>
+      <div class="st-host-pager">
+        <button type="button" class="st-host-btn" data-h-pause aria-pressed="${hostPaused}" aria-label="${esc(t(hostPaused ? 'stage.resumeFacts' : 'stage.pauseFacts'))}" title="${esc(t(hostPaused ? 'stage.resumeFacts' : 'stage.pauseFacts'))}">${hostPaused ? '▶' : '❚❚'}</button>
+        <button type="button" class="st-host-btn" data-h="-1" aria-label="${esc(t('stage.prevFact'))}">‹</button>
+        <span class="st-host-cnt mono">${hostIdx + 1}/${hostCards.length}</span>
+        <button type="button" class="st-host-btn" data-h="1" aria-label="${esc(t('stage.nextFact'))}">›</button>
+      </div>
     </div>` : ''}`;
   const bodyEl = $('.st-host-body', box);
   if (bodyEl) requestAnimationFrame(() => bodyEl.classList.toggle('has-more', bodyEl.scrollHeight > bodyEl.clientHeight + 4));
@@ -1176,6 +1208,8 @@ function renderLinerNotes() {
           </div>
         </div>
         <div class="st-liner-actions">
+          <label class="sr" for="st-liner-voice">${esc(t('stage.voice'))}</label>
+          <select id="st-liner-voice" class="st-liner-voice">${VOICES.map(v => `<option value="${v}" ${v === voice ? 'selected' : ''}>${esc(t(`stage.voice.${v}`))}</option>`).join('')}</select>
           ${voice !== 'facts' ? `<button type="button" class="btn sm" id="st-liner-refresh">↻ ${esc(t('stage.refreshHost'))}</button>` : ''}
           <button type="button" class="icon-btn" id="st-liner-close" aria-label="${esc(t('common.close'))}">×</button>
         </div>
@@ -1203,6 +1237,12 @@ function renderLinerNotes() {
       </div>
     </div>`;
   $('#st-liner-close', linerEl).onclick = () => linerEl.close();
+  $('#st-liner-voice', linerEl)?.addEventListener('change', (e) => {
+    voice = e.target.value; keep('voice', voice);
+    if ($('#st-voice')) $('#st-voice').value = voice;
+    if ($('#st-voice-mob')) $('#st-voice-mob').value = voice;
+    host();
+  });
   $('#st-liner-refresh', linerEl)?.addEventListener('click', () => host({ refresh: true }));
   wireSpeechSettings($('#st-liner-speech-box', linerEl));
   linerEl.onclick = (e) => {
