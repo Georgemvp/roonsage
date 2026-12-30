@@ -12,7 +12,7 @@ RoonSage analyses the sound of the songs on your disk, learns what you like to h
 [![Swift 5.9+](https://img.shields.io/badge/Swift-5.9+-F05138.svg)](https://swift.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-[Nederlands](README.nl.md) · [Install](#install) · [What it does](#what-it-does) · [AI and cost](#ai-and-cost) · [Privacy](#privacy) · [Development](#development) · [API](docs/API.md)
+[Nederlands](README.nl.md) · [Install](#install) · [What it does](#what-it-does) · [AI and cost](#ai-and-cost) · [Privacy](#privacy) · [Development](#development) · [Setup guide](SETUP.md) · [API](docs/API.md)
 
 </div>
 
@@ -57,10 +57,14 @@ The first analysis decodes every song in full, so a large library takes a long t
 
 Search by sound needs a model that you export once. That and all variables are in the [Docker guide](docs/DOCKER.md).
 
+The page on the server itself always opens. Another device needs a code the first time: set `ROONSAGE_SHARE_TOKEN` in `docker-compose.yml` and enter it on the page.
+
 ### After that, in Settings
 
 - Choose an **AI provider** if you want mixes.
 - Set the **Roon playlist folder** if you want to save mixes to Roon. RoonSage writes `.m3u8` files there; the folder has to be one that Roon watches.
+
+Other services, access for devices and solutions to problems are in the [setup guide](SETUP.md).
 
 ---
 
@@ -178,7 +182,7 @@ Your music, the analysis, your history and what RoonSage learned about you are s
 - **To other sources of facts:** names of artists, albums and songs. Wikipedia, MusicBrainz, Deezer and TheAudioDB are on and are asked when you need them; Discogs, Last.fm and Genius join once you enter a key. You can turn off each source, or all of them, under **Settings → Enrichment**.
 - **For Discover:** names of artists you play, to services such as Deezer, MusicBrainz, ListenBrainz and Last.fm. The AI gets them too, unless you turn discovery off there.
 - **To ListenBrainz and Last.fm:** what you play, if you connect them.
-- **To LRCLIB:** artist and title, for lyrics.
+- **To LRCLIB:** artist, title and album of songs that have no lyrics in their file. This runs in the background for your whole library.
 - **To Open-Meteo:** your location, only if you enter one for the weather.
 - **To GitHub:** a daily check for updates by the Mac app.
 

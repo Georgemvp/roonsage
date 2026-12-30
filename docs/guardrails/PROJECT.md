@@ -7,8 +7,7 @@ Docker web app, which was removed on 2026-12-25; git history has it (last in 949
 - **`native/`** — the **product**: native macOS & iOS apps (Swift/SwiftUI).
   Shared SPM package (`native/RoonSage` — RoonSageCore/UI/MCP/AudioAnalysis/Analyzer),
   the protocol package (`native/RoonProtocol`), the iOS app (`native/iosapp`, xcodegen),
-  the analyzer, build scripts (`native/scripts/`) and docs (`native/ROADMAP.md`,
-  `native/SIGNING.md`). These apps use their own **GRDB** database.
+  the analyzer, build scripts (`native/scripts/`) and docs (`native/SIGNING.md`). These apps use their own **GRDB** database.
   CI: `.github/workflows/native-tests.yml` +
   the `release-macos`/`release-ios`/`release-analyzer` tag-triggered workflows.
 - **`docs/`** — state of the work (`STATE.md`), API reference, audits and these rules.
