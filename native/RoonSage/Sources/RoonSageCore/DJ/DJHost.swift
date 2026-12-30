@@ -152,9 +152,11 @@ public actor DJHost {
 
     typealias Ask = @Sendable (_ system: String, _ user: String) async -> String?
     typealias FetchContext = @Sendable (_ track: UnifiedTrackMeta, _ style: Style, _ dutch: Bool, _ database: DatabaseManager) async -> TrackContext
+    typealias Translate = @Sendable (_ text: String, _ database: DatabaseManager) async -> String?
 
     private let ask: Ask
     private let fetchContext: FetchContext
+    private var translate: Translate = DJHost.liveTranslate
     private var lines: [String: Line] = [:]
     private var asking: [String: Task<Line?, Never>] = [:]
     private var sessionMemory: [String: [SessionNote]] = [:]
@@ -170,6 +172,9 @@ public actor DJHost {
     }
 
     static let noContext: FetchContext = { _, _, _, _ in TrackContext() }
+    static let liveTranslate: Translate = { text, db in
+        await EditorialTranslator.shared.translateToDutch(text, database: db, allowCloudFallback: true)
+    }
 
     public func clearCache() {
         lines.removeAll()
@@ -179,6 +184,10 @@ public actor DJHost {
     init(ask: @escaping Ask = DJHost.askLLM, fetchContext: @escaping FetchContext = DJHost.noContext) {
         self.ask = ask
         self.fetchContext = fetchContext
+    }
+
+    func setTranslate(_ translate: @escaping Translate) {
+        self.translate = translate
     }
 
     static let askLLM: Ask = { system, user in
@@ -496,7 +505,7 @@ public actor DJHost {
         let hourBucket = style == .auto ? String(Calendar.current.component(.hour, from: now) / 2) : ""
         let key = [
             track.id, previous?.id ?? "", next?.id ?? "", style.rawValue, hourBucket,
-            dutch ? "nl" : "en", String(day), "v8", tag, hostCfgTag, personaTag,
+            dutch ? "nl" : "en", String(day), "v9", tag, hostCfgTag, personaTag,
         ].joined(separator: "|")
         let previousText = lines[key]?.text
         if !refresh {
@@ -510,6 +519,7 @@ public actor DJHost {
         let repeatedAlbum = !albumKey.isEmpty && !OriginalYears.isCollection(track.album) && recent.contains { $0.albumKey == albumKey && $0.toldAlbum && $0.trackID != track.id }
         let ask = self.ask
         let fetchContext = self.fetchContext
+        let translate = self.translate
         let avoidLine = refresh ? previousText : nil
         let task = Task<Line?, Never> {
             let heard = await database.timesHeard(track, before: now.addingTimeInterval(-3600))
@@ -550,11 +560,14 @@ public actor DJHost {
                     aiLine = said
                 }
             }
-            let cards = Self.buildCards(
+            var cards = Self.buildCards(
                 aiLine: aiLine, style: effectiveStyle, track: track, next: next,
                 audioMoods: audioMoods, facts: facts, ctx: ctx,
                 demoteArtist: repeatedArtist, demoteAlbum: repeatedAlbum, dutch: dutch
             )
+            if dutch {
+                cards = await Self.localizeNarrativeCards(cards, database: database, translate: translate)
+            }
             if let aiLine {
                 return Line(text: aiLine, ai: true, cards: cards, resolvedStyle: effectiveStyle, transitionSummary: transition)
             }
@@ -759,11 +772,88 @@ public actor DJHost {
                                          kind: tc.kind, url: tc.url, fullText: tc.fullText ?? tc.text, artists: tc.artists))
         }
 
-        albumStoryCards = Self.dedupeStoryGroup(albumStoryCards, preferDutch: nl)
-        artistBioCards = Self.dedupeStoryGroup(artistBioCards, preferDutch: nl)
+        let bestSong = Self.pickBestStory(songStoryCards, preferDutch: nl)
+        let bestAlbum = Self.pickBestStory(albumStoryCards, preferDutch: nl)
+        var bestNotes = Self.pickBestStory(releaseNoteCards, preferDutch: nl)
+        let bestArtist = Self.pickBestStory(artistBioCards, preferDutch: nl)
 
-        let storyCards = songStoryCards + albumStoryCards + releaseNoteCards + artistBioCards
-        let ordered = lead + Array(storyCards.prefix(3)) + metaCards + Array(storyCards.dropFirst(3)) + demoted
+        // Drop Discogs release notes if they repeat the album overview or recording location card.
+        if let notesCard = bestNotes {
+            let notesText = notesCard.fullText ?? notesCard.text
+            let recText = metaCards.filter { $0.kind == "recording" }.map(\.text).joined(separator: " ")
+            if let albumCard = bestAlbum, storiesOverlap(albumCard.fullText ?? albumCard.text, notesText) {
+                bestNotes = nil
+            } else if !recText.isEmpty, storiesOverlap(recText, notesText) {
+                bestNotes = nil
+            }
+        }
+
+        // Cross-card metadata fact pruning so micro-cards don't repeat the narrative cards.
+        let albumBlob = (bestAlbum?.fullText ?? bestAlbum?.text ?? "").lowercased()
+        let artistBlob = (bestArtist?.fullText ?? bestArtist?.text ?? "").lowercased()
+        let prunedMeta = metaCards.filter { card in
+            switch card.kind {
+            case "album":
+                guard !albumBlob.isEmpty else { return true }
+                let low = card.text.lowercased()
+                let hasMilestone = low.contains("debuutalbum") || low.contains("debut")
+                    || low.contains("laatste") || low.contains("final")
+                    || low.contains("op deze dag") || low.contains("exact day")
+                if hasMilestone { return true }
+                if let year = card.text.range(of: #"\b(19|20)\d{2}\b"#, options: .regularExpression).map({ String(card.text[$0]) }),
+                   albumBlob.contains(year) {
+                    return false
+                }
+                return true
+            case "artist":
+                guard !artistBlob.isEmpty else { return true }
+                let hasYear = card.text.range(of: #"\b(19|20)\d{2}\b"#, options: .regularExpression)
+                    .map { artistBlob.contains(String(card.text[$0])) } ?? false
+                let originMatch = card.text.range(of: #"(?:komt uit|is from)\s+([^(\n·.]+)"#, options: .regularExpression)
+                    .map { m -> String in
+                        let sub = String(card.text[m])
+                        return sub.replacingOccurrences(of: #"^(?:komt uit|is from)\s+"#, with: "", options: .regularExpression)
+                            .trimmingCharacters(in: .whitespaces).lowercased()
+                    }
+                let hasOrigin = originMatch.map { !$0.isEmpty && artistBlob.contains($0) } ?? false
+                return !(hasYear || hasOrigin)
+            case "lineup":
+                guard !artistBlob.isEmpty else { return true }
+                let body = card.text.split(separator: ":", maxSplits: 1).dropFirst().first.map(String.init) ?? card.text
+                let names = body.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+                    .split(separator: ",")
+                    .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+                    .filter { $0.count >= 4 }
+                let hits = names.filter { artistBlob.contains($0) }.count
+                return hits < 2
+            case "release":
+                guard !albumBlob.isEmpty else { return true }
+                let hasStyles = card.text.lowercased().contains("stijl:") || card.text.lowercased().contains("style:")
+                if hasStyles { return true }
+                if let label = card.text.range(of: #"(?:op|on)\s+([^,(.\n]+)"#, options: .regularExpression).map({ m -> String in
+                    String(card.text[m]).replacingOccurrences(of: #"^(?:op|on)\s+"#, with: "", options: .regularExpression)
+                        .trimmingCharacters(in: .whitespaces).lowercased()
+                }), !label.isEmpty, albumBlob.contains(label) {
+                    return false
+                }
+                return true
+            default:
+                return true
+            }
+        }
+
+        // Put distinct stories first; demote any story that repeats the AI DJ intro.
+        let pickedStories = [bestSong, bestAlbum, bestNotes, bestArtist].compactMap { $0 }
+        var freshStories: [Card] = []
+        for card in pickedStories {
+            if let aiLine, !aiLine.isEmpty, storiesOverlap(aiLine, card.fullText ?? card.text) {
+                demoted.insert(card, at: 0)
+            } else {
+                freshStories.append(card)
+            }
+        }
+
+        let ordered = lead + freshStories + prunedMeta + demoted
 
         var seen = Set<String>()
         var out: [Card] = []
@@ -772,14 +862,46 @@ public actor DJHost {
             guard !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted else { continue }
             out.append(Card(tag: card.tag, source: card.source, text: trimmed, ai: card.ai,
                             kind: card.kind, url: card.url, fullText: card.fullText ?? trimmed, artists: card.artists))
-            if out.count >= 12 { break }
+            if out.count >= 8 { break }
+        }
+        return out
+    }
+
+    private static let translatableKinds: Set<String> = ["story", "wiki", "album", "biography", "notes"]
+
+    private static func localizeNarrativeCards(_ cards: [Card], database: DatabaseManager, translate: Translate) async -> [Card] {
+        var out: [Card] = []
+        out.reserveCapacity(cards.count)
+        for card in cards {
+            guard translatableKinds.contains(card.kind), !card.ai else {
+                out.append(card)
+                continue
+            }
+            let source = card.fullText ?? card.text
+            guard source.count >= 20, !EditorialTranslator.isDutch(source) else {
+                out.append(card)
+                continue
+            }
+            if let translated = await translate(source, database), !translated.isEmpty {
+                out.append(Card(
+                    tag: card.tag,
+                    source: card.source,
+                    text: Self.trimExtract(translated, maxChars: 360),
+                    ai: false,
+                    kind: card.kind,
+                    url: card.url,
+                    fullText: translated,
+                    artists: card.artists
+                ))
+            } else {
+                out.append(card)
+            }
         }
         return out
     }
 
     private static func looksDutch(_ text: String) -> Bool {
-        text.range(of: #"\b(een|het|van|uit|werd|door|haar|zijn|met|opgericht)\b"#,
-                   options: [.regularExpression, .caseInsensitive]) != nil
+        EditorialTranslator.isDutch(text)
     }
 
     private static func storiesOverlap(_ a: String, _ b: String) -> Bool {
@@ -794,22 +916,15 @@ public actor DJHost {
         return overlap >= 0.45
     }
 
-    /// Keeps distinct stories inside the same category, preferring Dutch prose when requested (else longer text).
-    private static func dedupeStoryGroup(_ cards: [Card], preferDutch: Bool) -> [Card] {
-        guard cards.count > 1 else { return cards }
-        let ranked = cards.sorted { lhs, rhs in
+    /// Picks the single best card inside one narrative angle, preferring Dutch prose when requested (else longer text).
+    private static func pickBestStory(_ cards: [Card], preferDutch: Bool) -> Card? {
+        guard !cards.isEmpty else { return nil }
+        return cards.sorted { lhs, rhs in
             let lNL = preferDutch && looksDutch(lhs.fullText ?? lhs.text)
             let rNL = preferDutch && looksDutch(rhs.fullText ?? rhs.text)
             if lNL != rNL { return lNL }
             return (lhs.fullText ?? lhs.text).count > (rhs.fullText ?? rhs.text).count
-        }
-        var kept: [Card] = []
-        for card in ranked {
-            let body = card.fullText ?? card.text
-            if kept.contains(where: { storiesOverlap($0.fullText ?? $0.text, body) }) { continue }
-            kept.append(card)
-        }
-        return kept
+        }.first
     }
 
     // MARK: - Facts

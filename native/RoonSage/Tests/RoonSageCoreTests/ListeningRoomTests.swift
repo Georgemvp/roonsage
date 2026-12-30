@@ -483,7 +483,8 @@ final class ListeningRoomTests: XCTestCase {
         let bundle = EnrichedFactBundle(artist: artist, album: album, similarInLibrary: similar)
         let nlFacts = bundle.factSentences(dutch: true)
         let enFacts = bundle.factSentences(dutch: false)
-        XCTAssertTrue(nlFacts.joined(separator: " ").contains("London"))
+        XCTAssertTrue(nlFacts.joined(separator: " ").contains("Londen"))
+        XCTAssertTrue(enFacts.joined(separator: " ").contains("London"))
         XCTAssertTrue(nlFacts.joined(separator: " ").contains("17 mei 1985"))
         XCTAssertTrue(nlFacts.joined(separator: " ").contains("Vertigo Records"))
         XCTAssertTrue(nlFacts.joined(separator: " ").contains("2,1 mln"))
@@ -499,7 +500,7 @@ final class ListeningRoomTests: XCTestCase {
         let dsTrack = UnifiedTrackMeta(id: "plex::1", title: "So Far Away", artist: "Dire Straits", album: "Brothers in Arms", year: 1985)
         let line = await host.line(for: dsTrack, after: nil, style: .facts, dutch: true, database: db, now: now)
         XCTAssertEqual(line?.ai, false)
-        XCTAssertTrue(line?.text.contains("London") == true)
+        XCTAssertTrue(line?.text.contains("Londen") == true)
         let calls = await asked.albums.count
         XCTAssertEqual(calls, 0)
     }
@@ -793,9 +794,10 @@ final class ListeningRoomTests: XCTestCase {
             XCTAssertTrue(nlFacts.contains("2,3 mln fans op Deezer"))
             XCTAssertTrue(nlFacts.contains("Supertramp"))
             XCTAssertTrue(nlFacts.contains("AIR Studios, Montserrat"))
-            XCTAssertTrue(nlFacts.contains("Good Natured"))
+            XCTAssertTrue(nlFacts.contains("Gemoedelijk"))
             XCTAssertTrue(nlFacts.contains("Gecoverd door: Rod Stewart"))
             let enFacts = bundle.factSentences(dutch: false).joined(separator: " ")
+            XCTAssertTrue(enFacts.contains("Good Natured"))
             XCTAssertTrue(enFacts.contains("Covered by: Rod Stewart"))
 
             let status = try await call("GET", "/api/enrichment/status")
@@ -1061,7 +1063,7 @@ final class ListeningRoomTests: XCTestCase {
         }
     }
 
-    func testDJHostPrioritizesStoryCardsWithin12CardLimit() {
+    func testDJHostPrioritizesStoryCardsWithin8CardLimit() {
         let track = UnifiedTrackMeta(id: "plex::501", title: "Ventura Highway", artist: "America", album: "Homecoming", year: 1972)
         let next = UnifiedTrackMeta(id: "plex::502", title: "Yellow", artist: "Coldplay", album: "Parachutes", year: 2000)
         let facts = DJHost.Facts(sentences: ["Je hoorde dit al 4 keer."])
@@ -1085,9 +1087,10 @@ final class ListeningRoomTests: XCTestCase {
             aiLine: "Korte AI introductie.", style: .warm, track: track, next: next,
             facts: facts, ctx: ctx, dutch: true
         )
-        XCTAssertLessThanOrEqual(cards.count, 12)
+        XCTAssertLessThanOrEqual(cards.count, 8)
         XCTAssertTrue(cards.contains { $0.kind == "story" })
-        XCTAssertTrue(cards.contains { $0.kind == "wiki" })
+        XCTAssertEqual(cards.filter { $0.kind == "album" }.count, 1)
+        XCTAssertEqual(cards.filter { $0.kind == "biography" }.count, 1)
         let libIdx = cards.firstIndex { $0.kind == "library" } ?? Int.max
         let storyIdx = cards.firstIndex { $0.kind == "story" } ?? Int.max
         XCTAssertLessThan(libIdx, storyIdx)
@@ -1230,11 +1233,95 @@ final class ListeningRoomTests: XCTestCase {
         XCTAssertTrue(nlCards.contains { $0.kind == "album" && $0.text.lowercased().contains("debuutalbum") })
         XCTAssertTrue(nlCards.contains { $0.kind == "connections" && $0.text.contains("Gesampled in: Someone to Call My Lover door Janet Jackson") })
         XCTAssertTrue(nlCards.contains { $0.kind == "release" && $0.text.contains("Rhino Records") && !$0.text.contains("(2)") })
-        XCTAssertTrue(nlCards.contains { $0.kind == "credits" && $0.text.contains("Kansas") && $0.text.contains("Andrea Wright") && !$0.text.contains("(2)") })
-        XCTAssertTrue(nlCards.contains { $0.kind == "mood" && $0.text.contains("Dreamy") })
+        XCTAssertTrue(nlCards.contains { $0.kind == "album_credits" && $0.text.contains("Kansas") && $0.text.contains("Andrea Wright") && !$0.text.contains("(2)") })
+        XCTAssertTrue(nlCards.contains { $0.kind == "mood" && $0.text.contains("Dromerig") })
 
         let noAlbCards = noAlbDateBundle.factCards(dutch: true)
         XCTAssertTrue(noAlbCards.contains { $0.kind == "recording" && $0.text.contains("op 4 november 1972") })
+    }
+
+    func testDJHostEliminatesDuplicateAlbumArtistAndCreditOverlap() {
+        let track = UnifiedTrackMeta(id: "plex::701", title: "Yellow", artist: "Coldplay", album: "Parachutes", year: 2000)
+        let facts = DJHost.Facts(sentences: ["Je hoorde dit al 17 keer."])
+        let meta: [EnrichedFactCard] = [
+            EnrichedFactCard(tag: "Artiest", source: "MusicBrainz", text: "Coldplay komt uit Londen (sinds 1996).", kind: "artist"),
+            EnrichedFactCard(tag: "Bezetting", source: "MusicBrainz", text: "Bandleden: Chris Martin, Jonny Buckland, Guy Berryman, Will Champion.", kind: "lineup"),
+            EnrichedFactCard(tag: "Album", source: "MusicBrainz", text: "Trouble Will Find Me was het 6e van 10 studioalbums (verschenen op 17 mei 2013).", kind: "album"),
+            EnrichedFactCard(tag: "Sfeer", source: "TheAudioDB", text: "Sfeer: Dromerig.", kind: "mood"),
+        ]
+        let trivia: [EnrichedFactCard] = [
+            EnrichedFactCard(tag: "Over het album", source: "TheAudioDB",
+                             text: "Trouble Will Find Me is a rich sixth studio album released in 2013 with distinct arrangements and warm analog textures.", kind: "album"),
+            EnrichedFactCard(tag: "Biografie", source: "TheAudioDB",
+                             text: "Coldplay is a British rock band formed in London in 1996 by Chris Martin, Jonny Buckland, Guy Berryman, and Will Champion.", kind: "biography"),
+        ]
+        let ctx = DJHost.TrackContext(
+            albumNote: "Trouble Will Find Me is a 2013 album with guest singers and intricate arrangements recorded in New York.",
+            artistNote: "Coldplay werd in 1996 opgericht in Londen door Chris Martin en Jonny Buckland.",
+            factCards: meta,
+            triviaCards: trivia
+        )
+        let cards = DJHost.buildCards(aiLine: nil, style: .facts, track: track, facts: facts, ctx: ctx, dutch: true)
+        XCTAssertLessThanOrEqual(cards.count, 8)
+        XCTAssertEqual(cards.filter { $0.kind == "album" }.count, 1)
+        XCTAssertEqual(cards.filter { $0.kind == "biography" }.count, 1)
+        XCTAssertFalse(cards.contains { $0.kind == "artist" })
+        XCTAssertFalse(cards.contains { $0.kind == "lineup" })
+        XCTAssertTrue(cards.contains { $0.kind == "mood" })
+    }
+
+    func testEnrichedFactCardsTranslateMoodsCreditRolesAndPlacesToDutch() {
+        let bundle = EnrichedFactBundle(
+            artist: ArtistEnrichment(artistKey: "the national", artistName: "The National", area: "London", beginYear: 1999, audiodbMood: "Sad"),
+            album: AlbumEnrichment(
+                albumKey: "the national|trouble", artistName: "The National", albumTitle: "Trouble",
+                discogsReleaseID: 44, discogsLabel: "4AD", discogsCountry: "Europe",
+                discogsStyles: ["Indie Rock"],
+                discogsCredits: ["Producer: Bryce Dessner", "Mixed By: Craig Silvey", "Engineer [Assistant]: Andrea Wright (2)"]
+            ),
+            song: SongEnrichment(
+                songKey: "the national|salt", artistName: "The National", songTitle: "Salt",
+                geniusSongID: 55, geniusProducers: ["Bryce Dessner"]
+            )
+        )
+        let cards = bundle.factCards(dutch: true)
+        XCTAssertTrue(cards.contains { $0.kind == "artist" && $0.text.contains("Londen") })
+        XCTAssertTrue(cards.contains { $0.kind == "release" && $0.text.contains("Europa") })
+        XCTAssertTrue(cards.contains { $0.kind == "mood" && $0.text.contains("Weemoedig") })
+        let creditText = cards.first { $0.kind == "album_credits" }?.text ?? ""
+        XCTAssertFalse(creditText.contains("Bryce Dessner"))
+        XCTAssertTrue(creditText.contains("Mix: Craig Silvey"))
+        XCTAssertTrue(creditText.contains("Assistent-technicus: Andrea Wright"))
+        XCTAssertFalse(creditText.contains("(2)"))
+    }
+
+    func testEditorialTranslatorCachesAndTranslatesNonDutchDJHostCards() async {
+        XCTAssertTrue(EditorialTranslator.isDutch("Dit album werd in 1996 uitgebracht in Londen en geschreven door de zanger."))
+        XCTAssertFalse(EditorialTranslator.isDutch("This song was written in 1972 and recorded at The Record Plant in Los Angeles."))
+        XCTAssertEqual(EditorialTranslator.cacheKey(for: "Hello   world"), EditorialTranslator.cacheKey(for: "Hello world"))
+
+        let host = DJHost(
+            ask: { _, _ in nil },
+            fetchContext: { _, _, _, _ in
+                DJHost.TrackContext(
+                    triviaCards: [
+                        EnrichedFactCard(
+                            tag: "Verhaal",
+                            source: "Genius",
+                            text: "This song was written during a road trip through California in 1972.",
+                            kind: "story",
+                            fullText: "This song was written during a road trip through California in 1972."
+                        ),
+                    ]
+                )
+            }
+        )
+        await host.setTranslate { _, _ in "Dit nummer werd geschreven tijdens een autorit door Californië in 1972." }
+        let track = UnifiedTrackMeta(id: "plex::801", title: "Ventura Highway", artist: "America", album: "Homecoming", year: 1972)
+        let line = await host.line(for: track, after: nil, style: .facts, dutch: true, database: db)
+        let storyCard = line?.cards.first { $0.kind == "story" }
+        XCTAssertEqual(storyCard?.text, "Dit nummer werd geschreven tijdens een autorit door Californië in 1972.")
+        XCTAssertEqual(storyCard?.fullText, "Dit nummer werd geschreven tijdens een autorit door Californië in 1972.")
     }
 
     // MARK: - Starting by itself

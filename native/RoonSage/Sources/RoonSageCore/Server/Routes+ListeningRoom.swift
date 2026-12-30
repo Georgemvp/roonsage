@@ -37,12 +37,18 @@ extension UnifiedAPIRouter {
             let style = query["style"].flatMap(DJHost.Style.init) ?? .facts
             let zoneID = (query["zone"] ?? "default").trimmingCharacters(in: .whitespacesAndNewlines)
             let refresh = query["refresh"] == "1" || query["refresh"] == "true"
+            let dutch: Bool
+            if let rawLang = query["lang"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !rawLang.isEmpty {
+                dutch = (rawLang == "nl")
+            } else {
+                dutch = (SmartMixGenerator.playlistLanguage == "dutch")
+            }
             let line = await host.line(
                 for: resolved,
                 after: prevTrack,
                 before: nextTrack,
                 style: style,
-                dutch: query["lang"] == "nl",
+                dutch: dutch,
                 database: database,
                 zoneID: zoneID.isEmpty ? "default" : zoneID,
                 refresh: refresh
@@ -104,6 +110,8 @@ extension UnifiedAPIRouter {
                 "audiodb_albums": overview.audiodbAlbums,
                 "genius_songs": overview.geniusSongs,
                 "wiki_entries": overview.wikiEntries,
+                "translations_nl": overview.translationsNL,
+                "apple_intelligence_available": EditorialTranslator.isAppleIntelligenceAvailable,
                 "data_bytes": overview.dataBytes,
                 "storage_path": storage.resolvedPath,
                 "storage_configured": storage.configuredPath,

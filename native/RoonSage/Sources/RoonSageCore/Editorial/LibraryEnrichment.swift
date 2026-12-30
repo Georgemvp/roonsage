@@ -445,6 +445,7 @@ public struct EnrichmentOverview: Sendable, Equatable {
     public var audiodbAlbums = 0
     public var geniusSongs = 0
     public var wikiEntries = 0
+    public var translationsNL = 0
     public var dataBytes: Int64 = 0
 }
 
@@ -659,7 +660,7 @@ public struct EnrichedFactBundle: Sendable, Equatable {
         var out: [EnrichedFactCard] = []
 
         if let a = artist {
-            let origin = a.area ?? a.country
+            let origin = (a.area ?? a.country).map { Self.translatePlace($0, dutch: nl) }
             let span: String?
             if let begin = a.beginYear, let end = a.endYear {
                 span = nl ? "actief \(begin)–\(end)" : "active \(begin)–\(end)"
@@ -750,7 +751,7 @@ public struct EnrichedFactBundle: Sendable, Equatable {
                 let milestone: String
                 if num == 1 {
                     milestone = nl
-                        ? "debuutalbum — het 1e van \(total) studioalbums"
+                        ? "het debuutalbum (1e van \(total) studioalbums)"
                         : "debut album — the 1st of \(total) studio albums"
                 } else if num == total, total > 1, artist?.endYear != nil {
                     milestone = nl
@@ -782,7 +783,7 @@ public struct EnrichedFactBundle: Sendable, Equatable {
                 var parts: [String] = []
                 if let rawLabel = alb.discogsLabel, !rawLabel.isEmpty {
                     let label = DiscogsClient.stripDisambiguationSuffix(rawLabel)
-                    let countrySuffix = alb.discogsCountry.map { " (\($0))" } ?? ""
+                    let countrySuffix = alb.discogsCountry.map { " (\(Self.translatePlace($0, dutch: nl)))" } ?? ""
                     parts.append(nl ? "Uitgebracht op \(label)\(countrySuffix)" : "Released on \(label)\(countrySuffix)")
                 }
                 if !alb.discogsStyles.isEmpty {
@@ -794,12 +795,27 @@ public struct EnrichedFactBundle: Sendable, Equatable {
                                             kind: "release", url: dcURL))
             }
             if !alb.discogsCredits.isEmpty {
-                let joined = alb.discogsCredits.prefix(3)
-                    .map { DiscogsClient.stripDisambiguationSuffix($0) }
-                    .joined(separator: ", ")
-                out.append(EnrichedFactCard(tag: nl ? "Albumcredits" : "Album credits", source: "Discogs",
-                                            text: "Credits: \(joined).",
-                                            kind: "credits", url: dcURL))
+                let alreadyCredited = Set(
+                    ((song?.geniusWriters ?? []) + (song?.geniusProducers ?? []))
+                        .map { TrackIdentity.normalise($0) }
+                        .filter { !$0.isEmpty }
+                )
+                let uniqueCredits = alb.discogsCredits.compactMap { entry -> String? in
+                    let stripped = DiscogsClient.stripDisambiguationSuffix(entry)
+                    if let colon = stripped.firstIndex(of: ":") {
+                        let person = TrackIdentity.normalise(String(stripped[stripped.index(after: colon)...]))
+                        if !person.isEmpty, alreadyCredited.contains(person) {
+                            return nil
+                        }
+                    }
+                    return Self.translateCreditEntry(stripped, dutch: nl)
+                }
+                if !uniqueCredits.isEmpty {
+                    let joined = uniqueCredits.prefix(3).joined(separator: ", ")
+                    out.append(EnrichedFactCard(tag: nl ? "Albumcredits" : "Album credits", source: "Discogs",
+                                                text: "Credits: \(joined).",
+                                                kind: "album_credits", url: dcURL))
+                }
             }
         }
 
@@ -812,14 +828,16 @@ public struct EnrichedFactBundle: Sendable, Equatable {
                                         kind: "lineup", url: mbArtistURL))
         }
 
-        let moodStyleParts = [album?.audiodbMood ?? artist?.audiodbMood, album?.audiodbStyle ?? artist?.audiodbStyle]
-            .compactMap { $0 }.filter { !$0.isEmpty }
+        let rawMood = album?.audiodbMood ?? artist?.audiodbMood
+        let localizedMood = rawMood.flatMap { $0.isEmpty ? nil : Self.translateMood($0, dutch: nl) }
+        let rawStyle = album?.audiodbStyle ?? artist?.audiodbStyle
+        let moodStyleParts = [localizedMood, rawStyle].compactMap { $0 }.filter { !$0.isEmpty }
         if !moodStyleParts.isEmpty, album?.discogsStyles.isEmpty ?? true {
             let joined = moodStyleParts.joined(separator: " · ")
             out.append(EnrichedFactCard(tag: nl ? "Sfeer & stijl" : "Mood & style", source: "TheAudioDB",
                                         text: nl ? "Sfeer & stijl: \(joined)." : "Mood & style: \(joined).",
                                         kind: "mood"))
-        } else if let mood = album?.audiodbMood ?? artist?.audiodbMood, !mood.isEmpty {
+        } else if let mood = localizedMood {
             out.append(EnrichedFactCard(tag: nl ? "Sfeer" : "Mood", source: "TheAudioDB",
                                         text: nl ? "Sfeer: \(mood)." : "Mood: \(mood).",
                                         kind: "mood"))
@@ -943,6 +961,100 @@ public struct EnrichedFactBundle: Sendable, Equatable {
             return nl ? "\(k).000" : "\(k)k"
         }
         return String(n)
+    }
+
+    static func translateMood(_ raw: String, dutch nl: Bool) -> String {
+        guard nl else { return raw }
+        let map: [String: String] = [
+            "good natured": "Gemoedelijk", "happy": "Vrolijk", "energetic": "Energiek",
+            "gritty": "Rauw", "excitable": "Opzwepend", "dreamy": "Dromerig",
+            "relaxed": "Ontspannen", "rousing": "Meeslepend", "passionate": "Gepassioneerd",
+            "cheerful": "Opgewekt", "quirky": "Eigenzinnig", "gentle": "Zacht",
+            "moody": "Sfeervol & donker", "enlightened": "Verhelderend", "carefree": "Zorgeloos",
+            "in love": "Verliefd", "bittersweet": "Bitterzoet", "angry": "Fel",
+            "smooth": "Soepel", "high": "Euforisch", "reflective": "Beschouwend",
+            "intense": "Intens", "epic": "Episch", "philosophical": "Filosofisch",
+            "poignant": "Aangrijpend", "hypnotic": "Hypnotisch", "intimate": "Intiem",
+            "fun": "Speels", "weird": "Bizar", "confrontational": "Confronterend",
+            "political": "Politiek", "sophisticated": "Verfijnd", "sad": "Weemoedig",
+            "boisterous": "Uitbundig", "troubled": "Onrustig", "party": "Feestelijk",
+            "provocative": "Uitdagend", "needy": "Kwetsbaar", "theatrical": "Theatraal",
+            "trippy": "Psychedelisch", "melancholic": "Melancholisch", "calm": "Kalm",
+            "dark": "Donker", "uplifting": "Opbeurend", "romantic": "Romantisch",
+            "nostalgic": "Nostalgisch", "aggressive": "Agressief", "mellow": "Zwoel",
+            "wistful": "Mijmerend", "playful": "Speels", "spiritual": "Spiritueel",
+            "anxious": "Onrustig", "earnest": "Oprecht", "warm": "Warm",
+        ]
+        return map[raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] ?? raw
+    }
+
+    static func translateCreditEntry(_ raw: String, dutch nl: Bool) -> String {
+        let stripped = DiscogsClient.stripDisambiguationSuffix(raw)
+        guard nl, let colon = stripped.firstIndex(of: ":") else { return stripped }
+        let roleRaw = stripped[..<colon].trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = stripped[stripped.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        let roleMap: [String: String] = [
+            "producer": "Productie",
+            "producer [produced by]": "Productie",
+            "co-producer": "Co-productie",
+            "executive-producer": "Uitvoerend producent",
+            "compilation producer": "Samenstelling",
+            "mixed by": "Mix",
+            "mixed by [assistant]": "Assistent-mix",
+            "mixed by [assisted by]": "Assistent-mix",
+            "recorded by": "Opname",
+            "recorded by, mixed by": "Opname & mix",
+            "mixed by, mastered by": "Mix & mastering",
+            "mastered by": "Mastering",
+            "written-by": "Tekst & muziek",
+            "written-by, producer": "Geschreven & geproduceerd door",
+            "engineer": "Geluidstechniek",
+            "engineer [engineered by]": "Geluidstechniek",
+            "engineer [assistant]": "Assistent-technicus",
+            "engineer [assistant engineer]": "Assistent-technicus",
+            "engineer [assistant engineers]": "Assistent-technicus",
+            "engineer [assisted by]": "Assistent-technicus",
+            "engineer [second]": "Assistent-technicus",
+            "engineer [additional]": "Aanvullende techniek",
+            "engineer [additional engineering]": "Aanvullende techniek",
+            "engineer [additional engineering by]": "Aanvullende techniek",
+            "engineer [recording]": "Opnametechnicus",
+            "engineer [recording engineer]": "Opnametechnicus",
+            "producer, mixed by": "Productie & mix",
+            "producer, engineer": "Productie & techniek",
+            "engineer, mixed by": "Techniek & mix",
+            "arranged by, producer": "Arrangement & productie",
+            "producer, arranged by": "Arrangement & productie",
+        ]
+        let translated = roleMap[roleRaw.lowercased()] ?? roleRaw
+        return "\(translated): \(name)"
+    }
+
+    static func translatePlace(_ raw: String, dutch nl: Bool) -> String {
+        guard nl else { return raw }
+        let map: [String: String] = [
+            "us": "VS", "usa": "VS", "united states": "VS",
+            "uk": "VK", "united kingdom": "VK", "gb": "VK",
+            "europe": "Europa", "uk & europe": "VK & Europa", "uk, europe & us": "VK, Europa & VS",
+            "germany": "Duitsland", "de": "Duitsland",
+            "france": "Frankrijk", "fr": "Frankrijk",
+            "netherlands": "Nederland", "nl": "Nederland",
+            "belgium": "België", "be": "België",
+            "italy": "Italië", "it": "Italië",
+            "spain": "Spanje", "es": "Spanje",
+            "sweden": "Zweden", "se": "Zweden",
+            "norway": "Noorwegen", "no": "Noorwegen",
+            "denmark": "Denemarken", "dk": "Denemarken",
+            "switzerland": "Zwitserland", "ch": "Zwitserland",
+            "austria": "Oostenrijk", "at": "Oostenrijk",
+            "australia": "Australië", "au": "Australië",
+            "canada": "Canada", "ireland": "Ierland", "japan": "Japan",
+            "worldwide": "Wereldwijd",
+            "london": "Londen", "paris": "Parijs", "berlin": "Berlijn",
+            "vienna": "Wenen", "brussels": "Brussel", "copenhagen": "Kopenhagen",
+            "lisbon": "Lissabon", "athens": "Athene", "rome": "Rome",
+        ]
+        return map[raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] ?? raw
     }
 
     private static func formatRelation(_ raw: String, dutch nl: Bool) -> String {
@@ -1398,7 +1510,8 @@ extension DatabaseManager {
             stats.audiodbArtists = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM artist_enrichment WHERE audiodb_fetched_at IS NOT NULL AND (audiodb_bio_nl IS NOT NULL OR audiodb_bio_en IS NOT NULL OR audiodb_style IS NOT NULL)") ?? 0
             stats.audiodbAlbums = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM album_enrichment WHERE audiodb_fetched_at IS NOT NULL AND (audiodb_description IS NOT NULL OR audiodb_style IS NOT NULL)") ?? 0
             stats.geniusSongs = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM song_enrichment WHERE genius_song_id IS NOT NULL") ?? 0
-            stats.wikiEntries = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM editorial_cache WHERE entity_type LIKE 'dj_%' AND body IS NOT NULL") ?? 0
+            stats.wikiEntries = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM editorial_cache WHERE entity_type LIKE 'dj_%' AND entity_type != 'dj_tr_nl' AND body IS NOT NULL") ?? 0
+            stats.translationsNL = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM editorial_cache WHERE entity_type = 'dj_tr_nl' AND body IS NOT NULL") ?? 0
             stats.dataBytes = Self.enrichmentDataBytes(in: db)
             return stats
         } ?? EnrichmentOverview()
@@ -1990,6 +2103,18 @@ public enum LibraryEnricher {
                                                          database: database, maxAgeDays: activeConfig.ttlDays)
                 if gotWiki { sources.append("Wiki") }
             }
+            if dutch, EditorialTranslator.isAppleIntelligenceAvailable {
+                let bundle = await enrich(track: dummy, dutch: true, database: database, config: activeConfig, interactive: false)
+                let pending = [
+                    bundle.album?.discogsNotes,
+                    bundle.album?.audiodbDescription,
+                    bundle.artist?.audiodbBioNL == nil ? bundle.artist?.audiodbBioEN : nil,
+                ].compactMap { $0 }
+                if !pending.isEmpty {
+                    let translated = await EditorialTranslator.shared.translateAllToDutch(pending, database: database, allowCloudFallback: false)
+                    if !translated.isEmpty { sources.append("NL") }
+                }
+            }
             await LibraryEnricherStatus.shared.recordCompleted(target: label, sources: sources)
             done += 1
         }
@@ -2004,6 +2129,13 @@ public enum LibraryEnricher {
                 let gotSongWiki = await DJHost.warmSongWikipedia(artist: artist, title: title, dutch: dutch,
                                                                  database: database, maxAgeDays: activeConfig.ttlDays)
                 if gotSongWiki { sources.append("Wiki") }
+            }
+            if dutch, EditorialTranslator.isAppleIntelligenceAvailable {
+                let bundle = await enrich(track: meta, dutch: true, database: database, config: activeConfig, interactive: false)
+                if let story = bundle.song?.geniusDescription,
+                   await EditorialTranslator.shared.translateToDutch(story, database: database, allowCloudFallback: false) != nil {
+                    sources.append("NL")
+                }
             }
             await LibraryEnricherStatus.shared.recordCompleted(target: label, sources: sources)
             done += 1
