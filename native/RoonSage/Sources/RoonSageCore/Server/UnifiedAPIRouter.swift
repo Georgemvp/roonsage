@@ -53,6 +53,12 @@ public final class UnifiedAPIRouter: Sendable {
         jsonResponse(["detail": message, "error": message], status: status)
     }
 
+    /// Runs a delete and says "deleted" only when it was.
+    static func deleted(_ extra: [String: Any] = [:], _ delete: () async throws -> Void) async -> (String, Data, String) {
+        do { try await delete() } catch { return errorResponse("500 Internal Server Error", error.localizedDescription) }
+        return jsonResponse(extra.merging(["deleted": true]) { _, new in new })
+    }
+
     public static func queryParams(from target: String) -> [String: String] {
         guard let q = target.split(separator: "?", maxSplits: 1).dropFirst().first else { return [:] }
         var out: [String: String] = [:]
@@ -231,6 +237,10 @@ public final class UnifiedAPIRouter: Sendable {
                 guard let ai = Self.aiSettings(from: d) else {
                     return Self.errorResponse("400 Bad Request", "Enter the API key again to use another AI server address.")
                 }
+                let soulSync = SoulSyncKeyBinding.check(d)
+                guard soulSync.allowed else {
+                    return Self.errorResponse("400 Bad Request", "Enter the SoulSync API key again to use another address.")
+                }
                 if let persona = d["dj_host_persona"] as? String {
                     DJHost.customPersona = persona
                     await host.clearCache()
@@ -253,6 +263,7 @@ public final class UnifiedAPIRouter: Sendable {
                 if let ssURL = d["soulsync_url"] as? String {
                     UserDefaults.standard.set(ssURL.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "soulsync_url")
                 }
+                if let origin = soulSync.origin { SoulSyncKeyBinding.origin = origin }
                 if let ssKey = d["soulsync_api_key"] as? String {
                     let trimmed = ssKey.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty { KeychainStore.save(key: "soulsync_api_key", value: trimmed) }
@@ -307,7 +318,12 @@ public final class UnifiedAPIRouter: Sendable {
                         } catch {
                             return Self.errorResponse("400 Bad Request", "Cannot use enrichment storage path: \(error.localizedDescription)")
                         }
-                        _ = try? await EnrichmentStore.shared.migrate(from: enrich.storagePath, to: trimmed, libraryDB: database)
+                        // Switching without the data would look like everything collected so far is gone.
+                        do {
+                            _ = try await EnrichmentStore.shared.migrate(from: enrich.storagePath, to: trimmed, libraryDB: database)
+                        } catch {
+                            return Self.errorResponse("500 Internal Server Error", "The enrichment data could not be copied, so the old location stays in use: \(error.localizedDescription)")
+                        }
                         enrich.storagePath = trimmed
                         enrichChanged = true
                     }
@@ -457,7 +473,7 @@ public final class UnifiedAPIRouter: Sendable {
                     startID: startKey, endID: endKey, count: max(3, min(80, count)),
                     pool: pool, matrix: matrix, tasteBonus: bonuses, banned: banned
                 )
-                let isDutch = SmartMixGenerator.playlistLanguage.lowercased() == "dutch"
+                let isDutch = SmartMixGenerator.isDutch
                 let reasons = JourneyEngine.stepReasons(tracks: pathTracks, dutch: isDutch)
                 let title = "Van \(pathTracks.first?.title ?? "") naar \(pathTracks.last?.title ?? "")"
                 let narrative = isDutch

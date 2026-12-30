@@ -330,7 +330,8 @@ public actor EditorialTranslator {
         guard input.totalPlays > 0 else { return nil }
         let lang = dutch ? "nl" : "en"
         let firstArtist = input.topArtists.first?.name.lowercased() ?? ""
-        let key = "\(input.year)|\(input.totalPlays / 25)|\(firstArtist)"
+        // v2: stories from before `YearStoryGuard` may pair numbers wrongly.
+        let key = "v2|\(input.year)|\(input.totalPlays / 25)|\(firstArtist)"
         if !refresh, let cached = await cachedCodable(
             YearStory.self,
             entityType: "ai_year_story",
@@ -347,7 +348,7 @@ public actor EditorialTranslator {
         if story == nil {
             story = await Self.generateYearStoryCloud(input, dutch: dutch)
         }
-        guard let story else { return nil }
+        guard let story = story.map({ YearStoryGuard.apply($0, input: input, dutch: dutch) }) else { return nil }
         await saveCodable(story, entityType: "ai_year_story", entityKey: key, kind: lang, source: story.source, database: database)
         return story
     }
@@ -531,14 +532,14 @@ public actor EditorialTranslator {
         let biggest = input.biggestDay.map { "\($0.date) (\($0.count) plays)" } ?? "none"
         return """
             Year: \(input.year)
-            Total plays: \(input.totalPlays) (approx. \(input.hours) hours)
-            Distinct artists: \(input.distinctArtists), distinct tracks: \(input.distinctTracks)
+            Whole year, all music together: \(input.totalPlays) plays, approx. \(input.hours) hours, \(input.distinctArtists) different artists, \(input.distinctTracks) different tracks
             Longest streak: \(input.longestStreak) days
             Peak listening hour: \(input.peakHour):00
             Biggest day: \(biggest)
-            Top artists: \(artists)
-            Top tracks: \(tracks)
-            Top genres: \(genres)
+            Top artists (plays of that artist): \(artists)
+            Top tracks (plays of that track): \(tracks)
+            Top genres (plays in that genre): \(genres)
+            Never put a whole-year number in a sentence about one artist, track or genre.
             """
     }
 

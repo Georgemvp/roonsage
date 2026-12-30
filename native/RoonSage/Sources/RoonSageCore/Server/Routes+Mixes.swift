@@ -161,8 +161,7 @@ extension UnifiedAPIRouter {
                     requestJSON: row.requestJSON, trackCount: row.trackCount, artKey: row.artKey, createdAt: row.createdAt))
             }
             if method == "DELETE" {
-                try? await database.deleteMixResult(id: id)
-                return Self.jsonResponse(["deleted": true])
+                return await Self.deleted { try await database.deleteMixResult(id: id) }
             }
         }
 
@@ -224,8 +223,7 @@ extension UnifiedAPIRouter {
         }
         if method == "DELETE", path.hasPrefix("/api/presets/") {
             let id = String(path.dropFirst("/api/presets/".count))
-            try? await database.deleteMixPreset(id: id)
-            return Self.jsonResponse(["deleted": true])
+            return await Self.deleted { try await database.deleteMixPreset(id: id) }
         }
 
         // Genre groups
@@ -243,7 +241,9 @@ extension UnifiedAPIRouter {
             if method == "POST" {
                 let d = Self.parseJSONBody(body)
                 if let groups = d["groups"] as? [String: [String]] {
-                    try? await database.replaceGenreGroups(groups)
+                    do { try await database.replaceGenreGroups(groups) } catch {
+                        return Self.errorResponse("500 Internal Server Error", error.localizedDescription)
+                    }
                     return Self.jsonResponse(["ok": true, "groups": groups])
                 }
                 return Self.errorResponse("400 Bad Request", "groups dict required")

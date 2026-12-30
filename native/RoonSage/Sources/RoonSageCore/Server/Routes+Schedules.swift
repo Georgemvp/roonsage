@@ -100,6 +100,12 @@ extension UnifiedAPIRouter {
                         return Self.errorResponse("404 Not Found", "Schedule not found")
                     }
                     let d = Self.parseJSONBody(body)
+                    // Before anything changes: the rename below also reaches Plex and Roon.
+                    guard Self.validTime(frequency: d["frequency"] as? String ?? sched.frequency,
+                                         hour: d["hour"] as? Int ?? sched.hour,
+                                         weekday: d["weekday"] as? Int ?? sched.weekday) else {
+                        return Self.errorResponse("400 Bad Request", "Dit tijdstip kan niet.")
+                    }
                     if let t = d["playlist_title"] as? String, !t.isEmpty {
                         if t != sched.playlistTitle {
                             RoonM3U8Exporter.renamePlaylist(old: sched.playlistTitle, new: t)
@@ -131,7 +137,9 @@ extension UnifiedAPIRouter {
                         from: MixScheduler.nextRunAt(frequency: sched.frequency, hour: sched.hour,
                                                      weekday: sched.weekday, timeZoneIdentifier: sched.timezone)
                     )
-                    try? await database.upsertScheduledMix(sched)
+                    do { try await database.upsertScheduledMix(sched) } catch {
+                        return Self.errorResponse("500 Internal Server Error", error.localizedDescription)
+                    }
                     return Self.jsonResponse(await scheduleDict(sched))
                 }
                 if method == "DELETE" {
@@ -151,8 +159,7 @@ extension UnifiedAPIRouter {
                             }
                         }
                     }
-                    try? await database.deleteScheduledMix(id: id)
-                    return Self.jsonResponse(["deleted": true])
+                    return await Self.deleted { try await database.deleteScheduledMix(id: id) }
                 }
             }
 
@@ -197,6 +204,10 @@ extension UnifiedAPIRouter {
             }
         }
         return nil
+    }
+
+    static func validTime(frequency: String, hour: Int, weekday: Int) -> Bool {
+        ["daily", "weekly", "dayparts"].contains(frequency) && (0...23).contains(hour) && (0...6).contains(weekday)
     }
 
     private static func timezone(_ d: [String: Any]) -> String? {
@@ -251,7 +262,7 @@ extension UnifiedAPIRouter {
         }
         let reqJSON = (try? JSONSerialization.data(withJSONObject: reqObj)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         let freq = (d["frequency"] as? String) ?? "daily", hour = (d["hour"] as? Int) ?? 6, wd = (d["weekday"] as? Int) ?? 0
-        guard ["daily", "weekly", "dayparts"].contains(freq), (0...23).contains(hour), (0...6).contains(wd) else {
+        guard Self.validTime(frequency: freq, hour: hour, weekday: wd) else {
             return Self.errorResponse("400 Bad Request", "Dit tijdstip kan niet.")
         }
         let tz = Self.timezone(d) ?? TimeZone.current.identifier

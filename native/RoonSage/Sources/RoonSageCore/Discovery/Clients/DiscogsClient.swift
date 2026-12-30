@@ -132,7 +132,7 @@ public actor DiscogsClient {
 
         let labels = detail["labels"] as? [[String: Any]] ?? []
         let rawLabel = (labels.first { ($0["entity_type"] as? String) == "1" } ?? labels.first)?["name"] as? String
-        let primaryLabel = rawLabel.map { Self.stripDisambiguationSuffix($0) }
+        let primaryLabel = Self.realLabel(rawLabel)
         let country = (detail["country"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let year = (detail["year"] as? Int).flatMap { $0 > 1900 ? $0 : nil }
         let styles = Array(((detail["styles"] as? [String]) ?? []).filter { !$0.isEmpty }.prefix(5))
@@ -166,6 +166,18 @@ public actor DiscogsClient {
     }
 
     /// Removes Discogs numeric disambiguation suffixes like `"Andrea Wright (2)"` -> `"Andrea Wright"`.
+    /// A label name worth showing. "Not On Label" is how Discogs writes that there is none, and so is "[no label]" at
+    /// MusicBrainz; both also occur with the artist behind it ("Not On Label (TYuS Self-released)").
+    public nonisolated static func realLabel(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let name = stripDisambiguationSuffix(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = name.lowercased()
+        if name.isEmpty || lower.hasPrefix("not on label") || ["[no label]", "no label", "none", "unknown", "[unknown]"].contains(lower) {
+            return nil
+        }
+        return name
+    }
+
     public nonisolated static func stripDisambiguationSuffix(_ name: String) -> String {
         name.replacingOccurrences(of: #"\s+\(\d+\)$"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)

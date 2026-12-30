@@ -1398,9 +1398,15 @@ public final class LibraryShareServer: @unchecked Sendable {
         return parts.count == 5 && route.hasPrefix("/system/tasks/") && !parts[3].isEmpty && parts[4] == "run" ? route : nil
     }
 
+    /// Requests that change or remove what the owner set up. Playing music, votes and making a mix are not among them.
     static func isManagement(method: String, path: String) -> Bool {
+        // Destination addresses are secrets themselves (an ntfy topic, a webhook with a key), so reading counts too.
+        if path.hasPrefix("/system/notifications") { return true }
         guard method != "GET", method != "HEAD" else { return false }
-        return path == "/api/config" || path == "/api/analyzer/action" || path.hasPrefix("/api/analyzer/devices/")
+        if path == "/api/config" || path == "/api/analyzer/action" || path.hasPrefix("/api/analyzer/devices/") { return true }
+        if ["/api/schedules", "/api/history/import", "/api/analyzer/health-fix", "/api/genres/groups"].contains(path) { return true }
+        if path.hasPrefix("/api/schedules/") { return !path.hasSuffix("/run") }
+        return method == "DELETE" && path.hasPrefix("/api/")
     }
 
     /// The token gate, shared by `route` and the `/events` stream (which cannot go
@@ -1414,7 +1420,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         // GET without the body, so gating it while GET is open only made
         // `curl -I` return 401 on an otherwise-public route.
         let readOnly = method == "GET" || method == "HEAD"
-        let sensitive = path.hasPrefix("/settings") || !readOnly
+        let sensitive = path.hasPrefix("/settings") || path.hasPrefix("/system/notifications") || !readOnly
 
         // CSRF hardening (matching MacStatus nginx policy): reject cross-site mutating
         // browser requests immediately, even from loopback or trusted home networks.
@@ -1548,9 +1554,13 @@ public final class LibraryShareServer: @unchecked Sendable {
         }
 
         if method == "POST", path.hasPrefix("/command") {
-            let ok = await RoonClient.shared.runRemoteCommandData(body)
-            return ok ? ("200 OK", Data("{\"ok\":true}".utf8), "application/json")
-                      : ("400 Bad Request", Data("bad command".utf8), "text/plain")
+            switch await RoonClient.shared.runRemoteCommandData(body) {
+            case .done: return ("200 OK", Data("{\"ok\":true}".utf8), "application/json")
+            case .malformed: return ("400 Bad Request", Data("bad command".utf8), "text/plain")
+            case .failed(let why):
+                let answer = (try? JSONEncoder().encode(CommandFailure(error: why))) ?? Data("{\"ok\":false}".utf8)
+                return ("502 Bad Gateway", answer, "application/json")
+            }
         }
 
         // Unified /api/* router (MediaSage + MacStatus + Sonic/DJ + Analyzer)
@@ -1932,7 +1942,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         }
         if method == "POST", path == "/system/notifications" {
             guard let dest = try? JSONDecoder().decode(NotificationDestination.self, from: body),
-                  !dest.url.isEmpty else {
+                  dest.hasValidURL else {
                 return ("400 Bad Request", Data("bad destination".utf8), "text/plain")
             }
             await NotificationService.shared.upsert(dest)

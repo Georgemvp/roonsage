@@ -222,7 +222,7 @@ public enum ListeningRoomJobs {
             }
             await TaskScheduler.shared.register(name: "dj-translate-backlog", title: "Muziekverhalen vertalen", interval: 6 * 3600, initialDelay: 90) {
                 guard let (db, _) = await current(),
-                      SmartMixGenerator.playlistLanguage == "dutch",
+                      SmartMixGenerator.isDutch,
                       EditorialTranslator.isAppleIntelligenceAvailable else { return .skipped }
                 return await EditorialTranslator.shared.translateBacklogBatch(database: db, limit: 15) > 0 ? .retry(after: 90) : .retry(after: 6 * 3600)
             }

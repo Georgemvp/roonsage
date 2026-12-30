@@ -268,7 +268,8 @@ public actor DJHost {
         let lyricTheme = await database.trackLyricTheme(matchKey: matchKey)
         let themeSummary = dutch ? (lyricTheme?.summaryNL ?? lyricTheme?.summaryEN) : (lyricTheme?.summaryEN ?? lyricTheme?.summaryNL)
         return TrackContext(
-            label: meta.label ?? bundle.album?.discogsLabel ?? bundle.album?.audiodbLabel ?? bundle.artist?.audiodbLabel,
+            label: DiscogsClient.realLabel(meta.label) ?? DiscogsClient.realLabel(bundle.album?.discogsLabel)
+                ?? DiscogsClient.realLabel(bundle.album?.audiodbLabel) ?? DiscogsClient.realLabel(bundle.artist?.audiodbLabel),
             genres: meta.genres,
             songNote: songRes?.0,
             albumNote: albumRes?.0,
@@ -519,7 +520,7 @@ public actor DJHost {
         let hourBucket = style == .auto ? String(Calendar.current.component(.hour, from: now) / 2) : ""
         let key = [
             track.id, previous?.id ?? "", next?.id ?? "", style.rawValue, hourBucket,
-            dutch ? "nl" : "en", String(day), "v10", tag, hostCfgTag, personaTag,
+            dutch ? "nl" : "en", String(day), "v11", tag, hostCfgTag, personaTag,
         ].joined(separator: "|")
         let previousText = lines[key]?.text
         if !refresh {

@@ -106,25 +106,21 @@ extension DatabaseManager {
     }
 
     /// "Op deze dag": plays from THIS calendar day (month + day) in earlier years —
-    /// a genuine look back, so the current year is excluded. Month/day are matched
-    /// in UTC to line up with how `played_at` is stored (ISO-8601 Z). Newest play
-    /// first. `now` is injectable so the query is deterministically testable.
+    /// a genuine look back, so the current year is excluded. Days are the
+    /// listener's own (`played_at` is stored in UTC and converted). Newest play first.
+    /// `now` is injectable so the query is deterministically testable.
     public func onThisDay(now: Date = Date(), limit: Int = 100) async throws -> [OnThisDayEntry] {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "UTC") ?? cal.timeZone
-        let c = cal.dateComponents([.year, .month, .day], from: now)
-        let monthDay = String(format: "%02d-%02d", c.month ?? 1, c.day ?? 1)
-        let thisYear = c.year ?? 0
+        let today = ISO8601DateFormatter().string(from: now)
         return try await pool.read { db in
             let rows = try Row.fetchAll(db, sql: """
                 SELECT title, artist, album, played_at,
-                       CAST(strftime('%Y', played_at) AS INTEGER) AS yr
+                       CAST(strftime('%Y', played_at, 'localtime') AS INTEGER) AS yr
                 FROM listening_history
-                WHERE strftime('%m-%d', played_at) = ?
-                  AND CAST(strftime('%Y', played_at) AS INTEGER) < ?
+                WHERE strftime('%m-%d', played_at, 'localtime') = strftime('%m-%d', ?, 'localtime')
+                  AND strftime('%Y', played_at, 'localtime') < strftime('%Y', ?, 'localtime')
                 ORDER BY played_at DESC
                 LIMIT ?
-            """, arguments: [monthDay, thisYear, limit])
+            """, arguments: [today, today, limit])
             return rows.map {
                 OnThisDayEntry(
                     year: $0["yr"]     as Int? ?? 0,
@@ -155,7 +151,7 @@ extension DatabaseManager {
     public func tasteTimeMachine(topPerYear: Int = 5) async throws -> [TastePeriod] {
         let rows = try await pool.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT CAST(strftime('%Y', played_at) AS INTEGER) AS yr, artist, COUNT(*) AS c
+                SELECT CAST(strftime('%Y', played_at, 'localtime') AS INTEGER) AS yr, artist, COUNT(*) AS c
                 FROM listening_history
                 WHERE artist IS NOT NULL AND artist <> ''
                 GROUP BY yr, artist
@@ -470,36 +466,37 @@ extension DatabaseManager {
 
     public func yearInReview(year: Int) async throws -> YearStats {
         try await pool.read { db in
-            let yearStr = "\(year)"
-            let nextStr = "\(year + 1)"
+            // The listener's own year: `played_at` is UTC, so New Year's Eve ends an hour or two off without this.
+            let from = try Self.utcStart(ofLocalYear: year, db)
+            let until = try Self.utcStart(ofLocalYear: year + 1, db)
 
             let totalPlays = try Int.fetchOne(db, sql: """
                 SELECT COUNT(*) FROM listening_history
                 WHERE played_at >= ? AND played_at < ?
-            """, arguments: ["\(yearStr)-01-01", "\(nextStr)-01-01"]) ?? 0
+            """, arguments: [from, until]) ?? 0
 
             let uniqueArtists = try Int.fetchOne(db, sql: """
                 SELECT COUNT(DISTINCT artist) FROM listening_history
                 WHERE played_at >= ? AND played_at < ? AND artist IS NOT NULL
-            """, arguments: ["\(yearStr)-01-01", "\(nextStr)-01-01"]) ?? 0
+            """, arguments: [from, until]) ?? 0
 
             let uniqueTracks = try Int.fetchOne(db, sql: """
                 SELECT COUNT(DISTINCT title) FROM listening_history
                 WHERE played_at >= ? AND played_at < ?
-            """, arguments: ["\(yearStr)-01-01", "\(nextStr)-01-01"]) ?? 0
+            """, arguments: [from, until]) ?? 0
 
             let artistRows = try Row.fetchAll(db, sql: """
                 SELECT artist, COUNT(*) as cnt FROM listening_history
                 WHERE played_at >= ? AND played_at < ? AND artist IS NOT NULL
                 GROUP BY artist ORDER BY cnt DESC LIMIT 8
-            """, arguments: ["\(yearStr)-01-01", "\(nextStr)-01-01"])
+            """, arguments: [from, until])
             let topArtists = artistRows.map { YearArtist(artist: $0["artist"] as String? ?? "", count: $0["cnt"] as Int? ?? 0) }
 
             let trackRows = try Row.fetchAll(db, sql: """
                 SELECT title, artist, COUNT(*) as cnt FROM listening_history
                 WHERE played_at >= ? AND played_at < ?
                 GROUP BY title, artist ORDER BY cnt DESC LIMIT 8
-            """, arguments: ["\(yearStr)-01-01", "\(nextStr)-01-01"])
+            """, arguments: [from, until])
             let topTracks = trackRows.map { YearTrack(
                 title: $0["title"] as String? ?? "",
                 artist: $0["artist"] as String?,
@@ -509,11 +506,11 @@ extension DatabaseManager {
             // Plays per hour of day (0-23)
             var playsByHour = [Int](repeating: 0, count: 24)
             let hourRows = try Row.fetchAll(db, sql: """
-                SELECT CAST(SUBSTR(played_at, 12, 2) AS INTEGER) as hr, COUNT(*) as cnt
+                SELECT CAST(strftime('%H', played_at, 'localtime') AS INTEGER) as hr, COUNT(*) as cnt
                 FROM listening_history
                 WHERE played_at >= ? AND played_at < ?
                 GROUP BY hr
-            """, arguments: ["\(yearStr)-01-01", "\(nextStr)-01-01"])
+            """, arguments: [from, until])
             for row in hourRows {
                 let hr = row["hr"] as Int? ?? 0
                 if hr >= 0 && hr < 24 { playsByHour[hr] = row["cnt"] as Int? ?? 0 }
@@ -524,7 +521,7 @@ extension DatabaseManager {
                 FROM listening_history
                 WHERE played_at >= ? AND played_at < ?
                 ORDER BY played_at ASC LIMIT 1
-            """, arguments: ["\(yearStr)-01-01", "\(nextStr)-01-01"])
+            """, arguments: [from, until])
             let firstListen = firstRow.map {
                 ListenEntry(title: $0["title"] as String? ?? "",
                            artist: $0["artist"],
@@ -535,11 +532,11 @@ extension DatabaseManager {
 
             // Longest streak: count consecutive days with ≥1 listen
             let dayRows = try Row.fetchAll(db, sql: """
-                SELECT DISTINCT SUBSTR(played_at, 1, 10) as day
+                SELECT DISTINCT date(played_at, 'localtime') as day
                 FROM listening_history
                 WHERE played_at >= ? AND played_at < ?
                 ORDER BY day
-            """, arguments: ["\(yearStr)-01-01", "\(nextStr)-01-01"])
+            """, arguments: [from, until])
             let days = dayRows.compactMap { $0["day"] as String? }
             var maxStreak = 0, currentStreak = days.isEmpty ? 0 : 1
             if days.count > 1 {
@@ -566,6 +563,12 @@ extension DatabaseManager {
                 longestStreak: streak
             )
         }
+    }
+
+    /// The moment a calendar year starts here, written the way `played_at` is stored.
+    static func utcStart(ofLocalYear year: Int, _ db: Database) throws -> String {
+        try String.fetchOne(db, sql: "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', ?, 'utc')",
+                            arguments: [String(format: "%04d-01-01 00:00:00", year)]) ?? "\(year)-01-01"
     }
 
     private static func isNextDay(_ a: String, _ b: String) -> Bool {

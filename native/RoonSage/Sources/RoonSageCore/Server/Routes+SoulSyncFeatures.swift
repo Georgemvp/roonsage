@@ -43,8 +43,7 @@ extension UnifiedAPIRouter {
         if method == "DELETE", path.hasPrefix("/api/taste/exclusions/") {
             let rawID = String(path.dropFirst("/api/taste/exclusions/".count))
             let id = rawID.removingPercentEncoding ?? rawID
-            try? await database.deleteTasteExclusion(id: id)
-            return Self.jsonResponse(["deleted": true, "id": id])
+            return await Self.deleted(["id": id]) { try await database.deleteTasteExclusion(id: id) }
         }
 
         // 2. Artist Personal Profile ("Jij & deze artiest") & AI Portrait
@@ -250,8 +249,7 @@ extension UnifiedAPIRouter {
         }
         if method == "DELETE", path.hasPrefix("/api/smart-playlists/") {
             let id = String(path.dropFirst("/api/smart-playlists/".count))
-            try? await database.deleteWebSmartPlaylist(id: id)
-            return Self.jsonResponse(["deleted": true])
+            return await Self.deleted { try await database.deleteWebSmartPlaylist(id: id) }
         }
 
         // 8. Year in Review ("Jouw Jaar") & AI Listening Stories
@@ -428,8 +426,9 @@ extension UnifiedAPIRouter {
         }
         if method == "DELETE", path.hasPrefix("/api/history/import/") {
             let src = String(path.dropFirst("/api/history/import/".count))
-            let deleted = (try? await database.deleteImportedListens(source: src)) ?? 0
-            return Self.jsonResponse(["deleted": deleted, "source": src])
+            do {
+                return Self.jsonResponse(["deleted": try await database.deleteImportedListens(source: src), "source": src])
+            } catch { return Self.errorResponse("500 Internal Server Error", error.localizedDescription) }
         }
 
         // 11. Library Health Inbox
@@ -655,7 +654,7 @@ extension UnifiedAPIRouter {
         if let rawLang = query["lang"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !rawLang.isEmpty {
             return rawLang == "nl"
         }
-        return SmartMixGenerator.playlistLanguage == "dutch"
+        return SmartMixGenerator.isDutch
     }
 
     /// A mood and a genre with all its songs, one version of each. The card shows its best-known songs; every mix is
@@ -818,8 +817,21 @@ extension UnifiedAPIRouter {
             let fa = (a["for_you"] as? Bool) ?? false
             let fb = (b["for_you"] as? Bool) ?? false
             if fa != fb { return fa }
-            return (a["title"] as? String ?? "") < (b["title"] as? String ?? "")
+            return Self.feedDate(a["date"] as? String) > Self.feedDate(b["date"] as? String)
         }
+    }
+
+    /// RSS dates ("Tue, 29 Dec 2026 10:00:00 +0000") and Atom dates; unreadable ones sort last.
+    static func feedDate(_ raw: String?) -> Date {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return .distantPast }
+        if let iso = ISO8601DateFormatter().date(from: raw) { return iso }
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        for pattern in ["EEE, d MMM yyyy HH:mm:ss Z", "EEE, d MMM yyyy HH:mm:ss zzz", "d MMM yyyy HH:mm:ss Z", "EEE, d MMM yyyy HH:mm Z"] {
+            format.dateFormat = pattern
+            if let date = format.date(from: raw) { return date }
+        }
+        return .distantPast
     }
 
     private static func xmlTag(_ name: String, in text: String) -> String? {

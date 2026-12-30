@@ -51,6 +51,12 @@ public struct RemoteCommand: Codable, Sendable {
     public init(_ action: String) { self.action = action }
 }
 
+/// Body of a refused `/command`.
+struct CommandFailure: Codable, Sendable {
+    var ok = false
+    var error: String
+}
+
 @MainActor
 extension RoonClient {
 
@@ -106,37 +112,83 @@ extension RoonClient {
         (try? JSONEncoder().encode(playbackSnapshot(forZone: zone))) ?? Data("{}".utf8)
     }
 
-    /// Decode + run a `/command` body. Returns false on a malformed payload.
-    @discardableResult
-    public func runRemoteCommandData(_ data: Data) async -> Bool {
-        guard let cmd = try? JSONDecoder().decode(RemoteCommand.self, from: data) else { return false }
-        await applyRemoteCommand(cmd)
-        return true
+    /// What became of a `/command`. The client undoes its optimistic update and shows the reason on `failed`.
+    public enum RemoteCommandOutcome: Equatable, Sendable {
+        case done
+        case malformed
+        case failed(String)
+    }
+
+    /// Decode + run a `/command` body.
+    public func runRemoteCommandData(_ data: Data) async -> RemoteCommandOutcome {
+        guard let cmd = try? JSONDecoder().decode(RemoteCommand.self, from: data) else { return .malformed }
+        return await applyRemoteCommand(cmd)
     }
 
     /// Execute a proxied command on the real Roon connection (server side).
-    public func applyRemoteCommand(_ c: RemoteCommand) async {
+    @discardableResult
+    public func applyRemoteCommand(_ c: RemoteCommand) async -> RemoteCommandOutcome {
         Log.info("remote-command '\(c.action)' zone=\(c.zoneID ?? "-") tracks=\(c.tracks?.count ?? 0) (mode=\(controlMode), transport=\(transportService != nil), browse=\(browseService != nil))", category: .network)
+        let sink = ActionErrorSink()
+        let known = await Self.$actionErrorSink.withValue(sink) { await dispatch(c) }
+        guard known else { return .malformed }
+        return sink.message.map(RemoteCommandOutcome.failed) ?? .done
+    }
+
+    /// False when the action is unknown or misses a parameter.
+    private func dispatch(_ c: RemoteCommand) async -> Bool {
         switch c.action {
-        case "playPause":     if let z = c.zoneID { await playPause(zoneID: z) }
-        case "next":          if let z = c.zoneID { await next(zoneID: z) }
-        case "previous":      if let z = c.zoneID { await previous(zoneID: z) }
-        case "seek":          if let z = c.zoneID, let s = c.seconds { await seek(zoneID: z, seconds: s) }
-        case "setVolume":     if let o = c.outputID, let v = c.value { await setVolume(outputID: o, value: v) }
-        case "adjustVolume":  if let o = c.outputID, let d = c.delta { await adjustVolume(outputID: o, delta: d) }
-        case "toggleMute":    if let o = c.outputID, let m = c.muted { await toggleMute(outputID: o, muted: m) }
-        case "setShuffle":    if let z = c.zoneID, let e = c.enabled { await setShuffle(zoneID: z, enabled: e) }
-        case "setRepeat":     if let z = c.zoneID, let m = c.mode { await setRepeat(zoneID: z, mode: m) }
-        case "transferZone":  if let f = c.fromZoneID, let t = c.toZoneID { await transferZone(fromZoneID: f, toZoneID: t) }
-        case "playFromHere":  if let z = c.zoneID, let q = c.queueItemID { await playFromHere(zoneID: z, queueItemID: q) }
-        // Loading a multi-track queue via Roon Browse takes far longer than the
-        // client's command timeout — ack the HTTP request immediately and load
-        // in the background; the client sees the result on its next /playback
-        // poll. (Per-track failures stay server-side, as they did before.)
-        case "curate":        if let z = c.zoneID, let t = c.tracks { Task { await self.curateTracks(t, zoneID: z) } }
-        case "queue":         if let z = c.zoneID, let t = c.tracks { Task { await self.queueTracks(t, next: c.next ?? false, zoneID: z) } }
-        default: break
+        case "playPause", "next", "previous", "curate", "queue", "playFromHere", "seek", "setShuffle", "setRepeat":
+            guard let zone = c.zoneID else { return false }
+            return await dispatch(c, zone: zone)
+        case "setVolume":
+            guard let output = c.outputID, let value = c.value else { return false }
+            await setVolume(outputID: output, value: value)
+        case "adjustVolume":
+            guard let output = c.outputID, let delta = c.delta else { return false }
+            await adjustVolume(outputID: output, delta: delta)
+        case "toggleMute":
+            guard let output = c.outputID, let muted = c.muted else { return false }
+            await toggleMute(outputID: output, muted: muted)
+        case "transferZone":
+            guard let from = c.fromZoneID, let to = c.toZoneID else { return false }
+            await transferZone(fromZoneID: from, toZoneID: to)
+        default:
+            return false
         }
+        return true
+    }
+
+    private func dispatch(_ c: RemoteCommand, zone: String) async -> Bool {
+        switch c.action {
+        case "playPause": await playPause(zoneID: zone)
+        case "next": await next(zoneID: zone)
+        case "previous": await previous(zoneID: zone)
+        case "seek":
+            guard let seconds = c.seconds else { return false }
+            await seek(zoneID: zone, seconds: seconds)
+        case "setShuffle":
+            guard let enabled = c.enabled else { return false }
+            await setShuffle(zoneID: zone, enabled: enabled)
+        case "setRepeat":
+            guard let mode = c.mode else { return false }
+            await setRepeat(zoneID: zone, mode: mode)
+        case "playFromHere":
+            guard let item = c.queueItemID else { return false }
+            await playFromHere(zoneID: zone, queueItemID: item)
+        // The answer waits until the first track plays, so a client hears it when nothing starts. The rest of the
+        // queue takes a second or so per track and goes on in the background.
+        case "curate":
+            guard let tracks = c.tracks else { return false }
+            await startTracks(tracks, zoneID: zone)
+        // Adding has no single moment at which it worked; only a missing connection is known right away.
+        case "queue":
+            guard let tracks = c.tracks else { return false }
+            guard browseService != nil else { await queueTracks(tracks, next: c.next ?? false, zoneID: zone); return true }
+            Task { await self.queueTracks(tracks, next: c.next ?? false, zoneID: zone) }
+        default: return false
+        }
+        return true
     }
 
     // MARK: - Client side (the Mac/iOS apps, .server mode)
@@ -568,10 +620,15 @@ extension RoonClient {
         // (an old server that still blocks the response would otherwise time out
         // mid-load); a truly-down server still fails fast via connection refusal.
         req.timeoutInterval = (command.action == "curate" || command.action == "queue") ? 180 : 8
-        if let (_, resp) = try? await URLSession.shared.data(for: req),
-           (resp as? HTTPURLResponse)?.statusCode == 200 {
+        let answer = try? await URLSession.shared.data(for: req)
+        if (answer?.1 as? HTTPURLResponse)?.statusCode == 200 {
             await pollPlaybackOnce()
             return true
+        }
+        // The server reached Roon but Roon refused: say what it said, not that the server is gone.
+        if let body = answer?.0, let failure = try? JSONDecoder().decode(CommandFailure.self, from: body) {
+            lastActionError = ActionError(message: failure.error)
+            return false
         }
         lastActionError = ActionError(message: CoreStrings.s(
             "core.error.commandFailed", "Commando mislukt — is de RoonSage-server bereikbaar?"))

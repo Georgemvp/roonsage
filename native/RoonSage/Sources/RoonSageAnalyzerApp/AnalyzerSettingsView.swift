@@ -798,7 +798,7 @@ struct AnalyzerSettingsView: View {
         discCooldown = client.discoveryRejectionCooldownDays
         let webPort = UserDefaults.standard.integer(forKey: "unified_web_port")
         unifiedWebPortText = webPort > 0 ? String(webPort) : ""
-        playlistLanguage = SmartMixGenerator.playlistLanguage
+        playlistLanguage = SmartMixGenerator.playlistLanguage.lowercased()
         roonPlaylistDir = RoonM3U8Exporter.playlistDirectory
         listenBrainzUser = UserDefaults.standard.string(forKey: "listenbrainz_user") ?? ""
         weatherEnabled = WeatherService.isEnabled

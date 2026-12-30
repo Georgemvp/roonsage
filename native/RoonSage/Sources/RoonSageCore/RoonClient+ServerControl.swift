@@ -80,6 +80,7 @@ extension RoonClient {
     public func playRoonPlaylist(_ title: String, zoneID: String, shuffle: Bool) async throws {
         _ = try zone(zoneID)
         guard let browse = browseService else { throw RoonControlError.notConnected }
+        _ = beginQueueLoad(zoneID: zoneID)
         // Roon may still be reading a file that was written a moment ago.
         for attempt in 0..<3 {
             if attempt > 0 { try await Task.sleep(for: .milliseconds(1500)) }
@@ -101,11 +102,12 @@ extension RoonClient {
         _ = try zone(zoneID)
         guard let browse = browseService else { throw RoonControlError.notConnected }
         guard let first = tracks.first else { return }
-        do {
-            try await browse.playByBrowse(itemKey: first.id, title: first.title, artist: first.artist, zoneID: zoneID)
-        } catch { throw RoonControlError.failed("'\(first.title)' is niet gevonden in Roon.") }
-        let rest = Array(tracks.dropFirst())
-        guard !rest.isEmpty else { return }
-        Task { await self.queueTracks(rest, next: false, zoneID: zoneID) }
+        let load = beginQueueLoad(zoneID: zoneID)
+        let start = await startFirst(tracks, load: load, browse: browse)
+        switch start {
+        case .none: throw RoonControlError.failed("'\(first.title)' is niet gevonden in Roon.")
+        case .superseded: return
+        case .started(let rest, let failed): queueRest(rest, failed: failed, of: tracks.count, load: load, browse: browse)
+        }
     }
 }

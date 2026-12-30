@@ -504,33 +504,7 @@ extension RoonClient {
     /// Roon's "Add Next" instead of "Queue" (end of queue).
     public func queueTracks(_ tracks: [TrackRecord], next: Bool = false, zoneID: String) async {
         if isRemote { var c = RemoteCommand("queue"); c.zoneID = zoneID; c.tracks = tracks; c.next = next; await remote(c); return }
-        guard let browse = browseService else {
-            lastActionError = ActionError(message: CoreStrings.s(
-                "core.error.queueNoConnection", "Wachtrij mislukt — geen verbinding met Roon."))
-            return
-        }
-        let tracks = await resolveImportKeys(tracks)
-        let action = next ? "add_next" : "queue"
-        var failed = 0
-        for track in tracks {
-            do {
-                try await browse.playByBrowse(
-                    itemKey: track.id, title: track.title, artist: track.artist,
-                    zoneID: zoneID, action: action)
-            } catch {
-                failed += 1
-            }
-        }
-        if failed > 0 {
-            lastActionError = ActionError(
-                message: failed == tracks.count
-                    ? CoreStrings.f("core.error.queueAllFailed",
-                                    "Wachtrij mislukt — geen van de %d tracks kon worden toegevoegd.",
-                                    tracks.count)
-                    : CoreStrings.f("core.error.queueSomeFailed",
-                                    "%d van de %d tracks konden niet in de wachtrij.",
-                                    failed, tracks.count))
-        }
+        await appendTracks(tracks, next: next, zoneID: zoneID)
     }
 
     // MARK: - LLM request analysis (shared by Generate & Recommend)

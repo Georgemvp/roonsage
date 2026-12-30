@@ -85,7 +85,7 @@ extension DatabaseManager {
             // Plays per hour → parts of day + peak hour.
             var byHour = [Int](repeating: 0, count: 24)
             let hourRows = try Row.fetchAll(db, sql: """
-                SELECT CAST(SUBSTR(played_at, 12, 2) AS INTEGER) AS hr, COUNT(*) AS cnt
+                SELECT CAST(strftime('%H', played_at, 'localtime') AS INTEGER) AS hr, COUNT(*) AS cnt
                 FROM listening_history GROUP BY hr
             """)
             for r in hourRows {

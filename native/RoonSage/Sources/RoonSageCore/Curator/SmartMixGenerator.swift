@@ -168,6 +168,9 @@ public enum SmartMixGenerator {
         public let discoveryIDs: [String]?
     }
 
+    /// The stored value is "dutch" or "Dutch", depending on whether the setting was ever saved.
+    public static var isDutch: Bool { playlistLanguage.lowercased() == "dutch" }
+
     public static var playlistLanguage: String {
         get {
             UserDefaults.standard.string(forKey: "playlist_language")
@@ -269,7 +272,7 @@ public enum SmartMixGenerator {
         let wantCount = max(5, min(100, request.trackCount ?? 25))
         let maxAI = min(MixSelection.candidateLimit(config: llmConfig),
                         max(100, min(maxCandidates, request.maxTracksToAI ?? maxCandidates)))
-        let isDutch = playlistLanguage.lowercased() == "dutch"
+        let isDutch = Self.isDutch
         let isTest = request.test ?? false
         let isScheduled = request.scheduleID != nil
         let saveHistory = (request.saveToHistory ?? true) && !isTest

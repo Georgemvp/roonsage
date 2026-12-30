@@ -405,13 +405,16 @@ extension DatabaseManager {
         var title: String
         var artist: String
         var album: String?
+        /// The listener's own time, not the stored UTC.
         var playedAt: String
     }
+
+    private static let localPlayedAt = "COALESCE(strftime('%Y-%m-%dT%H:%M:%S', played_at, 'localtime'), played_at) AS played_at"
 
     private func readAllPlayRecords(includeExcludedStats: Bool) async -> [RawPlayRow] {
         (try? await pool.read { db in
             var out: [RawPlayRow] = []
-            for r in try Row.fetchAll(db, sql: "SELECT title, artist, album, played_at FROM listening_history") {
+            for r in try Row.fetchAll(db, sql: "SELECT title, artist, album, \(Self.localPlayedAt) FROM listening_history") {
                 out.append(RawPlayRow(
                     title: r["title"] as String? ?? "",
                     artist: r["artist"] as String? ?? "",
@@ -420,8 +423,8 @@ extension DatabaseManager {
                 ))
             }
             let impSQL = includeExcludedStats
-                ? "SELECT title, artist, album, played_at FROM imported_listens WHERE include_in_stats = 1"
-                : "SELECT title, artist, album, played_at FROM imported_listens"
+                ? "SELECT title, artist, album, \(Self.localPlayedAt) FROM imported_listens WHERE include_in_stats = 1"
+                : "SELECT title, artist, album, \(Self.localPlayedAt) FROM imported_listens"
             for r in try Row.fetchAll(db, sql: impSQL) {
                 out.append(RawPlayRow(
                     title: r["title"] as String? ?? "",
@@ -512,9 +515,9 @@ extension DatabaseManager {
                 FROM listening_history lh
                 JOIN tracks t ON LOWER(t.title) = LOWER(lh.title) AND LOWER(t.artist) = LOWER(lh.artist)
                 JOIN track_genres g ON g.track_id = t.id
-                WHERE lh.played_at LIKE ?
+                WHERE strftime('%Y', lh.played_at, 'localtime') = ?
                 GROUP BY g.genre ORDER BY cnt DESC LIMIT 8
-                """, arguments: ["\(yPrefix)%"])
+                """, arguments: [String(year)])
             let genresOut = genreRows.map { ["genre": $0["label"] as String? ?? "", "plays": $0["cnt"] as Int? ?? 0] as [String: Any] }
             return (artistsOut, tracksOut, genresOut)
         }) ?? ([], [], [])

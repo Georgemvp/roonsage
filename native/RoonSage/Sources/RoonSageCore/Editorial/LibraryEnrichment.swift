@@ -676,14 +676,7 @@ public struct EnrichedFactBundle: Sendable, Equatable {
 
         if let a = artist {
             let origin = (a.area ?? a.country).map { Self.translatePlace($0, dutch: nl) }
-            let span: String?
-            if let begin = a.beginYear, let end = a.endYear {
-                span = nl ? "actief \(begin)–\(end)" : "active \(begin)–\(end)"
-            } else if let begin = a.beginYear {
-                span = nl ? "sinds \(begin)" : "since \(begin)"
-            } else {
-                span = nil
-            }
+            let span = a.lifeSpan(dutch: nl)
             let discogSuffix: String
             if album?.studioAlbumNumber == nil, let count = a.studioAlbumCount, count > 1 {
                 discogSuffix = nl ? " · \(count) studioalbums" : " · \(count) studio albums"
@@ -794,10 +787,10 @@ public struct EnrichedFactBundle: Sendable, Equatable {
                                             kind: "album", url: rgURL))
             }
 
-            if alb.discogsLabel != nil || !alb.discogsStyles.isEmpty {
+            let releaseLabel = DiscogsClient.realLabel(alb.discogsLabel)
+            if releaseLabel != nil || !alb.discogsStyles.isEmpty {
                 var parts: [String] = []
-                if let rawLabel = alb.discogsLabel, !rawLabel.isEmpty {
-                    let label = DiscogsClient.stripDisambiguationSuffix(rawLabel)
+                if let label = releaseLabel {
                     let countrySuffix = alb.discogsCountry.map { " (\(Self.translatePlace($0, dutch: nl)))" } ?? ""
                     parts.append(nl ? "Uitgebracht op \(label)\(countrySuffix)" : "Released on \(label)\(countrySuffix)")
                 }
@@ -2366,7 +2359,7 @@ public enum LibraryEnricher {
                                deezerEnabled: config.deezerEnabled, audioDBEnabled: config.audioDBEnabled,
                                geniusEnabled: config.geniusEnabled, storagePath: config.storagePath)
             : config
-        let dutch = SmartMixGenerator.playlistLanguage == "dutch"
+        let dutch = SmartMixGenerator.isDutch
         let targets = await database.topUnenrichedTargets(config: activeConfig, limit: limit, dutch: dutch)
         let songLimit = targets.isEmpty ? max(limit * 2, 50) : min(limit, 25)
         let songTargets = await database.topUnenrichedSongs(config: activeConfig, limit: songLimit)
@@ -2426,5 +2419,23 @@ public enum LibraryEnricher {
         }
         await LibraryEnricherStatus.shared.finish()
         return done
+    }
+}
+
+extension ArtistEnrichment {
+    /// MusicBrainz' life span in words. For a person it is birth and death, for a group the years it existed;
+    /// "since 1996" about a singer born in 1996 is simply untrue. With any other or no type we cannot tell, so nothing.
+    func lifeSpan(dutch nl: Bool) -> String? {
+        guard let begin = beginYear else { return nil }
+        switch artistType {
+        case "Person":
+            if let end = endYear { return "\(begin)–\(end)" }
+            return nl ? "geboren in \(begin)" : "born in \(begin)"
+        case "Group", "Orchestra", "Choir":
+            if let end = endYear { return nl ? "actief \(begin)–\(end)" : "active \(begin)–\(end)" }
+            return nl ? "sinds \(begin)" : "since \(begin)"
+        default:
+            return nil
+        }
     }
 }

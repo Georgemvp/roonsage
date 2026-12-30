@@ -124,7 +124,7 @@ public enum AlbumRecommender {
         let numbered = pool.enumerated().map { idx, a -> String in
             "\(idx + 1). \(a.artist) - \(a.album)\(a.year.map { " (\($0))" } ?? "") [\(a.genres.joined(separator: ", "))]"
         }.joined(separator: "\n")
-        let dutch = SmartMixGenerator.playlistLanguage.lowercased() == "dutch"
+        let dutch = SmartMixGenerator.isDutch
         let system = """
         You recommend albums from the listener's own library, strictly from the numbered list. Return JSON:
         {"picks": [{"n": 1, "artist": "...", "reason": "..."}]}. Pick the \(count) albums that fit the request best, \

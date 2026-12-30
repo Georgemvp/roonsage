@@ -41,7 +41,7 @@ extension UnifiedAPIRouter {
             if let rawLang = query["lang"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !rawLang.isEmpty {
                 dutch = (rawLang == "nl")
             } else {
-                dutch = (SmartMixGenerator.playlistLanguage == "dutch")
+                dutch = (SmartMixGenerator.isDutch)
             }
             let line = await host.line(
                 for: resolved,

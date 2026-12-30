@@ -40,3 +40,31 @@ enum LLMKeyBinding {
         return out
     }
 }
+
+/// The same promise for the SoulSync key: it only goes to the address it was entered for. Without this, whoever may
+/// change the address could have the stored key sent to a server of their own.
+enum SoulSyncKeyBinding {
+    private static let defaultsKey = "soulsync_key_origin"
+
+    static var origin: String? {
+        get { UserDefaults.standard.string(forKey: defaultsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: defaultsKey) }
+    }
+
+    /// `origin` is what to remember when the request is allowed; nil leaves it as it was.
+    static func check(
+        _ d: [String: Any],
+        currentURL: String = UserDefaults.standard.string(forKey: "soulsync_url") ?? "",
+        known: String? = SoulSyncKeyBinding.origin,
+        hasKey: Bool = !(KeychainStore.load(key: "soulsync_api_key") ?? "").isEmpty
+    ) -> (allowed: Bool, origin: String?) {
+        let newKey = (d["soulsync_api_key"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let url = (d["soulsync_url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? currentURL
+        let target = LLMKeyBinding.origin(url)
+        if !newKey.isEmpty { return (true, target) }
+        // Nothing to protect, or no address to send it to.
+        guard hasKey, !url.isEmpty else { return (true, nil) }
+        let bound = known ?? LLMKeyBinding.origin(currentURL)
+        return (target != nil && target == bound, bound)
+    }
+}
