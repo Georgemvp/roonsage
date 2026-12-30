@@ -117,8 +117,7 @@ public struct MetadataReader {
         case "TITLE":
             if !isReference(squashed, value) { m.title = m.title ?? value }
         default:
-            if raw.contains("GENRE") { m.genre = m.genre ?? value }
-            else if raw.contains("DATE") || raw.contains("YEAR"), m.year == nil { m.year = saneYear(value) }
+            if raw.contains("GENRE") { m.genre = m.genre ?? value } else if raw.contains("DATE") || raw.contains("YEAR"), m.year == nil { m.year = saneYear(value) }
         }
     }
 
@@ -128,9 +127,7 @@ public struct MetadataReader {
     static func applyLooseName(_ raw: String, _ value: String, into m: inout TrackMetadata) {
         let squashed = raw.filter { $0.isLetter || $0.isNumber }
         guard !squashed.hasPrefix("MUSICBRAINZ"), !isReference(squashed, value) else { return }
-        if squashed.contains("ARTIST") { m.artist = m.artist ?? value }
-        else if squashed.contains("ALBUM") { m.album = m.album ?? value }
-        else if squashed.contains("TITLE"), !squashed.contains("SUBTITLE") { m.title = m.title ?? value }
+        if squashed.contains("ARTIST") { m.artist = m.artist ?? value } else if squashed.contains("ALBUM") { m.album = m.album ?? value } else if squashed.contains("TITLE"), !squashed.contains("SUBTITLE") { m.title = m.title ?? value }
     }
 
     /// The tag points at an artist, album or title, or says something about it, but does
@@ -282,9 +279,7 @@ public struct MetadataReader {
                 // they contain "LYRIC" and would otherwise be stored as the
                 // song's lyrics.
                 guard !squashed.contains("LYRICIST") else { continue }
-                if squashed.contains("USLT") { rawText = value; textSource = "uslt" }
-                else if squashed.contains("SYNCEDLYRICS") { rawText = value; textSource = "lrc-tag" }
-                else if squashed.contains("LYRIC") { rawText = value; textSource = "lrc-tag" }
+                if squashed.contains("USLT") { rawText = value; textSource = "uslt" } else if squashed.contains("SYNCEDLYRICS") { rawText = value; textSource = "lrc-tag" } else if squashed.contains("LYRIC") { rawText = value; textSource = "lrc-tag" }
             }
         }
 

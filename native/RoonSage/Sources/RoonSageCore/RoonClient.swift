@@ -270,7 +270,21 @@ public final class RoonClient {
             self.message = message
         }
     }
-    public internal(set) var lastActionError: ActionError?
+    public internal(set) var lastActionError: ActionError? {
+        didSet { if let message = lastActionError?.message { Self.actionErrorSink?.record(message) } }
+    }
+
+    /// Collects the errors of one remote command. Bound per task, so a failure elsewhere in the app
+    /// is never reported to the client that sent this command.
+    @MainActor final class ActionErrorSink {
+        private(set) var message: String?
+        func record(_ text: String) { message = message ?? text }
+    }
+    @TaskLocal static var actionErrorSink: ActionErrorSink?
+
+    /// Counts how often a zone was given a new queue. A running load compares its own number with this one and stops
+    /// as soon as something newer was started (see `RoonClient+QueueLoading`).
+    @ObservationIgnored var queueLoadNumbers: [String: Int] = [:]
 
     /// Result of the most recent "play on this device" attempt — how many tracks
     /// were locally playable vs. skipped (Qobuz/streaming-only). Drives the
@@ -924,8 +938,7 @@ public final class RoonClient {
     /// connection (and thus a controllable zone list) is available.
     public func ensureConnected(timeout: TimeInterval = 6) async -> Bool {
         if connectionState.isConnected { return true }
-        if isRemote { await startServerMode() }
-        else {
+        if isRemote { await startServerMode() } else {
             guard let host = savedHost else { return false }
             await connect(host: host, port: savedPort)
         }
@@ -1248,7 +1261,7 @@ public final class RoonClient {
 
     public func playFromHere(zoneID: String, queueItemID: Int) async {
         if isRemote { var c = RemoteCommand("playFromHere"); c.zoneID = zoneID; c.queueItemID = queueItemID; await remote(c); return }
-        try? await transportService?.playFromHere(zoneID: zoneID, queueItemID: queueItemID)
+        await runAction("Afspelen vanaf hier") { try await $0.playFromHere(zoneID: zoneID, queueItemID: queueItemID) }
     }
 
     func applyQueue(_ body: [String: Any]) {
@@ -1300,9 +1313,7 @@ public final class RoonClient {
             for s in seeks {
                 guard let zid = s["zone_id"] as? String else { continue }
                 let seekPos: Double?
-                if let pos = s["seek_position"] as? Double { seekPos = pos }
-                else if let pos = s["seek_position"] as? Int { seekPos = Double(pos) }
-                else { seekPos = nil }
+                if let pos = s["seek_position"] as? Double { seekPos = pos } else if let pos = s["seek_position"] as? Int { seekPos = Double(pos) } else { seekPos = nil }
                 if let seekPos {
                     liveSeek[zid] = seekPos
                     if let zone = zoneMap[zid], let np = zone.nowPlaying {
@@ -1404,4 +1415,3 @@ public final class RoonClient {
         }
     }
 }
-

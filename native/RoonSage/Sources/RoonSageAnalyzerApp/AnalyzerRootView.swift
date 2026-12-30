@@ -1,5 +1,5 @@
 import RoonSageCore
-import RoonSageUI
+import RoonSageLocalization
 import SwiftUI
 
 @MainActor

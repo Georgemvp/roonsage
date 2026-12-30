@@ -8,17 +8,17 @@ enum Schema {
         migrator.registerMigration("v1_initial") { db in
             try db.create(table: "tracks", ifNotExists: true) { t in
                 t.primaryKey("id", .text)
-                t.column("title",     .text).notNull()
-                t.column("artist",    .text)
-                t.column("album",     .text)
+                t.column("title", .text).notNull()
+                t.column("artist", .text)
+                t.column("album", .text)
                 t.column("album_key", .text)
-                t.column("year",      .integer)
-                t.column("is_live",   .boolean).notNull().defaults(to: false)
+                t.column("year", .integer)
+                t.column("is_live", .boolean).notNull().defaults(to: false)
             }
 
             try db.create(table: "track_genres", ifNotExists: true) { t in
                 t.column("track_id", .text).notNull().references("tracks", onDelete: .cascade)
-                t.column("genre",    .text).notNull()
+                t.column("genre", .text).notNull()
                 t.primaryKey(["track_id", "genre"])
             }
 
@@ -35,12 +35,12 @@ enum Schema {
         migrator.registerMigration("v2_listening_history") { db in
             try db.create(table: "listening_history", ifNotExists: true) { t in
                 t.autoIncrementedPrimaryKey("id")
-                t.column("title",      .text).notNull()
-                t.column("artist",     .text)
-                t.column("album",      .text)
-                t.column("zone_id",    .text)
-                t.column("zone_name",  .text)
-                t.column("played_at",  .text).notNull()
+                t.column("title", .text).notNull()
+                t.column("artist", .text)
+                t.column("album", .text)
+                t.column("zone_id", .text)
+                t.column("zone_name", .text)
+                t.column("played_at", .text).notNull()
             }
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_listen_played_at ON listening_history(played_at DESC)")
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_listen_artist     ON listening_history(artist)")
@@ -49,8 +49,8 @@ enum Schema {
         migrator.registerMigration("v3_playlists") { db in
             try db.create(table: "playlists", ifNotExists: true) { t in
                 t.autoIncrementedPrimaryKey("id")
-                t.column("name",       .text).notNull()
-                t.column("created_at",  .text).notNull()
+                t.column("name", .text).notNull()
+                t.column("created_at", .text).notNull()
             }
             // Track metadata is denormalised so saved playlists survive a resync,
             // where Roon item_keys (tracks.id) change. track_id is a best-effort
@@ -58,14 +58,14 @@ enum Schema {
             try db.create(table: "playlist_tracks", ifNotExists: true) { t in
                 t.column("playlist_id", .integer).notNull()
                     .references("playlists", onDelete: .cascade)
-                t.column("position",    .integer).notNull()
-                t.column("track_id",    .text)
-                t.column("title",       .text).notNull()
-                t.column("artist",      .text)
-                t.column("album",       .text)
-                t.column("album_key",   .text)
-                t.column("year",        .integer)
-                t.column("is_live",     .boolean).notNull().defaults(to: false)
+                t.column("position", .integer).notNull()
+                t.column("track_id", .text)
+                t.column("title", .text).notNull()
+                t.column("artist", .text)
+                t.column("album", .text)
+                t.column("album_key", .text)
+                t.column("year", .integer)
+                t.column("is_live", .boolean).notNull().defaults(to: false)
             }
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_playlist_tracks_pl ON playlist_tracks(playlist_id, position)")
         }
@@ -81,13 +81,13 @@ enum Schema {
             // Audio features synced from the native analyzer, keyed by match_key.
             try db.create(table: "track_audio_features", ifNotExists: true) { t in
                 t.primaryKey("match_key", .text)
-                t.column("bpm",       .double)
-                t.column("camelot",   .text)
-                t.column("key_root",  .text)
-                t.column("key_mode",  .text)
-                t.column("energy",    .double)
-                t.column("duration",  .double)
-                t.column("tags",      .text)      // JSON array
+                t.column("bpm", .double)
+                t.column("camelot", .text)
+                t.column("key_root", .text)
+                t.column("key_mode", .text)
+                t.column("energy", .double)
+                t.column("duration", .double)
+                t.column("tags", .text)      // JSON array
                 t.column("synced_at", .text)
             }
         }
@@ -199,19 +199,19 @@ enum Schema {
         migrator.registerMigration("v13_recommendation_history") { db in
             try db.create(table: "recommendation_history", ifNotExists: true) { t in
                 t.autoIncrementedPrimaryKey("id")
-                t.column("prompt",     .text).notNull()
+                t.column("prompt", .text).notNull()
                 t.column("created_at", .text).notNull()
             }
             // Albums are denormalised so history survives library resyncs.
             try db.create(table: "recommendation_albums", ifNotExists: true) { t in
                 t.column("history_id", .integer).notNull()
                     .references("recommendation_history", onDelete: .cascade)
-                t.column("position",   .integer).notNull()
-                t.column("album_key",  .text).notNull()
-                t.column("album",      .text).notNull()
-                t.column("artist",     .text)
-                t.column("year",       .integer)
-                t.column("image_key",  .text)
+                t.column("position", .integer).notNull()
+                t.column("album_key", .text).notNull()
+                t.column("album", .text).notNull()
+                t.column("artist", .text)
+                t.column("year", .integer)
+                t.column("image_key", .text)
                 t.primaryKey(["history_id", "position"])
             }
         }
@@ -241,9 +241,9 @@ enum Schema {
         migrator.registerMigration("v16_track_feedback") { db in
             try db.create(table: "track_feedback", ifNotExists: true) { t in
                 t.primaryKey("match_key", .text)
-                t.column("title",      .text)
-                t.column("artist",     .text)
-                t.column("kind",       .text).notNull()   // "like" | "dislike"
+                t.column("title", .text)
+                t.column("artist", .text)
+                t.column("kind", .text).notNull()   // "like" | "dislike"
                 t.column("updated_at", .text).notNull()
             }
         }
@@ -319,7 +319,7 @@ enum Schema {
         migrator.registerMigration("v22_musicbrainz_genres") { db in
             try db.create(table: "track_mb_genres", ifNotExists: true) { t in
                 t.column("match_key", .text).notNull()
-                t.column("genre",     .text).notNull()
+                t.column("genre", .text).notNull()
                 t.primaryKey(["match_key", "genre"])
             }
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_mb_genres_genre ON track_mb_genres(genre)")
@@ -327,7 +327,7 @@ enum Schema {
             try db.create(table: "genre_taxonomy", ifNotExists: true) { t in
                 t.primaryKey("genre", .text)
                 t.column("parent", .text)   // NULL/empty = root genre
-                t.column("mbid",   .text)
+                t.column("mbid", .text)
             }
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_genre_taxonomy_parent ON genre_taxonomy(parent)")
         }
@@ -341,33 +341,33 @@ enum Schema {
             try db.create(table: "recommendation_batches", ifNotExists: true) { t in
                 t.autoIncrementedPrimaryKey("id")
                 t.column("created_at", .text).notNull()
-                t.column("status",     .text).notNull().defaults(to: "complete")  // running|complete|failed
-                t.column("trigger",    .text).notNull().defaults(to: "scheduled") // scheduled|manual
+                t.column("status", .text).notNull().defaults(to: "complete")  // running|complete|failed
+                t.column("trigger", .text).notNull().defaults(to: "scheduled") // scheduled|manual
                 t.column("item_count", .integer).notNull().defaults(to: 0)
-                t.column("taste_sig",  .text)   // taste-vector signature at run time (skip-if-unchanged)
+                t.column("taste_sig", .text)   // taste-vector signature at run time (skip-if-unchanged)
             }
 
             try db.create(table: "recommendation_items", ifNotExists: true) { t in
                 t.autoIncrementedPrimaryKey("id")
                 t.column("batch_id", .integer).notNull()
                     .references("recommendation_batches", onDelete: .cascade)
-                t.column("kind",   .text).notNull()          // artist|album
+                t.column("kind", .text).notNull()          // artist|album
                 t.column("artist", .text).notNull()
                 t.column("artist_mbid", .text)
-                t.column("album",  .text)                    // NULL for kind=artist
+                t.column("album", .text)                    // NULL for kind=artist
                 t.column("release_group_mbid", .text)        // album dedup key
-                t.column("year",   .integer)
+                t.column("year", .integer)
                 t.column("qobuz_album_id", .text)            // Qobuz resolution (album-kind); NULL if unmatched
                 t.column("image_url", .text)
-                t.column("score",  .double).notNull().defaults(to: 0)
-                t.column("score_json",   .text).notNull().defaults(to: "{}")
+                t.column("score", .double).notNull().defaults(to: 0)
+                t.column("score_json", .text).notNull().defaults(to: "{}")
                 t.column("sources_json", .text).notNull().defaults(to: "[]")
-                t.column("genres_json",  .text).notNull().defaults(to: "[]")
-                t.column("explanation",     .text)           // AI card, cached
+                t.column("genres_json", .text).notNull().defaults(to: "[]")
+                t.column("explanation", .text)           // AI card, cached
                 t.column("explanation_sig", .text)
                 t.column("status", .text).notNull().defaults(to: "pending")  // pending|accepted|rejected
                 t.column("rejected_at", .text)
-                t.column("dedup_key",  .text).notNull()
+                t.column("dedup_key", .text).notNull()
                 t.column("created_at", .text).notNull()
             }
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_recitems_batch  ON recommendation_items(batch_id)")
@@ -382,10 +382,10 @@ enum Schema {
         migrator.registerMigration("v24_artist_watchlist") { db in
             try db.create(table: "artist_watchlist", ifNotExists: true) { t in
                 t.primaryKey("artist", .text)          // lowercased canonical name
-                t.column("artist_mbid",  .text)
+                t.column("artist_mbid", .text)
                 t.column("display_name", .text).notNull()
                 t.column("added_at", .text).notNull()
-                t.column("source",   .text).notNull().defaults(to: "accept")  // accept|manual
+                t.column("source", .text).notNull().defaults(to: "accept")  // accept|manual
                 t.column("last_seen_rg", .text)
             }
         }
@@ -396,11 +396,11 @@ enum Schema {
         migrator.registerMigration("v25_discovery_rejections") { db in
             try db.create(table: "discovery_rejections", ifNotExists: true) { t in
                 t.primaryKey("dedup_key", .text)       // same form as recommendation_items.dedup_key
-                t.column("kind",   .text).notNull()    // artist|album
+                t.column("kind", .text).notNull()    // artist|album
                 t.column("artist", .text).notNull()
-                t.column("album",  .text)
+                t.column("album", .text)
                 t.column("rejected_at", .text).notNull()
-                t.column("permanent",   .integer).notNull().defaults(to: 0)  // 1 = never show this again
+                t.column("permanent", .integer).notNull().defaults(to: 0)  // 1 = never show this again
             }
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_rejections_kind ON discovery_rejections(kind)")
         }
@@ -423,11 +423,11 @@ enum Schema {
             try db.create(table: "discover_weekly", ifNotExists: true) { t in
                 t.primaryKey("week_key", .text)              // ISO week, e.g. "2026-W27"
                 t.column("generated_at", .text).notNull()    // ISO8601 build timestamp
-                t.column("title",        .text).notNull()
-                t.column("description",  .text).notNull()
-                t.column("image_key",    .text)
+                t.column("title", .text).notNull()
+                t.column("description", .text).notNull()
+                t.column("image_key", .text)
                 t.column("seed_match_keys", .text).notNull().defaults(to: "[]")  // JSON [String]
-                t.column("tracks",       .text).notNull().defaults(to: "[]")     // JSON [DiscoverWeeklyTrack]
+                t.column("tracks", .text).notNull().defaults(to: "[]")     // JSON [DiscoverWeeklyTrack]
             }
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_discover_weekly_generated ON discover_weekly(generated_at DESC)")
         }
@@ -447,12 +447,12 @@ enum Schema {
         migrator.registerMigration("v29_track_lyrics") { db in
             try db.create(table: "track_lyrics", ifNotExists: true) { t in
                 t.primaryKey("match_key", .text)
-                t.column("plain",        .text)                     // plain lyrics, nullable
-                t.column("synced",       .text)                     // JSON [LyricLine], nullable
+                t.column("plain", .text)                     // plain lyrics, nullable
+                t.column("synced", .text)                     // JSON [LyricLine], nullable
                 t.column("instrumental", .integer).notNull().defaults(to: 0)
-                t.column("found",        .integer).notNull().defaults(to: 0)  // 1 = a lookup matched
-                t.column("source",       .text)                     // e.g. "lrclib"
-                t.column("fetched_at",   .text).notNull()
+                t.column("found", .integer).notNull().defaults(to: 0)  // 1 = a lookup matched
+                t.column("source", .text)                     // e.g. "lrclib"
+                t.column("fetched_at", .text).notNull()
             }
         }
 
@@ -488,7 +488,7 @@ enum Schema {
         migrator.registerMigration("v31_artist_bio") { db in
             try db.create(table: "artist_bio", ifNotExists: true) { t in
                 t.primaryKey("artist_key", .text)
-                t.column("bio",        .text)            // nil = negative cache (no bio found)
+                t.column("bio", .text)            // nil = negative cache (no bio found)
                 t.column("fetched_at", .text).notNull()
             }
         }
@@ -498,10 +498,10 @@ enum Schema {
         // album: "album|artist" lowercased) so it survives resyncs.
         migrator.registerMigration("v32_favorites") { db in
             try db.create(table: "favorites", ifNotExists: true) { t in
-                t.column("kind",       .text).notNull()   // "artist" | "album"
-                t.column("key",        .text).notNull()
-                t.column("title",      .text)             // display: album/artist name
-                t.column("artist",     .text)             // album favorites: the artist
+                t.column("kind", .text).notNull()   // "artist" | "album"
+                t.column("key", .text).notNull()
+                t.column("title", .text)             // display: album/artist name
+                t.column("artist", .text)             // album favorites: the artist
                 t.column("created_at", .text).notNull()
                 t.primaryKey(["kind", "key"])
             }
@@ -514,11 +514,11 @@ enum Schema {
         // artist: name — all lowercased). Server-of-record like favorites.
         migrator.registerMigration("v33_bookmarks") { db in
             try db.create(table: "bookmarks", ifNotExists: true) { t in
-                t.column("kind",       .text).notNull()   // "track" | "album" | "artist"
-                t.column("key",        .text).notNull()
-                t.column("title",      .text)             // display: track/album/artist name
-                t.column("artist",     .text)             // track/album: the artist
-                t.column("album",      .text)             // track: the album (re-resolve hint)
+                t.column("kind", .text).notNull()   // "track" | "album" | "artist"
+                t.column("key", .text).notNull()
+                t.column("title", .text)             // display: track/album/artist name
+                t.column("artist", .text)             // track/album: the artist
+                t.column("album", .text)             // track: the album (re-resolve hint)
                 t.column("created_at", .text).notNull()
                 t.primaryKey(["kind", "key"])
             }
@@ -533,8 +533,8 @@ enum Schema {
         migrator.registerMigration("v34_related_artists") { db in
             try db.create(table: "related_artists", ifNotExists: true) { t in
                 t.column("artist_key", .text).notNull()   // lowercased seed artist
-                t.column("related",    .text).notNull()   // lowercased related name ('' = negative cache)
-                t.column("rank",       .integer).notNull().defaults(to: 0)
+                t.column("related", .text).notNull()   // lowercased related name ('' = negative cache)
+                t.column("rank", .integer).notNull().defaults(to: 0)
                 t.column("fetched_at", .text).notNull()
                 t.primaryKey(["artist_key", "related"])
             }
@@ -549,7 +549,7 @@ enum Schema {
         migrator.registerMigration("v35_track_skips") { db in
             try db.create(table: "track_skips", ifNotExists: true) { t in
                 t.primaryKey("match_key", .text)
-                t.column("skip_count",   .integer).notNull().defaults(to: 0)
+                t.column("skip_count", .integer).notNull().defaults(to: 0)
                 t.column("last_skipped", .text).notNull()
             }
         }
@@ -562,19 +562,19 @@ enum Schema {
         migrator.registerMigration("v36_radio_configs") { db in
             try db.create(table: "radio_configs", ifNotExists: true) { t in
                 t.primaryKey("id", .text)
-                t.column("name",            .text).notNull()
-                t.column("enabled",         .boolean).notNull().defaults(to: true)
-                t.column("sync_to_qobuz",   .boolean).notNull().defaults(to: true)
-                t.column("artists",         .text).notNull().defaults(to: "[]")
-                t.column("track_keys",      .text).notNull().defaults(to: "[]")
-                t.column("genres",          .text).notNull().defaults(to: "[]")
-                t.column("moods",           .text).notNull().defaults(to: "[]")
-                t.column("activities",      .text).notNull().defaults(to: "[]")
-                t.column("decades",         .text).notNull().defaults(to: "[]")
+                t.column("name", .text).notNull()
+                t.column("enabled", .boolean).notNull().defaults(to: true)
+                t.column("sync_to_qobuz", .boolean).notNull().defaults(to: true)
+                t.column("artists", .text).notNull().defaults(to: "[]")
+                t.column("track_keys", .text).notNull().defaults(to: "[]")
+                t.column("genres", .text).notNull().defaults(to: "[]")
+                t.column("moods", .text).notNull().defaults(to: "[]")
+                t.column("activities", .text).notNull().defaults(to: "[]")
+                t.column("decades", .text).notNull().defaults(to: "[]")
                 t.column("adventurousness", .double).notNull().defaults(to: 0.35)
-                t.column("target_count",    .integer).notNull().defaults(to: 25)
+                t.column("target_count", .integer).notNull().defaults(to: 25)
                 t.column("qobuz_playlist_id", .text)
-                t.column("updated_at",      .text).notNull()
+                t.column("updated_at", .text).notNull()
             }
         }
 
@@ -617,7 +617,7 @@ enum Schema {
         migrator.registerMigration("v40_deezer_genres") { db in
             try db.create(table: "track_deezer_genres", ifNotExists: true) { t in
                 t.column("match_key", .text).notNull()
-                t.column("genre",     .text).notNull()
+                t.column("genre", .text).notNull()
                 t.primaryKey(["match_key", "genre"])
             }
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_deezer_genres_genre ON track_deezer_genres(genre)")
@@ -676,11 +676,11 @@ enum Schema {
         migrator.registerMigration("v43_editorial_cache") { db in
             try db.create(table: "editorial_cache", ifNotExists: true) { t in
                 t.column("entity_type", .text).notNull()   // 'artist' | 'album'
-                t.column("entity_key",  .text).notNull()
-                t.column("kind",        .text).notNull()   // 'bio' | 'review'
-                t.column("body",        .text)             // nil = negative cache
-                t.column("source",      .text)             // 'wikipedia' | 'last.fm'
-                t.column("fetched_at",  .text).notNull()
+                t.column("entity_key", .text).notNull()
+                t.column("kind", .text).notNull()   // 'bio' | 'review'
+                t.column("body", .text)             // nil = negative cache
+                t.column("source", .text)             // 'wikipedia' | 'last.fm'
+                t.column("fetched_at", .text).notNull()
                 t.primaryKey(["entity_type", "entity_key", "kind"])
             }
         }
@@ -737,11 +737,11 @@ enum Schema {
             try db.create(table: "scheduled_tasks", ifNotExists: true) { t in
                 t.primaryKey("name", .text)
                 t.column("last_execution", .text)     // ISO8601; nil = never ran
-                t.column("last_duration",  .double)   // seconds
-                t.column("last_status",    .text)     // TaskScheduler.Status raw value
-                t.column("last_error",     .text)
-                t.column("run_count",      .integer).notNull().defaults(to: 0)
-                t.column("failure_count",  .integer).notNull().defaults(to: 0)
+                t.column("last_duration", .double)   // seconds
+                t.column("last_status", .text)     // TaskScheduler.Status raw value
+                t.column("last_error", .text)
+                t.column("run_count", .integer).notNull().defaults(to: 0)
+                t.column("failure_count", .integer).notNull().defaults(to: 0)
             }
         }
 
@@ -760,13 +760,13 @@ enum Schema {
         migrator.registerMigration("v48_offline_tracks") { db in
             try db.create(table: "offline_tracks", ifNotExists: true) { t in
                 t.primaryKey("match_key", .text)
-                t.column("variant",   .text).notNull()
-                t.column("title",     .text).notNull()
-                t.column("artist",    .text)
-                t.column("album",     .text)
+                t.column("variant", .text).notNull()
+                t.column("title", .text).notNull()
+                t.column("artist", .text)
+                t.column("album", .text)
                 t.column("image_key", .text)
-                t.column("bytes",     .integer).notNull().defaults(to: 0)
-                t.column("added_at",  .text).notNull()
+                t.column("bytes", .integer).notNull().defaults(to: 0)
+                t.column("added_at", .text).notNull()
             }
         }
 
@@ -1066,6 +1066,130 @@ enum Schema {
             }
             // The links are made during a feature sync, which otherwise waits for a new analysis.
             try db.execute(sql: "DELETE FROM sync_state WHERE key = 'features_synced_revision'")
+        }
+
+        // Structured, per-source cached enrichment from MusicBrainz, Discogs, and Last.fm.
+        migrator.registerMigration("v61_library_enrichment") { db in
+            try db.create(table: "artist_enrichment", ifNotExists: true) { t in
+                t.primaryKey("artist_key", .text)
+                t.column("artist_name", .text).notNull()
+                t.column("mbid", .text)
+                t.column("country", .text)
+                t.column("area", .text)
+                t.column("artist_type", .text)
+                t.column("begin_year", .integer)
+                t.column("end_year", .integer)
+                t.column("disambiguation", .text)
+                t.column("members_json", .text)
+                t.column("studio_album_count", .integer)
+                t.column("lastfm_listeners", .integer)
+                t.column("lastfm_bio", .text)
+                t.column("similar_json", .text)
+                t.column("mb_fetched_at", .text)
+                t.column("lastfm_fetched_at", .text)
+            }
+            try db.create(table: "album_enrichment", ifNotExists: true) { t in
+                t.primaryKey("album_key", .text)
+                t.column("artist_name", .text).notNull()
+                t.column("album_title", .text).notNull()
+                t.column("first_release_date", .text)
+                t.column("studio_album_number", .integer)
+                t.column("studio_album_total", .integer)
+                t.column("mb_rg_mbid", .text)
+                t.column("discogs_release_id", .integer)
+                t.column("discogs_label", .text)
+                t.column("discogs_country", .text)
+                t.column("discogs_styles_json", .text)
+                t.column("discogs_credits_json", .text)
+                t.column("discogs_notes", .text)
+                t.column("mb_fetched_at", .text)
+                t.column("discogs_fetched_at", .text)
+            }
+        }
+
+        // Extra optional enrichment sources: Deezer fans/similar, TheAudioDB bios/mood/style, and Genius song stories.
+        migrator.registerMigration("v62_extra_enrichment_sources") { db in
+            try db.alter(table: "artist_enrichment") { t in
+                t.add(column: "deezer_fans", .integer)
+                t.add(column: "deezer_similar_json", .text)
+                t.add(column: "deezer_fetched_at", .text)
+                t.add(column: "audiodb_style", .text)
+                t.add(column: "audiodb_mood", .text)
+                t.add(column: "audiodb_label", .text)
+                t.add(column: "audiodb_bio_nl", .text)
+                t.add(column: "audiodb_bio_en", .text)
+                t.add(column: "audiodb_fetched_at", .text)
+            }
+            try db.alter(table: "album_enrichment") { t in
+                t.add(column: "audiodb_style", .text)
+                t.add(column: "audiodb_mood", .text)
+                t.add(column: "audiodb_label", .text)
+                t.add(column: "audiodb_description", .text)
+                t.add(column: "audiodb_fetched_at", .text)
+            }
+            try db.create(table: "song_enrichment", ifNotExists: true) { t in
+                t.primaryKey("song_key", .text)
+                t.column("artist_name", .text).notNull()
+                t.column("song_title", .text).notNull()
+                t.column("genius_song_id", .integer)
+                t.column("genius_description", .text)
+                t.column("genius_release_date", .text)
+                t.column("genius_recording_location", .text)
+                t.column("genius_producers_json", .text)
+                t.column("genius_writers_json", .text)
+                t.column("genius_relations_json", .text)
+                t.column("genius_fetched_at", .text)
+            }
+        }
+
+        // SoulSync-inspired features: taste exclusions, imported streaming history,
+        // per-track lyric sync offsets, and web smart playlists.
+        migrator.registerMigration("v63_soulsync_features") { db in
+            try db.create(table: "taste_exclusions", ifNotExists: true) { t in
+                t.primaryKey("id", .text)
+                t.column("kind", .text).notNull()     // track | artist | schedule
+                t.column("value", .text).notNull()
+                t.column("label", .text).notNull()
+                t.column("created_at", .text).notNull()
+            }
+            try db.create(index: "idx_taste_exclusions_kind_value", on: "taste_exclusions", columns: ["kind", "value"], ifNotExists: true)
+
+            try db.create(table: "imported_listens", ifNotExists: true) { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("source", .text).notNull()   // spotify | youtube_music
+                t.column("title", .text).notNull()
+                t.column("artist", .text).notNull()
+                t.column("album", .text)
+                t.column("played_at", .text).notNull()
+                t.column("include_in_stats", .boolean).notNull().defaults(to: true)
+            }
+            try db.create(index: "idx_imported_listens_source_at", on: "imported_listens", columns: ["source", "played_at"], ifNotExists: true)
+
+            try db.create(table: "track_lyric_offsets", ifNotExists: true) { t in
+                t.primaryKey("track_key", .text)
+                t.column("offset_ms", .integer).notNull().defaults(to: 0)
+                t.column("updated_at", .text).notNull()
+            }
+
+            try db.create(table: "smart_playlists_web", ifNotExists: true) { t in
+                t.primaryKey("id", .text)
+                t.column("name", .text).notNull()
+                t.column("rules_json", .text).notNull()
+                t.column("created_at", .text).notNull()
+                t.column("updated_at", .text).notNull()
+            }
+        }
+
+        // Apple Intelligence background lyrical theme & mood extraction over track_lyrics.
+        migrator.registerMigration("v64_lyric_themes") { db in
+            try db.create(table: "track_lyric_themes", ifNotExists: true) { t in
+                t.primaryKey("match_key", .text)
+                t.column("themes_json", .text).notNull()
+                t.column("mood", .text)
+                t.column("summary_nl", .text)
+                t.column("summary_en", .text)
+                t.column("analyzed_at", .text).notNull()
+            }
         }
 
         try migrator.migrate(db)

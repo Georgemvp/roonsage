@@ -183,8 +183,30 @@ public actor ListenBrainzRecs {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         if code == 204 { return [:] }
         guard (200..<300).contains(code) else {
-            throw URLError(.badServerResponse)
+            throw ListenBrainzRecsError.httpStatus(code, path: path)
         }
         return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+}
+
+public enum ListenBrainzRecsError: LocalizedError, Equatable, Sendable {
+    case httpStatus(Int, path: String)
+
+    public var errorDescription: String? {
+        switch self {
+        case let .httpStatus(code, _):
+            switch code {
+            case 429:
+                return "ListenBrainz rate limit reached (HTTP 429). Will retry automatically."
+            case 401, 403:
+                return "ListenBrainz rejected the request (HTTP \(code)). Check your token."
+            case 404:
+                return "ListenBrainz user or playlist not found (HTTP 404)."
+            case 502, 503, 504:
+                return "ListenBrainz is temporarily unavailable (HTTP \(code)). Keeping previous picks."
+            default:
+                return "ListenBrainz request failed (HTTP \(code))."
+            }
+        }
     }
 }

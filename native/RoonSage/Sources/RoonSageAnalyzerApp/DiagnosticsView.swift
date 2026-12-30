@@ -1,7 +1,7 @@
 import AnalyzerCore
 import AppKit
 import RoonSageCore
-import RoonSageUI
+import RoonSageLocalization
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -168,8 +168,8 @@ struct DiagnosticsView: View {
         return LazyVGrid(columns: cols, alignment: .leading, spacing: 12) {
             kpiTile(
                 title: LS("analyzer.diagnostics.kpiMemory"),
-                value: "\(m.memoryMB) MB",
-                subtitle: String(format: LS("analyzer.diagnostics.kpiPeak"), m.peakMemoryMB)
+                value: "\(AnalyzerFormatters.number(m.memoryMB)) MB",
+                subtitle: String(format: LS("analyzer.diagnostics.kpiPeak"), AnalyzerFormatters.number(m.peakMemoryMB))
             )
             kpiTile(
                 title: LS("analyzer.diagnostics.kpiWAL"),
@@ -184,12 +184,12 @@ struct DiagnosticsView: View {
             )
             kpiTile(
                 title: LS("analyzer.diagnostics.kpiHitches"),
-                value: "\(m.uiHitchCount)",
+                value: AnalyzerFormatters.number(m.uiHitchCount),
                 subtitle: String(format: LS("analyzer.diagnostics.kpiMaxHitch"), Int(m.maxUiHitchMs.rounded()))
             )
             kpiTile(
                 title: LS("analyzer.diagnostics.kpiHTTP"),
-                value: "\(m.totalHttpRequests)",
+                value: AnalyzerFormatters.number(m.totalHttpRequests),
                 subtitle: String(format: LS("analyzer.diagnostics.kpiHTTPErrors"), m.httpErrorCount)
             )
         }
@@ -217,22 +217,46 @@ struct DiagnosticsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(snap.slowestOperations.prefix(10)) { op in
-                    HStack(spacing: 10) {
-                        Text(op.key)
-                            .font(.callout.monospaced())
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer()
-                        if op.slowCount > 0 {
-                            StatusPill(text: "\(op.slowCount) slow", color: .orange)
-                        }
-                        Text(String(format: "n=%d  p50 %.0f  p95 %.0f  max %.0f ms",
-                                    op.count, op.p50Ms, op.p95Ms, op.maxMs))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+                    GridRow {
+                        Text(LS("analyzer.diagnostics.colOp"))
+                        Text(LS("analyzer.diagnostics.colCalls")).gridColumnAlignment(.trailing)
+                        Text("p50").gridColumnAlignment(.trailing)
+                        Text("p95").gridColumnAlignment(.trailing)
+                        Text("Max").gridColumnAlignment(.trailing)
+                        Text(LS("analyzer.diagnostics.colStatus")).gridColumnAlignment(.trailing)
                     }
-                    .padding(.vertical, 2)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    Divider().gridCellUnsizedAxes(.horizontal)
+                    ForEach(snap.slowestOperations.prefix(10)) { op in
+                        GridRow {
+                            Text(op.key)
+                                .font(.callout.monospaced())
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Text(AnalyzerFormatters.number(op.count))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Text(String(format: "%.0f ms", op.p50Ms))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Text(String(format: "%.0f ms", op.p95Ms))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Text(String(format: "%.0f ms", op.maxMs))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(op.slowCount > 0 ? .orange : .secondary)
+                            if op.slowCount > 0 {
+                                StatusPill(text: "\(op.slowCount) slow", color: .orange)
+                            } else {
+                                Text("OK")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(.green)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -261,9 +285,10 @@ struct DiagnosticsView: View {
                                     .foregroundStyle(.orange)
                             }
                             Spacer()
-                            Text(cluster.lastSeen)
+                            Text(AnalyzerFormatters.localTime(cluster.lastSeen))
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.tertiary)
+                                .help(cluster.lastSeen)
                         }
                         Text(cluster.sampleMessage)
                             .font(.caption.monospaced())
@@ -305,10 +330,11 @@ struct DiagnosticsView: View {
                             .fill(severityColor(event.severity))
                             .frame(width: 7, height: 7)
                             .padding(.top, 5)
-                        Text(event.timestamp)
+                        Text(AnalyzerFormatters.localTime(event.timestamp))
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.tertiary)
-                            .frame(width: 145, alignment: .leading)
+                            .frame(width: 96, alignment: .leading)
+                            .help(event.timestamp)
                         Text(event.category)
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)

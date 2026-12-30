@@ -50,15 +50,265 @@ import UIKit
 ///   POST /system/tasks/{name}/run → trigger een job nu (409 als hij al draait)
 ///   POST /api/discovery/accept|reject|run, /api/system/tasks/{name}/run → same actions, for a dashboard on this Mac
 #if canImport(Darwin)
+/// Non-blocking single-queue (`kqueue` / `DispatchSource`) IPv4 loopback TCP forwarder.
+/// Bound strictly to `127.0.0.1:<listenPort>` via POSIX `bind` + `SO_REUSEADDR` so it coexists
+/// with Tailscale Serve holding `<tailnet-ip>:<listenPort>` (which causes `NWListener` to fail
+/// with `EADDRINUSE`), while keeping zero blocked threads regardless of concurrent keep-alive/SSE count.
 private final class LoopbackPortAlias: @unchecked Sendable {
+    private static let highWaterMark = 256 * 1024
+    private static let readChunkSize = 65536
+    private static let queueKey = DispatchSpecificKey<Bool>()
+
+    private final class SourceSlot {
+        let source: any DispatchSourceProtocol
+        var isSuspended = false
+        var isCancelled = false
+
+        init(_ source: any DispatchSourceProtocol) {
+            self.source = source
+        }
+
+        func resume() {
+            guard isSuspended, !isCancelled else { return }
+            isSuspended = false
+            source.resume()
+        }
+
+        func suspend() {
+            guard !isSuspended, !isCancelled else { return }
+            isSuspended = true
+            source.suspend()
+        }
+
+        func cancel() {
+            guard !isCancelled else { return }
+            isCancelled = true
+            source.cancel()
+            if isSuspended {
+                isSuspended = false
+                source.resume()
+            }
+        }
+    }
+
+    private final class FDCloser {
+        let fd: Int32
+        var remaining = 2
+
+        init(_ fd: Int32) {
+            self.fd = fd
+        }
+
+        func done() {
+            remaining -= 1
+            if remaining == 0 { Darwin.close(fd) }
+        }
+    }
+
+    private final class RelayPair {
+        private let clientFD: Int32
+        private let backendFD: Int32
+        private let queue: DispatchQueue
+        private let onClose: (ObjectIdentifier) -> Void
+
+        private var clientRead: SourceSlot!
+        private var clientWrite: SourceSlot!
+        private var backendRead: SourceSlot!
+        private var backendWrite: SourceSlot!
+
+        private var toBackend = Data()
+        private var toClient = Data()
+        private var clientEOF = false
+        private var backendEOF = false
+        private var clientShutdownSent = false
+        private var backendShutdownSent = false
+        private var backendConnecting: Bool
+        private var isTornDown = false
+
+        init(clientFD: Int32, backendFD: Int32, backendConnecting: Bool,
+             queue: DispatchQueue, onClose: @escaping (ObjectIdentifier) -> Void) {
+            self.clientFD = clientFD
+            self.backendFD = backendFD
+            self.backendConnecting = backendConnecting
+            self.queue = queue
+            self.onClose = onClose
+        }
+
+        func start() {
+            let cRead = DispatchSource.makeReadSource(fileDescriptor: clientFD, queue: queue)
+            let cWrite = DispatchSource.makeWriteSource(fileDescriptor: clientFD, queue: queue)
+            let bRead = DispatchSource.makeReadSource(fileDescriptor: backendFD, queue: queue)
+            let bWrite = DispatchSource.makeWriteSource(fileDescriptor: backendFD, queue: queue)
+
+            clientRead = SourceSlot(cRead)
+            clientWrite = SourceSlot(cWrite)
+            backendRead = SourceSlot(bRead)
+            backendWrite = SourceSlot(bWrite)
+
+            cRead.setEventHandler { [weak self] in self?.handleRead(fromClient: true) }
+            bRead.setEventHandler { [weak self] in self?.handleRead(fromClient: false) }
+            cWrite.setEventHandler { [weak self] in self?.handleWrite(toClient: true) }
+            bWrite.setEventHandler { [weak self] in self?.handleWrite(toClient: false) }
+
+            let clientCloser = FDCloser(clientFD)
+            let backendCloser = FDCloser(backendFD)
+            cRead.setCancelHandler { clientCloser.done() }
+            cWrite.setCancelHandler { clientCloser.done() }
+            bRead.setCancelHandler { backendCloser.done() }
+            bWrite.setCancelHandler { backendCloser.done() }
+
+            clientRead.source.resume()
+            backendRead.source.resume()
+            clientWrite.isSuspended = true
+            if backendConnecting {
+                backendWrite.source.resume()
+            } else {
+                backendWrite.isSuspended = true
+            }
+        }
+
+        private func handleRead(fromClient: Bool) {
+            guard !isTornDown else { return }
+            let fd = fromClient ? clientFD : backendFD
+            var buf = [UInt8](repeating: 0, count: LoopbackPortAlias.readChunkSize)
+            while !isTornDown {
+                let n = buf.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+                if n > 0 {
+                    if fromClient {
+                        toBackend.append(contentsOf: buf[0..<n])
+                        if toBackend.count >= LoopbackPortAlias.highWaterMark {
+                            clientRead.suspend()
+                        }
+                        backendWrite.resume()
+                        if toBackend.count >= LoopbackPortAlias.highWaterMark { break }
+                    } else {
+                        toClient.append(contentsOf: buf[0..<n])
+                        if toClient.count >= LoopbackPortAlias.highWaterMark {
+                            backendRead.suspend()
+                        }
+                        clientWrite.resume()
+                        if toClient.count >= LoopbackPortAlias.highWaterMark { break }
+                    }
+                } else if n == 0 {
+                    if fromClient {
+                        clientEOF = true
+                        clientRead.suspend()
+                        if toBackend.isEmpty { sendShutdown(toClient: false) }
+                    } else {
+                        backendEOF = true
+                        backendRead.suspend()
+                        if toClient.isEmpty { sendShutdown(toClient: true) }
+                    }
+                    checkFinished()
+                    return
+                } else {
+                    if errno == EAGAIN || errno == EWOULDBLOCK { return }
+                    if errno == EINTR { continue }
+                    teardown()
+                    return
+                }
+            }
+        }
+
+        private func handleWrite(toClient isClient: Bool) {
+            guard !isTornDown else { return }
+            if !isClient, backendConnecting {
+                var sockErr: Int32 = 0
+                var len = socklen_t(MemoryLayout<Int32>.size)
+                if getsockopt(backendFD, SOL_SOCKET, SO_ERROR, &sockErr, &len) != 0 || sockErr != 0 {
+                    teardown()
+                    return
+                }
+                backendConnecting = false
+            }
+
+            let fd = isClient ? clientFD : backendFD
+            while !isTornDown {
+                let count = isClient ? toClient.count : toBackend.count
+                if count == 0 {
+                    if isClient {
+                        clientWrite.suspend()
+                        if backendEOF { sendShutdown(toClient: true) }
+                    } else {
+                        backendWrite.suspend()
+                        if clientEOF { sendShutdown(toClient: false) }
+                    }
+                    checkFinished()
+                    return
+                }
+                let written = isClient
+                    ? toClient.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+                    : toBackend.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+                if written > 0 {
+                    if isClient {
+                        if written == toClient.count {
+                            toClient.removeAll(keepingCapacity: toClient.count <= LoopbackPortAlias.readChunkSize)
+                        } else {
+                            toClient = Data(toClient.dropFirst(written))
+                        }
+                        if toClient.count < LoopbackPortAlias.highWaterMark && !backendEOF {
+                            backendRead.resume()
+                        }
+                    } else {
+                        if written == toBackend.count {
+                            toBackend.removeAll(keepingCapacity: toBackend.count <= LoopbackPortAlias.readChunkSize)
+                        } else {
+                            toBackend = Data(toBackend.dropFirst(written))
+                        }
+                        if toBackend.count < LoopbackPortAlias.highWaterMark && !clientEOF {
+                            clientRead.resume()
+                        }
+                    }
+                } else if written < 0 {
+                    if errno == EAGAIN || errno == EWOULDBLOCK { return }
+                    if errno == EINTR { continue }
+                    teardown()
+                    return
+                } else {
+                    return
+                }
+            }
+        }
+
+        private func sendShutdown(toClient isClient: Bool) {
+            if isClient {
+                guard !clientShutdownSent else { return }
+                clientShutdownSent = true
+                Darwin.shutdown(clientFD, SHUT_WR)
+            } else {
+                guard !backendShutdownSent else { return }
+                backendShutdownSent = true
+                Darwin.shutdown(backendFD, SHUT_WR)
+            }
+        }
+
+        private func checkFinished() {
+            if clientEOF && backendEOF && toBackend.isEmpty && toClient.isEmpty {
+                teardown()
+            }
+        }
+
+        func teardown() {
+            guard !isTornDown else { return }
+            isTornDown = true
+            onClose(ObjectIdentifier(self))
+            clientRead?.cancel()
+            clientWrite?.cancel()
+            backendRead?.cancel()
+            backendWrite?.cancel()
+        }
+    }
+
     private let listenPort: UInt16
     private let targetPort: UInt16
-    private let lock = NSLock()
-    private var listenFD: Int32 = -1
+    private let queue = DispatchQueue(label: "nl.roonsage.web-alias", qos: .userInitiated)
+    private var listenSource: (any DispatchSourceRead)?
+    private var activePairs: [ObjectIdentifier: RelayPair] = [:]
 
     init(listenPort: UInt16, targetPort: UInt16) {
         self.listenPort = listenPort
         self.targetPort = targetPort
+        queue.setSpecific(key: Self.queueKey, value: true)
     }
 
     func start() throws {
@@ -90,36 +340,55 @@ private final class LoopbackPortAlias: @unchecked Sendable {
             throw POSIXError(code)
         }
 
-        lock.withLock { listenFD = fd }
-        Log.info("share-server: unified web alias listening on 127.0.0.1:\(listenPort) -> 127.0.0.1:\(targetPort)", category: .network)
-
-        let target = targetPort
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            while let self {
-                let currentFD = self.lock.withLock { self.listenFD }
-                guard currentFD >= 0 else { break }
-                let clientFD = Darwin.accept(currentFD, nil, nil)
-                if clientFD < 0 {
-                    if self.lock.withLock({ self.listenFD }) < 0 { break }
-                    continue
-                }
-                Self.configureSocket(clientFD, reuseAddr: false)
-                DispatchQueue.global(qos: .userInitiated).async {
-                    Self.forward(clientFD: clientFD, targetPort: target)
-                }
-            }
-        }
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler { [weak self] in self?.acceptPending(listenFD: fd) }
+        source.setCancelHandler { Darwin.close(fd) }
+        queue.sync { listenSource = source }
+        source.resume()
+        Log.info("share-server: unified web alias listening on 127.0.0.1:\(listenPort) -> 127.0.0.1:\(targetPort) (kqueue)", category: .network)
     }
 
     func stop() {
-        let fd = lock.withLock { () -> Int32 in
-            let current = listenFD
-            listenFD = -1
-            return current
+        let body = {
+            if let source = self.listenSource {
+                self.listenSource = nil
+                source.cancel()
+            }
+            let pairs = Array(self.activePairs.values)
+            self.activePairs.removeAll()
+            for pair in pairs { pair.teardown() }
         }
-        if fd >= 0 {
-            Darwin.shutdown(fd, SHUT_RDWR)
-            Darwin.close(fd)
+        if DispatchQueue.getSpecific(key: Self.queueKey) == true {
+            body()
+        } else {
+            queue.sync(execute: body)
+        }
+    }
+
+    private func acceptPending(listenFD: Int32) {
+        while true {
+            let clientFD = Darwin.accept(listenFD, nil, nil)
+            if clientFD < 0 {
+                if errno == EAGAIN || errno == EWOULDBLOCK { return }
+                if errno == EINTR { continue }
+                return
+            }
+            Self.configureSocket(clientFD, reuseAddr: false)
+            let (backendFD, connecting) = Self.openBackendSocket(port: targetPort)
+            guard backendFD >= 0 else {
+                Darwin.close(clientFD)
+                continue
+            }
+            let pair = RelayPair(
+                clientFD: clientFD,
+                backendFD: backendFD,
+                backendConnecting: connecting,
+                queue: queue
+            ) { [weak self] id in
+                self?.activePairs.removeValue(forKey: id)
+            }
+            activePairs[ObjectIdentifier(pair)] = pair
+            pair.start()
         }
     }
 
@@ -130,11 +399,15 @@ private final class LoopbackPortAlias: @unchecked Sendable {
         }
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, socklen_t(MemoryLayout<Int32>.size))
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags >= 0 {
+            _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+        }
     }
 
-    private static func connectLoopback(port: UInt16) -> Int32 {
+    private static func openBackendSocket(port: UInt16) -> (fd: Int32, connecting: Bool) {
         let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { return -1 }
+        guard fd >= 0 else { return (-1, false) }
         configureSocket(fd, reuseAddr: false)
         var addr = sockaddr_in()
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
@@ -146,54 +419,10 @@ private final class LoopbackPortAlias: @unchecked Sendable {
                 Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
             }
         }
-        guard res == 0 else {
-            Darwin.close(fd)
-            return -1
-        }
-        return fd
-    }
-
-    private static func forward(clientFD: Int32, targetPort: UInt16) {
-        let backendFD = connectLoopback(port: targetPort)
-        guard backendFD >= 0 else {
-            Darwin.close(clientFD)
-            return
-        }
-        let group = DispatchGroup()
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            relay(from: clientFD, to: backendFD)
-            group.leave()
-        }
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            relay(from: backendFD, to: clientFD)
-            group.leave()
-        }
-        group.notify(queue: DispatchQueue.global(qos: .utility)) {
-            Darwin.close(clientFD)
-            Darwin.close(backendFD)
-        }
-    }
-
-    private static func relay(from src: Int32, to dst: Int32) {
-        var buf = [UInt8](repeating: 0, count: 65536)
-        while true {
-            let n = buf.withUnsafeMutableBytes { Darwin.read(src, $0.baseAddress, $0.count) }
-            if n <= 0 { break }
-            var written = 0
-            while written < n {
-                let w = buf.withUnsafeBytes { raw -> Int in
-                    Darwin.write(dst, raw.baseAddress!.advanced(by: written), n - written)
-                }
-                if w <= 0 {
-                    Darwin.shutdown(dst, SHUT_WR)
-                    return
-                }
-                written += w
-            }
-        }
-        Darwin.shutdown(dst, SHUT_WR)
+        if res == 0 { return (fd, false) }
+        if errno == EINPROGRESS { return (fd, true) }
+        Darwin.close(fd)
+        return (-1, false)
     }
 
     deinit {
@@ -265,8 +494,7 @@ public final class LibraryShareServer: @unchecked Sendable {
     /// Set/clear the token on this device (client pairing UI).
     public static func setConfiguredToken(_ value: String) {
         let t = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty { KeychainStore.delete(key: tokenKey); cachedToken = nil }
-        else { KeychainStore.save(key: tokenKey, value: t); cachedToken = t }
+        if t.isEmpty { KeychainStore.delete(key: tokenKey); cachedToken = nil } else { KeychainStore.save(key: tokenKey, value: t); cachedToken = t }
     }
 
     /// When false unauthenticated requests are still served but logged — a grace
@@ -499,6 +727,7 @@ public final class LibraryShareServer: @unchecked Sendable {
     private let database: DatabaseManager
     public let unifiedRouter: UnifiedAPIRouter
     #if canImport(Network)
+    private let serverQueue = DispatchQueue(label: "nl.roonsage.share-server", qos: .userInitiated)
     private var listener: NWListener?
     #elseif os(Linux)
     private var linuxServer: LinuxHTTPServer?
@@ -541,7 +770,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         // device so a user with several servers can tell them apart.
         if advertise { listener.service = NWListener.Service(name: Self.thisDeviceName, type: Self.bonjourType) }
         listener.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
-        listener.start(queue: .global())
+        listener.start(queue: serverQueue)
         self.listener = listener
         #elseif os(Linux)
         let server = LinuxHTTPServer(port: port) { [weak self] req in
@@ -555,8 +784,8 @@ public final class LibraryShareServer: @unchecked Sendable {
         #endif
 
         #if canImport(Darwin)
-        // Optional secondary alias listener (e.g. :5765 at cutover from Docker MediaSage).
-        // Uses a Darwin POSIX IPv4-loopback TCP forwarder bound strictly to 127.0.0.1:<webPort>
+        // Optional secondary non-blocking alias listener (e.g. :5765 at cutover from Docker MediaSage).
+        // Uses a single-queue kqueue/DispatchSource forwarder bound strictly to 127.0.0.1:<webPort>
         // because NWListener collides with Tailscale Serve holding <tailnet-ip>:5765.
         if webPort > 0, webPort != port {
             let alias = LoopbackPortAlias(listenPort: webPort, targetPort: port)
@@ -584,17 +813,45 @@ public final class LibraryShareServer: @unchecked Sendable {
         #endif
     }
 
+    static let webAppContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+    /// Standard security response headers applied to all HTTP responses, matching MacStatus's nginx policy.
+    static func securityHeaders(forContentType ctype: String) -> [String: String] {
+        var hdrs: [String: String] = [
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "X-Frame-Options": "DENY",
+            "Cross-Origin-Opener-Policy": "same-origin",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+        ]
+        if ctype.lowercased().hasPrefix("text/html") {
+            hdrs["Content-Security-Policy"] = webAppContentSecurityPolicy
+        }
+        return hdrs
+    }
+
+    static func securityHeaderLines(forContentType ctype: String) -> String {
+        securityHeaders(forContentType: ctype)
+            .sorted { $0.key < $1.key }
+            .map { "\($0.key): \($0.value)\r\n" }
+            .joined()
+    }
+
     #if os(Linux)
     private func handleLinuxRequest(_ req: LinuxHTTPServer.Request) async -> LinuxHTTPServer.Action {
         let headOnly = req.method == "HEAD"
         if req.path.hasPrefix("/events") || req.path.hasPrefix("/api/events") {
             if let denial = Self.authorize(method: req.method, path: req.path, header: req.rawHeader,
                                            loopback: req.isLoopback, peerIP: req.peerIP) {
-                return .response(status: denial.0, contentType: denial.2, headers: ["X-Content-Type-Options": "nosniff"], body: denial.1, headOnly: headOnly)
+                return .response(status: denial.0, contentType: denial.2, headers: Self.securityHeaders(forContentType: denial.2), body: denial.1, headOnly: headOnly)
             }
             let zone = Self.queryValue("zone", in: req.target)
-            return .sseStream(headers: ["Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"]) { send, _ in
-                let subID = await PlaybackEventHub.shared.subscribe(zone: zone) { frame in
+            let nowOnly = Self.queryValue("only", in: req.target) == "now"
+            var sseHdrs = Self.securityHeaders(forContentType: "text/event-stream")
+            sseHdrs["Cache-Control"] = "no-store"
+            return .sseStream(headers: sseHdrs) { send, _ in
+                let subID = await PlaybackEventHub.shared.subscribe(zone: zone, nowOnly: nowOnly) { frame in
                     send(frame)
                 }
                 // `LinuxHTTPServer` cancels this task when the client goes away.
@@ -619,14 +876,17 @@ public final class LibraryShareServer: @unchecked Sendable {
             let router = self.unifiedRouter
             let path = req.path
             let body = req.body
+            let dutch = ServerText.language(of: req.rawHeader)
             return .sseStream(headers: ["Cache-Control": "no-cache"]) { send, finish in
                 // Own task: a mix that is being made is finished even if the page is closed, as on macOS.
-                await Task { _ = await router.streamPOST(path: path, body: body) { chunk in send(chunk) } }.value
+                await ServerText.$requestDutch.withValue(dutch) {
+                    await Task { _ = await router.streamPOST(path: path, body: body) { chunk in send(chunk) } }.value
+                }
                 finish()
             }
         }
 
-        if (req.method == "GET" || req.method == "HEAD"), req.path.hasPrefix("/api/audio/") {
+        if req.method == "GET" || req.method == "HEAD", req.path.hasPrefix("/api/audio/") {
             if let denial = Self.authorize(method: req.method, path: req.path, header: req.rawHeader,
                                            loopback: req.isLoopback, peerIP: req.peerIP) {
                 return .response(status: denial.0, contentType: denial.2, headers: [:], body: denial.1, headOnly: headOnly)
@@ -638,12 +898,7 @@ public final class LibraryShareServer: @unchecked Sendable {
             let qParams = UnifiedAPIRouter.queryParams(from: req.target)
             let format = qParams["format"]?.lowercased()
             let bitrate = Int(qParams["bitrate"] ?? "") ?? (format == "opus" ? 128 : 192)
-            let id = TrackKey.internalID(rawID)
-            let track = await database.unifiedTracks(ids: [id])[id]
-            let resolvedPath: String? = track?.filePath.flatMap { $0.isEmpty ? nil : $0 }
-                ?? track?.matchKey.flatMap { unifiedRouter.bridge.audioFilePath?($0) }
-                ?? unifiedRouter.bridge.audioFilePath?(rawID)
-            guard let sourcePath = resolvedPath, !sourcePath.isEmpty else {
+            guard let sourcePath = await unifiedRouter.audioPath(rawID: rawID) else {
                 return .response(status: "404 Not Found", contentType: "application/json", headers: [:], body: Data("{\"detail\":\"Audio file not found\"}".utf8), headOnly: headOnly)
             }
             var finalPath = sourcePath
@@ -660,7 +915,10 @@ public final class LibraryShareServer: @unchecked Sendable {
                   let fileSize = attrs[.size] as? Int, fileSize > 0 else {
                 return .response(status: "404 Not Found", contentType: "application/json", headers: [:], body: Data("{\"detail\":\"Audio file unreadable\"}".utf8), headOnly: headOnly)
             }
-            var hdrs = ["Content-Type": ctype, "Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"]
+            var hdrs = Self.securityHeaders(forContentType: ctype)
+            hdrs["Content-Type"] = ctype
+            hdrs["Accept-Ranges"] = "bytes"
+            hdrs["Cache-Control"] = "private, max-age=3600"
             if let rangeHeader = Self.headerValue("Range", in: req.rawHeader), rangeHeader.lowercased().hasPrefix("bytes=") {
                 guard let slice = Self.parseByteRange(rangeHeader, totalSize: fileSize) else {
                     hdrs["Content-Range"] = "bytes */\(fileSize)"
@@ -675,7 +933,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         let (rawStatus, rawBody, ctype) = await route(header: req.rawHeader, body: req.body, loopback: req.isLoopback, peerIP: req.peerIP)
         var status = rawStatus
         var payload = rawBody
-        var hdrs: [String: String] = ["X-Content-Type-Options": "nosniff"]
+        var hdrs = Self.securityHeaders(forContentType: ctype)
         let isCacheable = status.hasPrefix("200") && !Self.mustNotStore(req.rawHeader)
         if isCacheable, !payload.isEmpty {
             let tag = HTTPPayload.etag(for: payload)
@@ -685,16 +943,20 @@ public final class LibraryShareServer: @unchecked Sendable {
                 payload = Data()
             }
         }
-        if Self.mustNotStore(req.rawHeader) {
-            hdrs["Cache-Control"] = "no-store"
-        } else if ctype.hasPrefix("image/"), status.hasPrefix("200") || status.hasPrefix("304") {
-            hdrs["Cache-Control"] = "private, max-age=604800"
-        } else {
-            hdrs["Cache-Control"] = "private, no-cache"
-        }
+        hdrs["Cache-Control"] = Self.cacheControl(requestHeader: req.rawHeader, ctype: ctype, status: status)
         return .response(status: status, contentType: ctype, headers: hdrs, body: payload, headOnly: headOnly)
     }
     #endif
+
+    static func cacheControl(requestHeader: String, ctype: String, status: String) -> String {
+        if mustNotStore(requestHeader) { return "no-store" }
+        guard status.hasPrefix("200") || status.hasPrefix("304") else { return "private, no-cache" }
+        // The file name of a font holds its hash, so its content never changes.
+        if ctype.hasPrefix("font/") { return "public, max-age=31536000, immutable" }
+        // An album's cover hardly ever changes; asking again for each of them makes a page slow.
+        if ctype.hasPrefix("image/") { return "private, max-age=604800" }
+        return "private, no-cache"
+    }
 
     private static func mustNotStore(_ requestHeader: String) -> Bool {
         let requestLine = requestHeader.split(separator: "\r\n").first.map(String.init) ?? ""
@@ -710,13 +972,12 @@ public final class LibraryShareServer: @unchecked Sendable {
         conn.stateUpdateHandler = { [weak self] state in
             switch state {
             case .ready:
-                if let self { self.receive(conn, accumulated: Data(), loopback: loopback, peerIP: peerIP) }
-                else { conn.cancel() }
+                if let self { self.receive(conn, accumulated: Data(), loopback: loopback, peerIP: peerIP) } else { conn.cancel() }
             case .failed, .cancelled: conn.cancel()
             default: break
             }
         }
-        conn.start(queue: .global())
+        conn.start(queue: serverQueue)
     }
 
     /// Whether `receive` may schedule another read when more header/body bytes
@@ -797,7 +1058,7 @@ public final class LibraryShareServer: @unchecked Sendable {
             }
 
             // Chunked Range-aware audio streaming for `/api/audio/{id}` (avoids loading large FLACs in RAM).
-            if (targetInfo.method == "GET" || targetInfo.method == "HEAD"),
+            if targetInfo.method == "GET" || targetInfo.method == "HEAD",
                targetInfo.path.hasPrefix("/api/audio/") {
                 self.startAudioStream(conn, target: targetInfo.target, method: targetInfo.method,
                                       path: targetInfo.path, header: header, loopback: loopback, peerIP: peerIP)
@@ -853,22 +1114,26 @@ public final class LibraryShareServer: @unchecked Sendable {
         let (method, path, target) = Self.requestTarget(header)
         if let denial = Self.authorize(method: method, path: path, header: header,
                                        loopback: loopback, peerIP: peerIP) {
-            send(conn, status: denial.0, body: denial.1, ctype: denial.2, requestHeader: header)
+            send(conn, status: denial.0, body: denial.1, ctype: denial.2, requestHeader: header,
+                 loopback: loopback, peerIP: peerIP)
             return
         }
         let zone = Self.queryValue("zone", in: target)
+        let nowOnly = Self.queryValue("only", in: target) == "now"
 
         var head = "HTTP/1.1 200 OK\r\n"
         head += "Content-Type: text/event-stream\r\n"
         head += "Cache-Control: no-store\r\n"
-        head += "X-Content-Type-Options: nosniff\r\n"
+        head += Self.securityHeaderLines(forContentType: "text/event-stream")
         // No Content-Length: the body is open-ended. Keep the socket alive.
         head += "Connection: keep-alive\r\n\r\n"
         conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
 
         Task {
-            let id = await PlaybackEventHub.shared.subscribe(zone: zone) { frame in
-                conn.send(content: frame, completion: .contentProcessed { _ in })
+            let id = await PlaybackEventHub.shared.subscribe(zone: zone, nowOnly: nowOnly) { frame in
+                conn.send(content: frame, completion: .contentProcessed { err in
+                    if err != nil { conn.cancel() }
+                })
             }
             // The connection's own state handler is what ends the subscription:
             // a phone that walks out of Wi-Fi never sends a goodbye.
@@ -879,6 +1144,10 @@ public final class LibraryShareServer: @unchecked Sendable {
                     conn.cancel()
                 default: break
                 }
+            }
+            // Arm a passive read so a remote TCP FIN cancels immediately instead of lingering until the next write.
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, isComplete, error in
+                if isComplete || error != nil { conn.cancel() }
             }
             Log.info("share-server: event stream opened for \(peerIP)\(zone.map { " (zone \($0))" } ?? "")", category: .network)
         }
@@ -903,8 +1172,10 @@ public final class LibraryShareServer: @unchecked Sendable {
         conn.send(content: Data(head.utf8), completion: .contentProcessed { [weak self] err in
             guard let self, err == nil else { conn.cancel(); return }
             Task {
-                _ = await self.unifiedRouter.streamPOST(path: path, body: body) { chunk in
-                    conn.send(content: chunk, completion: .contentProcessed { _ in })
+                _ = await ServerText.$requestDutch.withValue(ServerText.language(of: header)) {
+                    await self.unifiedRouter.streamPOST(path: path, body: body) { chunk in
+                        conn.send(content: chunk, completion: .contentProcessed { _ in })
+                    }
                 }
                 conn.send(content: nil, isComplete: true, completion: .contentProcessed { _ in conn.cancel() })
             }
@@ -967,15 +1238,8 @@ public final class LibraryShareServer: @unchecked Sendable {
         // is what makes the ETag above useful. `private` keeps both out of shared
         // caches. `nosniff` stops a JSON body being re-interpreted as something
         // executable if a browser ever points at this server.
-        if Self.mustNotStore(requestHeader) {
-            header += "Cache-Control: no-store\r\n"
-        } else if ctype.hasPrefix("image/"), status.hasPrefix("200") || status.hasPrefix("304") {
-            // An album's cover hardly ever changes; asking again for each of them makes a page slow.
-            header += "Cache-Control: private, max-age=604800\r\n"
-        } else {
-            header += "Cache-Control: private, no-cache\r\n"
-        }
-        header += "X-Content-Type-Options: nosniff\r\n"
+        header += "Cache-Control: \(Self.cacheControl(requestHeader: requestHeader, ctype: ctype, status: status))\r\n"
+        header += Self.securityHeaderLines(forContentType: ctype)
         header += extraHeaders
 
         // Reuse the connection when the client speaks HTTP/1.1 and didn't ask to
@@ -1011,13 +1275,14 @@ public final class LibraryShareServer: @unchecked Sendable {
                                   header: String, loopback: Bool, peerIP: String) {
         if let denial = Self.authorize(method: method, path: path, header: header,
                                        loopback: loopback, peerIP: peerIP) {
-            send(conn, status: denial.0, body: denial.1, ctype: denial.2, requestHeader: header)
+            send(conn, status: denial.0, body: denial.1, ctype: denial.2, requestHeader: header,
+                 loopback: loopback, peerIP: peerIP)
             return
         }
         let rawID = String(path.dropFirst("/api/audio/".count)).removingPercentEncoding ?? ""
         guard !rawID.isEmpty, !rawID.contains(".."), !rawID.contains("\0") else {
             send(conn, status: "400 Bad Request", body: Data("{\"detail\":\"Invalid track ID\"}".utf8),
-                 ctype: "application/json", requestHeader: header)
+                 ctype: "application/json", requestHeader: header, loopback: loopback, peerIP: peerIP)
             return
         }
         let qParams = UnifiedAPIRouter.queryParams(from: target)
@@ -1027,14 +1292,9 @@ public final class LibraryShareServer: @unchecked Sendable {
         let rangeHeader = Self.headerValue("Range", in: header)
 
         Task {
-            let id = TrackKey.internalID(rawID)
-            let track = await self.database.unifiedTracks(ids: [id])[id]
-            let resolvedPath: String? = track?.filePath.flatMap { $0.isEmpty ? nil : $0 }
-                ?? track?.matchKey.flatMap { self.unifiedRouter.bridge.audioFilePath?($0) }
-                ?? self.unifiedRouter.bridge.audioFilePath?(rawID)
-            guard let sourcePath = resolvedPath, !sourcePath.isEmpty else {
+            guard let sourcePath = await self.unifiedRouter.audioPath(rawID: rawID) else {
                 self.send(conn, status: "404 Not Found", body: Data("{\"detail\":\"Audio file not found\"}".utf8),
-                          ctype: "application/json", requestHeader: header)
+                          ctype: "application/json", requestHeader: header, loopback: loopback, peerIP: peerIP)
                 return
             }
             var finalPath = sourcePath
@@ -1050,7 +1310,7 @@ public final class LibraryShareServer: @unchecked Sendable {
                   let attrs = try? FileManager.default.attributesOfItem(atPath: finalPath),
                   let fileSize = attrs[.size] as? Int, fileSize > 0 else {
                 self.send(conn, status: "404 Not Found", body: Data("{\"detail\":\"Audio file unreadable\"}".utf8),
-                          ctype: "application/json", requestHeader: header)
+                          ctype: "application/json", requestHeader: header, loopback: loopback, peerIP: peerIP)
                 return
             }
             let start: Int
@@ -1081,7 +1341,7 @@ public final class LibraryShareServer: @unchecked Sendable {
             respHeader += rangeLine
             respHeader += "Content-Length: \(totalLength)\r\n"
             respHeader += "Cache-Control: private, max-age=3600\r\n"
-            respHeader += "X-Content-Type-Options: nosniff\r\n"
+            respHeader += Self.securityHeaderLines(forContentType: ctype)
             respHeader += "Connection: close\r\n\r\n"
 
             if headOnly {
@@ -1142,6 +1402,23 @@ public final class LibraryShareServer: @unchecked Sendable {
         return parts.count == 5 && route.hasPrefix("/system/tasks/") && !parts[3].isEmpty && parts[4] == "run" ? route : nil
     }
 
+    /// Requests that change or remove what the owner set up. Playing music, votes and making a mix are not among them.
+    static func isManagement(method: String, path: String) -> Bool {
+        // Destination addresses are secrets themselves (an ntfy topic, a webhook with a key), so reading counts too.
+        if path.hasPrefix("/system/notifications") { return true }
+        guard method != "GET", method != "HEAD" else { return false }
+        if path == "/api/config" || path == "/api/analyzer/action" || path.hasPrefix("/api/analyzer/devices/") { return true }
+        if ["/api/schedules", "/api/history/import", "/api/analyzer/health-fix", "/api/genres/groups"].contains(path) { return true }
+        if path.hasPrefix("/api/schedules/") { return !path.hasSuffix("/run") }
+        return method == "DELETE" && path.hasPrefix("/api/")
+    }
+
+    /// The bundled web page itself: the same public code for everybody, without a byte of the library.
+    static func isAppShell(_ path: String) -> Bool {
+        ["/", "/themes.css", "/favicon.ico"].contains(path)
+            || ["/js/", "/css/", "/icons/", "/fonts/"].contains { path.hasPrefix($0) }
+    }
+
     /// The token gate, shared by `route` and the `/events` stream (which cannot go
     /// through `route` — it never returns a single body). Returns the response to
     /// send when the request must be rejected, or nil when it may proceed.
@@ -1153,7 +1430,26 @@ public final class LibraryShareServer: @unchecked Sendable {
         // GET without the body, so gating it while GET is open only made
         // `curl -I` return 401 on an otherwise-public route.
         let readOnly = method == "GET" || method == "HEAD"
-        let sensitive = path.hasPrefix("/settings") || !readOnly
+        let sensitive = path.hasPrefix("/settings") || path.hasPrefix("/system/notifications") || !readOnly
+
+        // CSRF hardening (matching MacStatus nginx policy): reject cross-site mutating
+        // browser requests immediately, even from loopback or trusted home networks.
+        // Non-browser clients (curl, native apps) do not send Sec-Fetch-Site.
+        if !readOnly {
+            if let sfs = headerValue("Sec-Fetch-Site", in: header)?.lowercased() {
+                if sfs == "cross-site" {
+                    Log.warning("share-server: rejected cross-site \(method) \(path) from \(peerIP)", category: .network)
+                    return ("403 Forbidden", Data("{\"error\":\"cross-site request denied\"}".utf8), "application/json")
+                }
+                if sfs == "same-site" {
+                    let origin = headerValue("Origin", in: header)
+                    if !HostHeader.isLocal(host: headerValue("Host", in: header), origin: origin) {
+                        Log.warning("share-server: rejected same-site mismatched origin \(method) \(path) from \(peerIP)", category: .network)
+                        return ("403 Forbidden", Data("{\"error\":\"origin mismatch denied\"}".utf8), "application/json")
+                    }
+                }
+            }
+        }
 
         // Everything but /health needs a valid token, unless the peer is loopback
         // or we're in the grace window. A token is valid when it matches the master
@@ -1172,6 +1468,8 @@ public final class LibraryShareServer: @unchecked Sendable {
         // disk pressure and host addresses, so it must NOT inherit the open
         // discovery probe's exemption.
         guard path != "/health", path != "/api/livez" else { return nil }
+        // A device that isn't paired yet has to be able to load the page on which it asks for access.
+        if readOnly, isAppShell(path) { return nil }
         // Every exemption below holds only for a caller that used a local address (see HostHeader).
         let local = HostHeader.isLocal(host: headerValue("Host", in: header), origin: headerValue("Origin", in: header))
         if local, loopback, !sensitive { return nil }
@@ -1180,7 +1478,9 @@ public final class LibraryShareServer: @unchecked Sendable {
         // step was the hardest part of using RoonSage at home and protected nothing a
         // stranger could reach. See TrustedNetwork. Secrets in /settings still only go
         // to a caller with a valid token (the route checks that separately).
-        if local, !loopback, TrustedNetwork.isTrusted(peerIP) { return nil }
+        // Managing the server (settings, devices, analyzer actions) does ask for one: a guest on the wifi may play
+        // music, not let devices in or move files.
+        if local, !loopback, !isManagement(method: method, path: path), TrustedNetwork.isTrusted(peerIP) { return nil }
 
         // Allow loopback /api/* mutations when the owner explicitly enabled TrustedNetwork
         // (required for local MacStatus dashboard & Tailscale Serve reverse-proxying :5765 -> 127.0.0.1:5765).
@@ -1266,19 +1566,26 @@ public final class LibraryShareServer: @unchecked Sendable {
         }
 
         if method == "POST", path.hasPrefix("/command") {
-            let ok = await RoonClient.shared.runRemoteCommandData(body)
-            return ok ? ("200 OK", Data("{\"ok\":true}".utf8), "application/json")
-                      : ("400 Bad Request", Data("bad command".utf8), "text/plain")
+            switch await RoonClient.shared.runRemoteCommandData(body) {
+            case .done: return ("200 OK", Data("{\"ok\":true}".utf8), "application/json")
+            case .malformed: return ("400 Bad Request", Data("bad command".utf8), "text/plain")
+            case .failed(let why):
+                let answer = (try? JSONEncoder().encode(CommandFailure(error: why))) ?? Data("{\"ok\":false}".utf8)
+                return ("502 Bad Gateway", answer, "application/json")
+            }
         }
 
         // Unified /api/* router (MediaSage + MacStatus + Sonic/DJ + Analyzer)
-        if let apiResp = await unifiedRouter.handle(method: method, path: path, target: target, body: body) {
+        let apiResp = await ServerText.$requestDutch.withValue(ServerText.language(of: header)) {
+            await unifiedRouter.handle(method: method, path: path, target: target, body: body)
+        }
+        if let apiResp {
             return apiResp
         }
 
-        // Static bundled Webapp (/, /style.css, /themes.css, /js/*, /icons/*, /fonts/*) — HEAD supported (`send()` omits body).
-        if (method == "GET" || method == "HEAD"), let webRoot = unifiedRouter.bridge.webAppRootURL,
-           path == "/" || path == "/style.css" || path == "/themes.css" || path.hasPrefix("/js/") || path.hasPrefix("/icons/") || path.hasPrefix("/fonts/") || path == "/favicon.ico" {
+        // Static bundled Webapp (/, /themes.css, /css/*, /js/*, /icons/*, /fonts/*) — HEAD supported (`send()` omits body).
+        if method == "GET" || method == "HEAD", let webRoot = unifiedRouter.bridge.webAppRootURL,
+           Self.isAppShell(path) {
             if let asset = StaticFileServer.serve(requestPath: path, rootURL: webRoot) {
                 return (asset.status, asset.data, asset.contentType)
             }
@@ -1451,7 +1758,7 @@ public final class LibraryShareServer: @unchecked Sendable {
             return ("200 OK", data, "application/json")
         }
         if path.hasPrefix("/library") {
-            let sig = ((try? database.syncStateValue(forKey: "last_sync")) ?? nil) ?? ""
+            let sig = ((try? database.syncStateValue(forKey: "last_sync"))) ?? ""
             if let cached = await libCache.get(for: sig) {
                 return ("200 OK", cached, "application/json")
             }
@@ -1650,7 +1957,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         }
         if method == "POST", path == "/system/notifications" {
             guard let dest = try? JSONDecoder().decode(NotificationDestination.self, from: body),
-                  !dest.url.isEmpty else {
+                  dest.hasValidURL else {
                 return ("400 Bad Request", Data("bad destination".utf8), "text/plain")
             }
             await NotificationService.shared.upsert(dest)

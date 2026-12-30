@@ -16,7 +16,9 @@ public struct AIPicksProducer: DiscoveryProducer {
 
     public init() {}
 
-    public func isEnabled(_ context: ProducerContext) -> Bool { true }
+    public func isEnabled(_ context: ProducerContext) -> Bool {
+        LLMConfigStore.isEnabled(for: .discovery)
+    }
 
     public func discover(seeds: DiscoverySeeds, context: ProducerContext) async -> [Candidate] {
         // Needs SOME taste signal to ground the prompt — an empty-history run
@@ -87,10 +89,7 @@ public struct AIPicksProducer: DiscoveryProducer {
             guard let artist = obj["artist"] as? String, !artist.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
             let album = obj["album"] as? String
             let confidence: Double
-            if let d = obj["confidence"] as? Double { confidence = d }
-            else if let n = obj["confidence"] as? NSNumber { confidence = n.doubleValue }
-            else if let str = obj["confidence"] as? String, let d = Double(str) { confidence = d }
-            else { confidence = 0.5 }
+            if let d = obj["confidence"] as? Double { confidence = d } else if let n = obj["confidence"] as? NSNumber { confidence = n.doubleValue } else if let str = obj["confidence"] as? String, let d = Double(str) { confidence = d } else { confidence = 0.5 }
             return Pick(artist: artist, album: album, confidence: confidence, like: obj["like"] as? String)
         }
     }

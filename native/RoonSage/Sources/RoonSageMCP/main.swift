@@ -58,12 +58,12 @@ enum JSONValue: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
-        if c.decodeNil()              { self = .null; return }
-        if let v = try? c.decode(Bool.self)   { self = .bool(v); return }
-        if let v = try? c.decode(Int.self)    { self = .int(v); return }
+        if c.decodeNil() { self = .null; return }
+        if let v = try? c.decode(Bool.self) { self = .bool(v); return }
+        if let v = try? c.decode(Int.self) { self = .int(v); return }
         if let v = try? c.decode(Double.self) { self = .double(v); return }
         if let v = try? c.decode(String.self) { self = .string(v); return }
-        if let v = try? c.decode([JSONValue].self)         { self = .array(v); return }
+        if let v = try? c.decode([JSONValue].self) { self = .array(v); return }
         if let v = try? c.decode([String: JSONValue].self) { self = .object(v); return }
         throw DecodingError.typeMismatch(JSONValue.self, .init(codingPath: decoder.codingPath, debugDescription: "Unknown type"))
     }
@@ -82,8 +82,8 @@ enum JSONValue: Codable {
     }
 
     var stringValue: String? { if case .string(let s) = self { return s }; return nil }
-    var intValue: Int?       { if case .int(let i) = self { return i }; return nil }
-    var boolValue: Bool?     { if case .bool(let b) = self { return b }; return nil }
+    var intValue: Int? { if case .int(let i) = self { return i }; return nil }
+    var boolValue: Bool? { if case .bool(let b) = self { return b }; return nil }
 
     var arrayValue: [JSONValue]? {
         if case .array(let a) = self { return a }; return nil
@@ -196,8 +196,8 @@ final class MCPServer {
                 var s = "Zone: \(z.displayName) [\(z.state.rawValue)]  zone_id: \(z.id)"
                 if let np = z.nowPlaying {
                     s += "\n  Now playing: \(np.title)"
-                    if let a = np.artist  { s += " — \(a)" }
-                    if let al = np.album  { s += " (\(al))" }
+                    if let a = np.artist { s += " — \(a)" }
+                    if let al = np.album { s += " (\(al))" }
                 }
                 if let out = z.outputs.first, let vol = out.volume {
                     s += "\n  Volume: \(vol.value)\(vol.isMuted ? " (muted)" : "")  output_id: \(out.id)"
@@ -258,7 +258,7 @@ final class MCPServer {
                 var s = "• \(t.title)"
                 if let a = t.artist { s += " — \(a)" }
                 if let al = t.album { s += " [\(al)]" }
-                if let y = t.year   { s += " (\(y))" }
+                if let y = t.year { s += " (\(y))" }
                 return s
             }
             return "Found \(tracks.count) track(s):\n" + lines.joined(separator: "\n")
@@ -291,7 +291,7 @@ final class MCPServer {
             let lines = albums.prefix(80).map { a in
                 var s = "[\(a.albumKey)] \(a.album)"
                 if let artist = a.artist { s += " — \(artist)" }
-                if let year = a.year     { s += " (\(year))" }
+                if let year = a.year { s += " (\(year))" }
                 s += " · \(a.trackCount) tracks"
                 return s
             }
@@ -344,8 +344,7 @@ final class MCPServer {
             }
             var lines = ["Genre hierarchy — \(tree.count) parent genres (filter_tracks expands a parent to all its subgenres):"]
             for node in tree.prefix(80) {
-                if node.subgenres.isEmpty { lines.append("• \(node.genre)") }
-                else { lines.append("• \(node.genre): " + node.subgenres.prefix(25).joined(separator: ", ")) }
+                if node.subgenres.isEmpty { lines.append("• \(node.genre)") } else { lines.append("• \(node.genre): " + node.subgenres.prefix(25).joined(separator: ", ")) }
             }
             return lines.joined(separator: "\n")
 
@@ -364,7 +363,7 @@ final class MCPServer {
                 options.artists = artistArr.compactMap { $0.stringValue }
             }
             if let kw = args["keywords"]?.stringValue { options.keywords = kw }
-            if let lim = args["limit"]?.intValue       { options.limit   = min(lim, 1000) }
+            if let lim = args["limit"]?.intValue { options.limit   = min(lim, 1000) }
             if let excl = args["exclude_live"]?.boolValue { options.excludeLive = excl }
 
             let tracks = await client.filterTracks(options: options)
@@ -377,7 +376,7 @@ final class MCPServer {
                 var s = "\(i + 1). \(t.title)"
                 if let a = t.artist { s += " — \(a)" }
                 if let al = t.album { s += " [\(al)]" }
-                if let y = t.year   { s += " (\(y))" }
+                if let y = t.year { s += " (\(y))" }
                 lines.append(s)
             }
             return lines.joined(separator: "\n")
@@ -576,7 +575,7 @@ final class MCPServer {
                 ])
             ])
         }
-        func str(_ d: String) -> JSONValue { .object(["type": .string("string"),  "description": .string(d)]) }
+        func str(_ d: String) -> JSONValue { .object(["type": .string("string"), "description": .string(d)]) }
         func int_(_ d: String) -> JSONValue { .object(["type": .string("integer"), "description": .string(d)]) }
         func bool_(_ d: String) -> JSONValue { .object(["type": .string("boolean"), "description": .string(d)]) }
         func arrStr(_ d: String) -> JSONValue { .object(["type": .string("array"), "items": .object(["type": .string("string")]), "description": .string(d)]) }
@@ -609,7 +608,7 @@ final class MCPServer {
             tool("roon_transfer_zone", "Transfer the now-playing queue from one zone to another.",
                  props: [
                     "from_zone_id": str("Source zone ID (currently playing)"),
-                    "to_zone_id":   str("Destination zone ID")
+                    "to_zone_id": str("Destination zone ID")
                  ],
                  required: ["from_zone_id", "to_zone_id"]),
 
@@ -631,7 +630,7 @@ final class MCPServer {
                  "Play all tracks from an album by its album_key (from get_albums). First track starts immediately; the rest are queued.",
                  props: [
                     "album_key": str("Album key from get_albums."),
-                    "zone_id":   str("Zone ID from roon_zones where music should play.")
+                    "zone_id": str("Zone ID from roon_zones where music should play.")
                  ],
                  required: ["album_key", "zone_id"]),
 
@@ -644,19 +643,19 @@ final class MCPServer {
             tool("filter_tracks",
                  "Filter the local library and get a numbered track list + session_id for curation. Combine multiple filters: genres AND decades AND artists AND keywords. Returns up to `limit` tracks (default 500).",
                  props: [
-                    "genres":       arrStr("Genre names, e.g. [\"Jazz\", \"Soul\"]. Case-insensitive substring match."),
-                    "decades":      arrInt("Decade start years, e.g. [1970, 1980] for 70s and 80s."),
-                    "artists":      arrStr("Artist name substrings, e.g. [\"Miles Davis\"]."),
-                    "keywords":     str("Keyword matched against title, artist, and album."),
+                    "genres": arrStr("Genre names, e.g. [\"Jazz\", \"Soul\"]. Case-insensitive substring match."),
+                    "decades": arrInt("Decade start years, e.g. [1970, 1980] for 70s and 80s."),
+                    "artists": arrStr("Artist name substrings, e.g. [\"Miles Davis\"]."),
+                    "keywords": str("Keyword matched against title, artist, and album."),
                     "exclude_live": bool_("Exclude live recordings (default true)."),
-                    "limit":        int_("Maximum tracks to return (default 500, max 1000).")
+                    "limit": int_("Maximum tracks to return (default 500, max 1000).")
                  ]),
 
             tool("curate_and_play",
                  "Play a curated selection from a filter_tracks session. Pass the session_id and the track numbers you want to play. First track starts immediately; the rest are queued. Omit track_numbers to play the entire session.",
                  props: [
-                    "session_id":    str("session_id returned by filter_tracks."),
-                    "zone_id":       str("Zone ID from roon_zones where music should play."),
+                    "session_id": str("session_id returned by filter_tracks."),
+                    "zone_id": str("Zone ID from roon_zones where music should play."),
                     "track_numbers": arrInt("Track numbers from the filter_tracks list. Omit to play all.")
                  ],
                  required: ["session_id", "zone_id"]),
@@ -664,7 +663,7 @@ final class MCPServer {
             tool("validate_playlist",
                  "Check a filter_tracks selection for curation quality before playing: unique-artist ratio (≥80%), max 2 tracks per album, and consecutive same-artist runs.",
                  props: [
-                    "session_id":    str("session_id from filter_tracks."),
+                    "session_id": str("session_id from filter_tracks."),
                     "track_numbers": arrInt("Track numbers to validate. Omit to validate the whole session.")
                  ],
                  required: ["session_id"]),
@@ -692,8 +691,8 @@ final class MCPServer {
             tool("save_playlist",
                  "Save a curated selection from a filter_tracks session as a named local playlist (survives library re-syncs).",
                  props: [
-                    "name":          str("Playlist name."),
-                    "session_id":    str("session_id from filter_tracks."),
+                    "name": str("Playlist name."),
+                    "session_id": str("session_id from filter_tracks."),
                     "track_numbers": arrInt("Track numbers to save. Omit to save the whole session.")
                  ],
                  required: ["name", "session_id"]),
@@ -704,7 +703,7 @@ final class MCPServer {
                  "Play a saved playlist by id. Tracks are re-resolved to current library item_keys, so it works after a re-sync.",
                  props: [
                     "playlist_id": int_("Playlist id from list_playlists."),
-                    "zone_id":     str("Zone ID from roon_zones.")
+                    "zone_id": str("Zone ID from roon_zones.")
                  ],
                  required: ["playlist_id", "zone_id"]),
 

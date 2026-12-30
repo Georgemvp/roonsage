@@ -93,7 +93,7 @@ extension DatabaseManager {
                 data.withUnsafeBytes { flat.append(contentsOf: $0.bindMemory(to: Float.self)) }
             }
             return keys.isEmpty ? nil : FeatureVectors(keys: keys, flat: flat, dim: dim)
-        }) ?? nil
+        })
     }
 
     func setSoundMapVersion(_ version: String) async throws {
@@ -126,10 +126,19 @@ extension DatabaseManager {
             for set in genresOf.values { for g in set { sizes[g, default: 0] += 1 } }
             let enough = max(8, genresOf.count / 250)
             var ids: [String] = [], x: [Int] = [], y: [Int] = [], energy: [Int] = [], year: [Int] = [], genre: [Int] = []
-            var count: [Int] = [], ago: [Int] = [], live: [Int] = [], names: [String] = [], indexOf: [String: Int] = [:]
+            var count: [Int] = [], ago: [Int] = [], live: [Int] = [], keyCol: [Int] = [], bpmCol: [Int] = []
+            var names: [String] = [], indexOf: [String: Int] = [:], idByMatchKey: [String: String] = [:]
             let iso = ISO8601DateFormatter()
+            let camelotIndex: (String?) -> Int = { raw in
+                guard let raw, !raw.isEmpty else { return -1 }
+                let s = raw.trimmingCharacters(in: .whitespaces).uppercased()
+                guard let letter = s.last, letter == "A" || letter == "B",
+                      let num = Int(s.dropLast()), (1...12).contains(num) else { return -1 }
+                return (num - 1) + (letter == "B" ? 12 : 0)
+            }
             let rows = try Row.fetchCursor(db, sql: """
-                SELECT COALESCE(MIN(CASE WHEN t.is_live = 0 THEN t.id END), MIN(t.id)) AS id, MIN(t.is_live) AS live, t.match_key AS mk, f.map_x AS x, f.map_y AS y, f.energy AS e, COALESCE(oy.year, MIN(t.year)) AS year
+                SELECT COALESCE(MIN(CASE WHEN t.is_live = 0 THEN t.id END), MIN(t.id)) AS id, MIN(t.is_live) AS live, t.match_key AS mk,
+                       f.map_x AS x, f.map_y AS y, f.energy AS e, f.camelot AS k, f.bpm AS bpm, COALESCE(oy.year, MIN(t.year)) AS year
                 FROM tracks t JOIN track_audio_features f ON f.match_key = t.match_key
                 LEFT JOIN track_original_year oy ON oy.match_key = t.match_key
                 WHERE f.map_x IS NOT NULL \(hasPlex ? "AND t.id LIKE 'plex::%'" : "")
@@ -138,8 +147,11 @@ extension DatabaseManager {
             while let r = try rows.next() {
                 guard let id = r["id"] as String?, let mk = r["mk"] as String?, let px = r["x"] as Double?, let py = r["y"] as Double? else { continue }
                 ids.append(id); x.append(Int(px * 4095)); y.append(Int(py * 4095))
+                idByMatchKey[mk] = id
                 energy.append((r["e"] as Double?).map { Int(max(0, min(1, $0)) * 100) } ?? -1)
                 year.append((r["year"] as Int?).flatMap { (1900...2035).contains($0) ? $0 : nil } ?? 0)
+                keyCol.append(camelotIndex(r["k"] as String?))
+                bpmCol.append((r["bpm"] as Double?).flatMap { $0 > 20 && $0 < 300 ? Int($0.rounded()) : nil } ?? 0)
                 let best = genresOf[mk]?.filter { sizes[$0, default: 0] >= enough }.min { (sizes[$0]!, $0) < (sizes[$1]!, $1) }
                 if let best {
                     if indexOf[best] == nil { indexOf[best] = names.count; names.append(best) }
@@ -150,6 +162,13 @@ extension DatabaseManager {
                 count.append(p?.0 ?? 0)
                 ago.append(p.flatMap { iso.date(from: $0.1) }.map { max(0, Int(now.timeIntervalSince($0) / 86_400)) } ?? -1)
             }
+            // Chronological recent listening trail on the map (oldest → newest, max 12 tracks).
+            let trail: [String] = plays
+                .filter { !$0.value.1.isEmpty && idByMatchKey[$0.key] != nil }
+                .sorted { $0.value.1 > $1.value.1 }
+                .prefix(12)
+                .reversed()
+                .compactMap { idByMatchKey[$0.key] }
             // A song on three albums is one dot, so the number of dots says little about how much was analysed.
             let songs = try Row.fetchOne(db, sql: """
                 SELECT COUNT(*) AS total, COUNT(f.match_key) AS analysed FROM tracks t
@@ -158,6 +177,7 @@ extension DatabaseManager {
                 """)
             return ["count": ids.count, "live": live, "analysed": (songs?["analysed"] as Int?) ?? 0, "total": (songs?["total"] as Int?) ?? 0,
                     "ids": ids, "x": x, "y": y, "energy": energy, "year": year, "genre": genre,
+                    "key": keyCol, "bpm": bpmCol, "trail": trail,
                     "genres": names, "plays": count, "days_ago": ago]
         }) ?? [:]
     }

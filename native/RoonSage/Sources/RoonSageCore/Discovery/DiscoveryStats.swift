@@ -37,8 +37,7 @@ public enum DiscoveryStatsBuilder {
         for it in items {
             for p in Set(it.producers) where !p.isEmpty {
                 contrib[p, default: 0] += 1
-                if it.status == "accepted" { acc[p, default: 0] += 1 }
-                else if it.status == "rejected" { rej[p, default: 0] += 1 }
+                if it.status == "accepted" { acc[p, default: 0] += 1 } else if it.status == "rejected" { rej[p, default: 0] += 1 }
             }
         }
         let producers = contrib.keys.map { p -> DiscoveryStatsDTO.ProducerStat in

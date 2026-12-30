@@ -58,7 +58,7 @@ public enum MatchChecker {
           old (artist|title)        : \(oldExact)  (\(pct(oldExact)))
           new (primary-artist)      : \(newExact)  (\(pct(newExact)))
           new + fuzzy fallback      : \(newTotal)  (\(pct(newTotal)))
-          ── gain over old          : +\(newTotal - oldExact)  (+\(String(format: "%.1f", Double(newTotal - oldExact) / Double(max(total,1)) * 100))pp)
+          ── gain over old          : +\(newTotal - oldExact)  (+\(String(format: "%.1f", Double(newTotal - oldExact) / Double(max(total, 1)) * 100))pp)
         """
     }
 }

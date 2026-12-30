@@ -352,6 +352,203 @@ final class UnifiedMixTests: XCTestCase {
         XCTAssertLessThan(b.count, 8)
     }
 
+    func testMultiAnchorSoundAffinityRewardsBothFacets() {
+        var vectors: [[Float]] = [
+            [1, 0],           // pure facet A
+            [0, 1],           // pure facet B
+            [0.7071, 0.7071], // midpoint
+        ]
+        for i in 0..<37 {
+            let angle = Float(0.2 + Double(i) * 0.03)
+            vectors.append([-cos(angle), -sin(angle)])
+        }
+        let keys = vectors.indices.map { "plex::\($0)" }
+        let matrix = EmbeddingMatrix(keys: keys, matchKeys: keys, dim: 2, rawFlat: vectors.flatMap { $0 })
+        let b = SoundAffinity.bonuses(queries: [[1, 0], [0, 1]], matrix: matrix, allowed: Set(keys))
+        let bonusA = b["plex::0"] ?? 0
+        let bonusB = b["plex::1"] ?? 0
+        let bonusMid = b["plex::2"] ?? 0
+        XCTAssertGreaterThan(bonusA, bonusMid)
+        XCTAssertGreaterThan(bonusB, bonusMid)
+        XCTAssertGreaterThan(bonusA, 2.0)
+        XCTAssertGreaterThan(bonusB, 2.0)
+        XCTAssertNil(b["plex::20"])
+    }
+
+    func testParseFlatDoubleMapHandlesNegativesAndScientificNotation() {
+        let parsed = UnifiedTrackMeta.parseFlatDoubleMap(
+            #"{"relaxed":-0.017677683, "sad": 1.5e-2, "party": 0.5, "zero": 0}"#
+        )
+        XCTAssertEqual(parsed["relaxed"] ?? 99, -0.017677683, accuracy: 1e-9)
+        XCTAssertEqual(parsed["sad"] ?? 99, 0.015, accuracy: 1e-9)
+        XCTAssertEqual(parsed["party"] ?? 99, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(parsed["zero"] ?? 99, 0.0, accuracy: 1e-9)
+
+        let escaped = UnifiedTrackMeta.parseFlatDoubleMap(#"{"a\nb": 1.25, "flag": true}"#)
+        XCTAssertEqual(escaped, ["a\nb": 1.25])
+
+        XCTAssertTrue(UnifiedTrackMeta.parseFlatDoubleMap(nil).isEmpty)
+        XCTAssertTrue(UnifiedTrackMeta.parseFlatDoubleMap("   ").isEmpty)
+        XCTAssertTrue(UnifiedTrackMeta.parseFlatDoubleMap("{}").isEmpty)
+        XCTAssertTrue(UnifiedTrackMeta.parseFlatDoubleMap("not-json").isEmpty)
+    }
+
+    func testCandidateLinesIncludeValenceTimbreAndCalibratedClapMoodFallback() {
+        var dicts: [[String: Float]] = []
+        for i in 0..<10 {
+            let jitter = Float(i) * 0.01
+            dicts.append(["danceable": 0.80 + jitter, "sad": 0.10 + jitter, "relaxed": 0.20 + jitter])
+        }
+        let cal = MoodCalibration(moodDictionaries: dicts)
+        let fallbackTrack = UnifiedTrackMeta(
+            id: "plex::1", title: "Winter", artist: "Artist A", year: 1998,
+            bpm: 78, energy: 0.24,
+            attributesJSON: #"{"valence":0.21,"acousticness":0.80,"instrumentalness":0.70}"#,
+            moodsJSON: #"{"danceable":0.82,"sad":0.65,"relaxed":0.10}"#
+        )
+        let plexMoodTrack = UnifiedTrackMeta(
+            id: "plex::2", title: "Pulse", artist: "Artist B", year: 2021,
+            bpm: 124, energy: 0.86,
+            attributesJSON: #"{"valence":0.82,"acousticness":0.10,"instrumentalness":0.10}"#,
+            moodsJSON: #"{"happy":0.95,"sad":0.01}"#
+        )
+        let lines = SmartMixGenerator.candidateLines(
+            [fallbackTrack, plexMoodTrack],
+            moods: ["plex::2": ["Warm"]],
+            groups: ["plex::1": "new", "plex::2": "heard"],
+            moodCalibration: cal
+        ).components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertEqual(lines[0], "1. Artist A - Winter (1998) [78bpm, e2, v2, acoustic, instrumental, sad, new]")
+        XCTAssertEqual(lines[1], "2. Artist B - Pulse (2021) [124bpm, e9, v8, electronic, Warm, heard]")
+    }
+
+    func testClapMoodTargetsAndPipelineFallbackWithoutPlexMoods() async throws {
+        let warm = SmartMixGenerator.clapMoodTargets(for: ["Warm", "Intimate"])
+        XCTAssertTrue(warm.moods.contains("relaxed"))
+        XCTAssertEqual(warm.valenceSign, 0)
+
+        let dark = SmartMixGenerator.clapMoodTargets(for: ["Melancholy", "Poignant"])
+        XCTAssertTrue(dark.moods.contains("sad"))
+        XCTAssertEqual(dark.valenceSign, -1)
+
+        let bright = SmartMixGenerator.clapMoodTargets(for: ["Cheerful", "Party"])
+        XCTAssertTrue(bright.moods.contains("happy"))
+        XCTAssertTrue(bright.moods.contains("party"))
+        XCTAssertEqual(bright.valenceSign, 1)
+
+        let mixed = SmartMixGenerator.clapMoodTargets(for: ["Happy", "Sad"])
+        XCTAssertEqual(mixed.valenceSign, 0)
+
+        try await seed(20)
+        try await db.pool.write { db in
+            for i in 1...20 {
+                let isSad = i <= 10
+                let attrs = isSad
+                    ? #"{"valence":0.12,"acousticness":0.82,"instrumentalness":0.1}"#
+                    : #"{"valence":0.88,"acousticness":0.10,"instrumentalness":0.1}"#
+                let moods = isSad
+                    ? #"{"sad":0.80,"relaxed":0.60,"happy":0.05,"danceable":0.70}"#
+                    : #"{"sad":0.05,"relaxed":0.10,"happy":0.85,"danceable":0.72}"#
+                try db.execute(sql: """
+                    UPDATE track_audio_features SET attributes = ?, moods = ? WHERE match_key = ?
+                    """, arguments: [attrs, moods, "band \(i)|song \(i)"])
+            }
+        }
+        let briefPrompt = Locked("")
+        let candidatePrompt = Locked("")
+        let out = try await generate(request("melancholische avond", count: 10), ask: { system, user, _ in
+            if system.contains("search terms") {
+                briefPrompt.set(system)
+                return Self.reply(#"{"sound":["soft piano"],"moods":["sad"],"artists":[],"genres":[]}"#)
+            }
+            if system.contains("liner note") {
+                return Self.reply(#"{"title":"Stille avond","narrative":"Rustige nummers."}"#)
+            }
+            candidatePrompt.set(user)
+            let lines = user.components(separatedBy: "Candidates:\n").last?.components(separatedBy: "\n") ?? []
+            let picks = lines.prefix(15).compactMap { line -> String? in
+                guard let dot = line.firstIndex(of: "."), let dash = line.range(of: " - ") else { return nil }
+                let artist = line[line.index(dot, offsetBy: 2)..<dash.lowerBound]
+                return #"{"n":\#(line[..<dot]),"artist":"\#(artist)","reason":"past goed"}"#
+            }
+            return Self.reply(#"{"picks":[\#(picks.joined(separator: ","))]}"#)
+        })
+        XCTAssertEqual(out.tracks.count, 10)
+        XCTAssertTrue(briefPrompt.get().contains("danceable, aggressive, happy, party, relaxed, sad"))
+        XCTAssertTrue(candidatePrompt.get().contains("v1, acoustic"))
+        XCTAssertTrue(candidatePrompt.get().contains("sad"))
+        XCTAssertTrue(candidatePrompt.get().contains("v9, electronic"))
+        let runRecord = try XCTUnwrap(log.read(kind: "runs", limit: 1).first)
+        let stages = try XCTUnwrap(runRecord["stages"] as? [[String: Any]])
+        let flow = try XCTUnwrap(stages.first { $0["stage"] as? String == "flow" })
+        XCTAssertNotNil(flow["sonic_avg_sim"] as? Double)
+    }
+
+    func testRemixesFilteredUnlessAskedFor() async throws {
+        try await seed(12)
+        try await db.pool.write { db in
+            try db.execute(sql: "UPDATE tracks SET title = title || ' (Club Mix)' WHERE id = 'plex::2'")
+        }
+        let plain = try await generate(request("rustige ochtendmuziek", count: 12), ask: ai())
+        XCTAssertFalse(plain.tracks.contains { $0.ratingKey == "plex::2" })
+        let asked = try await generate(request("vrolijke disco en club remix", count: 12), ask: ai())
+        XCTAssertTrue(asked.tracks.contains { $0.ratingKey == "plex::2" })
+    }
+
+    func testDuoCollaborationSharesCooldownAndListenerBalance() {
+        let classified = ListenerBalance.classify(
+            artist: "Mark Knopfler and Emmylou Harris",
+            title: "All the Roadrunning",
+            heardSongs: [],
+            artistCounts: ["mark knopfler": 5]
+        )
+        XCTAssertEqual(classified, ListenerBalance.artist)
+
+        let duo = UnifiedTrackMeta(id: "plex::10", title: "All the Roadrunning", artist: "Mark Knopfler and Emmylou Harris")
+        let recent = [VarietyEngine.RecentTrackRef(trackID: "plex::1", artist: "Mark Knopfler", title: "Local Hero", runID: "r1", scheduleID: "s1", hoursAgo: 2)]
+        let pens = VarietyEngine.artistPenalties(pool: [duo], recent: recent)
+        XCTAssertEqual(pens["plex::10"] ?? 0, -VarietyEngine.artistPenaltyPerRun, accuracy: 1e-6)
+        XCTAssertTrue(VarietyEngine.recentArtists(from: recent, withinHours: 24).contains("mark knopfler"))
+
+        let solo = UnifiedTrackMeta(id: "plex::1", title: "Local Hero", artist: "Mark Knopfler")
+        let other = UnifiedTrackMeta(id: "plex::2", title: "Blue", artist: "Other Band")
+        let chosen = MixSelection.choose(
+            picks: [.init(number: 1), .init(number: 2), .init(number: 3)],
+            candidates: [solo, duo, other],
+            count: 2
+        )
+        XCTAssertEqual(Set(chosen.tracks.map(\.id)), ["plex::1", "plex::2"])
+    }
+
+    func testCompilationCopyCannotBypassAvoid() async throws {
+        try await seed(14)
+        try await db.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO tracks (id, title, artist, album, album_key, year, is_live, match_key, source)
+                VALUES
+                  ('plex::901', 'Lovely Day', 'Bill Withers', 'Menagerie', 'plex::9001', 1977, 0, 'bill withers\u{1f}lovely day', 'plex'),
+                  ('plex::902', 'Lovely Day', 'Bill Withers', 'Lean on Me: The Best of Bill Withers', 'plex::9002', 1994, 0, 'bill withers\u{1f}lovely day', 'plex')
+                """)
+        }
+        var r = request("warme soul", count: 10)
+        r.leaveOutKeys = ["plex::901"]
+        let out = try await generate(r, ask: ai())
+        XCTAssertFalse(out.tracks.contains { $0.ratingKey == "plex::901" || $0.ratingKey == "plex::902" })
+    }
+
+    func testScheduledMixLogsResolvedMomentTitleInRunsLog() async throws {
+        try await seed()
+        PlexStub.reset(.init(playlists: ["7": ("Dagdeelmix · Maandagnacht", [])]))
+        _ = try await schedule(playlist: "7", title: "Dagdeelmix · Maandagnacht", frequency: "dayparts", moment: true)
+        let done = try await run()
+        let out = try XCTUnwrap(done)
+        let label = try XCTUnwrap(out.momentLabel)
+        let expectedTitle = MixScheduler.momentTitle("Dagdeelmix · Maandagnacht", label: label)
+        let logged = try XCTUnwrap(log.read(kind: "runs", limit: 1).first)
+        XCTAssertEqual(logged["schedule"] as? String, expectedTitle)
+    }
+
     func testReasoningModelGetsNoTemperature() {
         var body: [String: Any] = [:]
         LLMClient.applySampling(to: &body, model: "mistral-5-flash", temperature: 0.4, maxTokens: 2000)

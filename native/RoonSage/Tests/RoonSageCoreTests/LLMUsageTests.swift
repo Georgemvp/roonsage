@@ -96,7 +96,9 @@ final class LLMUsageTests: XCTestCase {
             XCTFail("an answer without text is no answer")
         } catch LLMError.truncated {}
         let calls = log.read(kind: LLMUsage.logKind)
-        XCTAssertEqual(calls.count, 2)   // the first try and the one with more room
+        XCTAssertEqual(calls.count, 2)
+        XCTAssertEqual(calls.compactMap { $0["model"] as? String }.sorted(), ["mistral-large-latest", "mistral-small-latest"],
+                       "the second try goes to a model that does not think")
         XCTAssertEqual(calls.first?["vendor"] as? String, "mistral")
         XCTAssertEqual(calls.first?["purpose"] as? String, "album")
     }

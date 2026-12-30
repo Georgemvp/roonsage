@@ -7,8 +7,9 @@ EN/NL ES6-webapp (`RoonSage Analyzer.app`) met expliciete keuze tussen
 Werk incrementeel: bewerken →
 cd native/RoonSage && swift build -Xswiftc -strict-concurrency=complete &&
 swift test && swift build -c release --product RoonSageAnalyzerApp &&
-./native/scripts/check-localization.sh --strict → commit → push + tag
-(analyzer-vX.Y.Z) → STATE.md bijwerken.
+./native/scripts/check-localization.sh --strict → browsertests
+(`native/webtests`, zie Facts) → commit → push + tag (analyzer-vX.Y.Z) alleen op
+verzoek → STATE.md bijwerken.
 
 Die strict-concurrency-vlag is niet optioneel: zonder hem brak CI eerder
 terwijl het lokaal bouwde.
@@ -21,229 +22,20 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
-**2026-12-28, branch `feat/map-live-and-file-links` (bevat ook `docs/state-3.7.0`, PR #56): analyzer 3.7.1, draait op de mini; nog niet samengevoegd of openbaar.**
-- Vraag van de user: "Waarom heb je maar 54 duizend geanalyseerde nummers?" De kaart telde elk nummer één keer en liet live-opnames weg; en 5.244 Plex-nummers vonden hun analyse niet, omdat Plex de albumartiest als naam gebruikt en de analyzer de artiest uit het bestand.
-- `DatabaseManager+FileLinks.swift` koppelt op bestandspad (ook tweede exemplaren, via `known_twins`), bewaard in `track_file_links` (migratie `v60`), want `ingestPlexTracks` zet bij elke import de sleutel van Plex terug. Loopt mee in `feature-sync`.
-- RESULT live: Plex-nummers met analyse 70.963 → 76.207 van 76.325, ook na een Plex-import; 4.200 dubbele `local`-rijen weg. De laatste 118 zijn vrijwel allemaal beschadigde bestanden (steekproef `flac -t`: 11 van 12 kapot).
-- Kaart: kolom `live`, tellers `analysed` en `total`, knop Live-opnames; `/api/dj/set` met `track_keys` laat live-opnames toe.
-- Bewijs: `check-local.sh` op `b0f8463` alles groen, 1390 tests (10 skipped). Vorige app: `.bak-3.7.0-20261228095315`, databasekopie `RoonSage/backups/library-pre-3.7.1.db`.
-
-**2026-12-28, PR #55 (gemerged als `095c5e9`): analyzer 3.7.0, openbaar uitgebracht — de luisterkamer (ideeën uit SUB/WAVE; opdracht user: "Doe echt alles").**
-- Vijf delen: Nu speelt op volledig scherm (`js/nowplaying.js`), sterrenkaart (`js/galaxy.js`, `Sonic/SoundMap.swift`), DJ-regel (`DJ/DJHost.swift`), weekrooster met vanzelf starten (`js/schedules.js`, `MixScheduler` `play_zone`), betere volgorde, echte jaartallen en eindes (`SmartMixGenerator.smoothed`, `DJ/MixFit.swift`, `Database/OriginalYears.swift`, `EndingAnalyzer`). Routes in `Routes+ListeningRoom.swift`, migratie `v59`.
-- Achtergrondtaken in `ListeningRoomJobs`: `sound-map` (6 u), `original-years` (24 u, 300 albums per ronde), `track-endings` (6 u).
-- Bewijs: 1386 tests (CI), 10 skipped, 0 fouten; strikte build exit 0; schermen bekeken op een kopie van de echte bibliotheek (telefoon en desktop, licht en donker, NL en EN).
-- UNVERIFIED: vanzelf starten in een echte Roon-zone (alleen met tests gecontroleerd).
-- UITGEROLD op de mini op 28-12 (vorige app: `.bak-3.6.0-20261228002259`, databasekopie: `RoonSage/backups/library-pre-3.7.0.db`). Live gezien: kaart met 54.312 nummers, DJ-regel met AI, 2.450 jaartallen, ~440 eindes; de eindes lopen nog ongeveer een dag door, de jaartallen langer.
-- Meegerepareerd: `TaskScheduler.drive` draaide zonder pauze rond als een taak met de hand gestart was vlak voor hij aan de beurt kwam (een hele kern, andere taken stonden stil).
-- Release `analyzer-v3.7.0` gecontroleerd: controlegetallen van DMG en CLI kloppen, Docker-image `3.7.0` en `latest` openbaar op te halen voor amd64 en arm64.
-- MacStatus gebruikt dezelfde routes (`/api/sonic/galaxy|tracks`, `/api/dj/fit|host|set`, `/api/lyrics`, `play_zone`): een wijziging daaraan raakt ook dat dashboard en de iPhone-app.
-- Beperking: voorlezen kan alleen op het apparaat met de webpagina, niet via de Roon-speakers.
-
-**2026-12-27, PR #54 (gemerged als `4a7c98b`): vier fouten van de Codex-review opgelost; 3.6.0 openbaar uitgebracht en gecontroleerd (DMG, CLI, Docker-image voor beide architecturen).**
-- `ROONSAGE_PORT` werkte niet (`RoonClient.librarySharePort`), event-streams bleven op Linux hangen (`LinuxHTTPServer` annuleert nu bij sluiten), stap `attributes` ontbrak in `HeadlessAnalyzerService`, en het tuningformulier verloor invoer bij elke verversing (`tuningDirty`, `#an-live`).
-- `docker.yml` bouwt amd64 en arm64 elk op een eigen runner en draait `native/scripts/smoke-docker.sh`; pas als beide slagen krijgt het image een tag. Docker heet in de docs een bèta.
-- 3.4.0, 3.5.0 en 3.5.1 zijn getagd maar nooit uitgebracht (geen vrije Mac bij GitHub, of geannuleerd); 3.6.0 bevat ze.
-
-**2026-12-27, branch `feat/webapp-analyzer-docker`: analyzer 3.6.0 — WebApp Library Analyzer & Multi-Arch Linux Docker (`roonsage-server`).**
-- **Fase 1 (live op de mini, commit `d09db9a`):** Volledig **Library Analyzer**-tabblad (`#analyzer`) in `RoonSageWebApp` (11 stages, ringmeters, start/pause/resume/re-analyze, probleembestanden + retry, devices/QR-koppeling met gemaskeerde `token_hash`, diagnostiek en back-up/vacuum/reset), plus `Routes+Analyzer.swift` (`/api/analyzer/overview|action|devices*`), `i18n.js` 585/585 EN/NL en `UnifiedAPITests`. Uitgerold op `/Applications/RoonSage Analyzer.app` (`3.6.0`, `plex_roon` behouden, `84.931` tracks, CLAP ready, `alerts: 0`).
-- **Fase 2 (gedeelde Swift-codebase op Linux + Docker):** `roonsage-server` executable (`RoonSageServer`), `COnnxRuntime` + `convert_clap_to_onnx.py`, pure-Swift `vDSP_*` / FFT / `OSAllocatedUnfairLock` / `autoreleasepool` shims (`PlatformCompat.swift`), `ffmpeg`/`ffprobe` decoder & metadata-reader, polling `FolderWatcher`, SwiftNIO HTTP (`:5766`/`:5767`) en WebSocket (`MOO/1`) transports, `Dockerfile` (incl. SQLite 3.48.0 met `FTS5` + `SNAPSHOT` en ONNX Runtime `1.20.1`), `docker-compose.yml`, `.github/workflows/docker.yml` en `docs/DOCKER.md`.
-- **Docker end-to-end bewijs (OrbStack `linux/arm64`):** `roonsage:test` gebouwd (`exit 0`), `ldd` schoon, `/api/livez` + `/api/health` (`3.6.0`, `library_mode: roon`) + static `HEAD` (`/`, `/style.css`, `/themes.css`, `/js/analyzer.js`) allemaal `200 OK`, echte FLAC-scan via `start_pipeline` → `:5766/health` `tracks: 1`, `/api/analyzer/overview` `stats.total: 1`, `:5766/features` geeft Camelot/BPM/energy/loudness terug, `local_addresses: ['192.168.215.2']`, en `docker stop` → `EXIT_CODE=0` (`roonsage-server shutting down gracefully…`). macOS regressie: `roonsage-server` build OK, `RoonSageCoreTests` 1.364/1.364 (9 skipped, 0 fouten, CLAP golden cosine `0.99999976`), `check-localization.sh --strict` 0/1.592 missend.
-
-**2026-12-27, branch `fix/serve-webapp-themes-and-fonts`: analyzer 3.5.1 — `/themes.css` & `/fonts/*` static route fix.**
-- Live check op `3.5.0` ving een 404 op `/themes.css` en `/fonts/*.woff2` (`LibraryShareServer.swift` allowlist). Toegevoegd inclusief live `HEAD`-regressietest in `UnifiedAPITests`.
-
-**2026-12-27, branch `feat/macstatus-design-ai-focus`: analyzer 3.5.0 — Flagship design system & AI-first webapp (gemerged `#52` → `edd4418`, opgevolgd door `3.5.1`).**
-- **Design system:** Zelfgehoste OFL-fonts (*Instrument Sans*, *Jost*, *Spline Sans Mono*), 6 thema's (`themes.css`: *Midnight*, *Sunset Amber*, *Aurora*, *OLED Black*, *Daylight*, *macOS Silver*), 244px zijbalk met live AI Engine-kaart, glazen bovenbalk met AI-pil & `⌘K`-opdrachtenpalet, spotlight-hovergloed, dialogen met `@starting-style` + `transition-behavior: allow-discrete` + Safari-fallback, en vernieuwde glazen Now Playing-balk.
-- **AI-focus:** Vernieuwde **AI Studio** (`#maken`), nieuw **AI Music Discovery**-tabblad (`#ontdekken`, gekoppeld aan `/api/discovery/*` en 30s audiofragmenten), **Sonic AI** (`#zoeken`) met themagevoelige 2D-klankkaart, **AI Taste**-hero met gloeiende `AUC`-ringmeter, live 30-dagen **AI Usage & Costs**-grafiek in Instellingen (`/api/usage`), plus **AI Curator**-kaart en **Open AI Webapp**-knop in macOS `DashboardView`.
-- **Bewijs:** 5 nieuwe geanonimiseerde Engelse screenshots (`docs/images/webapp/`), `i18n.js` EN/NL 100% gelijk, `check-localization.sh --strict` 0 fouten, `README.md`/`README.nl.md` AI-first bijgewerkt.
-
-**2026-12-27, branch `feat/roon-community-readiness`: analyzer 3.4.0 — Roon-only modus, EN+NL webapp, community cleanup (gemerged `#51` → `32aa693`, tag `analyzer-v3.4.0`).**
-- **LibraryMode (`roon` / `plex_roon`):** Expliciete keuze in onboarding, macOS Instellingen → Koppelingen en Webapp Instellingen (`/api/config` `library_mode`). Bestaande Plex-installaties (zoals de mini) blijven automatisch op `plex_roon`; verse installs starten op `roon` (M3U8-playlists + lokale albumhoezen via `AnalyzerBridge.artworkData`, geen Plex nodig).
-- **Webapp EN + NL:** `RoonSageWebApp` volledig vertaald (`js/i18n.js`, browsertaal-detectie, schakelaar in Instellingen), lokale artwork-ondersteuning zonder `plex::`-prefix.
-- **Neutrale defaults:** `TimeZone.current`, weer uit tot coördinaten zijn ingevuld (geen De Bilt/`Europe/Amsterdam` meer), `playlistLanguage` volgt systeemtaal, `MixError` tweetalig + `.noPlaylistDestination`.
-- **Publieke afwerking:** 4 geanonimiseerde Engelse webapp-screenshots (`docs/images/webapp/`), dode `RoonSage.app`-bestanden verwijderd (`Sources/RoonSage/`, `build-release.sh`, `release-macos.yml`), dode privé-links naar `MacStatus` uit publieke docs gehaald, release-notes in `release-analyzer.yml` bijgewerkt en **Open Webapp** knop in onboarding.
-
-**2026-12-27: analyzer 3.3.1 (draait op de mini; gepusht en getagd als `analyzer-v3.3.1`).** `/api/roon/now` en SSE `roon_now` gaven de positie van de laatste nummerwissel; nu via `zonesWithLiveSeek`, en `roonNowDigest` negeert `position`. 1358 tests (9 skipped, 0 fouten), live positie loopt op.
-
-**2026-12-27: analyzer 3.3.0 — live SSE, audio-streaming, covering indexes, AppKit menubar & geheugenbescherming (draait op de mini; lokaal gecommit).**
-- **API & MacStatus-koppeling:** `GET/HEAD /api/audio/*` (512 KB chunked streaming, HTTP Range `200`/`206`/`416`, optionele `?format=aac|opus&bitrate=` transcoding), `GET /api/events` alias naast `/events` met live `event: roon_now` / `mix` / `discovery` / `analyzer`, `GET/PUT /api/wish` (migratie `v58_wish_state`), `album_key` + `art_url` in `GET /api/results`, `GET /api/analyzer/progress`, `GET /api/analyzer/unreadable`, `POST /api/analyzer/pause|resume`, en `GET/HEAD`-forward voor `/api/discovery/recommendations|run-status|fragment` en `/api/system/tasks`.
-- **Prestaties & geheugen:** Covering expression indexes `idx_tf_stats_cover` (integer `CASE WHEN`-expressies → 0 tabelreads; warm `~30 ms` i.p.v. `4.205 ms`), `idx_tf_key_progress` (0 tabelreads voor `/api/analyzer/progress`, live `50 ms`) en `idx_tl_found` op `track_lyrics(found)` (0 tabelreads; `1,4 ms` i.p.v. `83–1.396 ms`), dynamische `stats(maxAge:)` (5 s actief / 30 s rust), `MainThreadWatchdog` 5 s opstartmarge (0 valse bootstrap-hitches), incrementele `local_feature_sync_at`-cursor, en `DispatchSource` memory-pressure monitor (soft cache evict bij 1.500 MB, hard auto-pause bij 2.500 MB, resume onder 1.200 MB).
-- **Menubar-fix (macOS 27.4):** SwiftUI `MenuBarExtra(isInserted:)` veroorzaakte op macOS 27.4 een oneindige menurecursie (107% CPU, 3,1 GB RAM, 121 UI-stalls). Vervangen door AppKit `NSStatusItem` + `NSPopover` met directe instelling (`analyzer.showMenuBarIcon`).
-- **Bewijs (live op 27-12):** `RoonProtocol` 12/12, `RoonSage` 1.356/1.356 (9 skipped, 0 fouten; `AnalyzerV2ImprovementsTests` 7/7 incl. `idx_tf_stats_cover` & `idx_tl_found`), `check-localization.sh --strict` 0 missend op 1.611 keys, `deploy-analyzer-local.sh 3.3.0` (`bak-3.3.0-20261227105618`), `:5766/health` `status: "ok"`, `84.916` tracks, `clapReady: true`, **`alerts: 0`**, `:5766/diagnostics` **`overallStatus: "healthy"`**, `uiHitchCount: 0`, `slowOperationCount: 0`, `db:stats` avg `118,5 ms` / max `187,0 ms` (`0 slow`), `:5767/health` (`111.072` tracks), `GET /api/audio/92183` Range `206`, `pause`/`resume` `200`, `SSE roon_now` live.
-
-**2026-12-26, branch `feat/ai-usage`: analyzer 3.2.0 — verbruik van de AI (draait op de mini; nog geen openbare release).**
-- `LLMClient.send` telt elk antwoord in `logs/runs/usage.jsonl` (`LLMUsage`); `GET /api/usage?days=` telt op per dag, model en doel. MacStatus toont het bij Muziek > Beheer. Mistral's eigen usage-API is alleen voor Enterprise.
-- Regels met `estimated` zijn eenmalig teruggerekend uit de mixlogs van MediaSage en RoonSage (19 t/m 26-12).
-- Prijzen van Mistral nagelopen: Medium 3.5 kost 1,50/7,50 (stond op 0,40/2,00), is vervangen door Large 4 en verdwijnt op 30-04-2027.
-- **Model op de mini: `mistral-5-flash`.** Proef met twee vaste wensen en 2.000 kandidaten, per mix: Flash $0,02 (4/4 gelukt), Medium $0,125, Large 4 (effort `low`) $0,09 en 3 tot 4 minuten, DeepSeek V4.1 Flash $0,036, GLM 5.3 Flash $0,015 maar slordig Nederlands en minder eigen smaak, Small 4 $0,012 en onsamenhangend, Nano $0,012 maar 1 van 2 mislukt (blijft denken).
-
-**2026-12-26: analyzer 3.1.0 — Ontdekken vernieuwd (PR #47, gemerged; draait op de mini; openbaar uitgebracht als `analyzer-v3.1.0`, met 3.0.3 erin).**
-- Twee groepen (`section`: `new`/`missing`), één tip per artiest, 24/16 van 40. Ook andere uitgaven tellen als bezit (`AlbumEdition`). Een getoonde tip blijft drie weken weg (`discovery_shown`, migratie `v57`).
-- Duimen (`discovery_votes`) sturen startpunten, genres en bronnen. De reden komt uit feiten (`DiscoveryReason`); `DiscoveryExplanations` (LLM) is weg.
-- `GET /discovery/fragment?id=` voor het luisterfragment (Deezer-adres, een kwartier geldig). Deezer's nummerzoeker mist hele artiesten; daarom daarna via de artiestpagina.
-- `run-status` meldt nu echt `running`. MusicBrainz geeft hier vaak 503 (SoulSync vraagt vanaf hetzelfde adres): een ronde wacht een pauze af, vraagt onbeantwoorde namen nog eens en gaat na 4 minuten door met wat bekend is.
-- ListenBrainz geeft de populariteit van albums alleen nog met een token; zonder token kiezen we op Deezer-fans.
-- **Bewijs (ronde 107, 26-12):** 38 tips (21/17), 0 al in bezit, 0 eerder getoond, 50 van 55 beluisterd, 11 van de AI, 8 minuten.
-- Binnenhalen doet MacStatus zelf, via het Lidarr-adres van SoulSync (`/lidarr/api/v1/album`, instelling `lidarr_compat.enabled`).
-
-**2026-12-26, branch `fix/diagnostics-mb-genres-and-stats`: analyzer 3.0.3 — `mb_genres`-taxonomiestop en `db:stats`-cache.**
-- `GenreEnricher.buildTaxonomy` stopt na 3 opeenvolgende `nil`-antwoorden van `parentGenres` (voorkomt ~1,5 uur zinloze 1 req/s calls) en meldt voortgang in fase C (`report(force: true)` bij start + `enrich.checked + enrich.albums` in `updateStageTelemetry`).
-- `FeatureStore.stats(maxAge:)` hergebruikt recente tellingen (`analyzerHealth`: 30 s, `refresh()`: 5 s; mutaties blijven `maxAge: 0`).
-
-**2026-12-26, branch `docs/audit-readme-macstatus`: audit, README/titels bijgewerkt voor v3.0 en MacStatus gelinkt.**
-- `README.md`, `README.nl.md`, `SETUP.md`, `native/README.md`, `docs/API.md`, `CHANGELOG.md` en `docs/STATE.md` bijgewerkt van v2.1/losse clients naar v3.0 Unified Server + Audio Analyzer + Webapp (`analyzer-v3.0.2`), met wederzijdse links naar `Georgemvp/MacStatus`.
-- Live check `analyzer-v3.0.2` op de mini: `84.915` tracks, `clapReady: true`, Taste v2 AUC `0,853`, maar `/diagnostics` meldt `degraded` (`stage_stalled: mb_genres` en trage `db:stats`).
-
-**2026-12-26, branch `fix/playlist-cover-art`: analyzer 3.0.2 — hoezen van geplande playlists.**
-- De planner gaf `uploadCover` hoessleutels (`plex::174035|artiest…`) in plaats van albumsleutels; geen enkele hoes werd gevonden en Plex kreeg een zwart vlak met de naam. `MixScheduler.coverAlbums` leest beide vormen; zonder één plaatje wordt er niets geüpload.
-- Een hoes met de hand opnieuw maken: `POST /api/schedules/<id>/cover`.
-- Nieuw voor MacStatus: `POST /api/discovery/accept|reject|run` en `POST /api/system/tasks/<naam>/run` (`LibraryShareServer.dashboardRoute`). Zonder `/api` vraagt loopback een token; `/discovery/play`, `/command` en `/settings` blijven bewust dicht.
-
-**2026-12-25: analyzer 3.0.1 — gemerged, uitgerold op de mini en de enige server.**
-- **Stand:** de container `mediasage` is op 25-12 om 18:38 gestopt (niet verwijderd: `docker start mediasage` is de weg terug, maar zet dan eerst de vijf mixen uit). De vijf geplande mixen staan aan in RoonSage; de Dagdeelmix is die avond echt ververst. MacStatus kopieert geen ijking meer naar de analyzer.
-- **Hersteld:** AI-fouten zijn zichtbaar in plaats van stil aangevuld; alleen Plex-nummers in een mix; Plex-import las sinds 17-12 "Audiobooks" (1.391) in plaats van "Music" (76.271); live-herkenning op hele woorden (migratie `v56`, ~2.600 nummers terug); demo's en studiotakes blijven eruit; verzoeklimiet niet meer voor eigen Mac.
-- **Webpagina** opnieuw geschreven (5 tabs, telefoon en desktop, manifest en iconen). Bekijken zonder iets te wijzigen: een doorgeefserver die alles behalve GET tegenhoudt.
-- **iPhone:** de losse RoonSage-app wordt vervangen door de MacStatus-app (repo MacStatus, `apps/ios`, zelfde bundle-id `com.roonsage.ios`), zonder speler. `native/iosapp` staat er nog.
-
-**2026-12-25, branch `feat/unified-native-backend` (worktree `~/Projecten/roonsage-unified`): Unified native RoonSage backend + Webapp + Plex-first iOS app gebouwd (gemerged; uitgerold als 3.0.0 en daarna 3.0.1).**
-- **Backend in Swift (`RoonSage Analyzer.app`):** Alle MediaSage-logica geport naar `RoonSageCore`/`AnalyzerCore`/`AudioAnalysis` (migraties `v52`–`v55`, `TasteModelV2`, `AffinityModel`, `ListenerBalance`, `ListenBrainzRecs`, `RoonPlayTracker`, `CalibrationTrainer`, `SmartMixGenerator`, `MixScheduler`, `DiscoveryCornerEngine`, `JourneyEngine`, `DutchSeasons`, `Dayparts`, `WeatherService`, `PlaylistCoverRenderer`, `RoonM3U8Exporter`, `RunInsightsEngine`, `UnifiedAPIRouter` op `:5767` + optioneel alias `:5765`).
-- **Webapp:** Zero-build ES6 SPA gebundeld als `RoonSageWebApp` (alleen gelinkt door `RoonSageAnalyzerApp`).
-- **iOS app (`RoonSageiOS`):** Plex artwork-fix (`plexArtworkRatingKey`), onboarding/import-race gefixt, `refreshTrackCount()` na Plex-sync, `UnifiedServerClient` + 4 tabs (`Bibliotheek`, `Mixen`, `Zoek` incl. `Op klank`, `Meer` incl. `Smaak & inzichten`).
-- **Uitgefaseerd uit build-graph (bestanden bewaard in afwachting van akkoord):** losse macOS-client `RoonSage` uit `Package.swift`, `check-local.sh` en `native-tests.yml` gehaald.
-- **Migratie & cutover:** `native/scripts/migrate-from-mediasage.py` (stdlib-only, default `--dry-run`) + `native/scripts/cutover-unified.sh` (niet automatisch uitgevoerd).
-
-**Release 2026-12-25 (PR #39 + #40): analyzer-v2.2.0 — OPENBAAR op GitHub en UITGEROLD op de mini.** PR #40 haalde de oude Docker-webapp weg (nog in de git-geschiedenis).
-Rapport: `native/docs/ANALYZER_AUDIT_2026-12-24.md` (18 punten opgelost, keuzes onder *Besloten*).
-- **Live:** 2.2.0 sinds 2026-12-25 03:41 (commit `ccac8df`, `deploy-analyzer-local.sh 2.2.0`; de versie van vóór deze branch is `.bak-2.1.0-20261224234047`;
-  databaseback-up van vóór de reparatie: `backups/analyzer-pre-names.db`). Zonder token vanaf het thuisnetwerk: 200; vreemde `Host` of `Origin`: 401.
-- **Namen hersteld:** alle tags opnieuw gelezen, 92.007 → 84.865 rijen (7.150 dubbele weg); getal als artiest 7.520 → 4 (die bestanden bestaan niet meer); Plex-nummers met analyse 49.654 → 49.871.
-- **Loopt vanzelf door:** ~43.400 nummers zonder genre bij MusicBrainz, in de eerste minuten 83% treffers. Volgen: `SELECT COUNT(mb_genres), SUM(mb_checked_at IS NULL) FROM track_features` op `analyzer.db`.
-- **Bewijs:** `check-local.sh HEAD --no-report` op `ccac8df`: `all checks passed in 173s`.
-- **Op GitHub:** model als release `clap-coreml-v1.0.0`; release `dataset-v1` verwijderd (kopie in `~/Backups/analyzer/dataset-v1/`).
-- **Release gecontroleerd:** controlegetallen kloppen; app en CLI getekend door team 5W3QDZ94FH en goedgekeurd door Apple, app en DMG dragen het goedkeuringsbewijs. De DMG zelf is niet getekend (`spctl -t open`: no usable signature); de app erin wordt geaccepteerd.
-- Meldt GitHub "The job was not acquired by Runner of type hosted", dan was er geen vrije Mac: `gh run rerun <id> --failed`.
-
-**2026-12-24, branch `docs/analyzer-v2.1-docs-screenshots`: documentatie & v2.1-screenshots bijgewerkt (nog niet gepusht).**
-- 6 geanonimiseerde `@2x` SwiftUI-screenshots gerenderd via `--screenshot-demo` (gebruikt `AnalyzerModel(demoShowcase: true)` + `RoonClient(demoMode: true)`, raakt live DB/Keychain/`UserDefaults`/poorten niet) in `docs/images/analyzer/` (`overview`, `pipeline`, `diagnostics`, `network`, `settings`, `onboarding`), plus kleine UI-polish (`DiagnosticsView` 5 KPI-tegels op 1 rij, `AnalyzerUpdater.currentVersion` fallback `2.1.0`).
-- `README.md`, `README.nl.md` (dubbele `## Audio Analyzer`-sectie opgeruimd), `SETUP.md` (echte paden, 4 settings-tabs, diagnostiek & CLI, geen Qobuz/Ollama-tagger in Analyzer), `native/README.md`, `docs/API.md` en `SECURITY.md` bijgewerkt.
-
-**2026-12-24, branch `feat/analyzer-v2.1-diagnostics`: analyzer-v2.1.0 — UITGEROLD op de mini.**
-- **Live uitrol:** `2.0.0 → 2.1.0` via `deploy-analyzer-local.sh 2.1.0` (vorige app: `/Applications/RoonSage Analyzer.app.bak-2.0.0-20261224220005`, DB-snapshot: `backups/analyzer-pre-2.1.0.db`, `490M`, `quick_check: ok`). 1 PID (`82976`), `/health` `:5766` → `{"status":"ok","tracks":92007,"clapReady":true,"alerts":0,"issues":{}}`, `:5767` → `tracks: 128297`. Live DB: `wal`, `quick_check: ok`, `unreadable_files.last_error`-migratie aanwezig, `92.007` rijen met `updated_at` en `calibration_version`. Live `/diagnostics` → `HTTP 200` (`status: healthy`, ving direct 5× cold-start `db:stats` van `678–681 ms` en 1× startup UI-hitch van `367 ms` tijdens `calibration` op — mooi toekomstig optimalisatiepunt!).
-- **Automatische diagnostiek:** `AnalyzerCore/AnalyzerDiagnostics.swift` (p50/p95/max-latentie per bewerking, genormaliseerde foutclusters + 5-min burst-detectie, geheugen-/WAL-/idle-groei-waarschuwingen, `stage_stalled`-detectie, `MainThreadWatchdog` voor UI-haperingen ≥ 150 ms, geroteerde JSONL-logs in `RoonSageAnalyzer/diagnostics/`). Auth-beveiligd `GET /diagnostics[?pretty=1]`, `"alerts"` in `/health`, `DiagnosticsView.swift` (EN+NL) met JSON-export & badge, en `roonsage-analyzer diagnostics` (met offline JSONL-fallback).
-- **Diepe auditfixes:** `unreadable_files.last_error` (echte decode-/analysefoutreden in `LibraryWalker`, UI & CLI), synchrone `NWListener.ready`-wacht in `HTTPServer.start()` (elimineert opstart-`ECONNREFUSED` en faalt direct bij bezette poort), 60 s body-timeout op `/audio-embed`, `ResponseCache`-telemetrie, automatische passieve WAL-checkpoint ≥ 64 MB, `ArtworkProvider`/`Log.swift`/`AudioTranscoder`/`LibraryWalker`/`AnalyzerModel` Swift 6- en deprecation-warnings opgelost, `LogConsoleView` off-main, en `performLocalFeatureSync` zonder stille `try?` + tussentijds geheugen vrijgeven.
-- **Bewijs:** `check-local.sh HEAD --no-report` op `8213be6` 10/10 groen in `176s` (`RoonProtocol` `12/12`, `RoonSage` `1.216/1.216`, `0 missing` op `1.542` l10n-keys, alle 4 release-builds + iOS Simulator). `analyzer-v2.0.0` release staat live op GitHub.
-
-**2026-12-24, branch `feat/analyzer-v2`: analyzer-v2.0.0 — UITGEROLD op de mini.**
-- **Live uitrol:** `1.1.244 → 2.0.0` via `deploy-analyzer-local.sh 2.0.0` (vorige app: `/Applications/RoonSage Analyzer.app.bak-1.1.244-20261224213039`, DB-snapshot: `backups/analyzer-pre-2.0.0.db`, `485M`, `quick_check: ok`). 1 PID (`63082`), `/health` `:5766` → `{"status":"ok","tracks":92007,"clapReady":true,"issues":{}}`, `:5767` → `tracks: 128297`. Live DB: `wal`, `quick_check: ok`, `92.007` rijen met `updated_at` en `calibration_version`. Live HTTP v2: `/features?since=9999999999` → `200` (`2` bytes, geen wildcard CORS), `/features` gzip (`18.377.370` bytes) + `ETag` → `If-None-Match` `304`.
-- **Prestaties, geheugen & opslag:** `FeatureStore` gebruikt `DatabasePool` (WAL + `PRAGMA synchronous=NORMAL`, 15 s timeout; `:memory:` blijft `DatabaseQueue`), `updated_at`-kolom + index (`?since=` incrementele export), `known_twins`-tabel, single-query `stats()` met `fastCount()`, en gebatchte backfill-writes. `AudioDecoder.decodeSinglePass` decodeert één keer op 48 kHz met `autoreleasepool` en hergebruikte buffers; SIMD-versnelling in `TempoAnalyzer`, `KeyAnalyzer` en `CLAPMel`.
-- **Watcher & HTTP v2:** macOS `FSEventStream`-watcher (10 s debounce), `ResponseCache`-actor (single-flight dedup, plain+gzip, 5 min TTL, memory-pressure eviction), `ETag`/`If-None-Match` (`304`), `?since=`, 512 KB chunked `/audio`-streaming, `HEAD`, exacte path/method-matching, 30 s idle timeout, geen `Access-Control-Allow-Origin: *`, en directe in-process loopback-sync (`localFeatureSyncHandler`).
-- **Opschoning:** Qobuz-serversync uitgezet in de Analyzer (`RoonClient.disableQobuzServerSync`), oude Ollama-tagger (`Tagger.swift`), `PreviewEmbeddingBackfill.swift` en verouderde settings-views verwijderd, privé-IP/volume-defaults opgeschoond, `KeepAlive` naar `SuccessfulExit: false`.
-- **UI/UX, CLI, tests & docs:** Nieuwe native SwiftUI-indeling (`OnboardingWizardView`, `DashboardView`, `LibraryAnalysisView`, `DevicesNetworkView`, `AnalyzerSettingsView` incl. Discovery-bronnen en cold-launch stats-race gefixt), volledige EN+NL-lokalisatie (`0 missing` op 1.507 keys), `CLAPModelDownloader` + `AnalyzerUpdater` met SHA-256 en gepagineerde GitHub Releases, uitgebreide CLI (`stats`, `unreadable`, `backup`, `vacuum`), `AnalyzerV2ImprovementsTests` (6 tests), `docs/API.md`, `SECURITY.md`, en CI/DMG-workflows.
-- **Bewijs:** `check-local.sh HEAD --no-report` 10/10 groen in `281s` (`check-localization.sh --strict` 0/1.507 missend, `RoonProtocol` 12/12, `RoonSage` 1.209/1.209 met 9 skipped en 0 fouten, CLAP golden cosine `0.9999999`, alle 4 release-builds + iOS Simulator). SwiftLint 0 fouten/waarschuwingen in nieuwe/herziene v2-bestanden (1 bestaande fout in onaangeraakte `DiscoveryDigestNotifier.swift`).
-
-**2026-12-23, branch `fix/analyzer-unreadable`: analyzer 1.1.244, lokaal gebouwd.** De ronde onthoudt bestanden die niet te analyseren zijn
-(tabel `unreadable_files`: na 2 pogingen overgeslagen tot het bestand verandert) en ziet een map als "Flux Pavilion - .Wav" niet meer als
-bestand. Van de 241 mislukte is bij een steekproef ~95% echt beschadigd (`flac -t`). Titels zonder één Latijnse letter krijgen een eigen
-sleutel (deelden er één per artiest). Onderzocht, geen fout: ~11.800 bestanden zonder eigen rij zijn tweede exemplaren (sleutel = artiest + titel).
-MediaSage nam 16.000 klankvectoren niet over; dat zat in MediaSage zelf en is daar hersteld (56.791 → 72.693).
-
-**Release 2026-12-22 (PR #32): analyzer-v1.1.238 — UITGEROLD** (bak-1.1.237). De walker koppelt door Beets verplaatste bestanden
-opnieuw (`LibraryWalker.isMoved` + `FeatureStore.relink`); 27.625 rijen zijn al vooraf herkoppeld, back-ups in `~/Backups/analyzer/`.
-`contentSignature` telt toon/kalibratie mee. Er blijven 17.788 rijen zonder bestand (6.456 met de oude driedelige sleutel).
-
-**2026-12-22, branch `feat/analyzer-export`: analyzer 1.1.242 — UITGEROLD, lokaal gebouwd.** `/features` heeft één rij per nummer (4.983 dubbele
-weg, database ongewijzigd) en gaat met gzip van 85 naar 18 MB. FLAC in gefragmenteerde MP4 (streamingdownloads) wordt nu gelezen:
-AVAudioFile faalt daar op de laatste ~2.000 frames, zonder NSError (`AudioDecoder.isEndOfTrack`). `swift test`: 1196 uitgevoerd, 0 fouten.
-
-**2026-12-22 (PR #33): analyzer 1.1.240 — vervangen door 1.1.242, lokaal gebouwd.** Toonmeting van ~430 naar ~7.200 nummers per uur: `FilePrefetch`
-leest elk bestand eerst in één keer, 4 workers, en de ronde door de muziekmap wacht op de toonmeting (`waitForBackfills`, max 6 uur). Verder: auditpunten 3 t/m 6 (`native/docs/ANALYZER_AUDIT_2026-12-22.md`) in
-`AnalyzerCore/AnalyzerUpkeep.swift`: dagelijkse ronde, stoppen zonder stempelen als het volume weg is, fouten in log en `/health`,
-wekelijkse back-up (`~/Library/Application Support/RoonSageAnalyzer/backups`, 2 bewaard). Databasewachttijd 15 s: zonder faalde elke
-schrijfactie die een lezer tegenkwam direct. `swift test`: 1191 uitgevoerd, 0 fouten. Uitrollen kan nu zonder GitHub-runner:
-`native/scripts/deploy-analyzer-local.sh <versie>` (Developer ID in `~/.roonsage-signing`, geldig t/m 2028-01-21; oude versie komt terug als de nieuwe niet antwoordt).
-
-**Release 2026-12-21 (PR #31): analyzer-v1.1.237 — UITGEROLD** (bak-1.1.235/236). KeyBackfill decodeert 2 bestanden
-tegelijk; met 1 ging het na de Essentia-meting ~1.000–1.200/uur (de helft van de pogingen zijn rijen waarvan het
-bestand niet meer bestaat). Essentia-meting klaar: 76.807 van 76.810.
-
-**Release 2026-12-20 (PR #29 + #30): analyzer-v1.1.236 — UITGEROLD op de mini** (via 1.1.235; CI-DMG
-geverifieerd, oude apps `.bak-1.1.234` en `.bak-1.1.235`, bootout → ditto → bootstrap; 1 PID, /health 5766+5767).
-- Eigen toonsoortbepaling (`CLAPEngine/KeyAnalyzer.swift`, `model` `hpcp-learned-v1`): 36-bin HPCP, gecorreleerd met
-  sjablonen geleerd uit 2.000 nummers die Essentia duidelijk mat (`KeyTemplates.swift`, gegenereerd door
-  `native/scripts/key-lab/train.py`). Held-out 67% exact gelijk aan Essentia (oud 32% op dezelfde nummers), 83% bij
-  zekerheid ≥ 0,7. Swift↔Python-pariteit: profielcorrelatie 0,996. Geen Essentia-code (AGPL) in de app.
-- `key_confidence`/`key_model` per rij; onder een Essentia-override bewaard in `native_key_*`.
-- `KeyBackfill` (na de loudness-pass, 1 bestand tegelijk, `key_checked_at`) zet oude rijen om; ontbrekende
-  bestanden worden gemarkeerd en overgeslagen.
-- Fix #30: de loudness-backfill decodeerde sinds 1.1.234 de 62k gekalibreerde rijen opnieuw (energie heen en
-  terug). Trigger nu `tf_calibration_stale_v2`, gaat alleen af op een echte waardewijziging.
-- MediaSage (d526244) vertrouwt `hpcp-learned-v1` met zekerheid ≥ 0,7 als zekere toonsoort.
-
-**Release 2026-12-20 (PR #28): analyzer-v1.1.234 — UITGEROLD op de mini** (CI-DMG, Developer ID 5W3QDZ94FH
-geverifieerd, oude app als `/Applications/RoonSage Analyzer.app.bak-1.1.233`, bootout → ditto → bootstrap; 1 PID,
-/health 5766+5767 200). Kalibratie `22bac2b779e0` binnen ~2 min op alle 81.216 rijen: energy_model
-clap-moods-v1 69.741, toonsoort door Essentia vervangen 25.688. De 10.789 rijen `rms-geschat-v1` hebben een
-v2-vector (de koppen gelden alleen voor v3) en houden hun oude energie.
-Analyzer past MediaSage's kalibratie toe (`AnalyzerCore/SoundCalibration.swift`, `CalibrationBackfill.swift`).
-- Bron: `~/Library/Application Support/RoonSageAnalyzer/calibration.json`, door de statusdienst gekopieerd uit
-  `~/mediasage-docker/data/analyzer-calibration.json` (MediaSage schrijft die na elke klankimport).
-- energy = CLAP-kop getraind op Plex-moods (CV AUC 0,92; `energy_model` `clap-moods-v1`), attributes.valence
-  = CLAP-kop (0,845 i.p.v. 0,74), BPM/toonsoort waar Essentia/Deezer ze bevestigden; eigen meting in `native_*`.
-- Trigger `tf_calibration_stale`: elke andere schrijver (heranalyse, loudness-backfill, attribuutverversing)
-  maakt de rij weer "te doen"; de lus draait bij start, na een analyse en elk half uur.
-- Bewijs: `swift test` 1170 groen, release-build ok, l10n 0 missend. Proef op kopie van de echte analyzer.db:
-  81.137 rijen in 24 s (debug), 2e ronde 0; energie per genre klassiek 0,34 … metal 0,82 (oud: 0,49 … 0,77,
-  ambient boven jazz); 22.537 toonsoorten door Essentia vervangen (30% gelijk aan de analyzer).
-
-**Release 2026-12-18 (PR #26):** v1.10.301 (macOS) — databaseback-ups: standaard 2 i.p.v. 7
-(`DatabaseManager.runBackup(keep:)`, test `testRunBackupKeepsTwoByDefault`). Elke back-up is ~650 MB; de
-mini liep vol. Back-ups op de mini met de hand al teruggebracht naar 2.
-
-**Release 2026-12-11 (PR #23):** ios-v1.7.266 (TestFlight geüpload), analyzer-v1.1.233 (uitgerold op de mini,
-PID-check + /health 5766/5767 ok; oude 1.1.232 als reserve in een Claude-scratchpad), v1.10.300 (macOS-DMG).
-- iPhone: `SimpleRootView` (Bibliotheek · Zoek · Meer) vervangt de 4-tab-RootView; klassiek via Instellingen →
-  "Eenvoudige weergave" (`ui.simpleIOS`). ContentView opent direct bij een lokale bibliotheek (geen verbindscherm).
-- Dubbele bibliotheek: `ingestLocalTracks` schreef local-rijen naast Plex-rijen (174.742 rijen / 104.126 uniek,
-  49.453 local∩plex). Gefixt in 1.1.233; opruiming gebeurt bij de eerstvolgende `feature-sync`.
-  CONTROLEER: `sqlite3 "file:$HOME/Library/Application Support/RoonSage/library.db?mode=ro" "SELECT source,COUNT(*) FROM tracks GROUP BY source"` → local hoort ~24k.
-- Xcode 27.2 + iOS 27.2-sim staan op de mini (DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer;
-  xcode-select wijst nog naar CLT). `native/scripts/ui-verify.sh` → 7/7 XCUITests.
-- Vervallen (2026-12-22, runner losgekoppeld: de repo is openbaar): mini als release-runner — de ≥25 GB vrije
-  schijf is er sinds de opruiming van 2026-12-18 (26 GB vrij). Krap: elke build kost ~2 GB.
-
-**Release 2026-12-10** — Mistral als AI-provider + chat-DJ (PR #10, commit `e6997a9`):
-**v1.10.297** (macOS), **ios-v1.7.263** (TestFlight, build 1245) en **analyzer-v1.1.227**
-(release mislukt: `codesign --timestamp` hing twee keer 25+ min → niet gepubliceerd).
-Daarna op `823591f`: **analyzer-v1.1.228** (eigen apparaten op thuisnetwerk/Tailscale
-zonder token, #14; codesign met herkansing) en **ios-v1.7.264** (lege pagina
-"Server & diensten" opgelost, #13). iOS-releases bouwen sinds #11 op GitHub `macos-26`
-(de mini heeft geen Xcode meer); Xcode 27 staat daar nog niet → vanaf april 2027 nodig.
-
-**Op de mini (2026-12-10 23:06):** `analyzer-v1.1.228` (1 PID, /health 5766+5767 ok,
-CLAP geladen uit `~/Library/Application Support/RoonSageAnalyzer/CLAP` — die map
-ontbrak, het model kwam uit de dev-map). Client `RoonSage.app` **1.10.297** in
-/Applications. Tokenloos vanaf de Air via Tailscale en LAN: 200; `/settings` zonder
-geldig token levert geen geheimen. LLM: provider Custom → `https://api.mistral.ai`,
-`mistral-small-latest` (sleutel in de analyzer-UI ingevoerd).
-
-Plex-migratie fases 1 t/m 4a zijn af (zie hieronder).
-
-**Wat werkt en geverifieerd is:** Plex-import (65.719/65.719), `/nearest` voor
-vergelijkbare nummers en radio's, Plex-inlog per apparaat (PIN → Keychain),
-serverontdekking via plex.tv (incl. het externe Remote-Access-adres), rechtstreeks
-afspelen (`HTTP 206 audio/flac`), formaatweergave, hoezen via Plex' photo-transcoder.
-
-**Wat NIET geverifieerd is:** niemand heeft de Plex-koppeling op een toestel
-voltooid — dat vraagt een code intypen op plex.tv/link. Tot dat gebeurt is
-"Plex-only werkt" een redenering, geen meting.
-
-**Openstaand op de mini:** de live database heeft nog 147.692 rijen voor 79.704
-unieke nummers (~68.000 duplicaten, local + plex naast elkaar). De fix zit in
-`analyzer-v1.1.221+`; de opschoning gebeurt bij de eerstvolgende Plex-sync. De
-cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controleer met
-`sqlite3 "file:$HOME/Library/Application Support/RoonSage/library.db?mode=ro" "SELECT source, COUNT(*) FROM tracks GROUP BY source;"`
+**2026-12-30: "Fix alles!" (Casper) — alles uit de audit van RoonSage in analyzer 3.19.1, op branch `feat/audit-upgrade-3.8` (PR #59, concept).**
+- Zes reparaties (`6e0cd77`): een nieuwere wachtrij stopt de oudere per zone, mislukt afspelen meldt een fout (`502`), DJ-feiten, controle op het verhaal van Jouw Jaar, cijfers in eigen tijd in plaats van UTC, rechten van gasten op het thuisnetwerk.
+- Webapp (`521922d`): live bijwerken via `/api/events?only=now` (`js/live.js`), koppelscherm (`js/pair.js`), servertekst in de taal van de pagina (`ServerText.swift`), rustiger spelerbalk, Klank-AI-beginscherm, snellere artiest- en jaarpagina's, sterrenkaart klaargezet bij de start.
+- `style.css` is gesplitst in `css/base.css` plus één bestand per scherm.
+- Live op de mini; branch en tag NIET gepusht: wacht op akkoord van Casper. PR #59 is nog een concept.
 
 ## Next
+**Navidrome-audit 2026-12-29:** kandidaten en afgewezen ideeën staan in `docs/NAVIDROME_AUDIT.md`; de eerste is een OpenSubsonic-API. Navidrome is GPL-3.0: geen code overnemen zolang RoonSage MIT is.
+
+**Audit 2026-12-29, wat nog open staat:**
+- Mixtijd: Flash schrijft ~10-16k tokens (vooral denkwerk), het antwoord zelf ~2,4k. `mistral-small-latest` denkt niet: ~30 s per keuze. Keuze van model is aan Casper.
+- `analyzer.db` opgeruimd (2026-12-29, akkoord Casper): 6.431 rijen van verdwenen bestanden weg, 78.588 over. De overige rijen zonder bestand blijven staan, want de bibliotheek gebruikt ze nog via `match_key`; previews horen er ook. Back-up: `/Volumes/8tbDrive/Extra's/Backups/mac-mini-20261229/RoonSageAnalyzer/backups/analyzer-voor-opruimen-20261229.db`.
+- B. `swift test` schrijft in het echte log; `Scanning music folder` komt in het Engels van de server; CI op PR #58 rood (oorzaak UNVERIFIED).
+
 0. **AudioMuse-pariteit (gevraagd door Casper, 2026-12-10)** — eigen implementaties,
    géén AudioMuse-code of DCLAP-gewichten (AGPL-3.0; RoonSage is MIT). Volgorde:
    a. Energie zoals AudioMuse v3.4.0 — PR #15 (tempo/toonsoort waren al goed).
@@ -267,6 +59,7 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
    vereiste naar uitbreiding).
 
 ## Constraints
+- "Ik wil de music control wel op de now playing screen houden" (user, 2026-12-30)
 - "Geen Apple TV / tvOS (scope is strikt macOS 14+ en iOS 17+)" (user, 2026-08-23)
 - "Alle UI-teksten/labels zijn in het Nederlands, code/symbolen/commentaren/APIs in het Engels" (user, 2026-08-23)
 - "Geen AppKit in gedeelde modules (RoonSageCore, RoonSageUI, AudioAnalysis, AnalyzerCore); houd RoonProtocol en RoonSageCore platform-onafhankelijk" (user, 2026-08-23)
@@ -284,6 +77,12 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 - CLAPEngine mag NOOIT een dependency van RoonSageCore/RoonSageUI worden: dat blaast elke client weer op met ~746 MB
 
 ## Decisions
+- DECISION: 3 extra optionele verrijkingsbronnen toegevoegd — Deezer (gratis, geen API-sleutel; vervangt Last.fm Pro voor fans & verwante artiesten), TheAudioDB (gratis met publieke sleutel `"123"` of eigen sleutel voor NL/EN-bio, albumbeschrijving, stijl/sfeer/label) en Genius (optionele gratis token voor nummer-verhalen, schrijvers/producers en samples), allemaal per bron schakelbaar (user: "Ja", 2026-12-29).
+- DECISION: elke AI-functie (`mix`, `host`, `prompt`, `album`, `discovery`, `chat`) heeft een eigen aan/uit-schakelaar (harde kostenblokkade in `LLMClient`) plus optionele provider- en modeloverride met uitleg in Instellingen (user: "Voor alles ja en ik wil ook ergens toggles zodat je optioneel de functies aan en uit kan zetten en niet onbewust api kostern krijgt", 2026-12-29).
+- DECISION: alle verrijking (MusicBrainz, Discogs, Last.fm, Wikipedia `dj_%`) mag desgewenst naar een eigen `enrichment.db`-locatie in Instellingen met automatische, verliesvrije heen-en-terug migratie (user: "ja beide", 2026-12-29).
+- DECISION: bibliotheekverrijking ondersteunt nu ook hele-bibliotheekbereik (`all`, geen 120-rijen limiet) en onbeperkte bewaartermijn (`ttlDays = 0`), met live voortgang in `/api/enrichment/status` en de instellingenpagina; Last.fm is gelabeld als `Last.fm (Pro)` omdat een API-key nu een betaald abonnement vereist (user, 2026-12-29).
+- DECISION: bibliotheekverrijking (Wikipedia, MusicBrainz, Discogs, Last.fm) is volledig optioneel en per bron + modus (`off` / `onDemand` / `background`) kiesbaar door de gebruiker; de opgeslagen feiten werken ook in `Facts`-modus zonder AI (user: "Ik heb ruimte zat op de hdd, maar ik wil voor gebruikers dat ze hier zelf een optie kunnen selecteren wat ze willen", 2026-12-29).
+- DECISION: de AI DJ-host (`Warm`/`Expert`/`Night`) mag naast bibliotheekfeiten ook gecachete Wikipedia-samenvattingen (nummer, album, artiest) en lokaal label/genres gebruiken voor een inhoudelijk miniverhaal van 2–3 zinnen; elk getal blijft hard gecontroleerd (user: "Ik wil de Ai Dj-host inhoudelijker hebben. Het is super leuk om allemaal feiten over artietsen en nummers en albums te horen", 2026-12-29).
 - DECISION: een Plex-nummer zonder analyse krijgt de sleutel van het bestand (`tracks.match_key`), geen kopie van de analyse — zelfde aanpak als `reconcileFeatureMatches`, en Roon gebruikt ook de naam uit het bestand (2026-12-28).
 - DECISION: mixvolgorde weegt passing met factor 0,6 tegen energie 2,0 — op 55 echte mixen ging de passing van 1,5 naar 2,2 van 5 zonder de energieboog te schaden (2026-12-28).
 - DECISION: een AI-zin van de DJ met een getal of naam buiten de feiten wordt vervangen door de feitzin (voorstel "alleen gecontroleerde feiten", user: "Doe echt alles", 2026-12-27).
@@ -297,17 +96,28 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 - Sonic-fit CLAP zit achter `SonicFitScoring`; alleen `ClapSonicFit` in de analyzer-app registreert. Client = provider nil = pre-sonische ordening (2026-08-23).
 
 ## Facts
-- test/build: `cd native/RoonSage && swift build && swift test`; release: `swift build -c release --product RoonSage`; lint: `swiftlint lint --config .swiftlint.yml`
+- test/build: `cd native/RoonSage && swift build && swift test`; release: `swift build -c release --product RoonSageAnalyzerApp`; lint: `swiftlint lint --config .swiftlint.yml`
 - `xcode-select` wijst naar de CLT: zet `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` voor `swift test` (anders "unable to resolve module dependency: 'XCTest'") en voor swiftlint (anders mist `sourcekitdInProc`). `swift test` schrijft in het echte `~/Library/Application Support/RoonSage/logs/roonsage.log`.
 - iOS: `cd native/iosapp && xcodegen generate`, dan `xcodebuild -project RoonSageiOS.xcodeproj -scheme RoonSageiOS -sdk iphonesimulator -derivedDataPath build/dd build`
-- Tag-namespaces: app `vX.Y.Z` · iOS `ios-vX.Y.Z` · analyzer `analyzer-vX.Y.Z`. Laatst getagd: v1.10.301 / ios-v1.7.266 / analyzer-v3.7.0 (3.7.1 draait op de mini, zonder tag).
+- Tag-namespaces: app `vX.Y.Z` · iOS `ios-vX.Y.Z` · analyzer `analyzer-vX.Y.Z`. Laatst getagd: v1.10.301 / ios-v1.7.266 / analyzer-v3.19.0 (ook op GitHub uitgebracht).
 - Analyzer uitrollen op de mini: `native/scripts/deploy-analyzer-local.sh <versie>` (bouwt, tekent met Developer ID, zet de oude terug als de nieuwe niet antwoordt). Een tag levert een DMG, geen uitrol.
 - Alle controles in één keer: `native/scripts/check-local.sh HEAD --no-report` (schone kopie van een commit, ~3 min).
 - MusicBrainz antwoordt vaak 503 met `Retry-After: 1` als het druk is; dat is geen storing (`BusyRetry` in `AudioAnalysis/ProviderGate.swift`).
 - GUI-verificatie: `~/bin/rs-sim` (iOS-simulator) en `~/bin/macui` (analyzer-app). Volledige route in het archief onder ## Facts.
 - Metingen 2026-08-23: 85.948 regels eigen Swift / 454 bestanden · 82 views · 50 migraties · 17 externe API's · 1 dependency (GRDB) · 1074 tests.
+- Browsertests: `cd native/webtests && npm ci && npx playwright install chromium && npm test`; een al aanwezige browser met `CHROMIUM=<pad>`. `PROXY=http://127.0.0.1:5767 PORT=4174 node server.mjs` toont de lokale pagina met echte gegevens, alleen lezen. `fixtures.json` bevat verzonnen namen: nooit echte antwoorden vastleggen.
+- CSS: een regel hoort in het bestand van zijn scherm; gebruiken meer schermen hem, dan in `css/base.css`. Dat wordt eerst geladen, `themes.css` als laatste.
+
+## Done
+- Audit in 3.19.1 uitgerold (2026-12-30) — RESULT: `check-local.sh` groen op `b7d67f4` (1480 tests, 10 overgeslagen, 0 fouten; 11 browsertests), CSS-splitsing gelijk op 350.430 elementen, live: sterrenkaart 0,11 s kort na herstart (was 3,9 s), Jouw Jaar 0,20 s en daarna 0,001 s, artiestpagina 0,28 s en daarna 0,002 s, sferen met 32 verschillende hoezen, diagnostiek `healthy`. Vorige app: `.bak-3.19.0-20261230161353`.
+- Geschiedenis van 3.6.0 t/m 3.19.0 — RESULT: staat volledig in `docs/STATE-archief-2026-12-30.md`.
 
 ## Open items
+- 3.19.1 met de hand proberen: play/pauze/volgende in een echte Roon-zone (er speelde niets tijdens de controle) en het koppelscherm op een telefoon die niet vertrouwd is; beide zijn alleen met tests gecontroleerd (2026-12-30).
+- Klanksferen: de titels van Apple Intelligence zijn soms krom ("Zachte klanken zacht"); overweeg een controle op herhaalde woorden in `EditorialTranslator` (2026-12-30).
+- `css/base.css` is nog 1.985 regels en er staan ~45 regels met `!important` in de CSS; ze hangen af van de toestand van de pagina, dus alleen per stuk weghalen (2026-12-30).
+- `GET /api/artist/story` (on-device Apple Intelligence): bij de live test op *Coldplay* noemde het `@Generable`-portret `Radiohead` terwijl `cross_connections` alleen *Dire Straits/Yes/Mike + The Mechanics* en *Queen/Oasis/Robert Plant* bevatte; overweeg een optionele grounding-check op artiestnamen in `artistPortrait`/`yearStory` (2026-12-30).
+- 11 `.m4a`-bestanden (o.a. America - Homecoming) bevatten FLAC: ze spelen goed, maar `MetadataReader` vindt geen artiest/titel ("empty track identity key"), dus staan ze na de controle weer op de probleemlijst. Oplossing: tags lezen naar inhoud in plaats van extensie, en deze reden vertalen in `analyzer.js`.
 - FLAKE: `NotificationServiceTests.testRejectedDeliveryIsCountedNotSwallowed` — faalde één keer in de volledige suite, 3/3 groen geïsoleerd (2026-08-23)
 - Feed: "Beste albums van de 2000's" en "Meer in pop/rock" ontbreken — er is geen generator voor (2026-08-23)
 - Qobuz `playlist/get` geeft 503 → AI-radio-sync landt niet (sinds 2026-07-19)
@@ -322,4 +132,5 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 - Tweede analyzer-autostart bestaat nog maar is onschadelijk; bron niet vastgesteld (2026-08-22)
 
 ## Failed attempts
+- ATTEMPT 1 [L1] (2026-12-30, `:5765` hang): `LoopbackPortAlias` vervangen door `NWListener` met `requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: 5765)` → faalde live met `POSIXErrorCode(rawValue: 48): Address already in use` omdat Tailscale Serve `100.96.122.10:5765` vasthoudt (opgelost met non-blocking `kqueue`/`DispatchSource` `LoopbackPortAlias`).
 - ATTEMPT 1 [L1] (2026-08-23, jaartallen): `COALESCE(excluded.year, year)` op de ON CONFLICT-tak van `replaceAlbumTracks` → loste het niet op; details in het archief.

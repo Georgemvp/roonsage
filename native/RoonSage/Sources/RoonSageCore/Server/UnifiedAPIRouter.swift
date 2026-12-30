@@ -16,7 +16,7 @@ public final class UnifiedAPIRouter: Sendable {
     public let runLog: RunLogStore
     let cache = ResponseCache()
     let soundMap = SoundMapService()
-    let host = DJHost()
+    let host = DJHost(fetchContext: DJHost.liveContext)
 
     /// Where Plex is. Replaceable, so a test can never reach the real server.
     let plexClient: @Sendable () async -> PlexClient?
@@ -35,6 +35,10 @@ public final class UnifiedAPIRouter: Sendable {
         bridgeLock.withLock { $0 = newBridge }
     }
 
+    public func clearHostCache() async {
+        await host.clearCache()
+    }
+
     public static func jsonResponse(_ obj: Any, status: String = "200 OK") -> (String, Data, String) {
         let data = (try? JSONSerialization.data(withJSONObject: obj, options: [])) ?? Data("{}".utf8)
         return (status, data, "application/json")
@@ -47,6 +51,12 @@ public final class UnifiedAPIRouter: Sendable {
 
     public static func errorResponse(_ status: String, _ message: String) -> (String, Data, String) {
         jsonResponse(["detail": message, "error": message], status: status)
+    }
+
+    /// Runs a delete and says "deleted" only when it was.
+    static func deleted(_ extra: [String: Any] = [:], _ delete: () async throws -> Void) async -> (String, Data, String) {
+        do { try await delete() } catch { return errorResponse("500 Internal Server Error", error.localizedDescription) }
+        return jsonResponse(extra.merging(["deleted": true]) { _, new in new })
     }
 
     public static func queryParams(from target: String) -> [String: String] {
@@ -67,7 +77,7 @@ public final class UnifiedAPIRouter: Sendable {
         return obj
     }
 
-    public static let fallbackVersion = "3.7.1"
+    public static let fallbackVersion = "3.19.1"
 
     static var appVersion: String {
         if let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, !v.isEmpty {
@@ -116,7 +126,7 @@ public final class UnifiedAPIRouter: Sendable {
                 "plex_connected": plexOK,
                 "library_mode": LibraryMode.current.rawValue,
                 "media_server": plexOK ? "plex" : "roon",
-                "llm_configured": llm.provider == .ollama || !llm.apiKey.isEmpty,
+                "llm_configured": llm.isConfigured,
                 "roon": [
                     "enabled": RoonM3U8Exporter.isEnabled, "folder": folder,
                     "writable": RoonM3U8Exporter.isEnabled && FileManager.default.isWritableFile(atPath: folder),
@@ -152,27 +162,89 @@ public final class UnifiedAPIRouter: Sendable {
             if method == "GET" {
                 let llm = LLMConfigStore.load()
                 let plexOK = await plexConnected()
+                let enrich = EnrichmentConfig.load()
+                let summary = await database.enrichmentSummaryCounts()
+                let storage = database.enrichmentStorageInfo()
+                let featureSettings = LLMConfigStore.loadFeatureSettings()
+                var featuresDict: [String: [String: Any]] = [:]
+                for feature in LLMFeature.allCases {
+                    let s = featureSettings[feature] ?? LLMFeatureSetting()
+                    featuresDict[feature.rawValue] = [
+                        "enabled": s.enabled,
+                        "provider": s.provider,
+                        "model": s.model,
+                        "base_url": s.baseURL,
+                    ]
+                }
+                var providerKeys: [String: Bool] = [:]
+                for prov in LLMConfig.Provider.allCases {
+                    providerKeys[prov.rawValue] = !prov.needsAPIKey || LLMConfigStore.hasAPIKey(for: prov)
+                }
                 return Self.jsonResponse([
                     "version": Self.appVersion,
                     "llm_provider": llm.provider.rawValue,
                     "llm_providers": LLMConfig.Provider.allCases.map(\.rawValue),
-                    "llm_configured": llm.provider == .ollama || !llm.apiKey.isEmpty,
+                    "llm_configured": llm.isConfigured,
+                    "apple_intelligence_available": EditorialTranslator.isAppleIntelligenceAvailable,
                     "plex_connected": plexOK,
                     "library_mode": LibraryMode.current.rawValue,
                     "media_server": plexOK ? "plex" : "roon",
                     "llm_model": llm.effectiveModel,
                     "llm_base_url": llm.baseURL,
                     "has_api_key": !llm.apiKey.isEmpty,
+                    "llm_features": featuresDict,
+                    "llm_provider_keys": providerKeys,
+                    "dj_host_persona": DJHost.customPersona,
                     "playlist_language": SmartMixGenerator.playlistLanguage,
                     "roon_playlist_dir": RoonM3U8Exporter.playlistDirectory,
                     "weather_enabled": WeatherService.isEnabled,
                     "weather_lat": WeatherService.latitude,
                     "weather_lon": WeatherService.longitude,
                     "listenbrainz_user": UserDefaults.standard.string(forKey: "listenbrainz_user") ?? "",
+                    "enrichment_mode": enrich.mode.rawValue,
+                    "enrichment_scope": enrich.scope.rawValue,
+                    "enrichment_ttl_days": enrich.ttlDays,
+                    "enrichment_wikipedia": enrich.wikipediaEnabled,
+                    "enrichment_musicbrainz": enrich.musicBrainzEnabled,
+                    "enrichment_discogs": enrich.discogsEnabled,
+                    "enrichment_lastfm": enrich.lastfmEnabled,
+                    "enrichment_deezer": enrich.deezerEnabled,
+                    "enrichment_audiodb": enrich.audioDBEnabled,
+                    "enrichment_genius": enrich.geniusEnabled,
+                    "has_discogs_token": EnrichmentConfig.hasDiscogsToken,
+                    "has_lastfm_api_key": EnrichmentConfig.hasLastfmApiKey,
+                    "has_audiodb_key": EnrichmentConfig.hasAudioDBKey,
+                    "has_genius_token": EnrichmentConfig.hasGeniusToken,
+                    "enrichment_artists_count": summary.artists,
+                    "enrichment_albums_count": summary.albums,
+                    "enrichment_songs_count": summary.songs,
+                    "enrichment_data_bytes": summary.dataBytes,
+                    "enrichment_storage_path": storage.configuredPath,
+                    "enrichment_resolved_path": storage.resolvedPath,
+                    "enrichment_db_bytes": storage.bytes,
+                    "holiday_filter_enabled": HolidayFilter.isEnabled,
+                    "holiday_start_mmdd": HolidayFilter.startMMDD,
+                    "holiday_end_mmdd": HolidayFilter.endMMDD,
+                    "soulsync_url": UserDefaults.standard.string(forKey: "soulsync_url") ?? "",
+                    "has_soulsync_key": !(KeychainStore.load(key: "soulsync_api_key") ?? "").isEmpty,
+                    "concerts_city": UserDefaults.standard.string(forKey: "concerts_city") ?? "",
+                    "news_feeds_enabled": UserDefaults.standard.bool(forKey: "news_feeds_enabled"),
                 ])
             }
             if method == "POST" {
                 let d = Self.parseJSONBody(body)
+                // Checked before anything is written, so a refused request changes nothing.
+                guard let ai = Self.aiSettings(from: d) else {
+                    return Self.errorResponse("400 Bad Request", "Enter the API key again to use another AI server address.")
+                }
+                let soulSync = SoulSyncKeyBinding.check(d)
+                guard soulSync.allowed else {
+                    return Self.errorResponse("400 Bad Request", "Enter the SoulSync API key again to use another address.")
+                }
+                if let persona = d["dj_host_persona"] as? String {
+                    DJHost.customPersona = persona
+                    await host.clearCache()
+                }
                 if let lang = d["playlist_language"] as? String, !lang.isEmpty { SmartMixGenerator.playlistLanguage = lang }
                 if let modeRaw = d["library_mode"] as? String, let mode = LibraryMode(rawValue: modeRaw) {
                     LibraryMode.current = mode
@@ -185,16 +257,92 @@ public final class UnifiedAPIRouter: Sendable {
                 if let lat = d["weather_lat"] as? Double { UserDefaults.standard.set(lat, forKey: "weather_lat") }
                 if let lon = d["weather_lon"] as? Double { UserDefaults.standard.set(lon, forKey: "weather_lon") }
                 if let lb = d["listenbrainz_user"] as? String { UserDefaults.standard.set(lb, forKey: "listenbrainz_user") }
-                var llm = LLMConfigStore.load()
-                var llmChanged = false
-                if let pStr = d["llm_provider"] as? String, 
-                   let prov = LLMConfig.Provider.allCases.first(where: { $0.rawValue.lowercased() == pStr.lowercased() }) {
-                    llm.provider = prov; llmChanged = true
+                if let hf = d["holiday_filter_enabled"] as? Bool { HolidayFilter.isEnabled = hf }
+                if let hs = d["holiday_start_mmdd"] as? String { HolidayFilter.startMMDD = hs }
+                if let he = d["holiday_end_mmdd"] as? String { HolidayFilter.endMMDD = he }
+                if let ssURL = d["soulsync_url"] as? String {
+                    UserDefaults.standard.set(ssURL.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "soulsync_url")
                 }
-                if let m = d["llm_model"] as? String { llm.model = m; llmChanged = true }
-                if let b = d["llm_base_url"] as? String { llm.baseURL = b; llmChanged = true }
-                if let k = d["llm_api_key"] as? String, !k.isEmpty { llm.apiKey = k; llmChanged = true }
-                if llmChanged { LLMConfigStore.save(llm) }
+                if let origin = soulSync.origin { SoulSyncKeyBinding.origin = origin }
+                if let ssKey = d["soulsync_api_key"] as? String {
+                    let trimmed = ssKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { KeychainStore.save(key: "soulsync_api_key", value: trimmed) }
+                }
+                if let city = d["concerts_city"] as? String {
+                    UserDefaults.standard.set(city.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "concerts_city")
+                }
+                if let newsOn = d["news_feeds_enabled"] as? Bool {
+                    UserDefaults.standard.set(newsOn, forKey: "news_feeds_enabled")
+                    await cache.forget("music_news_v1")
+                }
+
+                var enrich = EnrichmentConfig.load()
+                var enrichChanged = false
+                if let mStr = d["enrichment_mode"] as? String, let m = EnrichmentConfig.Mode(rawValue: mStr) {
+                    enrich.mode = m; enrichChanged = true
+                }
+                if let sStr = d["enrichment_scope"] as? String, let s = EnrichmentConfig.Scope(rawValue: sStr) {
+                    enrich.scope = s; enrichChanged = true
+                }
+                if let ttl = d["enrichment_ttl_days"] as? Int, ttl >= 0 {
+                    enrich.ttlDays = ttl; enrichChanged = true
+                }
+                if let w = d["enrichment_wikipedia"] as? Bool { enrich.wikipediaEnabled = w; enrichChanged = true }
+                if let mb = d["enrichment_musicbrainz"] as? Bool { enrich.musicBrainzEnabled = mb; enrichChanged = true }
+                if let dc = d["enrichment_discogs"] as? Bool { enrich.discogsEnabled = dc; enrichChanged = true }
+                if let lf = d["enrichment_lastfm"] as? Bool { enrich.lastfmEnabled = lf; enrichChanged = true }
+                if let dz = d["enrichment_deezer"] as? Bool { enrich.deezerEnabled = dz; enrichChanged = true }
+                if let adb = d["enrichment_audiodb"] as? Bool { enrich.audioDBEnabled = adb; enrichChanged = true }
+                if let gn = d["enrichment_genius"] as? Bool { enrich.geniusEnabled = gn; enrichChanged = true }
+                if let tok = d["discogs_token"] as? String {
+                    let trimmed = tok.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { KeychainStore.save(key: "discogs_token", value: trimmed); enrichChanged = true }
+                }
+                if let key = d["lastfm_api_key"] as? String {
+                    let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { KeychainStore.save(key: "lastfm_api_key", value: trimmed); enrichChanged = true }
+                }
+                if let key = d["audiodb_api_key"] as? String {
+                    let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { KeychainStore.save(key: "audiodb_api_key", value: trimmed); enrichChanged = true }
+                }
+                if let tok = d["genius_token"] as? String {
+                    let trimmed = tok.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { KeychainStore.save(key: "genius_token", value: trimmed); enrichChanged = true }
+                }
+                if let rawStorage = d["enrichment_storage_path"] as? String {
+                    let trimmed = rawStorage.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed != enrich.storagePath {
+                        do {
+                            _ = try await EnrichmentStore.shared.validateAndPrepare(rawPath: trimmed)
+                        } catch {
+                            return Self.errorResponse("400 Bad Request", "Cannot use enrichment storage path: \(error.localizedDescription)")
+                        }
+                        // Switching without the data would look like everything collected so far is gone.
+                        do {
+                            _ = try await EnrichmentStore.shared.migrate(from: enrich.storagePath, to: trimmed, libraryDB: database)
+                        } catch {
+                            return Self.errorResponse("500 Internal Server Error", "The enrichment data could not be copied, so the old location stays in use: \(error.localizedDescription)")
+                        }
+                        enrich.storagePath = trimmed
+                        enrichChanged = true
+                    }
+                }
+                if enrichChanged {
+                    EnrichmentConfig.save(enrich)
+                    await host.clearCache()
+                    if enrich.mode == .background {
+                        _ = await TaskScheduler.shared.runNow("library-enrichment")
+                    }
+                }
+
+                if let llm = ai.llm { LLMConfigStore.save(llm) }
+                for (provider, key) in ai.keys { LLMConfigStore.saveAPIKey(key, for: provider) }
+                if let origins = ai.origins { LLMKeyBinding.origins = origins }
+                if let features = ai.features {
+                    LLMConfigStore.saveFeatureSettings(features)
+                    await host.clearCache()
+                }
                 return Self.jsonResponse(["ok": true])
             }
         }
@@ -206,9 +354,67 @@ public final class UnifiedAPIRouter: Sendable {
         if let res = await handleRoonAndLibraryRoutes(method: method, path: path, query: query, body: body) { return res }
         if let res = await handleAnalyzerRoutes(method: method, path: path, query: query, body: body) { return res }
         if let res = await handleListeningRoomRoutes(method: method, path: path, query: query, body: body) { return res }
+        if let res = await handleSoulSyncFeatureRoutes(method: method, path: path, query: query, body: body) { return res }
         if let res = await handleSonicAndDJRoutes(method: method, path: path, query: query, body: body) { return res }
 
         return Self.errorResponse("404 Not Found", "Unknown API route: \(method) \(path)")
+    }
+
+    struct AISettings {
+        /// Changed connection; `apiKey` is empty unless this request brought a new one.
+        var llm: LLMConfig?
+        var keys: [LLMConfig.Provider: String] = [:]
+        var features: [LLMFeature: LLMFeatureSetting]?
+        var origins: Set<String>?
+    }
+
+    /// The AI part of `POST /api/config`; nil when it would send the stored custom key to a new address.
+    static func aiSettings(
+        from d: [String: Any], current: LLMConfig = LLMConfigStore.load(),
+        currentFeatures: [LLMFeature: LLMFeatureSetting] = LLMConfigStore.loadFeatureSettings(),
+        known: Set<String>? = LLMKeyBinding.origins,
+        hasCustomKey: Bool = LLMConfigStore.hasAPIKey(for: .custom)
+    ) -> AISettings? {
+        func provider(_ name: String) -> LLMConfig.Provider? {
+            LLMConfig.Provider.allCases.first { $0.rawValue.lowercased() == name.lowercased() }
+        }
+        var out = AISettings()
+        var llm = current
+        llm.apiKey = ""
+        var changed = false
+        if let name = d["llm_provider"] as? String, let p = provider(name) { llm.provider = p; changed = true }
+        if let m = d["llm_model"] as? String { llm.model = m; changed = true }
+        if let b = d["llm_base_url"] as? String { llm.baseURL = b; changed = true }
+        if let k = d["llm_api_key"] as? String, !k.isEmpty { llm.apiKey = k; changed = true }
+        if changed { out.llm = llm }
+        for (name, key) in d["llm_provider_api_keys"] as? [String: String] ?? [:] {
+            let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let p = provider(name), !trimmed.isEmpty { out.keys[p] = trimmed }
+        }
+        var features = currentFeatures
+        if let raw = d["llm_features"] as? [String: [String: Any]] {
+            for (key, obj) in raw {
+                guard let feature = LLMFeature(rawValue: key) else { continue }
+                var setting = features[feature] ?? LLMFeatureSetting()
+                if let en = obj["enabled"] as? Bool { setting.enabled = en }
+                if let prov = obj["provider"] as? String { setting.provider = prov.trimmingCharacters(in: .whitespacesAndNewlines) }
+                if let mdl = obj["model"] as? String { setting.model = mdl.trimmingCharacters(in: .whitespacesAndNewlines) }
+                if let url = obj["base_url"] as? String { setting.baseURL = url.trimmingCharacters(in: .whitespacesAndNewlines) }
+                features[feature] = setting
+            }
+            out.features = features
+        }
+
+        let after = LLMKeyBinding.destinations(base: llm, features: features)
+        let bringsKey = out.keys[.custom] != nil || (llm.provider == .custom && !llm.apiKey.isEmpty)
+        if bringsKey {
+            out.origins = after
+        } else if hasCustomKey {
+            let allowed = known ?? LLMKeyBinding.destinations(base: current, features: currentFeatures)
+            guard after.isSubset(of: allowed) else { return nil }
+            out.origins = allowed
+        }
+        return out
     }
 
     /// Formats one Server-Sent Event frame.
@@ -252,12 +458,12 @@ public final class UnifiedAPIRouter: Sendable {
                 sendChunk(Self.formatSSE(event: "error", data: ["message": "start_key and end_key are required"]))
                 return true
             }
-            sendChunk(Self.formatSSE(event: "progress", data: ["step": "fetching", "message": "Bibliotheek en klankvectoren laden..."]))
+            sendChunk(Self.formatSSE(event: "progress", data: ["step": "fetching", "message": ServerText.say("Bibliotheek laden…", "Loading your library…")]))
             let all = await database.unifiedTrackRows()
             let ends = all.filter { $0.id == startKey || $0.id == endKey }
             let pool = MixSelection.playable(all).filter { $0.id != startKey && $0.id != endKey } + ends
             guard let matrix = await database.embeddingsMatrix() else {
-                sendChunk(Self.formatSSE(event: "error", data: ["message": "Geen klankvectoren beschikbaar."]))
+                sendChunk(Self.formatSSE(event: "error", data: ["message": ServerText.say("Er zijn nog geen geanalyseerde nummers.", "There are no analysed tracks yet.")]))
                 return true
             }
             let (bonuses, _) = await tasteModel.bonuses(database: database)
@@ -267,9 +473,10 @@ public final class UnifiedAPIRouter: Sendable {
                     startID: startKey, endID: endKey, count: max(3, min(80, count)),
                     pool: pool, matrix: matrix, tasteBonus: bonuses, banned: banned
                 )
-                let isDutch = SmartMixGenerator.playlistLanguage.lowercased() == "dutch"
+                let isDutch = ServerText.dutch
                 let reasons = JourneyEngine.stepReasons(tracks: pathTracks, dutch: isDutch)
-                let title = "Van \(pathTracks.first?.title ?? "") naar \(pathTracks.last?.title ?? "")"
+                let from = pathTracks.first?.title ?? "", to = pathTracks.last?.title ?? ""
+                let title = isDutch ? "Van \(from) naar \(to)" : "From \(from) to \(to)"
                 let narrative = isDutch
                     ? "Een muzikale reis door de klankruimte in \(pathTracks.count) stappen."
                     : "A musical journey through sound space in \(pathTracks.count) steps."

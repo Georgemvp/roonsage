@@ -1,8 +1,9 @@
-import { apiGet } from './api.js';
-import { t } from './i18n.js';
-import { lookUp } from './search.js';
+import { apiGet, apiDelete } from './api.js';
+import { t, lang } from './i18n.js';
+import { searchSound } from './search.js';
+import { openArtistModal } from './artist.js';
 import { animateCounters, animateRings } from './motion.js';
-import { $, esc, loading, empty, plural, cover, num } from './ui.js';
+import { $, esc, skeletonCards, skeletonKpis, empty, plural, cover, num, toast } from './ui.js';
 
 const GROUP_KEYS = ['heard', 'artist', 'new'];
 const SIGNAL_KEYS = [
@@ -11,28 +12,55 @@ const SIGNAL_KEYS = [
 ];
 const RING_R = 54;
 const RING_C = 2 * Math.PI * RING_R;
-let root;
+let root, insightDays = 30, tasteStoryTurn = 0;
 
 export function initTaste() {
   root = $('#tab-smaak');
-  root.innerHTML = `<div class="page-head"><div><h1>${esc(t('taste.heading'))}</h1></div></div><div id="s-hero"></div><div id="s-week"></div><div id="s-body" style="display:grid;gap:18px">${loading()}</div>`;
-  root.addEventListener('click', (e) => { const b = e.target.closest('[data-q]'); if (b) lookUp(b.dataset.q); });
+  root.innerHTML = `<div class="page-head"><div><h1>${esc(t('taste.heading'))}</h1></div></div><div id="s-hero"></div><div id="s-week">${skeletonKpis(4)}</div><div id="s-body" style="display:grid;gap:18px">${skeletonCards(4)}</div>`;
+  root.addEventListener('click', (e) => {
+    const delEx = e.target.closest('[data-del-excl]');
+    if (delEx) {
+      apiDelete(`/api/taste/exclusions/${encodeURIComponent(delEx.dataset.delExcl)}`).then(() => { toast(t('common.deleted')); loadTaste(); });
+      return;
+    }
+    const per = e.target.closest('[data-days]');
+    if (per) { insightDays = Number(per.dataset.days); refreshInsights(); return; }
+    const tag = e.target.closest('[data-taste-q]');
+    if (tag) { searchSound(tag.dataset.tasteQ); return; }
+    const b = e.target.closest('[data-q]');
+    if (b) openArtistModal(b.dataset.q);
+  });
 }
 
-const row = (title, names, albums) => (names?.length
-  ? `<div class="section-head"><h2>${esc(title)}</h2></div>
-     <div class="covers small">${names.map(n => `<article class="album artist-card"><button class="open" data-q="${esc(n)}">${cover(albums[n], 'big circle', n)}<b>${esc(n)}</b></button></article>`).join('')}</div>`
+async function refreshInsights() {
+  const box = $('#s-insights-list');
+  if (!box) return;
+  root.querySelectorAll('[data-days]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.days) === insightDays)));
+  try {
+    const found = await apiGet(`/api/insights?days=${insightDays}`);
+    const findings = found.findings || [];
+    box.innerHTML = findings.length ? `<ul class="lines">${findings.map(f => `<li>${esc(f.text)}</li>`).join('')}</ul>`
+      : `<p class="muted">${esc(t('taste.noInsights'))}</p>`;
+  } catch (_) { /* keep existing */ }
+}
+
+const artistCard = (title, names, albums) => (names?.length
+  ? `<section class="card"><h2>${esc(title)}</h2>
+     <div class="covers small">${names.map(n => `<article class="album artist-card"><button class="open" data-q="${esc(n)}">${cover(albums[n], 'big circle', n)}<b>${esc(n)}</b></button></article>`).join('')}</div></section>`
   : '');
 
 export async function loadTaste() {
-  const [taste, week, found] = await Promise.allSettled([apiGet('/api/taste/profile'), apiGet('/api/listening/week'), apiGet('/api/insights?days=30')]);
+  const [taste, week, found, excl] = await Promise.allSettled([
+    apiGet('/api/taste/profile'), apiGet('/api/listening/week'),
+    apiGet(`/api/insights?days=${insightDays}`), apiGet('/api/taste/exclusions'),
+  ]);
   if (week.status === 'fulfilled') {
     const w = week.value, most = [...(w.playlists || [])].sort((a, b) => b.heard - a.heard)[0];
     $('#s-week').innerHTML = `<div class="kpis">
       <div class="kpi"><span class="kpi-label">${esc(t('taste.weekListens'))}</span><span class="kpi-val" data-count="${Number(w.listens || 0)}">${num(w.listens)}</span></div>
       <div class="kpi"><span class="kpi-label">${esc(t('taste.weekMixes'))}</span><span class="kpi-val" data-count="${Number(w.from_mixes || 0)}">${num(w.from_mixes)}</span></div>
       <div class="kpi"><span class="kpi-label">${esc(t('taste.weekSkipped'))}</span><span class="kpi-val" data-count="${Number(w.by_outcome?.skipped || 0)}">${num(w.by_outcome?.skipped)}</span></div>
-      <div class="kpi"><span class="kpi-label">${esc(t('taste.weekBest'))}</span><span class="kpi-val" style="font-size:22px">${esc(w.best_moment || '—')}</span></div>
+      <div class="kpi"><span class="kpi-label">${esc(t('taste.weekBest'))}</span><span class="kpi-val kpi-word">${esc(w.best_moment || '—')}</span></div>
     </div>${most?.heard ? `<p class="muted" style="margin-top:8px;font-size:13.5px">${esc(t('taste.mostPlayed', { name: most.name, tracks: plural(most.heard, t('mix.trackOne'), t('mix.trackMany')) }))}</p>` : ''}`;
     animateCounters($('#s-week'));
   }
@@ -60,20 +88,64 @@ export async function loadTaste() {
       <h2>${esc(model.trained ? t('taste.heroTitleReady') : t('taste.heroTitleIdle'))}</h2>
       <p>${esc(model.trained ? t('taste.heroDesc', { n: num(model.positives) }) : t('taste.notEnough'))}</p>
       ${model.auc ? `<p class="mono" style="font-size:12px">${esc(t('taste.auc', { pct: aucPct }))}</p>` : ''}
+      <div id="s-taste-story" class="taste-story" hidden></div>
     </div>
   </div>`;
   animateRings($('#s-hero'));
+  loadTasteStory();
 
+  const tags = [...(p.genres || []), ...(p.years || [])];
+  const exclList = excl.status === 'fulfilled' ? (excl.value.exclusions || []) : [];
+  const artistsBento = [artistCard(t('taste.lately'), p.lately, albums), artistCard(t('taste.favourites'), p.favourites, albums)].filter(Boolean).join('');
   $('#s-body').innerHTML = `
-    ${row(t('taste.lately'), p.lately, albums)}
-    ${row(t('taste.favourites'), p.favourites, albums)}
-    ${p.genres?.length ? `<p class="chips">${[...p.genres, ...(p.years || [])].map(g => `<span class="chip still">${esc(g)}</span>`).join('')}</p>` : ''}
+    <a class="card year-banner" href="#jaar">
+      <div><span class="pill accent">✦ ${new Date().getFullYear()}</span><h2>${esc(t('taste.yearBannerTitle'))}</h2><p class="muted">${esc(t('taste.yearBannerDesc'))}</p></div>
+      <span class="btn primary sm">${esc(t('taste.yearBannerBtn'))} →</span>
+    </a>
+    ${artistsBento ? `<div class="taste-bento">${artistsBento}</div>` : ''}
+    ${tags.length ? `<div style="display:grid;gap:6px"><div class="chips">${tags.map(g => `<button type="button" class="chip taste-tag" data-taste-q="${esc(g)}">${esc(g)}</button>`).join('')}</div><small class="muted">${esc(t('taste.clickGenreHint'))}</small></div>` : ''}
     ${p.finds?.length ? `<section class="card"><h2>${esc(t('taste.finds'))}</h2><ul class="lines">${p.finds.map(f => `<li>${esc(f)}</li>`).join('')}</ul></section>` : ''}
-    <section class="card"><h2>${esc(t('taste.balanceTitle'))}</h2><p class="muted">${esc(t('taste.balanceDesc'))}</p>
-      <table class="shares"><thead><tr><th></th><th>${esc(t('taste.you'))}</th><th>${esc(t('taste.mixes'))}</th></tr></thead><tbody>${GROUP_KEYS.map(k => `<tr class="g-${k}"><th>${esc(t(`taste.group.${k}`))}</th>${[own[k], target[k]].map(v => `<td><span class="bar"><i style="width:${Math.round((v || 0) * 100)}%"></i></span>${Math.round((v || 0) * 100)}%</td>`).join('')}</tr>`).join('')}</tbody></table></section>
-    <section class="card"><h2>${esc(t('taste.learnedTitle'))}</h2>
-      ${model.trained ? `<p class="muted">${esc(t('taste.learnedDesc', { n: num(model.positives) }))}</p><ul class="weights">${weights.map(([k, v]) => `<li><span>${esc(t(`sig.${k}`))}</span><span class="weight"><i class="${v < 0 ? 'neg' : 'pos'}" style="width:${Math.round(Math.abs(v) / top * 50)}%"></i></span></li>`).join('')}</ul>`
-      : empty(t('taste.notEnough'))}</section>
-    <section class="card"><h2>${esc(t('taste.insightsTitle'))}</h2>${findings.length ? `<ul class="lines">${findings.map(f => `<li>${esc(f.text)}</li>`).join('')}</ul>`
-      : `<p class="muted">${esc(t('taste.noInsights'))}</p>`}</section>`;
+    <div class="taste-bento">
+      <section class="card"><h2>${esc(t('taste.balanceTitle'))}</h2><p class="muted">${esc(t('taste.balanceDesc'))}</p>
+        <table class="shares"><thead><tr><th></th><th>${esc(t('taste.you'))}</th><th>${esc(t('taste.mixes'))}</th></tr></thead><tbody>${GROUP_KEYS.map(k => `<tr class="g-${k}"><th>${esc(t(`taste.group.${k}`))}</th>${[own[k], target[k]].map(v => `<td><span class="bar"><i style="width:${Math.round((v || 0) * 100)}%"></i></span>${Math.round((v || 0) * 100)}%</td>`).join('')}</tr>`).join('')}</tbody></table></section>
+      <section class="card"><h2>${esc(t('taste.learnedTitle'))}</h2>
+        ${model.trained ? `<p class="muted">${esc(t('taste.learnedDesc', { n: num(model.positives) }))}</p>
+          <div class="weights-axis"><span></span><span><span>← ${esc(t('taste.avoid'))}</span><span>${esc(t('taste.prefer'))} →</span></span></div>
+          <ul class="weights">${weights.map(([k, v]) => `<li class="w-row"><span>${esc(t(`sig.${k}`))}</span><span class="weight"><i class="${v < 0 ? 'neg' : 'pos'}" style="width:${Math.round(Math.abs(v) / top * 50)}%"></i></span><span class="w-val">${v >= 0 ? '+' : ''}${v.toFixed(1)}</span></li>`).join('')}</ul>`
+        : empty(t('taste.notEnough'))}</section>
+    </div>
+    <section class="card">
+      <div class="taste-period">
+        <h2>${esc(t('taste.insightsTitle'))}</h2>
+        <div class="segments" role="group">
+          ${[7, 30, 90].map(d => `<button type="button" data-days="${d}" aria-pressed="${d === insightDays}">${esc(t(`taste.period${d}`))}</button>`).join('')}
+        </div>
+      </div>
+      <div id="s-insights-list">${findings.length ? `<ul class="lines">${findings.map(f => `<li>${esc(f.text)}</li>`).join('')}</ul>`
+        : `<p class="muted">${esc(t('taste.noInsights'))}</p>`}</div>
+    </section>
+    <section class="card">
+      <h2>${esc(t('taste.exclTitle'))}</h2>
+      <p class="muted">${esc(t('taste.exclDesc'))}</p>
+      ${exclList.length ? `<div class="chips">${exclList.map(x => `<span class="chip">${esc(x.label)} <button type="button" class="excl-x" data-del-excl="${esc(x.id)}" aria-label="${esc(t('common.delete'))}">×</button></span>`).join('')}</div>` : empty(t('taste.exclEmpty'))}
+    </section>`;
+}
+
+async function loadTasteStory() {
+  const el = $('#s-taste-story', root);
+  if (!el) return;
+  const mine = ++tasteStoryTurn;
+  try {
+    const res = await apiGet(`/api/taste/story?lang=${lang()}`);
+    if (mine !== tasteStoryTurn || !res?.available) return;
+    el.hidden = false;
+    el.innerHTML = `<div class="row" style="gap:8px;flex-wrap:wrap;align-items:baseline">
+      <b class="taste-story-headline">${esc(res.headline || '')}</b>
+      <span class="ai-source-tag">✦ ${esc(res.source || 'Apple Intelligence')}</span>
+    </div>
+    <p class="taste-story-text">${esc(res.summary || '')}</p>`;
+    el.classList.add('reveal-card');
+  } catch (_) {
+    if (mine === tasteStoryTurn) el.hidden = true;
+  }
 }

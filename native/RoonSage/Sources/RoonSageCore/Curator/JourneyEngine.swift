@@ -22,9 +22,9 @@ public enum JourneyEngine {
 
         public var errorDescription: String? {
             switch self {
-            case .missingEmbedding: return "Start- of eindnummer heeft nog geen klankanalyse."
-            case .trackNotFound: return "Start- of eindnummer staat niet in de bibliotheek."
-            case .noEligibleTracks: return "Geen geanalyseerde nummers om doorheen te reizen."
+            case .missingEmbedding: return ServerText.say("Start- of eindnummer heeft nog geen klankanalyse.", "The first or last track has no sound analysis yet.")
+            case .trackNotFound: return ServerText.say("Start- of eindnummer staat niet in de bibliotheek.", "The first or last track is not in the library.")
+            case .noEligibleTracks: return ServerText.say("Geen geanalyseerde nummers om doorheen te reizen.", "No analysed tracks to travel through.")
             }
         }
     }

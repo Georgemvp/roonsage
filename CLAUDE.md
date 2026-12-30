@@ -38,7 +38,7 @@ working with Roon browse/search/playback semantics -> Read docs/guardrails/PROJE
 Library-first (product constitution): every suggested track must exist either in the user's Roon library or on Qobuz — nothing is hallucinated.
 Native is the primary product — Swift packages native/RoonSage (macOS 14 / iOS 17) + native/RoonProtocol; no Docker/Python in this path.
 test -> cd native/RoonProtocol && swift test ; cd native/RoonSage && swift test
-before tagging / release-sanity (CI is stricter than debug) -> cd native/RoonSage && swift build -c release --product RoonSage
+before tagging / release-sanity (CI is stricter than debug) -> cd native/RoonSage && swift build -c release --product RoonSageAnalyzerApp
 lint gate -> swiftlint lint --config .swiftlint.yml
 iOS build -> cd native/iosapp && xcodegen generate (regenerates RoonSageiOS.xcodeproj — never hand-edit it)
 release DMGs -> native/scripts/build-release.sh [version] / build-analyzer-release.sh [version]

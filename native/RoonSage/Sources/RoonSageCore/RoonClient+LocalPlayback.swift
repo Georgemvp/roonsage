@@ -48,8 +48,7 @@ extension RoonClient {
         get { KeychainStore.load(key: "qobuz_app_secret") }
         set {
             let v = (newValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if v.isEmpty { KeychainStore.delete(key: "qobuz_app_secret") }
-            else { KeychainStore.save(key: "qobuz_app_secret", value: v) }
+            if v.isEmpty { KeychainStore.delete(key: "qobuz_app_secret") } else { KeychainStore.save(key: "qobuz_app_secret", value: v) }
         }
     }
 
@@ -315,14 +314,12 @@ extension RoonClient {
     /// genuinely address a zone by name — the MCP server, where an agent says
     /// "play this in the kitchen" — keep passing one and are unaffected.
     func deliver(_ tracks: [TrackRecord], to zoneID: String?) async {
-        if let zoneID { await curateTracks(tracks, zoneID: zoneID) }
-        else { await playToActiveOutput(tracks) }
+        if let zoneID { await curateTracks(tracks, zoneID: zoneID) } else { await playToActiveOutput(tracks) }
     }
 
     /// `deliver`, for the append-to-queue verbs.
     func deliverToQueue(_ tracks: [TrackRecord], to zoneID: String?, next: Bool = false) async {
-        if let zoneID { await queueTracks(tracks, next: next, zoneID: zoneID) }
-        else { await queueToActiveOutput(tracks, next: next) }
+        if let zoneID { await queueTracks(tracks, next: next, zoneID: zoneID) } else { await queueToActiveOutput(tracks, next: next) }
     }
 
     /// Route a "queue" request to whichever output is active. The local engine

@@ -81,11 +81,22 @@ extension DatabaseManager {
                 ON CONFLICT(match_key) DO UPDATE SET year = excluded.year, source = excluded.source, found_at = excluded.found_at
                 WHERE excluded.year < track_original_year.year
                 """, arguments: [OriginalYears.earliest, OriginalYears.margin])
-            // A corrected tag can make a stored year pointless.
+            // Backfill compilation/reissue copies from an earlier non-live edition already in the listener's own library.
+            try db.execute(sql: """
+                INSERT INTO track_original_year (match_key, year, source, found_at)
+                SELECT t.match_key, MIN(t.year) AS y, 'library', strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+                FROM tracks t
+                WHERE t.match_key IS NOT NULL AND t.is_live = 0 AND t.year >= ?
+                GROUP BY t.match_key
+                HAVING MAX(t.year) >= MIN(t.year) + ?
+                ON CONFLICT(match_key) DO UPDATE SET year = excluded.year, source = excluded.source, found_at = excluded.found_at
+                WHERE excluded.year < track_original_year.year
+                """, arguments: [OriginalYears.earliest, OriginalYears.margin])
+            // A corrected tag can make a stored year pointless once every edition already carries it or an earlier year.
             try db.execute(sql: """
                 DELETE FROM track_original_year WHERE match_key IN (
                   SELECT oy.match_key FROM track_original_year oy JOIN tracks t ON t.match_key = oy.match_key
-                  WHERE t.year IS NOT NULL GROUP BY oy.match_key HAVING MIN(t.year) <= oy.year)
+                  WHERE t.year IS NOT NULL GROUP BY oy.match_key HAVING MAX(t.year) <= oy.year)
                 """)
         }
     }
@@ -190,11 +201,19 @@ public enum ListeningRoomJobs {
 
     /// A job keeps the last interval it was given, so the long one has to be named again when the work is done.
     public static func register() {
+        // The database opens a while after the start; after that nobody has to wait for the star map.
+        Task(priority: .utility) {
+            for _ in 0..<15 {
+                try? await Task.sleep(for: .seconds(20))
+                if let (_, router) = await current() { await router.galaxyColumns(); return }
+            }
+        }
         Task {
             await TaskScheduler.shared.register(name: "sound-map", title: "Klankkaart bijwerken", interval: 6 * 3600, initialDelay: 600) {
                 guard let (db, router) = await current() else { return .skipped }
                 guard await router.soundMap.refreshIfStale(db) > 0 else { return .skipped }
                 await router.cache.forget("galaxy")
+                await router.galaxyColumns()
                 return .completed
             }
             await TaskScheduler.shared.register(name: "original-years", title: "Echte jaartallen zoeken", interval: 24 * 3600, initialDelay: 900) {
@@ -204,6 +223,21 @@ public enum ListeningRoomJobs {
             await TaskScheduler.shared.register(name: "track-endings", title: "Eindes van nummers beluisteren", interval: 6 * 3600, initialDelay: 1200) {
                 guard let (db, router) = await current(), let measure = router.bridge.measureEnding else { return .skipped }
                 return await listenToEndings(db, measure: measure) ? .retry(after: 600) : .retry(after: 6 * 3600)
+            }
+            await TaskScheduler.shared.register(name: "library-enrichment", title: "Muziekfeiten verrijken", interval: 6 * 3600, initialDelay: 60) {
+                guard let (db, _) = await current(), EnrichmentConfig.load().mode == .background else { return .skipped }
+                return await LibraryEnricher.enrichBatch(database: db, limit: 25) > 0 ? .retry(after: 60) : .retry(after: 6 * 3600)
+            }
+            await TaskScheduler.shared.register(name: "dj-translate-backlog", title: "Muziekverhalen vertalen", interval: 6 * 3600, initialDelay: 90) {
+                guard let (db, _) = await current(),
+                      SmartMixGenerator.isDutch,
+                      EditorialTranslator.isAppleIntelligenceAvailable else { return .skipped }
+                return await EditorialTranslator.shared.translateBacklogBatch(database: db, limit: 15) > 0 ? .retry(after: 90) : .retry(after: 6 * 3600)
+            }
+            await TaskScheduler.shared.register(name: "lyric-themes", title: "Songtekstthema's analyseren", interval: 6 * 3600, initialDelay: 150) {
+                guard let (db, _) = await current(),
+                      EditorialTranslator.isAppleIntelligenceAvailable else { return .skipped }
+                return await LyricThemeAnalyzer.analyzeBatch(database: db, limit: 12) > 0 ? .retry(after: 120) : .retry(after: 6 * 3600)
             }
         }
     }

@@ -65,6 +65,72 @@ public actor MusicBrainzDiscoveryClient {
         public var forward: Bool
     }
 
+    public struct MBArtistProfile: Sendable, Equatable {
+        public var mbid: String
+        public var name: String
+        public var type: String?               // "Group", "Person", etc.
+        public var country: String?
+        public var area: String?
+        public var beginYear: Int?
+        public var endYear: Int?
+        public var disambiguation: String?
+        public var members: [String] = []
+    }
+
+    /// True when MusicBrainz is currently in a ProviderGate cooldown window.
+    public func isPaused() async -> Bool {
+        ((await ProviderGate.shared.status(for: "musicbrainz").disabledUntil) ?? .distantPast) > Date()
+    }
+
+    /// Detailed artist metadata (origin, lifespan, type, band members) cached persistently.
+    /// When `allowWait` is false, returns nil immediately if MusicBrainz is in a cooldown window.
+    public func artistProfile(name: String, allowWait: Bool = true) async -> MBArtistProfile? {
+        if !allowWait, await isPaused() { return nil }
+        guard let match = await resolveArtist(name: name) else { return nil }
+        if !allowWait, await isPaused() { return nil }
+        guard let url = url("/artist/\(match.mbid)", query: ["inc": "artist-rels"]),
+              let json = await cachedJSON(url, key: "mb.profile.\(match.mbid)", ttl: TTL.artist) else {
+            return nil
+        }
+        let type = json["type"] as? String
+        let country = (json["country"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let beginArea = (json["begin-area"] as? [String: Any])?["name"] as? String
+        let areaName = (json["area"] as? [String: Any])?["name"] as? String
+        let area = (beginArea?.isEmpty == false ? beginArea : areaName)
+        let lifeSpan = json["life-span"] as? [String: Any]
+        let beginYear = (lifeSpan?["begin"] as? String).flatMap { Int($0.prefix(4)) }
+        let endYear = (lifeSpan?["end"] as? String).flatMap { Int($0.prefix(4)) }
+        let disambiguation = (json["disambiguation"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+
+        var members: [String] = []
+        var seen = Set<String>()
+        if let rels = json["relations"] as? [[String: Any]] {
+            let wantDirection = (type == "Person") ? "forward" : "backward"
+            for rel in rels {
+                guard (rel["type"] as? String) == "member of band",
+                      (rel["direction"] as? String) == wantDirection,
+                      let artist = rel["artist"] as? [String: Any],
+                      let memberName = artist["name"] as? String,
+                      !memberName.isEmpty,
+                      seen.insert(memberName.lowercased()).inserted else { continue }
+                members.append(memberName)
+                if members.count >= 6 { break }
+            }
+        }
+
+        return MBArtistProfile(
+            mbid: match.mbid,
+            name: (json["name"] as? String) ?? match.name,
+            type: type,
+            country: country,
+            area: area,
+            beginYear: beginYear,
+            endYear: endYear,
+            disambiguation: disambiguation,
+            members: members
+        )
+    }
+
     // MARK: - Artist resolution (validation + dedup + hallucination kill)
 
     /// Resolve a free-text artist name to its canonical MB name + MBID. Accepts the
@@ -183,6 +249,105 @@ public actor MusicBrainzDiscoveryClient {
         guard let url = url("/release-group", query: ["query": "releasegroup:\(lucene(title)) AND artist:\(lucene(artist))", "limit": "10"]),
               let json = await getJSON(url), let groups = json["release-groups"] as? [[String: Any]] else { return .noAnswer }
         return OriginalYears.year(in: groups, artist: artist, album: album).map { .found($0) } ?? .notFound
+    }
+
+    /// Strips edition qualifiers and trailing regional brackets like `[US]`, `[UK]`, `[Europe]`, or `(JP)`.
+    public nonisolated static func stripRegionalEdition(_ album: String, artist: String) -> String {
+        var s = AlbumEdition.baseTitle(album, artist: artist).trimmingCharacters(in: .whitespacesAndNewlines)
+        let regionPattern = #"\s*[(\[]\s*(?:us|usa|uk|eu|eur|europe|jp|jpn|japan|international|worldwide|de|fr|nl|au|ca|ww|explicit|clean)\s*[)\]]\s*$"#
+        while let r = s.range(of: regionPattern, options: [.regularExpression, .caseInsensitive]) {
+            let trimmed = String(s[..<r.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { break }
+            s = trimmed
+        }
+        return s
+    }
+
+    /// Canonical normalized album key stripping edition and regional qualifiers.
+    public nonisolated static func normalizedAlbumKey(_ album: String, artist: String) -> String {
+        TrackIdentity.normalise(stripRegionalEdition(album, artist: artist))
+    }
+
+    /// Fallback release-group lookup for albums missed by the studio-only discography list
+    /// (live albums, soundtracks, EPs, and edition variants).
+    public func lookupReleaseGroup(artist: String, album: String) async -> MBReleaseGroup? {
+        let cleanedTitle = Self.stripRegionalEdition(album, artist: artist)
+        let cleanedArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetNorm = TrackIdentity.normalise(cleanedTitle)
+        let artistNorm = TrackIdentity.normalise(cleanedArtist)
+        let primaryNorm = TrackIdentity.normalise(TrackIdentity.primaryArtist(cleanedArtist))
+        guard !cleanedTitle.isEmpty, !cleanedArtist.isEmpty, !targetNorm.isEmpty, !artistNorm.isEmpty else { return nil }
+        guard let url = url("/release-group", query: [
+            "query": "releasegroup:\(lucene(cleanedTitle)) AND artist:\(lucene(cleanedArtist))",
+            "limit": "10",
+        ]), let json = await getJSON(url),
+              let groups = json["release-groups"] as? [[String: Any]] else { return nil }
+
+        struct Candidate {
+            let group: MBReleaseGroup
+            let score: Int
+            let isCompilation: Bool
+            let dateKey: String
+        }
+        var best: Candidate?
+        for rg in groups {
+            guard let id = rg["id"] as? String, !id.isEmpty,
+                  let rgTitle = rg["title"] as? String, !rgTitle.isEmpty else { continue }
+
+            let credits = (rg["artist-credit"] as? [[String: Any]]) ?? []
+            let artistMatches = credits.isEmpty || credits.contains { entry in
+                let rawName = (entry["name"] as? String)
+                    ?? ((entry["artist"] as? [String: Any])?["name"] as? String)
+                    ?? ""
+                let n = TrackIdentity.normalise(rawName)
+                guard !n.isEmpty else { return false }
+                return n == artistNorm || n == primaryNorm
+                    || n.contains(primaryNorm) || primaryNorm.contains(n)
+            }
+            guard artistMatches else { continue }
+
+            let rgNorm = Self.normalizedAlbumKey(rgTitle, artist: cleanedArtist)
+            guard !rgNorm.isEmpty else { continue }
+            let matchScore: Int
+            if rgNorm == targetNorm {
+                matchScore = 3
+            } else if targetNorm.count >= 4, rgNorm.hasPrefix(targetNorm) || targetNorm.hasPrefix(rgNorm) {
+                matchScore = 2
+            } else if targetNorm.count >= 5, rgNorm.contains(targetNorm) || targetNorm.contains(rgNorm) {
+                matchScore = 1
+            } else {
+                continue
+            }
+
+            let secondary = (rg["secondary-types"] as? [String]) ?? []
+            let isComp = secondary.contains { $0.caseInsensitiveCompare("Compilation") == .orderedSame }
+            let firstDate = (rg["first-release-date"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            let candidate = Candidate(
+                group: MBReleaseGroup(
+                    mbid: id,
+                    title: rgTitle,
+                    primaryType: rg["primary-type"] as? String,
+                    firstReleaseDate: firstDate
+                ),
+                score: matchScore,
+                isCompilation: isComp,
+                dateKey: firstDate ?? "9999"
+            )
+            if let current = best {
+                let better: Bool
+                if candidate.score != current.score {
+                    better = candidate.score > current.score
+                } else if candidate.isCompilation != current.isCompilation {
+                    better = !candidate.isCompilation
+                } else {
+                    better = candidate.dateKey < current.dateKey
+                }
+                if better { best = candidate }
+            } else {
+                best = candidate
+            }
+        }
+        return best?.group
     }
 
     // MARK: - Cover art (Cover Art Archive)

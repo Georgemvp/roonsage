@@ -1,0 +1,7 @@
+{
+  "name": "roonsage-webtests",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test web.test.mjs" },
+  "devDependencies": { "playwright": "1.59.1" }
+}

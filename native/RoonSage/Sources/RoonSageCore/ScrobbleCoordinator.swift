@@ -91,11 +91,22 @@ actor ScrobbleCoordinator {
             artist: artist, track: item.title, album: item.album, creds: creds)
     }
 
+    /// A track played in the web app. The browser keeps the gate itself: only it knows how long was really listened.
+    static func finishedInBrowser(_ track: UnifiedTrackMeta, startedAt: Int, database: DatabaseManager) async {
+        await commit(Item(title: track.title, artist: track.artist, album: track.album, length: track.duration,
+                          zoneID: "browser", zoneName: "Browser"),
+                     startedAt: startedAt, database: database)
+    }
+
     /// The gated commit: local listening history + ListenBrainz + Last.fm.
     private static func commit(_ item: Item, startedAt: Int, database: DatabaseManager?) async {
         try? await database?.logListen(
             title: item.title, artist: item.artist, album: item.album,
             zoneID: item.zoneID, zoneName: item.zoneName)
+        #if os(macOS) || os(iOS)
+        // The unit tests run on a Mac with real accounts.
+        guard NSClassFromString("XCTestCase") == nil else { return }
+        #endif
 
         if let token = KeychainStore.load(key: "listenbrainz_token"), !token.isEmpty {
             await ListenBrainzClient.shared.submit(

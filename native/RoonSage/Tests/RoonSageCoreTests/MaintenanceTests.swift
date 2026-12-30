@@ -145,6 +145,100 @@ final class MaintenanceTests: XCTestCase {
                        "only the two newest backups survive with the default retention")
     }
 
+    // MARK: - Restore after corruption
+
+    private func temporaryFolder() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("roonsage-restore-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir
+    }
+
+    private func writeLibraryWithOneListen(at url: URL, backupAt dates: [Date]) async throws {
+        let db = try DatabaseManager(url: url)
+        try await db.logListen(title: "So What", artist: "Miles Davis", album: "Kind of Blue", zoneID: "z", zoneName: "Zone")
+        for date in dates { try await db.runBackup(databaseURL: url, now: date) }
+        try db.pool.close()
+    }
+
+    private func damage(_ url: URL) throws {
+        for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+        try Data(repeating: 0x58, count: 8192).write(to: url)
+    }
+
+    private let day1 = Date(timeIntervalSince1970: 1_800_000_000)
+    private let day2 = Date(timeIntervalSince1970: 1_800_086_400)
+
+    func testCorruptLibraryComesBackFromTheBackup() async throws {
+        let url = try temporaryFolder().appendingPathComponent("library.db")
+        try await writeLibraryWithOneListen(at: url, backupAt: [day1])
+        try damage(url)
+
+        let db = try XCTUnwrap(DatabaseManager.open(url: url))
+        let listens = try await db.totalListens()
+        XCTAssertEqual(listens, 1, "the listening history exists nowhere else")
+        XCTAssertEqual(DatabaseManager.quarantinedDatabases(for: url).count, 1)
+        XCTAssertEqual(DatabaseManager.backups(for: url).count, 1, "restoring must not use up the backup")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path + ".restoring"))
+    }
+
+    func testRestoreSkipsADamagedAndAnEmptyBackup() async throws {
+        let url = try temporaryFolder().appendingPathComponent("library.db")
+        try await writeLibraryWithOneListen(at: url, backupAt: [day1, day2])
+        try damage(url)
+        try damage(DatabaseManager.backups(for: url)[0])
+        // SQLite opens a zero-byte file as a valid, empty database.
+        let empty = DatabaseManager.backupFilename(at: day2.addingTimeInterval(86_400))
+        try Data().write(to: DatabaseManager.backupDirectory(for: url).appendingPathComponent(empty))
+
+        let db = try XCTUnwrap(DatabaseManager.open(url: url))
+        let listens = try await db.totalListens()
+        XCTAssertEqual(listens, 1)
+    }
+
+    func testCorruptLibraryWithoutBackupStartsFresh() async throws {
+        let url = try temporaryFolder().appendingPathComponent("library.db")
+        try damage(url)
+        let db = try XCTUnwrap(DatabaseManager.open(url: url))
+        let listens = try await db.totalListens()
+        XCTAssertEqual(listens, 0)
+    }
+
+    /// Client and server databases share a folder on the mini.
+    func testClientDatabaseNeverTakesTheServersBackup() async throws {
+        let dir = try temporaryFolder()
+        try await writeLibraryWithOneListen(at: dir.appendingPathComponent("library.db"), backupAt: [day1])
+        let client = dir.appendingPathComponent("client-library.db")
+        try damage(client)
+
+        let db = try XCTUnwrap(DatabaseManager.open(url: client))
+        let listens = try await db.totalListens()
+        XCTAssertEqual(listens, 0)
+    }
+
+    func testFailedBackupLeavesTheOldOnesAndNoPartialFile() async throws {
+        let url = try temporaryFolder().appendingPathComponent("library.db")
+        try await writeLibraryWithOneListen(at: url, backupAt: [day1])
+        let before = DatabaseManager.backups(for: url)
+
+        // A closed pool stands in for any failure while the copy is written.
+        let db = try DatabaseManager(url: url)
+        try db.pool.close()
+        do {
+            try await db.runBackup(databaseURL: url, keep: 1, now: day2)
+            XCTFail("a failed backup must throw, so the task shows up as failed")
+        } catch {}
+        let left = try FileManager.default.contentsOfDirectory(atPath: DatabaseManager.backupDirectory(for: url).path)
+        XCTAssertEqual(left, before.map(\.lastPathComponent))
+    }
+
+    func testBackupDateReadsBackWhatTheFilenameSays() {
+        XCTAssertEqual(DatabaseManager.backupDate(fromFilename: DatabaseManager.backupFilename(at: day1)), day1)
+        XCTAssertNil(DatabaseManager.backupDate(fromFilename: "library-oud.db"))
+        XCTAssertNil(DatabaseManager.backupDate(fromFilename: "library.db"))
+    }
+
     func testRunHousekeepingExecutesVacuumSuccessfully() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("roonsage-housekeeping-test-\(UUID().uuidString)", isDirectory: true)

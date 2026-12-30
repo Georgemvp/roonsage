@@ -29,7 +29,13 @@ actor ResponseCache {
         let made = await task.value
         making[key] = nil
         entries[key] = Entry(made: Date(), value: made)
+        // One entry per artist that was looked at: the oldest go first.
+        if entries.count > 200, let oldest = entries.min(by: { $0.value.made < $1.value.made })?.key { entries[oldest] = nil }
         return made as! T  // swiftlint:disable:this force_cast
+    }
+
+    func forget(prefix: String) {
+        for key in entries.keys where key.hasPrefix(prefix) { entries[key] = nil }
     }
 
     func forget(_ key: String? = nil) {
@@ -47,6 +53,27 @@ struct HistorySummary: Sendable {
 }
 
 extension UnifiedAPIRouter {
+    /// A page and the story under it ask for the same numbers, and each reads the whole listening history.
+    private func remembered(_ key: String, _ make: @escaping @Sendable () async -> [String: Any]) async -> [String: Any] {
+        let data = await cache.value(key, seconds: 120, stale: 1800) {
+            (try? JSONSerialization.data(withJSONObject: await make())) ?? Data()
+        }
+        return Self.parseJSONBody(data)
+    }
+
+    func artistProfile(_ name: String) async -> [String: Any] {
+        let db = database
+        return await remembered("listens.artist.\(name.lowercased())") { await db.artistPersonalProfile(name: name) }
+    }
+
+    func yearReview(_ year: Int) async -> [String: Any] {
+        let db = database
+        return await remembered("listens.year.\(year)") { await db.yearInReviewWeb(year: year) }
+    }
+
+    /// What counts as listening changed (an import, an exclusion).
+    func forgetListens() async { await cache.forget(prefix: "listens.") }
+
     func history() async -> HistorySummary {
         let db = database
         return await cache.value("history", seconds: 600) {

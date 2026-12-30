@@ -38,6 +38,9 @@ export async function busy(button, work) {
 }
 
 export const loading = (text = t('common.loading')) => `<p class="empty"><span class="spin"></span>${esc(text)}</p>`;
+export const skeletonCards = (n = 4) => `<div class="skel-grid" aria-hidden="true">${'<div class="skel-card"><span class="skel-art"></span><span class="skel-line med"></span><span class="skel-line short"></span></div>'.repeat(n)}</div>`;
+export const skeletonKpis = (n = 4) => `<div class="skel-kpis" aria-hidden="true">${'<div class="skel-kpi"><span class="skel-line short"></span><span class="skel-line tall"></span></div>'.repeat(n)}</div>`;
+export const skeletonTracks = (n = 6) => `<div class="skel-tracks" aria-hidden="true">${'<div class="skel-track"><span class="skel-thumb"></span><div style="display:grid;gap:6px"><span class="skel-line med"></span><span class="skel-line short"></span></div></div>'.repeat(n)}</div>`;
 export const empty = (text) => `<p class="empty">${esc(text)}</p>`;
 export const problem = (e) => `<p class="empty bad">${esc(e.message || e)}</p>`;
 
@@ -101,22 +104,85 @@ export function openSheet(html) {
   const d = $('#sheet');
   wireDialogDismiss(d);
   d.removeAttribute('data-closing');
+  d.style.transform = '';
   d.innerHTML = `<div class="sheet-body">${html}</div>`;
   if (!d.open) d.showModal();
   d.onclick = (e) => {
     if (e.target.closest('[data-close]')) closeDialog(d);
   };
+  if (!d.dataset.swipeWired) {
+    d.dataset.swipeWired = '1';
+    let sy = null, dy = 0;
+    d.addEventListener('pointerdown', (e) => {
+      if (!matchMedia('(max-width: 820px)').matches) return;
+      if (d.scrollTop > 0 || e.target.closest('input, select, textarea, button, .slide-track')) return;
+      sy = e.clientY; dy = 0;
+    });
+    d.addEventListener('pointermove', (e) => {
+      if (sy == null) return;
+      dy = e.clientY - sy;
+      if (dy > 0) d.style.transform = `translateY(${dy.toFixed(0)}px)`;
+    });
+    const end = () => {
+      if (sy == null) return;
+      sy = null;
+      if (dy > 90) { d.style.transform = ''; closeDialog(d); }
+      else d.style.transform = '';
+      dy = 0;
+    };
+    d.addEventListener('pointerup', end);
+    d.addEventListener('pointercancel', end);
+  }
   return d;
 }
 
 export const closeSheet = () => closeDialog($('#sheet'));
 
-export function ask(question, yes, detail = '') {
+export function ask(question, yes, detail = '', { slide = true } = {}) {
   return new Promise((resolve) => {
     const d = openSheet(`<h3>${esc(question)}</h3>${detail ? `<p class="muted">${esc(detail)}</p>` : ''}
+      ${slide ? `<div class="slide-confirm" role="group" aria-label="${esc(t('confirm.slide'))}">
+        <div class="slide-track"><span class="slide-fill"></span><span class="slide-label">${esc(yes)} →</span>
+          <button type="button" class="slide-thumb" aria-label="${esc(yes)}">→</button></div></div>` : ''}
       <div class="row end"><button class="btn" data-close>${esc(t('common.cancel'))}</button><button class="btn danger" data-yes>${esc(yes)}</button></div>`);
     let answer = false;
-    $('[data-yes]', d).onclick = () => { answer = true; closeDialog(d); };
+    const accept = () => { if (answer) return; answer = true; closeDialog(d); };
+    $('[data-yes]', d).onclick = accept;
+    const track = $('.slide-track', d);
+    const thumb = $('.slide-thumb', d);
+    const fill = $('.slide-fill', d);
+    if (track && thumb && fill) {
+      let dragging = false, startX = 0, maxX = 0;
+      const setPos = (px) => {
+        const clamped = Math.max(0, Math.min(maxX, px));
+        const pct = maxX > 0 ? clamped / maxX : 0;
+        thumb.style.transform = `translateX(${clamped.toFixed(1)}px)`;
+        fill.style.width = `${Math.max(12, pct * 100).toFixed(1)}%`;
+        track.classList.toggle('ready', pct >= 0.86);
+        return pct;
+      };
+      thumb.addEventListener('pointerdown', (e) => {
+        dragging = true;
+        maxX = Math.max(1, track.clientWidth - thumb.offsetWidth - 8);
+        startX = e.clientX;
+        thumb.setPointerCapture(e.pointerId);
+        track.classList.add('dragging');
+      });
+      thumb.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        setPos(e.clientX - startX);
+      });
+      const finish = (e) => {
+        if (!dragging) return;
+        dragging = false;
+        track.classList.remove('dragging');
+        const pct = setPos(e.clientX - startX);
+        if (pct >= 0.86) accept();
+        else { thumb.style.transform = ''; fill.style.width = ''; track.classList.remove('ready'); }
+      };
+      thumb.addEventListener('pointerup', finish);
+      thumb.addEventListener('pointercancel', finish);
+    }
     d.addEventListener('close', () => resolve(answer), { once: true });
   });
 }
@@ -191,6 +257,21 @@ export function initials(name) {
   return parts.slice(0, 2).map(w => w[0]).join('').toUpperCase() || '♪';
 }
 
+/// A phone shows the first few of a long list and a button for the rest; wider screens show everything.
+const unfolded = new Set();
+export const foldClass = (key, total, first) => (total > first && !unfolded.has(key) ? ` folded fold-${first}` : '');
+export const foldMore = (key, total, first) => (total > first && !unfolded.has(key)
+  ? `<button type="button" class="btn fold-more" data-unfold="${esc(key)}">${esc(t('common.showAll', { n: num(total) }))}</button>` : '');
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-unfold]');
+  if (!b) return;
+  unfolded.add(b.dataset.unfold);
+  const box = b.previousElementSibling;
+  (box?.matches('.folded') ? box : box?.querySelector('.folded'))?.classList.remove('folded');
+  b.remove();
+});
+
 // MARK: covers
 
 export const albumKey = (tr) => tr?.album_key || String(tr?.image_key || '').split('|')[0] || '';
@@ -228,21 +309,68 @@ export function mixBalanceBar(tracks) {
 }
 
 export function energyLine(tracks) {
-  const v = tracks.map(tr => tr.energy).filter(e => typeof e === 'number');
-  if (v.length < 4) return '';
-  const avg = Math.round((v.reduce((a, b) => a + b, 0) / v.length) * 100);
-  const peak = Math.round(Math.max(...v) * 100);
-  return `<figure class="energy" role="img" aria-label="${esc(t('common.energyAria'))}">
-    <figcaption><span>${esc(t('common.energyCaption'))}</span><span class="mono">${esc(t('common.energyStats', { avg, peak }))}</span></figcaption>
-    <div class="energy-bars">${v.map(e => `<i style="--h:${Math.max(10, Math.round(e * 100))}%" title="${Math.round(e * 100)}%"></i>`).join('')}</div>
+  const pts = (tracks || []).map((tr, i) => ({
+    i,
+    e: typeof tr.energy === 'number' ? Math.max(0.05, Math.min(1, tr.energy)) : null,
+    bpm: typeof tr.bpm === 'number' && tr.bpm > 30 ? Math.round(tr.bpm) : null,
+    title: tr.title || '',
+  })).filter(p => p.e !== null);
+  if (pts.length < 4) return '';
+  const avg = Math.round((pts.reduce((a, b) => a + b.e, 0) / pts.length) * 100);
+  const peak = Math.round(Math.max(...pts.map(p => p.e)) * 100);
+  const bpms = pts.map(p => p.bpm).filter(Boolean);
+  const bpmNote = bpms.length >= 3 ? ` · ${t('common.bpmRange', { min: Math.min(...bpms), max: Math.max(...bpms) })}` : '';
+  const W = 420, H = 64, padX = 6, padY = 8;
+  const xs = pts.map((_, idx) => padX + (idx / (pts.length - 1)) * (W - padX * 2));
+  const ys = pts.map(p => H - padY - p.e * (H - padY * 2));
+  let line = `M${xs[0].toFixed(1)} ${ys[0].toFixed(1)}`;
+  for (let i = 1; i < xs.length; i += 1) {
+    const mx = ((xs[i - 1] + xs[i]) / 2).toFixed(1);
+    line += ` C${mx} ${ys[i - 1].toFixed(1)} ${mx} ${ys[i].toFixed(1)} ${xs[i].toFixed(1)} ${ys[i].toFixed(1)}`;
+  }
+  const area = `${line} L${xs[xs.length - 1].toFixed(1)} ${H} L${xs[0].toFixed(1)} ${H} Z`;
+  let bpmPath = '';
+  if (bpms.length >= 3) {
+    const minB = Math.min(...bpms), maxB = Math.max(...bpms), span = Math.max(12, maxB - minB);
+    const bPts = pts.map((p, idx) => p.bpm ? [xs[idx], H - padY - ((p.bpm - minB) / span) * (H - padY * 2)] : null).filter(Boolean);
+    bpmPath = bPts.map(([x, y], idx) => `${idx ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
+  }
+  const dots = pts.map((p, idx) => `<circle cx="${xs[idx].toFixed(1)}" cy="${ys[idx].toFixed(1)}" r="2.6" class="en-dot" data-idx="${p.i}"><title>${esc(p.title)} · ${Math.round(p.e * 100)}%${p.bpm ? ` · ${p.bpm} bpm` : ''}</title></circle>`).join('');
+  return `<figure class="energy energy-arc" role="img" aria-label="${esc(t('common.energyAria'))}">
+    <figcaption><span>${esc(t('common.energyCaption'))} <span class="en-legend"><span><i class="l-en"></i>${esc(t('mix.legendEnergy'))}</span>${bpms.length >= 3 ? `<span><i class="l-bpm"></i>${esc(t('mix.legendBpm'))}</span>` : ''}</span></span><span class="mono">${esc(t('common.energyStats', { avg, peak }))}${esc(bpmNote)}</span></figcaption>
+    <svg viewBox="0 0 ${W} ${H}" class="en-svg" preserveAspectRatio="none">
+      <defs><linearGradient id="en-fill-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--acc-licht)" stop-opacity=".42"/><stop offset="100%" stop-color="var(--acc)" stop-opacity=".02"/></linearGradient></defs>
+      <path d="${area}" fill="url(#en-fill-g)"/>
+      ${bpmPath ? `<path d="${bpmPath}" class="en-bpm"/>` : ''}
+      <path d="${line}" class="en-curve"/>
+      ${dots}
+    </svg>
   </figure>`;
+}
+
+export function wireEnergyLine(container, listEl) {
+  if (!container || !listEl) return;
+  const svg = $('.en-svg', container);
+  if (!svg) return;
+  svg.addEventListener('click', (e) => {
+    const dot = e.target.closest('[data-idx]');
+    if (!dot) return;
+    const row = $(`.track[data-i="${dot.dataset.idx}"]`, listEl);
+    if (!row) return;
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    row.classList.remove('flash');
+    void row.offsetWidth;
+    row.classList.add('flash');
+  });
 }
 
 // MARK: tracks
 
 const GROUP_TONES = { new: 'new', artist: 'artist', heard: 'heard' };
 let trackActions = () => [];
+let trackPlay = null;
 export function setTrackActions(fn) { trackActions = fn; }
+export function setTrackPlay(fn) { trackPlay = fn; }
 
 export function trackList(el, tracks, { numbered = false, extra = () => [], mark = () => '', schedule = null } = {}) {
   el.innerHTML = tracks.map((tr, i) => {
@@ -251,26 +379,40 @@ export function trackList(el, tracks, { numbered = false, extra = () => [], mark
     const sound = [tr.bpm ? `${Math.round(tr.bpm)} bpm` : '', tr.camelot || ''].filter(Boolean).join(' · ');
     const energyPct = typeof tr.energy === 'number' ? Math.max(8, Math.min(100, Math.round(tr.energy * 100))) : null;
     const word = mark(tr);
+    const canPlayRow = Boolean(trackPlay && tr.rating_key);
+    const mobBits = [group ? `<span class="pill ${tone}">${esc(group)}</span>` : '', sound ? `<span>${esc(sound)}</span>` : ''].filter(Boolean).join('');
     return `<li class="track" data-i="${i}">
-      ${numbered ? `<span class="nr">${i + 1}</span>` : ''}${cover(albumKey(tr), '', tr.artist)}
+      ${numbered ? `<span class="nr">${i + 1}</span>` : ''}${cover(albumKey(tr), canPlayRow ? 'clickable' : '', tr.artist)}
       <div class="track-main">
         <div class="track-title">${esc(tr.title)}${word ? ` <em>${esc(word)}</em>` : ''}</div>
         <div class="track-sub">${esc(tr.artist)}${tr.album ? ` · ${esc(tr.album)}` : ''}</div>
+        ${mobBits ? `<div class="track-mob-meta">${mobBits}</div>` : ''}
         ${tr.reason ? `<div class="track-why">${esc(tr.reason)}</div>` : ''}
       </div>
       <div class="track-meta">
         ${group ? `<span class="pill ${tone}">${esc(group)}</span>` : ''}
         ${(sound || energyPct != null) ? `<span class="track-sound">${esc(sound)}${energyPct != null ? `<span class="energy-mini" aria-hidden="true"><i style="width:${energyPct}%"></i></span>` : ''}</span>` : ''}
       </div>
+      ${canPlayRow ? `<button class="icon-btn track-play" data-act="play" aria-label="${esc(t('common.playFor', { title: tr.title }))}" title="${esc(t('common.play'))}"><svg class="ico-fill" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>` : ''}
       <button class="icon-btn heart ${tr.favourite ? 'on' : ''}" data-act="heart" aria-pressed="${Boolean(tr.favourite)}" aria-label="${esc(t('common.favFor', { title: tr.title }))}"><svg class="ico" viewBox="0 0 24 24"><path d="M12 20S4 15 4 9.3A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 8 2.3C20 15 12 20 12 20z"/></svg></button>
       <button class="icon-btn" data-act="more" aria-label="${esc(t('common.moreFor', { title: tr.title }))}"><svg class="ico-fill" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18" cy="12" r="1.8"/></svg></button>
     </li>`;
   }).join('');
   el.classList.add('tracks');
   el.onclick = (e) => {
+    const cov = e.target.closest('.cover.clickable');
+    if (cov && trackPlay) {
+      const tr = tracks[Number(cov.closest('.track').dataset.i)];
+      if (tr) busy(null, () => trackPlay(tr));
+      return;
+    }
     const button = e.target.closest('[data-act]');
     if (!button) return;
     const tr = tracks[Number(button.closest('.track').dataset.i)];
+    if (button.dataset.act === 'play' && trackPlay) {
+      busy(button, () => trackPlay(tr));
+      return;
+    }
     if (button.dataset.act === 'heart') {
       busy(button, async () => {
         const on = !tr.favourite;
@@ -301,6 +443,21 @@ export function trackList(el, tracks, { numbered = false, extra = () => [], mark
   };
 }
 
+// Splice-tape SeamGlyph SVG (SUB/WAVE SeamGlyph.tsx): left shows outgoing ending
+// (long fade vs cold drop), right shows incoming fit (blend / sweep / chop).
+function seamGlyphSvg(f) {
+  const cold = f.ending === 'cold';
+  const exitPath = cold ? 'M0 6 H38 L46 24' : 'M0 6 H30 C44 6 48 24 62 24';
+  const entryPath = f.key_relation === 'same'
+    ? '<path d="M34 24 C46 24 50 6 62 6 H96"/><path d="M34 24 C42 24 45 19 48 15 C51 19 54 24 62 24 Z" fill="currentColor" fill-opacity=".35" stroke="none"/>'
+    : f.key_relation === 'near'
+      ? '<path d="M34 24 C46 24 50 6 62 6 H96"/><path d="M38 24 C50 24 52 2 60 2 C65 2 65 6 71 6" opacity=".8"/>'
+      : '<path d="M62 6 H96"/><path d="M36 24 h4 v-6 h4 v6 h4 v-12 h4 v12 h4 v-18 h4 v18" opacity=".85"/>';
+  const dash = f.fit <= 2 ? ' stroke-dasharray="2.5 2.5"' : '';
+  return `<svg viewBox="-1 0 98 28" class="seam-svg" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"${dash}>
+    <path d="${exitPath}" opacity=".55"/>${entryPath}</svg>`;
+}
+
 /// Shows between two songs how well the one runs into the other. Loaded afterwards: the list does not wait for it.
 export async function showFits(el, tracks) {
   if (tracks.length < 2) return;
@@ -312,7 +469,8 @@ export async function showFits(el, tracks) {
     if (!f?.fit) return;
     const bpm = Math.round(f.tempo_change || 0);
     const words = [t(`fit.${f.fit}`), bpm ? `${bpm > 0 ? '+' : ''}${bpm} bpm` : t('fit.sameTempo'), t(`fit.key.${f.key_relation}`), f.ending ? t(`fit.${f.ending}`) : ''].filter(Boolean).join(' · ');
-    rows[i].insertAdjacentHTML('beforeend', `<span class="fit f${f.fit}" role="img" aria-label="${esc(t('fit.aria', { words }))}" title="${esc(words)}">${[1, 2, 3, 4, 5].map(n => `<i class="${n <= f.fit ? 'on' : ''}"></i>`).join('')}</span>`);
+    const tag = [bpm ? `${bpm > 0 ? '+' : ''}${bpm}` : '0', f.ending === 'cold' ? 'cut' : (f.ending === 'fade' ? 'fade' : '')].filter(Boolean).join(' · ');
+    rows[i].insertAdjacentHTML('beforeend', `<span class="fit seam f${f.fit}" role="img" aria-label="${esc(t('fit.aria', { words }))}" title="${esc(words)}">${seamGlyphSvg(f)}<small class="mono">${esc(tag)}</small></span>`);
   });
 }
 

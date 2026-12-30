@@ -100,13 +100,13 @@ Returns `.lrc` sidecar or embedded `SYLT`/`USLT`/Vorbis lyrics as JSON, or `null
 
 ## Unified Webapp & Intelligence API (`:5767`, optional alias `:5765`)
 
-Served by `LibraryShareServer` + `UnifiedAPIRouter` inside `RoonSage Analyzer.app`. All `/api/*` routes share the same auth gate (loopback, trusted LAN/tailnet peer, or `X-RoonSage-Token`), except `GET /api/livez` (public). All `POST` endpoints (including SSE streams) require `Content-Type: application/json`.
+Served by `LibraryShareServer` + `UnifiedAPIRouter` inside `RoonSage Analyzer.app`. All `/api/*` routes share the same auth gate (loopback, trusted LAN/tailnet peer, or `X-RoonSage-Token`), except `GET /api/livez` (public). All `POST` endpoints (including SSE streams) require `Content-Type: application/json`. With `X-RoonSage-Lang: nl` or `en` the sentences the server writes itself (errors, progress) come in that language.
 
 **[RoonSage Webapp & local dashboards]** — the bundled ES6 webapp (`RoonSageWebApp`) and any local dashboard or script can consume `/api/*`. Since v3.0.2, loopback access without a token is allowed for `/api/*` dashboard routes including `POST /api/discovery/accept|reject|run` and `POST /api/system/tasks/{name}/run`, while legacy non-`/api` routes such as `/discovery/play`, `/command`, and `/settings` still require a token.
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `GET` | `/`, `/style.css`, `/js/*` | Bundled zero-build ES6 Webapp (`RoonSageWebApp`) |
+| `GET` | `/`, `/themes.css`, `/css/*`, `/js/*`, `/icons/*`, `/fonts/*` | Bundled zero-build ES6 Webapp (`RoonSageWebApp`). Open to every device, because it holds nothing of the library; a device without access gets the pairing screen |
 | `GET` | `/api/livez` | Public liveness probe |
 | `GET` | `/api/health` | Unified backend health (library, Taste v2, calibration, analyzer, Roon plays) |
 | `GET`/`POST` | `/api/config`, `/api/models` | Configuration & model catalog |
@@ -126,11 +126,17 @@ Served by `LibraryShareServer` + `UnifiedAPIRouter` inside `RoonSage Analyzer.ap
 | `POST` | `/api/feedback` | Up / down / allow vote (`mix_votes` + Plex rating) |
 | `GET` | `/api/taste/profile`, `/api/tracks/taste`, `/api/tracks/sound`, `/api/insights`, `/api/listening/*`, `/api/logs/*` | Taste v2, listener balance, insights & JSONL logs |
 | `GET`/`POST` | `/api/library/*`, `/api/art/{id}`, `/api/audio/{id}` | Library search/stats, Plex/local artwork proxy & Range-aware audio streaming |
-| `GET`/`POST` | `/api/roon`, `/api/roon/now`, `/api/roon/play`, `/api/roon/control`, `/api/roon/volume`, `/api/roon/play-album` | Roon zone status & playback control |
+| `GET`/`POST` | `/api/roon`, `/api/roon/now`, `/api/roon/play`, `/api/roon/control`, `/api/roon/volume`, `/api/roon/play-album` | Roon zone status & playback control. `/api/roon/now` includes `up_next` from the active zone queue when subscribed. When Roon refuses a command the answer is `502` with the reason, also on `POST /command` |
+| `GET` | `/api/events` | Server-sent events: `roon_now` with the zones on every change, plus playback events. `?only=now` leaves out everything else; the server says something at least every 30 seconds |
+| `POST` | `/api/player/queue` | Tracks for the player in the browser ("This device"). Takes `track_keys`, `scene`, `schedule_id` (the latest run) or `artist` with `album` or `title`. Gives `tracks` that have a file, every song once (an album stays whole), and `missing`, the number without one |
+| `POST` | `/api/player/listen` | `{"rating_key", "started_at"}`: records a play in the browser, sent after half the track or four minutes |
+| `GET`/`POST` | `/api/sonic/scenes`, `/api/sonic/scenes/mix` | Moods of the library as cards; `mix` with `{"id"}` draws 25 other random songs each time. `/api/roon/play` takes the id as `scene` |
+| `POST` | `/api/analyzer/action` with `{"action": "check_unreadable"}` | Decodes every file on the problem list in the background, stores the reason and takes healthy files off it. `"status": true` only gives `running`, `done`, `total`, `healthy` |
 | `POST`/`GET` | `/api/sonic/search`, `/api/sonic/listen`, `/api/sonic/alchemy`, `/api/sonic/music-map`, `/api/dj/set`, `/api/dj/live` | CLAP Sonic Search, Luister mee, Alchemy, Music Map & DJ tools. `/api/dj/set` takes an optional `track_keys` list as its pool |
 | `GET` | `/api/sonic/galaxy` | The whole library as a map, in columns (`ids`, `x`, `y` from 0 to 4095, `energy`, `year`, `genre` as an index into `genres`, `plays`, `days_ago`, `live` = 1 when there is only a live recording). `analysed` and `total` count every track; a song on several albums is one dot. `building: true` with `count: 0` while the map is being made |
 | `POST` | `/api/sonic/tracks` | Track details for `track_keys`, a list of ids from the map (at most 500) |
 | `POST` | `/api/dj/fit` | `{"track_keys": [...]}` → `fits`: for each pair in order `fit` 1 to 5, `tempo_change` in bpm, `key_relation` (`same`, `near`, `far`) and `ending` (`fade`, `cold`) |
-| `GET` | `/api/dj/host?key=&previous=&style=&lang=` | One or two sentences about a song. `style`: `facts` (no AI), `warm`, `expert`, `night`. An AI line with a number or name that is not in the facts is dropped for the facts |
+| `GET` | `/api/dj/host?key=&title=&artist=&album=&previous=&previous_title=&previous_artist=&previous_album=&next=&next_title=&next_artist=&next_album=&zone=&refresh=&style=&lang=` | Categorized DJ Host story and Liner Notes cards (`text`, `ai`, `resolved_style`, `transition`, `cards[{tag, kind, source, text, full_text, url, artists, ai}]`). `style`: `facts` (no AI), `auto` (adaptive), `warm`, `expert`, `night`. `refresh=1` asks for a fresh angle; `zone` tracks session anti-repetition memory. Localized counts and derived decades pass the grounding check while invented numbers or ungrounded names are dropped |
+| `GET`/`POST` | `/api/config` | Includes `dj_host_persona` (optional 240-char tone/focus instruction for AI DJ Host; clears host cache on save) |
 | `GET` | `/api/lyrics?title=&artist=&album=&duration=` | Lyrics of a song, with times when known |
 | `GET`/`POST` | `/api/analyzer/status`, `/api/analyzer/diagnostics`, `/api/analyzer/calibrate`, `/api/moods/sync` | In-process Analyzer status, diagnostics, calibration & Plex mood sync |

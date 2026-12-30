@@ -53,7 +53,7 @@ extension HTTPServer {
             let provided = Self.headerValue(Self.tokenHeader, in: head)
                 ?? ((path == "/audio" || path == "/artwork") ? Self.queryValue("token", in: target) : nil)
             if let token {
-                guard let provided, (Self.constantTimeEquals(provided, token) || isApprovedToken(provided)) else {
+                guard let provided, Self.constantTimeEquals(provided, token) || isApprovedToken(provided) else {
                     record("401 Unauthorized")
                     return ("401 Unauthorized", ["Content-Type": "application/json"], Data("{\"error\":\"unauthorized\"}".utf8), headOnly)
                 }

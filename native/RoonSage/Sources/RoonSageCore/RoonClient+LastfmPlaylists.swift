@@ -14,9 +14,9 @@ extension RoonClient {
 
     /// Top-track periods turned into playlists, with their display labels.
     static let lastfmPlaylistPeriods: [(period: LastfmClient.Period, label: String)] = [
-        (.week,    "Laatste 7 dagen"),
-        (.month,   "Laatste maand"),
-        (.year,    "Laatste jaar"),
+        (.week, "Laatste 7 dagen"),
+        (.month, "Laatste maand"),
+        (.year, "Laatste jaar"),
         (.overall, "Aller tijden"),
     ]
 

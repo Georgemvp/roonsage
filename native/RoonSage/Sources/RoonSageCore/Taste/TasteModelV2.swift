@@ -145,7 +145,7 @@ public actor TasteModelV2 {
 
         if !forceRetrain {
             if let c = cached, c.vectorSig == sig,
-               (now - c.info.trainedAt < Self.retrainInterval || c.listensCount == listensCount) {
+               now - c.info.trainedAt < Self.retrainInterval || c.listensCount == listensCount {
                 return c
             }
             if cached == nil,

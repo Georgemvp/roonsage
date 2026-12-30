@@ -12,7 +12,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 UI="$ROOT/native/RoonSage/Sources/RoonSageUI"
 CORE="$ROOT/native/RoonSage/Sources/RoonSageCore"
-RES="$UI/Resources"
+RES="$ROOT/native/RoonSage/Sources/RoonSageLocalization/Resources"
 
 # Every target that can call LS()/LT(), not just the shared UI library.
 #
@@ -22,7 +22,8 @@ RES="$UI/Resources"
 # The checker reported "0 missing" the whole time — it simply never looked
 # there. A gate whose scope is narrower than the thing it guards reads as a
 # clean bill of health.
-LS_DIRS=("$UI" "$ROOT/native/RoonSage/Sources/RoonSage"
+LS_DIRS=("$UI" "$ROOT/native/RoonSage/Sources/RoonSageLocalization"
+         "$ROOT/native/RoonSage/Sources/RoonSage"
          "$ROOT/native/RoonSage/Sources/RoonSageAnalyzerApp"
          "$ROOT/native/iosapp")
 

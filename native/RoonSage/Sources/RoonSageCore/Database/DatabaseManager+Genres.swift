@@ -134,23 +134,23 @@ extension DatabaseManager {
         let t = raw.lowercased()
         // (family, keywords) — scanned in order; specific genres before broad ones.
         let table: [(String, [String])] = [
-            ("jazz",       ["jazz"]),
-            ("classical",  ["classical", "baroque", "opera", "symphon", "orchestr", "chamber", "choral"]),
-            ("metal",      ["metal", "metalcore", "grindcore", "djent"]),
-            ("hiphop",     ["hip hop", "hip-hop", "rap", "trap", "grime", "drill"]),
-            ("rnb",        ["r&b", "rnb", "soul", "funk", "motown", "disco"]),
+            ("jazz", ["jazz"]),
+            ("classical", ["classical", "baroque", "opera", "symphon", "orchestr", "chamber", "choral"]),
+            ("metal", ["metal", "metalcore", "grindcore", "djent"]),
+            ("hiphop", ["hip hop", "hip-hop", "rap", "trap", "grime", "drill"]),
+            ("rnb", ["r&b", "rnb", "soul", "funk", "motown", "disco"]),
             ("electronic", ["electronic", "electro", "house", "techno", "trance", "edm", "dance",
                             "dubstep", "drum and bass", "dnb", "idm", "downtempo", "breakbeat",
                             "big beat", "garage", "ambient"]),
-            ("reggae",     ["reggae", "ska", "dub", "dancehall"]),
-            ("latin",      ["latin", "salsa", "bossa", "samba", "tango", "flamenco"]),
-            ("country",    ["country", "bluegrass", "americana", "honky"]),
-            ("blues",      ["blues"]),
-            ("folk",       ["folk", "singer-songwriter", "singer/songwriter"]),
-            ("rock",       ["rock", "punk", "grunge", "indie", "shoegaze", "emo"]),
-            ("pop",        ["pop"]),
-            ("easy",       ["easy listening", "lounge", "smooth", "adult contemporary", "new age"]),
-            ("world",      ["world", "international", "afro", "celtic", "traditional"]),
+            ("reggae", ["reggae", "ska", "dub", "dancehall"]),
+            ("latin", ["latin", "salsa", "bossa", "samba", "tango", "flamenco"]),
+            ("country", ["country", "bluegrass", "americana", "honky"]),
+            ("blues", ["blues"]),
+            ("folk", ["folk", "singer-songwriter", "singer/songwriter"]),
+            ("rock", ["rock", "punk", "grunge", "indie", "shoegaze", "emo"]),
+            ("pop", ["pop"]),
+            ("easy", ["easy listening", "lounge", "smooth", "adult contemporary", "new age"]),
+            ("world", ["world", "international", "afro", "celtic", "traditional"]),
         ]
         for (family, keywords) in table where keywords.contains(where: { t.contains($0) }) {
             return family
@@ -203,8 +203,7 @@ extension DatabaseManager {
             var children: [String: [String]] = [:]
             var roots = Set<String>()
             for g in used {
-                if let p = parentOf[g], usedSet.contains(p) { children[p, default: []].append(g) }
-                else { roots.insert(g) }
+                if let p = parentOf[g], usedSet.contains(p) { children[p, default: []].append(g) } else { roots.insert(g) }
             }
             return roots.sorted().map { GenreTreeNode(genre: $0, subgenres: (children[$0] ?? []).sorted()) }
         }

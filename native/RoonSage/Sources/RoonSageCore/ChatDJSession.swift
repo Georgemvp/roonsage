@@ -57,7 +57,8 @@ public final class ChatDJSession {
         history = Self.trimmed(history, keepingUserTurns: Self.keptUserTurns - 1)
         let checkpoint = history.count
         history.append(.user(request))
-        let config = client.effectiveLLMConfig()
+        let base = LLMConfigStore.resolve(for: .chat) ?? LLMConfigStore.load()
+        let config = client.effectiveLLMConfig(base)
 
         do {
             for _ in 0..<Self.maxRounds {

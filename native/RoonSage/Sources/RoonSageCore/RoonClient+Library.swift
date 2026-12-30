@@ -349,7 +349,7 @@ extension RoonClient {
     /// instead of starting over.
     public var hasInterruptedSync: Bool {
         guard !isSyncing, let db = database else { return false }
-        return ((try? db.syncStateValue(forKey: "sync_in_progress")) ?? nil) == "1"
+        return ((try? db.syncStateValue(forKey: "sync_in_progress"))) == "1"
     }
 
     public func startSync() {
@@ -504,33 +504,7 @@ extension RoonClient {
     /// Roon's "Add Next" instead of "Queue" (end of queue).
     public func queueTracks(_ tracks: [TrackRecord], next: Bool = false, zoneID: String) async {
         if isRemote { var c = RemoteCommand("queue"); c.zoneID = zoneID; c.tracks = tracks; c.next = next; await remote(c); return }
-        guard let browse = browseService else {
-            lastActionError = ActionError(message: CoreStrings.s(
-                "core.error.queueNoConnection", "Wachtrij mislukt — geen verbinding met Roon."))
-            return
-        }
-        let tracks = await resolveImportKeys(tracks)
-        let action = next ? "add_next" : "queue"
-        var failed = 0
-        for track in tracks {
-            do {
-                try await browse.playByBrowse(
-                    itemKey: track.id, title: track.title, artist: track.artist,
-                    zoneID: zoneID, action: action)
-            } catch {
-                failed += 1
-            }
-        }
-        if failed > 0 {
-            lastActionError = ActionError(
-                message: failed == tracks.count
-                    ? CoreStrings.f("core.error.queueAllFailed",
-                                    "Wachtrij mislukt — geen van de %d tracks kon worden toegevoegd.",
-                                    tracks.count)
-                    : CoreStrings.f("core.error.queueSomeFailed",
-                                    "%d van de %d tracks konden niet in de wachtrij.",
-                                    failed, tracks.count))
-        }
+        await appendTracks(tracks, next: next, zoneID: zoneID)
     }
 
     // MARK: - LLM request analysis (shared by Generate & Recommend)
@@ -591,9 +565,9 @@ extension RoonClient {
         /// "Uit Jazz · chill · 1970s (240 kandidaten)".
         public func scopeSummary(poolSize: Int) -> String {
             var parts: [String] = []
-            if !genres.isEmpty  { parts.append(genres.joined(separator: ", ")) }
-            if !tags.isEmpty    { parts.append(tags.joined(separator: ", ")) }
-            if !moods.isEmpty   { parts.append(moods.map { RoonClient.moodLabel($0) }.joined(separator: ", ")) }
+            if !genres.isEmpty { parts.append(genres.joined(separator: ", ")) }
+            if !tags.isEmpty { parts.append(tags.joined(separator: ", ")) }
+            if !moods.isEmpty { parts.append(moods.map { RoonClient.moodLabel($0) }.joined(separator: ", ")) }
             if !activities.isEmpty {
                 parts.append(activities.map { RoonClient.activityLabel($0) }.joined(separator: ", "))
             }
@@ -723,9 +697,7 @@ extension RoonClient {
         var out: [Int] = []
         for v in arr {
             var year: Int?
-            if let i = v as? Int { year = i }
-            else if let d = v as? Double { year = Int(d) }
-            else if let s = v as? String {
+            if let i = v as? Int { year = i } else if let d = v as? Double { year = Int(d) } else if let s = v as? String {
                 let t = s.trimmingCharacters(in: .whitespaces)
                 year = Int(t) ?? Double(t).map(Int.init)
             }

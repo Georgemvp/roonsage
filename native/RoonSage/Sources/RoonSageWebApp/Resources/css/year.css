@@ -1,0 +1,63 @@
+/* Your Year (js/year.js). Loaded after base.css; a rule that more screens use belongs there. */
+.year-heatmap { display: grid; grid-template-columns: repeat(53, minmax(6px, 1fr)); gap: 3px; overflow-x: auto; padding: 4px 0; }
+.year-heatmap i { display: block; aspect-ratio: 1; border-radius: 2px; background: var(--kaart-2); }
+.year-heatmap i.hm-1 { background: color-mix(in oklab, var(--acc) 26%, var(--kaart-2)); }
+.year-heatmap i.hm-2 { background: color-mix(in oklab, var(--acc) 48%, var(--kaart-2)); }
+.year-heatmap i.hm-3 { background: color-mix(in oklab, var(--acc) 74%, var(--kaart-2)); }
+.year-heatmap i.hm-4 { background: var(--acc); }
+@media (min-width: 821px) { #y-year { width: auto; min-width: 96px; } }
+
+/* Listening calendar: a column is a week, a row is a weekday. */
+.year-heatmap { grid-template-columns: repeat(53, minmax(11px, 1fr)); grid-template-rows: 18px; gap: 3px; scrollbar-width: none; }
+.year-heatmap::-webkit-scrollbar { display: none; }
+.year-heatmap i { border-radius: 3px; }
+.year-heatmap i.later { opacity: .4; }
+
+@media (max-width: 820px) {
+
+  /* ---- Your year ---- */
+  .year-head .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .year-heatmap { grid-template-columns: repeat(53, 14px); margin-inline: -16px; padding-inline: 16px; }
+}
+
+.ai-story-card {
+  position: relative; display: grid; gap: 12px; padding: 22px 24px;
+  background: linear-gradient(135deg, color-mix(in oklab, var(--acc) 14%, var(--kaart)), color-mix(in oklab, #ec4899 6%, var(--kaart)) 60%, var(--kaart));
+  border: 1px solid color-mix(in oklab, var(--acc) 28%, var(--lijn));
+  overflow: hidden;
+}
+.ai-story-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ai-story-headline { margin: 0; font-family: var(--font-display, inherit); font-size: clamp(20px, 2.6vw, 28px); line-height: 1.18; letter-spacing: -.015em; }
+.ai-story-para { margin: 0; font-size: 14.5px; line-height: 1.62; color: var(--tekst-2); max-width: 68ch; text-wrap: pretty; }
+.ai-story-quote {
+  margin: 4px 0 0; padding: 10px 14px;
+  border-left: 3px solid color-mix(in oklab, var(--acc) 70%, transparent);
+  background: color-mix(in oklab, var(--kaart-2) 65%, transparent);
+  border-radius: 0 var(--r-s) var(--r-s) 0;
+  font-style: italic; font-size: 14px; line-height: 1.5; color: var(--tekst);
+}
+
+/* Semantic skeleton (Modern Web Guidance) */
+.ai-story-card.skeleton[aria-busy="true"] {
+  --skeleton-tone: color-mix(in oklab, var(--kaart-2) 86%, var(--tekst));
+  --skeleton-highlight: color-mix(in oklab, var(--kaart-2) 68%, var(--tekst));
+}
+.ai-story-card.skeleton[aria-busy="true"] :is(h2, p) {
+  display: block; color: transparent; user-select: none; border-radius: 6px;
+  background-color: var(--skeleton-tone);
+  min-block-size: 1lh;
+}
+.ai-story-card.skeleton[aria-busy="true"] h2 { inline-size: 68%; min-block-size: 1.6lh; }
+.ai-story-card.skeleton[aria-busy="true"] p { inline-size: 92%; min-block-size: 2.6lh; }
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes ai-skel-sweep { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+  .ai-story-card.skeleton[aria-busy="true"] :is(h2, p) {
+    background-image: linear-gradient(110deg, transparent 25%, var(--skeleton-highlight) 50%, transparent 75%);
+    background-size: 220% 100%;
+    animation: ai-skel-sweep 1.8s linear infinite;
+  }
+}
+@media (forced-colors: active) {
+  .ai-story-card.skeleton[aria-busy="true"] { --skeleton-tone: GrayText; --skeleton-highlight: GrayText; }
+  .ai-story-card.skeleton[aria-busy="true"] :is(h2, p) { forced-color-adjust: none; }
+}

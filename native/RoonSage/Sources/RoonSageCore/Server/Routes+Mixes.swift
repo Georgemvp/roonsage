@@ -161,8 +161,7 @@ extension UnifiedAPIRouter {
                     requestJSON: row.requestJSON, trackCount: row.trackCount, artKey: row.artKey, createdAt: row.createdAt))
             }
             if method == "DELETE" {
-                try? await database.deleteMixResult(id: id)
-                return Self.jsonResponse(["deleted": true])
+                return await Self.deleted { try await database.deleteMixResult(id: id) }
             }
         }
 
@@ -224,8 +223,7 @@ extension UnifiedAPIRouter {
         }
         if method == "DELETE", path.hasPrefix("/api/presets/") {
             let id = String(path.dropFirst("/api/presets/".count))
-            try? await database.deleteMixPreset(id: id)
-            return Self.jsonResponse(["deleted": true])
+            return await Self.deleted { try await database.deleteMixPreset(id: id) }
         }
 
         // Genre groups
@@ -243,7 +241,9 @@ extension UnifiedAPIRouter {
             if method == "POST" {
                 let d = Self.parseJSONBody(body)
                 if let groups = d["groups"] as? [String: [String]] {
-                    try? await database.replaceGenreGroups(groups)
+                    do { try await database.replaceGenreGroups(groups) } catch {
+                        return Self.errorResponse("500 Internal Server Error", error.localizedDescription)
+                    }
                     return Self.jsonResponse(["ok": true, "groups": groups])
                 }
                 return Self.errorResponse("400 Bad Request", "groups dict required")
@@ -294,11 +294,9 @@ extension UnifiedAPIRouter {
         let lower = prompt.lowercased()
         var out = PromptAnalysis()
         out.genres = known.filter { $0.count > 2 && lower.contains($0.lowercased()) }
-        if ["rustig", "calm", "slaap"].contains(where: lower.contains) { out.arc = "wind_down" }
-        else if ["opbouw", "build"].contains(where: lower.contains) { out.arc = "build" }
-        else if ["feest", "party", "energie"].contains(where: lower.contains) { out.arc = "peak" }
-        let llm = LLMConfigStore.load()
-        guard !prompt.isEmpty, llm.provider == .ollama || !llm.apiKey.isEmpty else { return out }
+        if ["rustig", "calm", "slaap"].contains(where: lower.contains) { out.arc = "wind_down" } else if ["opbouw", "build"].contains(where: lower.contains) { out.arc = "build" } else if ["feest", "party", "energie"].contains(where: lower.contains) { out.arc = "peak" }
+        guard let llm = LLMConfigStore.resolve(for: .prompt),
+              !prompt.isEmpty, llm.isConfigured else { return out }
         let system = """
         You read a playlist request. Return JSON: {"genres": [], "decades": [], "artists": []}.
         - genres: up to 8 that fit, exactly as written in: \(known.joined(separator: ", "))

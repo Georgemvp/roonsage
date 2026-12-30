@@ -1,0 +1,55 @@
+/* Settings (js/settings.js). Loaded after base.css; a rule that more screens use belongs there. */
+.kpi-dot { width: 8px; height: 8px; border-radius: var(--r-pill); background: currentColor; flex: none; box-shadow: 0 0 8px currentColor; }
+
+/* ---- AI Usage & Cost Chart (Settings) ---- */
+.usage-chart { display: flex; align-items: flex-end; gap: 3px; height: 104px; padding: 8px 4px 2px; border-bottom: 1px solid var(--lijn); }
+.usage-bar-btn {
+  flex: 1; height: 100%; border: 0; background: transparent; padding: 0;
+  display: flex; align-items: flex-end; border-radius: 4px 4px 0 0; cursor: pointer;
+}
+.usage-breakdown { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; padding-top: 8px; border-top: 1px solid var(--lijn); }
+
+.jobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+
+/* ---- Per-feature AI model & cost control cards ---- */
+.ai-features { display: grid; gap: 10px; margin-top: 4px; }
+.ai-feature-row { display: grid; gap: 8px; padding: 12px 14px; border-radius: var(--r-m); border: 1px solid var(--lijn); background: var(--kaart-2); }
+.ai-feature-row.off { opacity: .66; }
+.ai-feature-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ai-feature-desc b { color: var(--tekst); font-weight: 600; }
+.ai-feature-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 640px) { .ai-feature-controls { grid-template-columns: minmax(0, 1fr); } }
+
+/* Settings Responsive Usage KPIs & Sticky Save Bar */
+.usage-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 640px) {
+  .usage-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .usage-kpis .usage-kpi-month { grid-column: 1 / -1; }
+}
+.usage-range-toggle { display: inline-flex; gap: 4px; }
+.i-save-bar[hidden] { display: none; }
+.i-save-bar .row { gap: 6px; flex-wrap: nowrap; }
+@media (min-width: 821px) {
+  .i-save-bar { left: calc(var(--sidebar-w) + (100vw - var(--sidebar-w)) / 2); bottom: calc(var(--player-h, var(--bar)) + 26px); }
+}
+
+@media (max-width: 820px) {
+
+  /* ---- Settings ---- */
+  .usage-chart + .usage-axis { font-size: 12px; }
+  .ai-feature-toggle { flex: 1 1 100%; flex-direction: row-reverse; justify-content: space-between; min-height: 40px; font-size: 15px; }
+  .ai-feature-desc { font-size: 13px; }
+  .jobs > div { justify-items: stretch; padding: 16px; border-radius: 16px; }
+  .i-save-bar { border-radius: 18px; }
+}
+
+.ai-apple-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  padding: 12px 14px; margin: 4px 0 10px; border-radius: var(--r-m);
+  background: linear-gradient(125deg, color-mix(in oklab, var(--acc) 16%, var(--kaart-2)), color-mix(in oklab, #ec4899 8%, var(--kaart-2)));
+  border: 1px solid color-mix(in oklab, var(--acc) 30%, var(--lijn));
+}
+.ai-apple-banner p { margin: 4px 0 0; font-size: 12.5px; color: var(--tekst-2); max-width: 58ch; }
+.enrich-ai-strip { display: grid; gap: 6px; margin-top: 6px; padding: 10px 12px; border-radius: var(--r-s); background: var(--kaart-2); border: 1px solid color-mix(in oklab, var(--acc) 20%, var(--lijn)); }
+.enrich-ai-bar { height: 4px; border-radius: 99px; background: color-mix(in oklab, var(--tekst) 10%, transparent); overflow: hidden; }
+.enrich-ai-bar i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--acc), #ec4899); }

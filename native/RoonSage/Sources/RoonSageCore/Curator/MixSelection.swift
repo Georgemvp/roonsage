@@ -19,7 +19,7 @@ public enum MixError: LocalizedError, Equatable {
     case noPlaylistDestination
 
     public var errorDescription: String? {
-        let dutch = SmartMixGenerator.playlistLanguage.lowercased() == "dutch"
+        let dutch = ServerText.dutch
         switch self {
         case .aiNotConfigured:
             return dutch
@@ -167,15 +167,48 @@ public enum SoundAffinity {
 
     /// Bonus (0...`weight`) per track for how close it sounds to the described music. Only the order
     /// counts: text and audio vectors live far apart, so the absolute similarity says nothing.
+    /// Multiple descriptions use multi-anchor scoring (`0.7 * maxSim + 0.3 * meanSim`) so distinct
+    /// facets of a request are each rewarded instead of only tracks sitting at the midpoint.
     public static func bonuses(queries: [[Float]], matrix: EmbeddingMatrix, allowed: Set<String>) -> [String: Double] {
         let usable = queries.filter { $0.count == matrix.dim }
-        guard !usable.isEmpty, matrix.count > 0 else { return [:] }
-        var query = [Float](repeating: 0, count: matrix.dim)
-        for q in usable {
-            let n = max(norm(q), 1e-9)
-            for i in 0..<matrix.dim { query[i] += q[i] / n }
+        guard !usable.isEmpty, !matrix.keys.isEmpty else { return [:] }
+        let unitQueries: [[Float]] = usable.compactMap { q in
+            let n = norm(q)
+            guard n > 1e-9 else { return nil }
+            return q.map { $0 / n }
         }
-        return rank(query: query, matrix: matrix, allowed: allowed)
+        guard !unitQueries.isEmpty else { return [:] }
+        if unitQueries.count == 1 {
+            return rank(query: unitQueries[0], matrix: matrix, allowed: allowed)
+        }
+        let dim = matrix.dim
+        var allDots: [[Float]] = []
+        allDots.reserveCapacity(unitQueries.count)
+        for q in unitQueries {
+            var dots = [Float](repeating: 0, count: matrix.count)
+            vDSP_mmul(matrix.rawFlat, 1, q, 1, &dots, 1, vDSP_Length(matrix.count), 1, vDSP_Length(dim))
+            allDots.append(dots)
+        }
+        var scored: [(id: String, sim: Float)] = []
+        scored.reserveCapacity(allowed.count)
+        let invCount = 1.0 / Float(unitQueries.count)
+        matrix.rawFlat.withUnsafeBufferPointer { flat in
+            guard let base = flat.baseAddress else { return }
+            for row in 0..<matrix.count where allowed.contains(matrix.keys[row]) {
+                var squares: Float = 0
+                vDSP_svesq(base + row * dim, 1, &squares, vDSP_Length(dim))
+                let invNorm = 1.0 / max(squares.squareRoot(), 1e-9)
+                var maxSim = -Float.greatestFiniteMagnitude
+                var sumSim: Float = 0
+                for dots in allDots {
+                    let sim = dots[row] * invNorm
+                    if sim > maxSim { maxSim = sim }
+                    sumSim += sim
+                }
+                scored.append((matrix.keys[row], 0.7 * maxSim + 0.3 * (sumSim * invCount)))
+            }
+        }
+        return scoreRanks(scored)
     }
 
     /// The same, measured from the middle of a set of tracks.
@@ -207,8 +240,12 @@ public enum SoundAffinity {
                 scored.append((matrix.keys[row], dots[row] / max(squares.squareRoot(), 1e-9)))
             }
         }
-        guard scored.count > 1 else { return [:] }
-        scored.sort { $0.sim < $1.sim }
+        return scoreRanks(scored)
+    }
+
+    private static func scoreRanks(_ rawScored: [(id: String, sim: Float)]) -> [String: Double] {
+        guard rawScored.count > 1 else { return [:] }
+        let scored = rawScored.sorted { $0.sim < $1.sim }
         var out: [String: Double] = [:]
         for (place, item) in scored.enumerated() {
             let rank = Double(place) / Double(scored.count - 1)
@@ -308,7 +345,7 @@ public enum MixSelection {
         func add(_ t: UnifiedTrackMeta) {
             usedIDs.insert(t.id)
             usedSongs.insert(VarietyEngine.songKey(artist: t.artist, title: t.title))
-            perArtist[TrackIdentity.normalisedPrimaryArtist(t.artist), default: 0] += 1
+            for a in TrackIdentity.creditedArtists(t.artist) { perArtist[a, default: 0] += 1 }
             out.tracks.append(t)
         }
         func isDuplicate(_ t: UnifiedTrackMeta) -> Bool {
@@ -316,8 +353,9 @@ public enum MixSelection {
         }
         func hasRoom(_ t: UnifiedTrackMeta) -> Bool {
             guard onePerArtist else { return true }
-            let artist = TrackIdentity.normalisedPrimaryArtist(t.artist)
-            return (perArtist[artist] ?? 0) < (namedArtists.contains(artist) ? namedArtistMax : 1)
+            return TrackIdentity.creditedArtists(t.artist).allSatisfy { a in
+                (perArtist[a] ?? 0) < (namedArtists.contains(a) ? namedArtistMax : 1)
+            }
         }
 
         for t in keep.prefix(count) { add(t) }
@@ -357,7 +395,8 @@ public enum MixSelection {
         }
         // A second track by the same artist the AI did choose beats one it never looked at.
         for item in spares where !isDuplicate(item.track) {
-            guard out.tracks.count < count, perArtist[TrackIdentity.normalisedPrimaryArtist(item.track.artist), default: 0] < sameArtistMax else {
+            guard out.tracks.count < count,
+                  TrackIdentity.creditedArtists(item.track.artist).allSatisfy({ perArtist[$0, default: 0] < sameArtistMax }) else {
                 out.leftOver.append(.init(track: item.track, reason: item.reason))
                 continue
             }
@@ -405,15 +444,16 @@ public enum MixSelection {
         guard outcome.tracks.count < count else { return 0 }
         var ids = Set(outcome.tracks.map(\.id))
         var songs = Set(outcome.tracks.map { VarietyEngine.songKey(artist: $0.artist, title: $0.title) })
-        var artists = Set(outcome.tracks.map { TrackIdentity.normalisedPrimaryArtist($0.artist) })
+        var artists = Set(outcome.tracks.flatMap { TrackIdentity.creditedArtists($0.artist) })
         var added = 0
         for t in candidates.sorted(by: { (scores[$0.id] ?? 0) > (scores[$1.id] ?? 0) }) {
             if outcome.tracks.count >= count { break }
+            let credited = TrackIdentity.creditedArtists(t.artist)
             guard !ids.contains(t.id),
-                  !artists.contains(TrackIdentity.normalisedPrimaryArtist(t.artist)),
+                  artists.isDisjoint(with: credited),
                   !songs.contains(VarietyEngine.songKey(artist: t.artist, title: t.title)) else { continue }
             ids.insert(t.id)
-            artists.insert(TrackIdentity.normalisedPrimaryArtist(t.artist))
+            artists.formUnion(credited)
             songs.insert(VarietyEngine.songKey(artist: t.artist, title: t.title))
             outcome.tracks.append(t)
             outcome.reasons[t.id] = reason
@@ -442,6 +482,12 @@ public enum MixSelection {
     /// Whether a request is about demos, takes and rarities itself.
     static func asksForOuttakes(_ prompt: String) -> Bool {
         prompt.range(of: #"\b(demo|out-?take|alternat|sess(ie|ion)|rarit|zeldza|onuitgebracht|unreleased|karaoke|backing)"#,
+                     options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Whether a request asks for remixes, club versions or dancefloor edits.
+    static func asksForRemixes(_ prompt: String) -> Bool {
+        prompt.range(of: #"\b(re-?mix|club|dj|dance|dans|disco|house|techno|elektron|electronic|rave|feest|party|extended|dub)\b"#,
                      options: [.regularExpression, .caseInsensitive]) != nil
     }
 

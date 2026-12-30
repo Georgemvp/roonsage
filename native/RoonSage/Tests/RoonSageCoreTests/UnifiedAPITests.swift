@@ -1,3 +1,6 @@
+#if canImport(Darwin)
+import Darwin
+#endif
 import Foundation
 import RoonSageWebApp
 import XCTest
@@ -49,6 +52,65 @@ final class UnifiedAPITests: XCTestCase {
                     ('mk-beta', 122.0, 0.9, '9A', 0.65, ?)
             """, arguments: [blobA, blobB])
         }
+    }
+
+    /// "This device": only tracks with a file go to the browser, in the order that was asked for.
+    func testPlayerQueueAndListen() async throws {
+        try await seedSampleLibrary()
+        try Data("x".utf8).write(to: tempDir.appendingPathComponent("sample.flac"))
+        func post(_ path: String, _ body: [String: Any]) async throws -> (String, [String: Any]) {
+            let data = try JSONSerialization.data(withJSONObject: body)
+            let answer = await router.handle(method: "POST", path: path, target: path, body: data)
+            let res = try XCTUnwrap(answer)
+            return (res.0, try XCTUnwrap(JSONSerialization.jsonObject(with: res.1) as? [String: Any]))
+        }
+        func titles(_ d: [String: Any]) -> [String] { (d["tracks"] as? [[String: Any]] ?? []).compactMap { $0["title"] as? String } }
+
+        let mix = try await post("/api/player/queue", ["track_keys": ["plex::2", "plex::1"]])
+        XCTAssertEqual(mix.0, "200 OK")
+        XCTAssertEqual(titles(mix.1), ["Alpha"], "Beta has no file")
+        XCTAssertEqual(mix.1["missing"] as? Int, 1)
+
+        let album = try await post("/api/player/queue", ["artist": "Artist A", "album": "Album A"])
+        XCTAssertEqual(titles(album.1), ["Alpha"])
+
+        try await db.insertScheduleRun(ScheduleRunRecord(
+            id: "r1", scheduleID: "s1", ranAt: "2026-12-29T08:00:00Z", momentLabel: nil, narrative: nil,
+            trackIDsJSON: #"["plex::1"]"#, reasonsJSON: nil, featuresJSON: nil, cost: 0, durationSeconds: 0, outcome: "ok", error: nil))
+        let schedule = try await post("/api/player/queue", ["schedule_id": "s1", "title": "Ochtend"])
+        XCTAssertEqual(titles(schedule.1), ["Alpha"])
+        let nothing = try await post("/api/player/queue", ["schedule_id": "unknown"])
+        XCTAssertEqual(nothing.0, "404 Not Found")
+
+        let before = try await db.totalListens()
+        let listen = try await post("/api/player/listen", ["rating_key": "plex::1"])
+        XCTAssertEqual(listen.0, "200 OK")
+        let after = try await db.totalListens()
+        XCTAssertEqual(after, before + 1)
+        let unknown = try await post("/api/player/listen", ["rating_key": "plex::999"])
+        XCTAssertEqual(unknown.0, "404 Not Found")
+    }
+
+    /// A track without a file must not cost the player the rest of its connection: the next answers on it were 401.
+    func testConnectionStaysTrustedAfterAMissingFile() async throws {
+        // Otherwise the server asks this Mac for the real token.
+        let token = LibraryShareServer.cachedToken
+        LibraryShareServer.cachedToken = "test-token"
+        defer { LibraryShareServer.cachedToken = token }
+        let server = LibraryShareServer(port: 57682, webPort: 0, database: db, advertise: false)
+        try server.start()
+        defer { server.stop() }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpMaximumConnectionsPerHost = 1
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        var codes: [Int] = []
+        for path in ["/api/audio/none", "/api/library/search", "/api/audio/none"] {
+            let url = try XCTUnwrap(URL(string: "http://127.0.0.1:57682\(path)"))
+            let (_, response) = try await session.data(from: url)
+            codes.append((response as? HTTPURLResponse)?.statusCode ?? -1)
+        }
+        XCTAssertEqual(codes, [404, 200, 404])
     }
 
     func testHealthAndLivezAndSeasonsAndDayparts() async throws {
@@ -292,17 +354,42 @@ final class UnifiedAPITests: XCTestCase {
         XCTAssertTrue((http.value(forHTTPHeaderField: "Content-Type") ?? "").hasPrefix("text/html"))
         XCTAssertTrue(headData.isEmpty)
 
-        // Ensure themes, bundled OFL fonts, and new ES6 modules are actually routed (not just present in bundle).
+        // Ensure themes, bundled OFL fonts, boot script, and new ES6 modules are actually routed (not just present in bundle).
         let expectedAssets: [(String, String)] = [
             ("/themes.css", "text/css"),
+            ("/icons/icon.svg", "image/svg+xml"),
             ("/fonts/InstrumentSans-11aa49.woff2", "font/woff2"),
             ("/fonts/Jost-80724b.woff2", "font/woff2"),
             ("/fonts/SplineSansMono-850940.woff2", "font/woff2"),
+            ("/js/boot.js", "application/javascript"),
             ("/js/discover.js", "application/javascript"),
             ("/js/analyzer.js", "application/javascript"),
             ("/js/nowplaying.js", "application/javascript"),
             ("/js/galaxy.js", "application/javascript"),
         ]
+        // Security headers on HTML responses
+        XCTAssertEqual(http.value(forHTTPHeaderField: "X-Content-Type-Options"), "nosniff")
+        XCTAssertEqual(http.value(forHTTPHeaderField: "X-Frame-Options"), "DENY")
+        XCTAssertEqual(http.value(forHTTPHeaderField: "Referrer-Policy"), "no-referrer")
+        XCTAssertEqual(http.value(forHTTPHeaderField: "Cross-Origin-Opener-Policy"), "same-origin")
+        XCTAssertEqual(http.value(forHTTPHeaderField: "Cross-Origin-Resource-Policy"), "same-origin")
+        XCTAssertNotNil(http.value(forHTTPHeaderField: "Content-Security-Policy"))
+        XCTAssertTrue((http.value(forHTTPHeaderField: "Content-Security-Policy") ?? "").contains("script-src 'self'"))
+
+        // Cross-site mutating request must be rejected with 403
+        var crossSiteReq = URLRequest(url: URL(string: "http://127.0.0.1:57692/api/analyzer/action")!)
+        crossSiteReq.httpMethod = "POST"
+        crossSiteReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        crossSiteReq.setValue("cross-site", forHTTPHeaderField: "Sec-Fetch-Site")
+        crossSiteReq.httpBody = Data(#"{"action":"pause_all"}"#.utf8)
+        let (_, crossResp) = try await session.data(for: crossSiteReq)
+        XCTAssertEqual((crossResp as? HTTPURLResponse)?.statusCode, 403)
+
+        // Human-readable ListenBrainz HTTP error formatting
+        XCTAssertEqual(ListenBrainzRecsError.httpStatus(503, path: "/").localizedDescription,
+                       "ListenBrainz is temporarily unavailable (HTTP 503). Keeping previous picks.")
+        XCTAssertEqual(ListenBrainzRecsError.httpStatus(429, path: "/").localizedDescription,
+                       "ListenBrainz rate limit reached (HTTP 429). Will retry automatically.")
         for (assetPath, mimePrefix) in expectedAssets {
             var req = URLRequest(url: URL(string: "http://127.0.0.1:57692\(assetPath)")!)
             req.httpMethod = "HEAD"
@@ -382,4 +469,82 @@ final class UnifiedAPITests: XCTestCase {
         XCTAssertNil(devObj["master_token"])
         XCTAssertNil(devObj["token"])
     }
+
+    func testRoonSeekValidationAndDisconnectedHandling() async throws {
+        func post(_ body: [String: Any]) async throws -> String {
+            let data = try JSONSerialization.data(withJSONObject: body)
+            let answer = await router.handle(method: "POST", path: "/api/roon/seek", target: "/api/roon/seek", body: data)
+            return try XCTUnwrap(answer).0
+        }
+        let missingZone = try await post(["seconds": 30])
+        XCTAssertEqual(missingZone, "400 Bad Request")
+        let missingSeconds = try await post(["zone_id": "zone-1"])
+        XCTAssertEqual(missingSeconds, "400 Bad Request")
+        let stringSeconds = try await post(["zone_id": "zone-1", "seconds": "thirty"])
+        XCTAssertEqual(stringSeconds, "400 Bad Request")
+        let validDisconnected = try await post(["zone_id": "zone-1", "how": "absolute", "seconds": 42.5])
+        XCTAssertEqual(validDisconnected, "503 Service Unavailable")
+    }
+
+    #if canImport(Darwin)
+    /// Regression test for thread-pool starvation: holding 80 keep-alive connections open on `webPort`
+    /// must not block additional requests on either `webPort` or the primary port.
+    func testWebAliasHandles80ConcurrentKeepAliveConnectionsWithoutStarvation() async throws {
+        let prevToken = LibraryShareServer.cachedToken
+        LibraryShareServer.cachedToken = "test-token"
+        defer { LibraryShareServer.cachedToken = prevToken }
+
+        let primaryPort: UInt16 = 57693
+        let aliasPort: UInt16 = 57694
+        let server = LibraryShareServer(
+            port: primaryPort,
+            webPort: aliasPort,
+            database: db,
+            advertise: false,
+            bridge: AnalyzerBridge(webAppRootURL: WebAppBundle.rootURL)
+        )
+        try server.start()
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(300))
+
+        func openKeepAlive(port: UInt16) -> Int32 {
+            let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { return -1 }
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = port.bigEndian
+            addr.sin_addr = in_addr(s_addr: INADDR_LOOPBACK.bigEndian)
+            let ok = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            guard ok == 0 else { Darwin.close(fd); return -1 }
+            let req = Data("GET /api/livez HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nConnection: keep-alive\r\n\r\n".utf8)
+            _ = req.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+            return fd
+        }
+
+        var fds: [Int32] = []
+        defer { for fd in fds where fd >= 0 { Darwin.close(fd) } }
+        for _ in 0..<80 {
+            let fd = openKeepAlive(port: aliasPort)
+            XCTAssertGreaterThanOrEqual(fd, 0, "Expected keep-alive socket connect to succeed on :\(aliasPort)")
+            fds.append(fd)
+        }
+        try await Task.sleep(for: .milliseconds(250))
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 2
+        cfg.timeoutIntervalForResource = 2
+        let session = URLSession(configuration: cfg)
+        defer { session.invalidateAndCancel() }
+
+        let (_, aliasResp) = try await session.data(from: URL(string: "http://127.0.0.1:\(aliasPort)/api/livez")!)
+        XCTAssertEqual((aliasResp as? HTTPURLResponse)?.statusCode, 200)
+        let (_, mainResp) = try await session.data(from: URL(string: "http://127.0.0.1:\(primaryPort)/health")!)
+        XCTAssertEqual((mainResp as? HTTPURLResponse)?.statusCode, 200)
+    }
+    #endif
 }

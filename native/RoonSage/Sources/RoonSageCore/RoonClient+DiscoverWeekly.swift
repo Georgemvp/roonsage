@@ -126,7 +126,7 @@ extension RoonClient {
             return await fetchDiscoverWeeklyFromServer(base: base)
         }
         if let cached = cachedDiscoverWeekly { return cached }
-        let latest = (try? await database?.latestDiscoverWeekly()) ?? nil
+        let latest = (try? await database?.latestDiscoverWeekly())
         cachedDiscoverWeekly = latest
         return latest
     }
@@ -140,7 +140,7 @@ extension RoonClient {
             return try await shareGETChecked("/discover-weekly", as: DiscoverWeeklyPlaylist?.self)
         }
         if let cached = cachedDiscoverWeekly { return cached }
-        let latest = (try? await database?.latestDiscoverWeekly()) ?? nil
+        let latest = (try? await database?.latestDiscoverWeekly())
         cachedDiscoverWeekly = latest
         return latest
     }
@@ -158,8 +158,7 @@ extension RoonClient {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")  // server CSRF guard rejects non-JSON POSTs
             authorizeShareRequest(&req)
             let data: Data, resp: URLResponse
-            do { (data, resp) = try await URLSession.shared.data(for: req) }
-            catch { throw DiscoveryFetchError.transport(error.localizedDescription) }
+            do { (data, resp) = try await URLSession.shared.data(for: req) } catch { throw DiscoveryFetchError.transport(error.localizedDescription) }
             guard let http = resp as? HTTPURLResponse else { throw DiscoveryFetchError.decode }
             guard http.statusCode == 200 else { throw DiscoveryFetchError.server(http.statusCode) }
             return try? JSONDecoder().decode(DiscoverWeeklyPlaylist.self, from: data)
@@ -198,7 +197,7 @@ extension RoonClient {
     public func buildDiscoverWeeklyIfDue() async {
         guard controlMode == .direct, discoverWeeklyEnabled else { return }
         var current = cachedDiscoverWeekly
-        if current == nil { current = (try? await database?.latestDiscoverWeekly()) ?? nil }
+        if current == nil { current = (try? await database?.latestDiscoverWeekly())}
         cachedDiscoverWeekly = current
         guard Self.discoverWeeklyDue(current: current, intervalDays: discoverWeeklyIntervalDays) else { return }
         _ = await buildDiscoverWeekly(force: false)

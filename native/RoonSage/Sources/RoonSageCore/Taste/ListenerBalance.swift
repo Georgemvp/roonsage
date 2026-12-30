@@ -54,7 +54,9 @@ public enum ListenerBalance {
         let a = TrackIdentity.normalisedPrimaryArtist(artist)
         let sk = "\(a)|\(TrackIdentity.normalise(title))"
         if heardSongs.contains(sk) { return heard }
-        if (artistCounts[a] ?? 0) >= knownArtistThreshold { return Self.artist }
+        if TrackIdentity.creditedArtists(artist).contains(where: { (artistCounts[$0] ?? 0) >= knownArtistThreshold }) {
+            return Self.artist
+        }
         return new
     }
 
@@ -67,16 +69,21 @@ public enum ListenerBalance {
         var mixCounts: [String: Int] = [heard: 0, artist: 0, new: 0]
         for l in listens {
             let a = TrackIdentity.normalisedPrimaryArtist(l.artist)
+            let credited = TrackIdentity.creditedArtists(l.artist)
             let sk = "\(a)|\(TrackIdentity.normalise(l.title))"
             if l.timestamp >= since {
                 let g: String
-                if songs.contains(sk) { g = heard }
-                else if (artists[a] ?? 0) >= knownArtistThreshold { g = artist }
-                else { g = new }
+                if songs.contains(sk) {
+                    g = heard
+                } else if credited.contains(where: { (artists[$0] ?? 0) >= knownArtistThreshold }) {
+                    g = artist
+                } else {
+                    g = new
+                }
                 mixCounts[g, default: 0] += 1
             }
             songs.insert(sk)
-            artists[a, default: 0] += 1
+            for c in credited { artists[c, default: 0] += 1 }
         }
         let total = mixCounts.values.reduce(0, +)
         let own: [String: Double]
@@ -86,6 +93,34 @@ public enum ListenerBalance {
             own = defaultShares
         }
         return (songs, artists, own)
+    }
+
+    /// Nudges familiar/new shares along an adventurousness dial (`0.0` = safe, `0.5` = unchanged, `1.0` = deep cuts).
+    public static func adjustShares(_ base: [String: Double], adventurousness: Double) -> [String: Double] {
+        let a = min(1.0, max(0.0, adventurousness))
+        let h0 = base[heard] ?? defaultShares[heard] ?? 0.35
+        let ar0 = base[artist] ?? defaultShares[artist] ?? 0.45
+        let n0 = base[new] ?? defaultShares[new] ?? 0.20
+        let out: [String: Double]
+        if a < 0.5 {
+            let t = (0.5 - a) * 2.0
+            out = [
+                heard: h0 * (1 - t) + 0.65 * t,
+                artist: ar0 * (1 - t) + 0.25 * t,
+                new: n0 * (1 - t) + 0.10 * t,
+            ]
+        } else if a > 0.5 {
+            let t = (a - 0.5) * 2.0
+            out = [
+                heard: h0 * (1 - t) + 0.10 * t,
+                artist: ar0 * (1 - t) + 0.30 * t,
+                new: n0 * (1 - t) + 0.60 * t,
+            ]
+        } else {
+            out = [heard: h0, artist: ar0, new: n0]
+        }
+        let sum = max(1e-9, out.values.reduce(0, +))
+        return Dictionary(uniqueKeysWithValues: groups.map { ($0, (out[$0] ?? 0) / sum) })
     }
 
     /// Draws next playlist's target share per group using Gamma-based Beta Thompson sampling.

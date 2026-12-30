@@ -101,6 +101,7 @@ public final class HTTPServer: @unchecked Sendable {
         clapLock.lock(); defer { clapLock.unlock() }; return _clap
     }
     #if canImport(Network)
+    private let serverQueue = DispatchQueue(label: "nl.roonsage.http-server", qos: .userInitiated)
     private var listener: NWListener?
     private var memoryPressureSource: (any DispatchSourceMemoryPressure)?
     #elseif os(Linux)
@@ -172,7 +173,7 @@ public final class HTTPServer: @unchecked Sendable {
             }
         }
         listener.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
-        listener.start(queue: .global())
+        listener.start(queue: serverQueue)
         if readySem.wait(timeout: .now() + 2.0) == .timedOut {
             listener.cancel()
             throw NSError(domain: "com.roonsage.http", code: -1,
@@ -235,7 +236,7 @@ public final class HTTPServer: @unchecked Sendable {
                 break
             }
         }
-        conn.start(queue: .global())
+        conn.start(queue: serverQueue)
     }
 
     /// Buffers incoming bytes across TCP segments until `\r\n\r\n` arrives (capped at 32 KB).
@@ -483,10 +484,21 @@ public final class HTTPServer: @unchecked Sendable {
 
     // MARK: - Response writers
 
+    private static let securityHeaders: [String: String] = [
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "X-Frame-Options": "DENY",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    ]
+
     private func sendRaw(_ conn: NWConnection, status: String, headers: [String: String],
                          body: Data, headOnly: Bool = false) {
         var header = "HTTP/1.1 \(status)\r\n"
         for (k, v) in headers { header += "\(k): \(v)\r\n" }
+        for (k, v) in Self.securityHeaders where headers[k] == nil {
+            header += "\(k): \(v)\r\n"
+        }
         header += "Content-Length: \(body.count)\r\n"
         header += "Connection: close\r\n\r\n"
         var out = Data(header.utf8)
@@ -517,6 +529,9 @@ public final class HTTPServer: @unchecked Sendable {
 
         var header = "HTTP/1.1 \(status)\r\n"
         for (k, v) in headers { header += "\(k): \(v)\r\n" }
+        for (k, v) in Self.securityHeaders where headers[k] == nil {
+            header += "\(k): \(v)\r\n"
+        }
         header += "Content-Length: \(totalLength)\r\n"
         header += "Connection: close\r\n\r\n"
 

@@ -36,6 +36,8 @@ public actor PlaybackEventHub {
 
     private struct Subscriber {
         let zoneKey: String                       // "" = no specific zone
+        /// Wants to know when something changes, not the full snapshot (whose position moves every tick).
+        let nowOnly: Bool
         let write: @Sendable (Data) -> Void
     }
 
@@ -60,10 +62,10 @@ public actor PlaybackEventHub {
 
     /// Register a stream. `write` receives fully-framed SSE bytes. Returns the id
     /// to pass to `unsubscribe` when the connection dies.
-    public func subscribe(zone: String?, write: @escaping @Sendable (Data) -> Void) -> UUID {
+    public func subscribe(zone: String?, nowOnly: Bool = false, write: @escaping @Sendable (Data) -> Void) -> UUID {
         let id = UUID()
         let key = zone ?? ""
-        subscribers[id] = Subscriber(zoneKey: key, write: write)
+        subscribers[id] = Subscriber(zoneKey: key, nowOnly: nowOnly, write: write)
         // Snapshot-then-deltas: hand the newcomer the current state immediately.
         // Also drop this zone's remembered digest so the next tick re-evaluates
         // from scratch rather than assuming the newcomer has seen it.
@@ -100,8 +102,8 @@ public actor PlaybackEventHub {
 
     private func tick() async {
         while !Task.isCancelled {
-            let zones = Set(subscribers.values.map(\.zoneKey))
-            if zones.isEmpty { ticker = nil; return }
+            if subscribers.isEmpty { ticker = nil; return }
+            let zones = Set(subscribers.values.filter { !$0.nowOnly }.map(\.zoneKey))
 
             for key in zones {
                 let data = await RoonClient.shared.snapshotData(forZone: key.isEmpty ? nil : key)
@@ -109,7 +111,7 @@ public actor PlaybackEventHub {
                 guard lastDigest[key] != digest else { continue }
                 lastDigest[key] = digest
                 let payload = Self.frame(event: "playback", data: data)
-                for sub in subscribers.values where sub.zoneKey == key {
+                for sub in subscribers.values where sub.zoneKey == key && !sub.nowOnly {
                     sub.write(payload)
                 }
             }

@@ -12,13 +12,15 @@ public enum RoonControlError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .notConnected: "Geen verbinding met Roon."
-        case .unknownZone: "Deze Roon-zone is er niet (meer)."
-        case .noVolume: "Het volume van deze zone is niet te regelen."
-        case .unknownAction(let what): "Onbekende opdracht: \(what)."
-        case .unknownPlaylist(let name): "Roon kent de playlist '\(name)' nog niet. Een nieuwe playlist staat er na ongeveer een halve minuut."
-        case .notInLibrary(let what): "'\(what)' staat niet in je bibliotheek."
-        case .failed(let why): "Roon voerde de opdracht niet uit: \(why)"
+        case .notConnected: ServerText.say("Geen verbinding met Roon.", "Not connected to Roon.")
+        case .unknownZone: ServerText.say("Deze Roon-zone is er niet (meer).", "This Roon zone is not there (any more).")
+        case .noVolume: ServerText.say("Het volume van deze zone is niet te regelen.", "The volume of this zone can't be set.")
+        case .unknownAction(let what): ServerText.say("Onbekende opdracht: \(what).", "Unknown command: \(what).")
+        case .unknownPlaylist(let name):
+            ServerText.say("Roon kent de playlist '\(name)' nog niet. Een nieuwe playlist staat er na ongeveer een halve minuut.",
+                           "Roon does not know the playlist '\(name)' yet. A new playlist shows up after about half a minute.")
+        case .notInLibrary(let what): ServerText.say("'\(what)' staat niet in je bibliotheek.", "'\(what)' is not in your library.")
+        case .failed(let why): ServerText.say("Roon voerde de opdracht niet uit: \(why)", "Roon did not carry out the command: \(why)")
         }
     }
 }
@@ -47,6 +49,16 @@ extension RoonClient {
         try await send { try await $0.control(control, zoneID: zoneID) }
     }
 
+    /// Seek the zone to an absolute or relative position in seconds.
+    public func seekZone(_ zoneID: String, how: String = "absolute", seconds: Double) async throws {
+        _ = try zone(zoneID)
+        guard how == "absolute" || how == "relative" else {
+            throw RoonControlError.unknownAction(how)
+        }
+        let target = how == "absolute" ? max(0, seconds) : seconds
+        try await send { try await $0.seek(zoneID: zoneID, how: how, seconds: target) }
+    }
+
     /// `how`: absolute, relative, mute or unmute. Applies to every output of the zone that has a volume.
     public func changeZoneVolume(_ zoneID: String, how: String, value: Int) async throws {
         let outputs = try zone(zoneID).outputs.filter { $0.volume != nil }
@@ -70,6 +82,7 @@ extension RoonClient {
     public func playRoonPlaylist(_ title: String, zoneID: String, shuffle: Bool) async throws {
         _ = try zone(zoneID)
         guard let browse = browseService else { throw RoonControlError.notConnected }
+        _ = beginQueueLoad(zoneID: zoneID)
         // Roon may still be reading a file that was written a moment ago.
         for attempt in 0..<3 {
             if attempt > 0 { try await Task.sleep(for: .milliseconds(1500)) }
@@ -91,11 +104,12 @@ extension RoonClient {
         _ = try zone(zoneID)
         guard let browse = browseService else { throw RoonControlError.notConnected }
         guard let first = tracks.first else { return }
-        do {
-            try await browse.playByBrowse(itemKey: first.id, title: first.title, artist: first.artist, zoneID: zoneID)
-        } catch { throw RoonControlError.failed("'\(first.title)' is niet gevonden in Roon.") }
-        let rest = Array(tracks.dropFirst())
-        guard !rest.isEmpty else { return }
-        Task { await self.queueTracks(rest, next: false, zoneID: zoneID) }
+        let load = beginQueueLoad(zoneID: zoneID)
+        let start = await startFirst(tracks, load: load, browse: browse)
+        switch start {
+        case .none: throw RoonControlError.failed(ServerText.say("'\(first.title)' is niet gevonden in Roon.", "'\(first.title)' was not found in Roon."))
+        case .superseded: return
+        case .started(let rest, let failed): queueRest(rest, failed: failed, of: tracks.count, load: load, browse: browse)
+        }
     }
 }

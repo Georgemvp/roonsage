@@ -5,28 +5,28 @@ extension DatabaseManager {
     // MARK: - Filter tracks (curation)
 
     public struct FilterOptions: Sendable {
-        public var genres:      [String] = []
-        public var decades:     [Int]    = []
-        public var artists:     [String] = []
-        public var keywords:    String   = ""
-        public var tags:        [String] = []   // LLM audio tags (matched via track_audio_features)
+        public var genres: [String] = []
+        public var decades: [Int]    = []
+        public var artists: [String] = []
+        public var keywords: String   = ""
+        public var tags: [String] = []   // LLM audio tags (matched via track_audio_features)
         /// Work titles (films/games/…). A track matches when its ALBUM starts with
         /// one of them ("Up (Original Motion Picture Soundtrack)") or its TITLE quotes
         /// one ('Le Festin (From "Ratatouille")'). Deliberately not a word search:
         /// "Up" must not pull in "Uprising" or "Waking Up".
-        public var titlesAny:   [String] = []
-        public var albumKey:    String?  = nil
+        public var titlesAny: [String] = []
+        public var albumKey: String?
         public var excludeLive: Bool     = true
         /// Multitag mode: when true a track must match *every* selected genre
         /// (AND), not just one of them (OR) — muffon-style narrowing.
         public var matchAllGenres: Bool  = false
-        public var limit:       Int      = 500
+        public var limit: Int      = 500
         /// Row offset for pagination — powers the filtered library list's infinite scroll.
-        public var offset:      Int      = 0
+        public var offset: Int      = 0
         public init() {}
     }
 
-    public func filterTracks(options: FilterOptions) async throws ->[TrackRecord] {
+    public func filterTracks(options: FilterOptions) async throws -> [TrackRecord] {
         try await pool.read { db in
             var conditions: [String] = []
             var args: [DatabaseValueConvertible] = []
@@ -165,7 +165,7 @@ extension DatabaseManager {
         public var source: String?
     }
 
-    public func savePlaylist(name: String, tracks: [TrackRecord]) async throws ->Int64 {
+    public func savePlaylist(name: String, tracks: [TrackRecord]) async throws -> Int64 {
         try await pool.write { db in
             let iso = Self.isoFormatter.string(from: Date())
             try db.execute(sql: "INSERT INTO playlists (name, created_at) VALUES (?, ?)", arguments: [name, iso])
@@ -265,7 +265,7 @@ extension DatabaseManager {
         }
     }
 
-    public func listPlaylists() async throws ->[PlaylistSummary] {
+    public func listPlaylists() async throws -> [PlaylistSummary] {
         try await pool.read { db in
             let rows = try Row.fetchAll(db, sql: """
                 SELECT p.id, p.name, p.created_at, p.external_id, COUNT(pt.position) AS cnt
@@ -296,7 +296,7 @@ extension DatabaseManager {
     }
 
     /// Saved tracks as stored (track_id may be stale after a resync).
-    public func playlistTracks(id: Int64) async throws ->[TrackRecord] {
+    public func playlistTracks(id: Int64) async throws -> [TrackRecord] {
         try await pool.read { db in
             try TrackRecord.fetchAll(db, sql: """
                 SELECT track_id AS id, title, artist, album, album_key, year, is_live
@@ -315,14 +315,14 @@ extension DatabaseManager {
     /// across resyncs). Matches by title + artist, case-insensitive. Drops tracks
     /// that aren't in the library — use `resolveCurrentTracksAligned` when callers
     /// need to know which ones missed (e.g. to fall back to Qobuz).
-    public func resolveCurrentTracks(_ saved: [TrackRecord]) async throws ->[TrackRecord] {
+    public func resolveCurrentTracks(_ saved: [TrackRecord]) async throws -> [TrackRecord] {
         try await resolveCurrentTracksAligned(saved).compactMap { $0 }
     }
 
     /// Like `resolveCurrentTracks`, but returns one element per input track
     /// (preserving order): the current-library match, or `nil` when the track
     /// isn't in the library. Lets playback fall back to Qobuz for the misses.
-    public func resolveCurrentTracksAligned(_ saved: [TrackRecord]) async throws ->[TrackRecord?] {
+    public func resolveCurrentTracksAligned(_ saved: [TrackRecord]) async throws -> [TrackRecord?] {
         guard !saved.isEmpty else { return [] }
         return try await pool.read { db in
             // One query fetching every candidate by title, then resolve in-memory

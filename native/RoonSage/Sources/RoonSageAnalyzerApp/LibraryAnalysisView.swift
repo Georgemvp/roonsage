@@ -1,6 +1,6 @@
 import AnalyzerCore
 import AppKit
-import RoonSageUI
+import RoonSageLocalization
 import SwiftUI
 import UniformTypeIdentifiers
 

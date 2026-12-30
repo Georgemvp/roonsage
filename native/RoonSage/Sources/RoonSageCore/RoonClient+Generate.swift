@@ -25,13 +25,13 @@ extension RoonClient {
         /// shuffled instead — shown by the UI so a random-ish pick is never
         /// presented as a sonic one. Optional + defaulted: wire-compatible with
         /// older servers that don't send it.
-        public var fallbackNote: String? = nil
+        public var fallbackNote: String?
         /// Per-track "waarom deze track" (RadioEngine.Reason, NL), keyed by
         /// TrackRecord.id. Empty when the engine path wasn't available.
         public var reasonByTrackID: [String: String] = [:]
         /// A full diagnostic trace of how this playlist was built (also logged,
         /// category `.llm`). Shown in the app's "Diagnostiek" panel.
-        public var trace: String? = nil
+        public var trace: String?
     }
 
     /// Stages reported back to the UI so it can show a staged progress indicator
@@ -359,8 +359,7 @@ extension RoonClient {
         authorizeShareRequest(&req)
         req.timeoutInterval = 180   // LLM curation + naming can take a while
         let data: Data, resp: URLResponse
-        do { (data, resp) = try await URLSession.shared.data(for: req) }
-        catch { throw RemoteGenerationError(message: "Server onbereikbaar — probeer opnieuw.") }
+        do { (data, resp) = try await URLSession.shared.data(for: req) } catch { throw RemoteGenerationError(message: "Server onbereikbaar — probeer opnieuw.") }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         switch code {
         case 200:
@@ -477,10 +476,10 @@ extension RoonClient {
         trace?.kv("na filter", coreIsPool ? "\(pool.count) tracks uit de titels (kern = pool)"
                                           : "\(pool.count) tracks (drempel \(minPool))")
         // Broaden most-specific-first so the genre intent is the last thing dropped.
-        if !coreIsPool, pool.count < minPool, !opts.tags.isEmpty     { opts.tags = [];     pool = await filterTracks(options: opts); trace?.kv("verbreed: tags weg", "\(pool.count)") }
+        if !coreIsPool, pool.count < minPool, !opts.tags.isEmpty { opts.tags = [];     pool = await filterTracks(options: opts); trace?.kv("verbreed: tags weg", "\(pool.count)") }
         if !coreIsPool, pool.count < minPool, !opts.keywords.isEmpty { opts.keywords = ""; pool = await filterTracks(options: opts); trace?.kv("verbreed: trefwoorden weg", "\(pool.count)") }
-        if !coreIsPool, pool.count < minPool, !opts.decades.isEmpty  { opts.decades = [];  pool = await filterTracks(options: opts); trace?.kv("verbreed: decennia weg", "\(pool.count)") }
-        if !coreIsPool, pool.count < minPool, !opts.genres.isEmpty   { opts.genres = [];   pool = await filterTracks(options: opts); trace?.kv("verbreed: genres weg", "\(pool.count) (hele bibliotheek)") }
+        if !coreIsPool, pool.count < minPool, !opts.decades.isEmpty { opts.decades = [];  pool = await filterTracks(options: opts); trace?.kv("verbreed: decennia weg", "\(pool.count)") }
+        if !coreIsPool, pool.count < minPool, !opts.genres.isEmpty { opts.genres = [];   pool = await filterTracks(options: opts); trace?.kv("verbreed: genres weg", "\(pool.count) (hele bibliotheek)") }
 
         var survived = RequestFilters(genres: opts.genres, decades: opts.decades,
                                       keywords: opts.keywords, tags: opts.tags)
@@ -610,8 +609,7 @@ extension RoonClient {
         // candidates too far from every seed for THIS library. No floor without
         // seeds (a text anchor's cosine distribution differs).
         let nnStats: VectorIndex.NNStats?
-        if !seeds.isEmpty, let db = database { nnStats = await sonicCache.nnStats(from: db) }
-        else { nnStats = nil }
+        if !seeds.isEmpty, let db = database { nnStats = await sonicCache.nnStats(from: db) } else { nnStats = nil }
 
         // Pool → SonicTracks, deduped by analyzed row id (compilation copies of
         // one recording share a matchKey and thus one SonicTrack).
@@ -823,7 +821,7 @@ extension RoonClient {
             // The album tells the curator what a title can't: "My Heart Will Go On"
             // is from Titanic, "Le Festin" from Ratatouille.
             if let al = t.album, !al.isEmpty { s += " · \(al.prefix(50))" }
-            if let y = t.year   { s += " (\(y))" }
+            if let y = t.year { s += " (\(y))" }
             if Self.isStreamingCandidate(t) { s += " [Qobuz]" }
             // QW4 — measured sonic hints so the model curates on how a track
             // SOUNDS, not on name recognition. Compact: [mood, bpm].

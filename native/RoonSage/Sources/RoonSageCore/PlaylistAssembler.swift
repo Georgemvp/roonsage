@@ -94,8 +94,7 @@ public enum PlaylistAssembler {
             guard let pick = chosen ?? fallback else { break }   // nothing left under cap
             let t = remaining.remove(at: pick)
             result.append(t)
-            if let ak = artistKey(t) { artistCount[ak, default: 0] += 1; lastArtist = ak }
-            else { lastArtist = nil }
+            if let ak = artistKey(t) { artistCount[ak, default: 0] += 1; lastArtist = ak } else { lastArtist = nil }
         }
         return result
     }

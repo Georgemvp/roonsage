@@ -66,6 +66,12 @@ public struct NotificationDestination: Codable, Sendable, Identifiable, Equatabl
         self.events = events
     }
 
+    /// Only a web address with a host; anything else (file:, a bare word) can never be delivered.
+    public var hasValidURL: Bool {
+        guard let parts = URLComponents(string: url), let host = parts.host, !host.isEmpty else { return false }
+        return ["http", "https"].contains(parts.scheme?.lowercased() ?? "")
+    }
+
     /// Whether this destination should receive `event`.
     public func wants(_ event: NotificationEvent) -> Bool {
         guard enabled else { return false }
@@ -164,8 +170,7 @@ public actor NotificationService {
 
     public func upsert(_ destination: NotificationDestination) {
         var list = destinations()
-        if let i = list.firstIndex(where: { $0.id == destination.id }) { list[i] = destination }
-        else { list.append(destination) }
+        if let i = list.firstIndex(where: { $0.id == destination.id }) { list[i] = destination } else { list.append(destination) }
         save(list)
     }
 

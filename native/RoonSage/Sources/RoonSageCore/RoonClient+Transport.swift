@@ -95,38 +95,7 @@ extension RoonClient {
     /// First track plays immediately; subsequent tracks are queued.
     public func curateTracks(_ tracks: [TrackRecord], zoneID: String) async {
         if isRemote { var c = RemoteCommand("curate"); c.zoneID = zoneID; c.tracks = tracks; await remote(c); return }
-        guard let browse = browseService else {
-            lastActionError = ActionError(message: CoreStrings.s(
-                "core.error.playNoConnection", "Afspelen mislukt — geen verbinding met Roon."))
-            return
-        }
-        let tracks = await resolveImportKeys(tracks)
-        Log.info("curateTracks: \(tracks.count) tracks → zone \(zoneID)", category: .roon)
-        var isFirst = true
-        var failed = 0
-        for track in tracks {
-            do {
-                try await browse.playByBrowse(
-                    itemKey: track.id, title: track.title, artist: track.artist,
-                    zoneID: zoneID, action: isFirst ? "play_now" : "queue")
-                Log.debug("curate ok: '\(track.title)' (\(isFirst ? "play_now" : "queue"))", category: .roon)
-            } catch {
-                failed += 1
-                Log.warning("curate FAILED: '\(track.title)' key=\(track.id.prefix(40)) — \(error)", category: .roon)
-            }
-            isFirst = false
-        }
-        Log.info("curateTracks done: \(tracks.count - failed)/\(tracks.count) ok", category: .roon)
-        if failed > 0 {
-            lastActionError = ActionError(
-                message: failed == tracks.count
-                    ? CoreStrings.f("core.error.playAllFailed",
-                                    "Afspelen mislukt — geen van de %d tracks kon starten.",
-                                    tracks.count)
-                    : CoreStrings.f("core.error.queueSomeFailed",
-                                    "%d van de %d tracks konden niet in de wachtrij.",
-                                    failed, tracks.count))
-        }
+        await startTracks(tracks, zoneID: zoneID)?.value
     }
 
     /// Swap synthetic `import::` playback keys for the real Roon item_key this

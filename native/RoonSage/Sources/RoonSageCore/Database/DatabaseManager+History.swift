@@ -14,7 +14,7 @@ extension DatabaseManager {
         }
     }
 
-    public func totalListens() async throws ->Int {
+    public func totalListens() async throws -> Int {
         try await pool.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM listening_history") ?? 0
         }
@@ -74,7 +74,7 @@ extension DatabaseManager {
         }
     }
 
-    public func recentListens(limit: Int = 50) async throws ->[ListenEntry] {
+    public func recentListens(limit: Int = 50) async throws -> [ListenEntry] {
         try await pool.read { db in
             let rows = try Row.fetchAll(db, sql: """
                 SELECT title, artist, album, zone_name, played_at
@@ -82,9 +82,9 @@ extension DatabaseManager {
             """, arguments: [limit])
             return rows.map {
                 ListenEntry(
-                    title:    $0["title"]     as String? ?? "",
-                    artist:   $0["artist"],
-                    album:    $0["album"],
+                    title: $0["title"]     as String? ?? "",
+                    artist: $0["artist"],
+                    album: $0["album"],
                     zoneName: $0["zone_name"],
                     playedAt: $0["played_at"] as String? ?? ""
                 )
@@ -106,31 +106,27 @@ extension DatabaseManager {
     }
 
     /// "Op deze dag": plays from THIS calendar day (month + day) in earlier years —
-    /// a genuine look back, so the current year is excluded. Month/day are matched
-    /// in UTC to line up with how `played_at` is stored (ISO-8601 Z). Newest play
-    /// first. `now` is injectable so the query is deterministically testable.
+    /// a genuine look back, so the current year is excluded. Days are the
+    /// listener's own (`played_at` is stored in UTC and converted). Newest play first.
+    /// `now` is injectable so the query is deterministically testable.
     public func onThisDay(now: Date = Date(), limit: Int = 100) async throws -> [OnThisDayEntry] {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "UTC") ?? cal.timeZone
-        let c = cal.dateComponents([.year, .month, .day], from: now)
-        let monthDay = String(format: "%02d-%02d", c.month ?? 1, c.day ?? 1)
-        let thisYear = c.year ?? 0
+        let today = ISO8601DateFormatter().string(from: now)
         return try await pool.read { db in
             let rows = try Row.fetchAll(db, sql: """
                 SELECT title, artist, album, played_at,
-                       CAST(strftime('%Y', played_at) AS INTEGER) AS yr
+                       CAST(strftime('%Y', played_at, 'localtime') AS INTEGER) AS yr
                 FROM listening_history
-                WHERE strftime('%m-%d', played_at) = ?
-                  AND CAST(strftime('%Y', played_at) AS INTEGER) < ?
+                WHERE strftime('%m-%d', played_at, 'localtime') = strftime('%m-%d', ?, 'localtime')
+                  AND strftime('%Y', played_at, 'localtime') < strftime('%Y', ?, 'localtime')
                 ORDER BY played_at DESC
                 LIMIT ?
-            """, arguments: [monthDay, thisYear, limit])
+            """, arguments: [today, today, limit])
             return rows.map {
                 OnThisDayEntry(
-                    year:     $0["yr"]     as Int? ?? 0,
-                    title:    $0["title"]  as String? ?? "",
-                    artist:   $0["artist"],
-                    album:    $0["album"],
+                    year: $0["yr"]     as Int? ?? 0,
+                    title: $0["title"]  as String? ?? "",
+                    artist: $0["artist"],
+                    album: $0["album"],
                     playedAt: $0["played_at"] as String? ?? "")
             }
         }
@@ -155,7 +151,7 @@ extension DatabaseManager {
     public func tasteTimeMachine(topPerYear: Int = 5) async throws -> [TastePeriod] {
         let rows = try await pool.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT CAST(strftime('%Y', played_at) AS INTEGER) AS yr, artist, COUNT(*) AS c
+                SELECT CAST(strftime('%Y', played_at, 'localtime') AS INTEGER) AS yr, artist, COUNT(*) AS c
                 FROM listening_history
                 WHERE artist IS NOT NULL AND artist <> ''
                 GROUP BY yr, artist
@@ -193,7 +189,7 @@ extension DatabaseManager {
     /// Vroegste `played_at` van listens die NIET uit de opgegeven bron komen.
     /// Wordt als bovengrens gebruikt zodat de import de gaten vóór de lokale
     /// logging vult zonder de eigen Roon-listens te dupliceren.
-    public func earliestListen(excludingSource source: String) async throws ->String? {
+    public func earliestListen(excludingSource source: String) async throws -> String? {
         try await pool.read { db in
             try String.fetchOne(db, sql: """
                 SELECT MIN(played_at) FROM listening_history WHERE source <> ?
@@ -262,7 +258,7 @@ extension DatabaseManager {
         }
     }
 
-    public func importedListenCount(source: String) async throws ->Int {
+    public func importedListenCount(source: String) async throws -> Int {
         try await pool.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM listening_history WHERE source = ?", arguments: [source]) ?? 0
         }
@@ -306,7 +302,7 @@ extension DatabaseManager {
         }
     }
 
-    public func topArtistsListened(limit: Int = 20) async throws ->[(artist: String, count: Int)] {
+    public func topArtistsListened(limit: Int = 20) async throws -> [(artist: String, count: Int)] {
         try await pool.read { db in
             let rows = try Row.fetchAll(db, sql: """
                 SELECT artist, COUNT(*) as cnt FROM listening_history
@@ -326,7 +322,7 @@ extension DatabaseManager {
         public var tracksByDecade: [(decade: String, count: Int)]
     }
 
-    public func libraryStats() async throws ->LibraryStats {
+    public func libraryStats() async throws -> LibraryStats {
         try await pool.read { db in
             let totalTracks  = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tracks") ?? 0
             let totalArtists = try Int.fetchOne(db, sql: "SELECT COUNT(DISTINCT artist) FROM tracks WHERE artist IS NOT NULL") ?? 0
@@ -359,7 +355,7 @@ extension DatabaseManager {
     /// `libraryStats().topGenres` (capped at 20) this is the full vocabulary, so
     /// niche genres (jazz sub-styles, world, classical sub-genres) stay
     /// selectable when mapping a request to filters.
-    public func allGenres(limit: Int = 200) async throws ->[String] {
+    public func allGenres(limit: Int = 200) async throws -> [String] {
         try await pool.read { db in
             try String.fetchAll(db, sql: """
                 SELECT genre FROM track_genres
@@ -378,7 +374,7 @@ extension DatabaseManager {
     }
 
     @discardableResult
-    public func saveRecommendation(prompt: String, albums: [AlbumResult]) async throws ->Int64 {
+    public func saveRecommendation(prompt: String, albums: [AlbumResult]) async throws -> Int64 {
         try await pool.write { db in
             let iso = Self.isoFormatter.string(from: Date())
             try db.execute(sql: "INSERT INTO recommendation_history (prompt, created_at) VALUES (?, ?)", arguments: [prompt, iso])
@@ -393,7 +389,7 @@ extension DatabaseManager {
         }
     }
 
-    public func listRecommendations(limit: Int = 20) async throws ->[RecommendationSummary] {
+    public func listRecommendations(limit: Int = 20) async throws -> [RecommendationSummary] {
         try await pool.read { db in
             let rows = try Row.fetchAll(db, sql: """
                 SELECT h.id, h.prompt, h.created_at, COUNT(a.position) AS cnt
@@ -403,16 +399,16 @@ extension DatabaseManager {
             """, arguments: [limit])
             return rows.map {
                 RecommendationSummary(
-                    id:         $0["id"]         as Int64? ?? 0,
-                    prompt:     $0["prompt"]      as String? ?? "",
+                    id: $0["id"]         as Int64? ?? 0,
+                    prompt: $0["prompt"]      as String? ?? "",
                     albumCount: $0["cnt"]         as Int? ?? 0,
-                    createdAt:  $0["created_at"]  as String? ?? ""
+                    createdAt: $0["created_at"]  as String? ?? ""
                 )
             }
         }
     }
 
-    public func recommendationAlbums(id: Int64) async throws ->[AlbumResult] {
+    public func recommendationAlbums(id: Int64) async throws -> [AlbumResult] {
         try await pool.read { db in
             let rows = try Row.fetchAll(db, sql: """
                 SELECT album_key, album, artist, year, image_key
@@ -420,12 +416,12 @@ extension DatabaseManager {
             """, arguments: [id])
             return rows.map {
                 AlbumResult(
-                    albumKey:   $0["album_key"] as String? ?? "",
-                    album:      $0["album"]     as String? ?? "",
-                    artist:     $0["artist"],
-                    year:       $0["year"],
+                    albumKey: $0["album_key"] as String? ?? "",
+                    album: $0["album"]     as String? ?? "",
+                    artist: $0["artist"],
+                    year: $0["year"],
                     trackCount: 0,
-                    imageKey:   $0["image_key"]
+                    imageKey: $0["image_key"]
                 )
             }
         }
@@ -468,38 +464,39 @@ extension DatabaseManager {
         public var longestStreak: Int       // consecutive days with at least 1 listen
     }
 
-    public func yearInReview(year: Int) async throws ->YearStats {
+    public func yearInReview(year: Int) async throws -> YearStats {
         try await pool.read { db in
-            let yearStr = "\(year)"
-            let nextStr = "\(year + 1)"
+            // The listener's own year: `played_at` is UTC, so New Year's Eve ends an hour or two off without this.
+            let from = try Self.utcStart(ofLocalYear: year, db)
+            let until = try Self.utcStart(ofLocalYear: year + 1, db)
 
             let totalPlays = try Int.fetchOne(db, sql: """
                 SELECT COUNT(*) FROM listening_history
                 WHERE played_at >= ? AND played_at < ?
-            """, arguments: ["\(yearStr)-01-01", "\(nextStr)-01-01"]) ?? 0
+            """, arguments: [from, until]) ?? 0
 
             let uniqueArtists = try Int.fetchOne(db, sql: """
                 SELECT COUNT(DISTINCT artist) FROM listening_history
                 WHERE played_at >= ? AND played_at < ? AND artist IS NOT NULL
-            """, arguments: ["\(yearStr)-01-01", "\(nextStr)-01-01"]) ?? 0
+            """, arguments: [from, until]) ?? 0
 
             let uniqueTracks = try Int.fetchOne(db, sql: """
                 SELECT COUNT(DISTINCT title) FROM listening_history
                 WHERE played_at >= ? AND played_at < ?
-            """, arguments: ["\(yearStr)-01-01", "\(nextStr)-01-01"]) ?? 0
+            """, arguments: [from, until]) ?? 0
 
             let artistRows = try Row.fetchAll(db, sql: """
                 SELECT artist, COUNT(*) as cnt FROM listening_history
                 WHERE played_at >= ? AND played_at < ? AND artist IS NOT NULL
                 GROUP BY artist ORDER BY cnt DESC LIMIT 8
-            """, arguments: ["\(yearStr)-01-01", "\(nextStr)-01-01"])
+            """, arguments: [from, until])
             let topArtists = artistRows.map { YearArtist(artist: $0["artist"] as String? ?? "", count: $0["cnt"] as Int? ?? 0) }
 
             let trackRows = try Row.fetchAll(db, sql: """
                 SELECT title, artist, COUNT(*) as cnt FROM listening_history
                 WHERE played_at >= ? AND played_at < ?
                 GROUP BY title, artist ORDER BY cnt DESC LIMIT 8
-            """, arguments: ["\(yearStr)-01-01", "\(nextStr)-01-01"])
+            """, arguments: [from, until])
             let topTracks = trackRows.map { YearTrack(
                 title: $0["title"] as String? ?? "",
                 artist: $0["artist"] as String?,
@@ -509,11 +506,11 @@ extension DatabaseManager {
             // Plays per hour of day (0-23)
             var playsByHour = [Int](repeating: 0, count: 24)
             let hourRows = try Row.fetchAll(db, sql: """
-                SELECT CAST(SUBSTR(played_at, 12, 2) AS INTEGER) as hr, COUNT(*) as cnt
+                SELECT CAST(strftime('%H', played_at, 'localtime') AS INTEGER) as hr, COUNT(*) as cnt
                 FROM listening_history
                 WHERE played_at >= ? AND played_at < ?
                 GROUP BY hr
-            """, arguments: ["\(yearStr)-01-01", "\(nextStr)-01-01"])
+            """, arguments: [from, until])
             for row in hourRows {
                 let hr = row["hr"] as Int? ?? 0
                 if hr >= 0 && hr < 24 { playsByHour[hr] = row["cnt"] as Int? ?? 0 }
@@ -524,7 +521,7 @@ extension DatabaseManager {
                 FROM listening_history
                 WHERE played_at >= ? AND played_at < ?
                 ORDER BY played_at ASC LIMIT 1
-            """, arguments: ["\(yearStr)-01-01", "\(nextStr)-01-01"])
+            """, arguments: [from, until])
             let firstListen = firstRow.map {
                 ListenEntry(title: $0["title"] as String? ?? "",
                            artist: $0["artist"],
@@ -535,11 +532,11 @@ extension DatabaseManager {
 
             // Longest streak: count consecutive days with ≥1 listen
             let dayRows = try Row.fetchAll(db, sql: """
-                SELECT DISTINCT SUBSTR(played_at, 1, 10) as day
+                SELECT DISTINCT date(played_at, 'localtime') as day
                 FROM listening_history
                 WHERE played_at >= ? AND played_at < ?
                 ORDER BY day
-            """, arguments: ["\(yearStr)-01-01", "\(nextStr)-01-01"])
+            """, arguments: [from, until])
             let days = dayRows.compactMap { $0["day"] as String? }
             var maxStreak = 0, currentStreak = days.isEmpty ? 0 : 1
             if days.count > 1 {
@@ -566,6 +563,12 @@ extension DatabaseManager {
                 longestStreak: streak
             )
         }
+    }
+
+    /// The moment a calendar year starts here, written the way `played_at` is stored.
+    static func utcStart(ofLocalYear year: Int, _ db: Database) throws -> String {
+        try String.fetchOne(db, sql: "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', ?, 'utc')",
+                            arguments: [String(format: "%04d-01-01 00:00:00", year)]) ?? "\(year)-01-01"
     }
 
     private static func isNextDay(_ a: String, _ b: String) -> Bool {
@@ -600,7 +603,7 @@ extension DatabaseManager {
         }
     }
 
-    public func searchAlbums(query: String, limit: Int = 100, offset: Int = 0) async throws ->[AlbumResult] {
+    public func searchAlbums(query: String, limit: Int = 100, offset: Int = 0) async throws -> [AlbumResult] {
         try await pool.read { db in
             let sql: String
             let args: StatementArguments
@@ -625,19 +628,19 @@ extension DatabaseManager {
             let rows = try Row.fetchAll(db, sql: sql, arguments: args)
             return rows.map {
                 AlbumResult(
-                    albumKey:   $0["album_key"]   as String? ?? "",
-                    album:      $0["album"]        as String? ?? "",
-                    artist:     $0["artist"],
-                    year:       $0["year"],
+                    albumKey: $0["album_key"]   as String? ?? "",
+                    album: $0["album"]        as String? ?? "",
+                    artist: $0["artist"],
+                    year: $0["year"],
                     trackCount: $0["track_count"]  as Int? ?? 0,
-                    imageKey:   $0["image_key"]
+                    imageKey: $0["image_key"]
                 )
             }
         }
     }
 
     /// Every album by one exact artist, newest releases first.
-    public func albumsByArtist(_ name: String, limit: Int = 200) async throws ->[AlbumResult] {
+    public func albumsByArtist(_ name: String, limit: Int = 200) async throws -> [AlbumResult] {
         try await pool.read { db in
             let sql = """
                 SELECT album_key, album, artist, year, COUNT(*) as track_count, MAX(image_key) as image_key
@@ -650,12 +653,12 @@ extension DatabaseManager {
                 arguments: StatementArguments([name, limit] as [DatabaseValueConvertible]))
             return rows.map {
                 AlbumResult(
-                    albumKey:   $0["album_key"]   as String? ?? "",
-                    album:      $0["album"]        as String? ?? "",
-                    artist:     $0["artist"],
-                    year:       $0["year"],
+                    albumKey: $0["album_key"]   as String? ?? "",
+                    album: $0["album"]        as String? ?? "",
+                    artist: $0["artist"],
+                    year: $0["year"],
                     trackCount: $0["track_count"]  as Int? ?? 0,
-                    imageKey:   $0["image_key"]
+                    imageKey: $0["image_key"]
                 )
             }
         }
@@ -679,7 +682,7 @@ extension DatabaseManager {
     }
 
     /// Distinct library artists with track/album counts and a representative cover.
-    public func searchArtists(query: String, limit: Int = 200, offset: Int = 0) async throws ->[ArtistResult] {
+    public func searchArtists(query: String, limit: Int = 200, offset: Int = 0) async throws -> [ArtistResult] {
         try await pool.read { db in
             let base = """
                 SELECT artist,
@@ -702,10 +705,10 @@ extension DatabaseManager {
             let rows = try Row.fetchAll(db, sql: sql, arguments: args)
             return rows.map {
                 ArtistResult(
-                    name:       $0["artist"]      as String? ?? "",
+                    name: $0["artist"]      as String? ?? "",
                     trackCount: $0["track_count"] as Int? ?? 0,
                     albumCount: $0["album_count"] as Int? ?? 0,
-                    imageKey:   $0["image_key"]
+                    imageKey: $0["image_key"]
                 )
             }
         }

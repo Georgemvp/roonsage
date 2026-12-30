@@ -510,9 +510,16 @@ actor HeadlessAnalyzerService {
             default: return ["ok": false, "error": "Stage cannot be cancelled: \(st)"]
             }
             return ["ok": true, "action": action, "stage": st]
+        case "check_unreadable":
+            guard payload["status"] as? Bool != true else { return UnreadableCheck.shared.progress.json }
+            return UnreadableCheck.shared.start(store: store) { healthy in
+                Task { [weak self] in
+                    await self?.refreshStats()
+                    if healthy > 0, await self?.isPausedAll == false { await self?.runFullPipeline() }
+                }
+            }.json
         case "retry_unreadable":
-            if let p = payload["path"] as? String, !p.isEmpty { try? store.clearUnreadable(path: p) }
-            else { try? store.clearAllUnreadable() }
+            if let p = payload["path"] as? String, !p.isEmpty { try? store.clearUnreadable(path: p) } else { try? store.clearAllUnreadable() }
             refreshStats()
             return ["ok": true, "action": action]
         case "reload_clap":
@@ -524,13 +531,11 @@ actor HeadlessAnalyzerService {
             return ["ok": true, "clap_ready": loaded != nil]
         case "backup_db":
             let dst = PlatformPaths.directory("backups").appendingPathComponent("analyzer-manual-\(Int(Date().timeIntervalSince1970)).db").path
-            do { try store.backup(toPath: dst); maintenanceStatus = "Backup saved" }
-            catch { maintenanceStatus = "Backup failed: \(error.localizedDescription)" }
+            do { try store.backup(toPath: dst); maintenanceStatus = "Backup saved" } catch { maintenanceStatus = "Backup failed: \(error.localizedDescription)" }
             publishSnapshot()
             return ["ok": true, "status": maintenanceStatus ?? ""]
         case "vacuum_db":
-            do { try store.vacuum(); maintenanceStatus = "Vacuum complete" }
-            catch { maintenanceStatus = "Vacuum failed: \(error.localizedDescription)" }
+            do { try store.vacuum(); maintenanceStatus = "Vacuum complete" } catch { maintenanceStatus = "Vacuum failed: \(error.localizedDescription)" }
             refreshStats()
             return ["ok": true, "status": maintenanceStatus ?? ""]
         case "reset_diagnostics":
@@ -796,8 +801,7 @@ actor HeadlessAnalyzerService {
             await TaskScheduler.shared.register(name: "unified-listenbrainz-listens", title: "Sync ListenBrainz listens", interval: 3600, initialDelay: 90) {
                 let username = (UserDefaults.standard.string(forKey: "listenbrainz_user") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !username.isEmpty, let db = await MainActor.run(body: { RoonClient.shared.database }) else { return .skipped }
-                do { try await lbListens.sync(username: username, database: db); return .completed }
-                catch { return .failed(error.localizedDescription) }
+                do { try await lbListens.sync(username: username, database: db); return .completed } catch { return .failed(error.localizedDescription) }
             }
             await TaskScheduler.shared.register(name: "unified-listenbrainz-recs", title: "Refresh ListenBrainz recs", interval: 24 * 3600, initialDelay: 180) {
                 let username = (UserDefaults.standard.string(forKey: "listenbrainz_user") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -811,7 +815,7 @@ actor HeadlessAnalyzerService {
 
     private static func performLocalFeatureSync(store: FeatureStore, database db: DatabaseManager) async -> DatabaseManager.AudioFeatureDiagnostic? {
         let existingCount = (try? await db.audioFeatureCount()) ?? 0
-        let storedCursor = (try? db.syncStateValue(forKey: "local_feature_sync_at")) ?? nil
+        let storedCursor = (try? db.syncStateValue(forKey: "local_feature_sync_at"))
         let since: String? = (existingCount > 0 && !(storedCursor ?? "").isEmpty) ? storedCursor : nil
         let (exports, taxonomy, maxUpdatedAt) = store.exportForLocalSync(since: since)
         var features: [DatabaseManager.AudioFeatureRow] = []

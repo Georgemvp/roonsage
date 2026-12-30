@@ -1,7 +1,8 @@
 import { apiGet, apiPost } from './api.js';
 import { t } from './i18n.js';
-import { THEMES, applyTheme } from './theme.js';
-import { play, canPlay, zoneName } from './roon.js';
+import { THEMES, applyTheme, isLiteMode, setLiteMode } from './theme.js';
+import { play, canPlay, zoneName, zoneList, chooseZone, control } from './roon.js';
+import { looksLikeMusicURL, resolveAndShowLink } from './artist.js';
 import { $, $$, esc, failed, toast, wireDialogDismiss, closeDialog } from './ui.js';
 
 let dialog, input, listEl, rows = [], activeIdx = 0, searchTimer, turn = 0;
@@ -16,6 +17,7 @@ export function initPalette(opts) {
   wireDialogDismiss(dialog);
 
   $('#cmd-btn')?.addEventListener('click', openPalette);
+  $('#palette-close')?.addEventListener('click', () => closeDialog(dialog));
   document.addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
@@ -71,33 +73,46 @@ export function openPalette() {
 }
 
 function baseItems() {
+  const quick = [
+    { group: t('cmd.groupQuick'), icon: '⤢', label: t('cmd.openStage'), sub: '#speelt', run: () => { location.hash = '#speelt'; } },
+    { group: t('cmd.groupQuick'), icon: '☾', label: t('cmd.toggleLite'), sub: isLiteMode() ? t('theme.on') : t('theme.off'), run: () => { const on = !isLiteMode(); setLiteMode(on); toast(t(on ? 'cmd.liteNowOn' : 'cmd.liteNowOff')); } },
+  ];
   const nav = [
     { group: t('cmd.groupNav'), icon: '✦', label: t('nav.make'), sub: '#maken', run: () => handlers.onNavigate('maken') },
     { group: t('cmd.groupNav'), icon: '◎', label: t('nav.discover'), sub: '#ontdekken', run: () => handlers.onNavigate('ontdekken') },
     { group: t('cmd.groupNav'), icon: '↻', label: t('nav.auto'), sub: '#automatisch', run: () => handlers.onNavigate('automatisch') },
     { group: t('cmd.groupNav'), icon: '≈', label: t('nav.search'), sub: '#zoeken', run: () => handlers.onNavigate('zoeken') },
     { group: t('cmd.groupNav'), icon: '♥', label: t('nav.taste'), sub: '#smaak', run: () => handlers.onNavigate('smaak') },
+    { group: t('cmd.groupNav'), icon: '◫', label: t('nav.year'), sub: '#jaar', run: () => handlers.onNavigate('jaar') },
     { group: t('cmd.groupNav'), icon: '∿', label: t('nav.analyzer'), sub: '#analyzer', run: () => handlers.onNavigate('analyzer') },
     { group: t('cmd.groupNav'), icon: '⚙', label: t('nav.settings'), sub: '#instellingen', run: () => handlers.onNavigate('instellingen') },
     { group: t('nav.analyzer'), icon: '▶', label: t('an.startPipeline'), sub: 'Analyzer', run: () => apiPost('/api/analyzer/action', { action: 'start_pipeline' }).then(() => handlers.onNavigate('analyzer')).catch(failed) },
     { group: t('nav.analyzer'), icon: '❚❚', label: t('an.pauseAll'), sub: 'Analyzer', run: () => apiPost('/api/analyzer/action', { action: 'pause_all' }).then(() => handlers.onNavigate('analyzer')).catch(failed) },
   ];
   const roon = canPlay() ? [
-    { group: 'Roon', icon: '⏯', label: t('roon.playPause'), sub: zoneName(), run: () => apiPost('/api/roon/control', { action: 'playpause' }).catch(failed) },
-    { group: 'Roon', icon: '⏭', label: t('roon.next'), sub: zoneName(), run: () => apiPost('/api/roon/control', { action: 'next' }).catch(failed) },
-    { group: 'Roon', icon: '⏮', label: t('roon.prev'), sub: zoneName(), run: () => apiPost('/api/roon/control', { action: 'previous' }).catch(failed) },
+    { group: t('roon.zone'), icon: '⏯', label: t('roon.playPause'), sub: zoneName(), run: () => control('playpause') },
+    { group: t('roon.zone'), icon: '⏭', label: t('roon.next'), sub: zoneName(), run: () => control('next') },
+    { group: t('roon.zone'), icon: '⏮', label: t('roon.prev'), sub: zoneName(), run: () => control('previous') },
   ] : [];
+  const roonAndZones = [
+    ...roon,
+    ...zoneList().map(z => ({
+      group: t('roon.zone'), icon: '◉', label: `${t('cmd.switchZone')}: ${z.name}`, sub: z.name === zoneName() ? '●' : '',
+      run: () => { chooseZone(z.id); toast(z.name); },
+    })),
+  ];
   const themes = THEMES.map(th => ({
     group: t('theme.title'), icon: '◐', label: t(th.nameKey), sub: t(th.descKey),
     run: () => { applyTheme(th.id); toast(t('theme.switched', { name: t(th.nameKey) })); },
   }));
-  return [...nav, ...roon, ...themes];
+  return [...quick, ...roonAndZones, ...nav, ...themes];
 }
 
 function render(query, tracks = []) {
   const q = input.value.trim();
   const ql = q.toLowerCase();
   const ai = q ? [
+    ...(looksLikeMusicURL(q) ? [{ group: t('cmd.groupAI'), ai: true, icon: '🔗', label: t('link.resolveBtn', { url: q.slice(0, 42) }), sub: t('link.title'), run: () => resolveAndShowLink(q) }] : []),
     { group: t('cmd.groupAI'), ai: true, icon: '✦', label: t('cmd.createMix', { q }), sub: t('nav.make'), run: () => handlers.onCreateMix(q) },
     { group: t('cmd.groupAI'), ai: true, icon: '≈', label: t('cmd.sonicSearch', { q }), sub: t('nav.search'), run: () => handlers.onSonicSearch(q) },
   ] : [];

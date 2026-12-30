@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 import RoonSageCore
-import RoonSageUI
+import RoonSageLocalization
 import SwiftUI
 
 @MainActor

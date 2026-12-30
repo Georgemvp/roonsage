@@ -1,6 +1,6 @@
 import AppKit
 import RoonSageCore
-import RoonSageUI
+import RoonSageLocalization
 import SwiftUI
 
 @MainActor
@@ -56,10 +56,17 @@ struct DashboardView: View {
                         action: { navigateTo(.diagnostics) }
                     )
                 } else if model.totalIssueCount > 0 || model.stats.unreadableCount > 0 {
+                    let bannerTitle: String = {
+                        if model.totalIssueCount == 0 {
+                            return String(format: LS("analyzer.banner.unreadableOnlyTitle"),
+                                          AnalyzerFormatters.number(model.stats.unreadableCount))
+                        }
+                        return String(format: LS("analyzer.banner.issuesTitle"), model.stats.unreadableCount, model.totalIssueCount)
+                    }()
                     warningBanner(
                         icon: "exclamationmark.triangle.fill",
                         color: .orange,
-                        title: String(format: LS("analyzer.banner.issuesTitle"), model.stats.unreadableCount, model.totalIssueCount),
+                        title: bannerTitle,
                         message: LS("analyzer.banner.issuesBody"),
                         actionTitle: LS("analyzer.banner.viewProblems"),
                         action: { navigateTo(.analysis) }
@@ -138,11 +145,12 @@ struct DashboardView: View {
         HStack(alignment: .center, spacing: 14) {
             ZStack {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.14))
+                    .fill(LinearGradient(colors: [Color(red: 0x94/255, green: 0x88/255, blue: 1), Color(red: 0x56/255, green: 0x44/255, blue: 0xcf/255)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
                     .frame(width: 44, height: 44)
                 Image(systemName: "waveform.path.ecg")
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(.white)
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
@@ -177,9 +185,8 @@ struct DashboardView: View {
     // MARK: - KPI Cards
 
     private var aiCuratorCard: some View {
-        let llm = LLMConfigStore.load()
-        let configured = model.isDemoMode ? true : (llm.provider == .ollama || !llm.apiKey.isEmpty)
-        let modelName = model.isDemoMode ? "Mistral 5 Flash" : llm.effectiveModel
+        let configured = model.isDemoMode ? true : model.llmConfigured
+        let modelName = model.isDemoMode ? "Mistral 5 Flash" : model.llmModelLabel
         let modeLabel = model.libraryMode == .plexAndRoon ? LS("analyzer.mode.plexAndRoon") : LS("analyzer.mode.roonOnly")
 
         return AnalyzerCard(
@@ -220,12 +227,14 @@ struct DashboardView: View {
             trailingBadge: model.isWatchingFolder ? LS("analyzer.card.liveWatch") : nil,
             trailingColor: .green
         ) {
-            Text(String(format: LS("analyzer.card.tracksAnalyzed"), model.stats.total))
+            Text(String(format: LS("analyzer.card.tracksAnalyzed"), AnalyzerFormatters.number(model.stats.total)))
                 .font(.title3.bold().monospacedDigit())
-            Text(String(format: LS("analyzer.card.clapCoverage"), model.stats.clapV3, pct))
+            Text(String(format: LS("analyzer.card.clapCoverage"), AnalyzerFormatters.number(model.stats.clapV3), pct))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text(String(format: LS("analyzer.card.taggedAndLoudness"), model.stats.clapTagged, model.stats.loudness))
+            Text(String(format: LS("analyzer.card.taggedAndLoudness"),
+                        AnalyzerFormatters.number(model.stats.clapTagged),
+                        AnalyzerFormatters.number(model.stats.loudness)))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer(minLength: 4)

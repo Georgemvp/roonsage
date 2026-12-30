@@ -90,7 +90,7 @@ extension DatabaseManager {
                 """, arguments: [artist, title])
             }
             return nil
-        }) ?? nil
+        })
     }
 
     private static let trackMetaSelect = """
@@ -190,15 +190,17 @@ extension DatabaseManager {
         return (try? await pool.read { db in
             try Row.fetchOne(db, sql: Self.trackMetaSelect + " WHERE t.match_key = ? ORDER BY t.id LIKE 'plex::%' DESC LIMIT 1",
                              arguments: [key]).map(Self.trackMeta)
-        }) ?? nil
+        })
     }
 
     public func albumTracks(artist: String, album: String) async -> [UnifiedTrackMeta] {
         (try? await pool.read { db in
-            try Row.fetchAll(db, sql: Self.trackMetaSelect + """
-                 WHERE LOWER(t.album) = LOWER(?) AND (LOWER(t.artist) = LOWER(?) OR ? = '')
+            // Only a plain comparison on the artist can use its index.
+            let byArtist = artist.isEmpty ? "" : " AND LOWER(t.artist) = LOWER(?)"
+            return try Row.fetchAll(db, sql: Self.trackMetaSelect + """
+                 WHERE LOWER(t.album) = LOWER(?)\(byArtist)
                 ORDER BY t.id LIKE 'plex::%' DESC, t.rowid
-                """, arguments: [album, artist, artist]).map(Self.trackMeta)
+                """, arguments: artist.isEmpty ? [album] : [album, artist]).map(Self.trackMeta)
         }) ?? []
     }
 
@@ -358,8 +360,8 @@ extension DatabaseManager {
         }) ?? ([:], 0, nil)
     }
 
-    /// Deduplicated listen log combining `listening_history` and heard/completed `roon_play_events`.
-    public func combinedListenHistory(since: Double = 0, until: Double = .greatestFiniteMagnitude) async -> [CombinedListen] {
+    /// Deduplicated listen log combining `listening_history`, `imported_listens`, and heard/completed `roon_play_events`.
+    public func combinedListenHistory(since: Double = 0, until: Double = .greatestFiniteMagnitude, respectExclusions: Bool = true) async -> [CombinedListen] {
         let sinceInt = (since.isFinite && since > 0 && since < 4_000_000_000_000) ? Int(since) : 0
         let untilInt = (until.isFinite && until < 4_000_000_000_000) ? Int(until) : Int.max
         let roon = await roonPlayEvents(since: sinceInt, until: untilInt)
@@ -368,17 +370,22 @@ extension DatabaseManager {
             let localISO = ISO8601DateFormatter()
             // The stored text sorts like the time itself, so SQLite can leave out what is too old.
             let from = since > 0 && since < 4_000_000_000 ? localISO.string(from: Date(timeIntervalSince1970: since - 1)) : ""
-            return try Row.fetchAll(db, sql: """
+            var rows = try Row.fetchAll(db, sql: """
                 SELECT title, artist, played_at FROM listening_history WHERE played_at >= ? ORDER BY played_at ASC
                 """, arguments: [from])
-                .compactMap { r in
-                    guard let title = r["title"] as String?,
-                          let playedAt = r["played_at"] as String?,
-                          let date = localISO.date(from: playedAt) else { return nil }
-                    let ts = date.timeIntervalSince1970
-                    guard ts > since, ts <= until else { return nil }
-                    return (ts, r["artist"] as String? ?? "", title)
-                }
+            if (try? db.tableExists("imported_listens")) == true {
+                rows.append(contentsOf: try Row.fetchAll(db, sql: """
+                    SELECT title, artist, played_at FROM imported_listens WHERE played_at >= ? ORDER BY played_at ASC
+                    """, arguments: [from]))
+            }
+            return rows.compactMap { r in
+                guard let title = r["title"] as String?,
+                      let playedAt = r["played_at"] as String?,
+                      let date = localISO.date(from: playedAt) else { return nil }
+                let ts = date.timeIntervalSince1970
+                guard ts > since, ts <= until else { return nil }
+                return (ts, r["artist"] as String? ?? "", title)
+            }
         }) ?? []
 
         // Resolve track IDs in one pass; for a short period only the songs in it
@@ -437,6 +444,18 @@ extension DatabaseManager {
             ))
         }
         out.sort { $0.timestamp < $1.timestamp }
+        if respectExclusions {
+            let excl = await excludedTasteSets()
+            if !excl.artists.isEmpty || !excl.tracks.isEmpty {
+                out = out.filter { item in
+                    let na = TrackIdentity.normalisedPrimaryArtist(item.artist)
+                    if excl.artists.contains(na) { return false }
+                    if let tid = item.trackID, excl.tracks.contains(tid.lowercased()) { return false }
+                    let sk = "\(na)|\(TrackIdentity.normalise(item.title))".lowercased()
+                    return !excl.tracks.contains(sk)
+                }
+            }
+        }
         return out
     }
 
@@ -1009,12 +1028,90 @@ public struct UnifiedTrackMeta: Sendable, Codable {
         self.tagsJSON = tagsJSON; self.moodsJSON = moodsJSON; self.ending = ending
     }
 
+    /// Parses a flat JSON object of numeric values (`{"key":number,...}`) without `JSONDecoder` overhead.
+    /// Falls back to `JSONSerialization` when escapes or non-simple formatting are present.
+    static func parseFlatDoubleMap(_ raw: String?) -> [String: Double] {
+        guard let raw, !raw.isEmpty else { return [:] }
+        if raw.contains("\\") { return fallbackParseDoubleMap(raw) }
+        let bytes = Array(raw.utf8)
+        let n = bytes.count
+        var i = 0
+        func skipWS() {
+            while i < n {
+                let b = bytes[i]
+                if b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D { i += 1 } else { break }
+            }
+        }
+        skipWS()
+        guard i < n, bytes[i] == 0x7B else { return fallbackParseDoubleMap(raw) } // '{'
+        i += 1
+        skipWS()
+        if i < n, bytes[i] == 0x7D { // '}'
+            i += 1
+            skipWS()
+            return i == n ? [:] : fallbackParseDoubleMap(raw)
+        }
+        var out: [String: Double] = [:]
+        while i < n {
+            guard bytes[i] == 0x22 else { return fallbackParseDoubleMap(raw) } // '"'
+            i += 1
+            let keyStart = i
+            while i < n, bytes[i] != 0x22 { i += 1 }
+            guard i < n, let key = String(bytes: bytes[keyStart..<i], encoding: .utf8) else {
+                return fallbackParseDoubleMap(raw)
+            }
+            i += 1
+            skipWS()
+            guard i < n, bytes[i] == 0x3A else { return fallbackParseDoubleMap(raw) } // ':'
+            i += 1
+            skipWS()
+            let numStart = i
+            while i < n {
+                let b = bytes[i]
+                let isNum = (b >= 0x30 && b <= 0x39) || b == 0x2D || b == 0x2B || b == 0x2E || b == 0x65 || b == 0x45
+                if isNum { i += 1 } else { break }
+            }
+            guard i > numStart,
+                  let numStr = String(bytes: bytes[numStart..<i], encoding: .utf8),
+                  let val = Double(numStr) else {
+                return fallbackParseDoubleMap(raw)
+            }
+            out[key] = val
+            skipWS()
+            guard i < n else { return fallbackParseDoubleMap(raw) }
+            if bytes[i] == 0x2C { // ','
+                i += 1
+                skipWS()
+                continue
+            }
+            if bytes[i] == 0x7D { // '}'
+                i += 1
+                skipWS()
+                return i == n ? out : fallbackParseDoubleMap(raw)
+            }
+            return fallbackParseDoubleMap(raw)
+        }
+        return fallbackParseDoubleMap(raw)
+    }
+
+    private static func fallbackParseDoubleMap(_ raw: String) -> [String: Double] {
+        guard let data = raw.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        var out: [String: Double] = [:]
+        out.reserveCapacity(dict.count)
+        for (k, v) in dict {
+            if v is Bool { continue }
+            if let d = v as? Double { out[k] = d } else if let n = v as? Int { out[k] = Double(n) }
+        }
+        return out
+    }
+
+    public var attributes: [String: Double] {
+        Self.parseFlatDoubleMap(attributesJSON)
+    }
+
     public func attribute(_ key: String) -> Double? {
-        guard let raw = attributesJSON, let data = raw.data(using: .utf8),
-              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        if let d = dict[key] as? Double { return d }
-        if let i = dict[key] as? Int { return Double(i) }
-        return nil
+        attributes[key]
     }
 
     public var tags: [String] {
@@ -1024,9 +1121,11 @@ public struct UnifiedTrackMeta: Sendable, Codable {
     }
 
     public var moods: [String: Double] {
-        guard let raw = moodsJSON, let data = raw.data(using: .utf8),
-              let dict = try? JSONDecoder().decode([String: Double].self, from: data) else { return [:] }
-        return dict
+        Self.parseFlatDoubleMap(moodsJSON)
+    }
+
+    public var floatMoods: [String: Float] {
+        moods.mapValues(Float.init)
     }
 }
 

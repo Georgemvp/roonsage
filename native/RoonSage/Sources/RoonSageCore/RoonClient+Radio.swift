@@ -64,7 +64,7 @@ extension RoonClient {
         var skippedKeys: Set<String> = []
         /// The active DJ persona, if the station was started as one — kept so the
         /// endless top-up regenerations preserve its dial/arc/gate.
-        var djMode: DJMode? = nil
+        var djMode: DJMode?
     }
 
     // MARK: Rotating radios

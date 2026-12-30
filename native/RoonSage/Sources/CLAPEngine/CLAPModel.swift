@@ -397,12 +397,12 @@ public final class CLAPModel: @unchecked Sendable {
     /// Keyed by label; `prepareMoodProbes()` builds embeds in `moodLabels` order.
     /// Heuristic — validate the resulting mood distribution after a re-tag.
     static let moodPrompts: [String: [String]] = [
-        "danceable":  ["danceable groovy music with a strong steady beat", "an upbeat club track you can dance to"],
+        "danceable": ["danceable groovy music with a strong steady beat", "an upbeat club track you can dance to"],
         "aggressive": ["aggressive intense heavy music", "an angry hard-hitting powerful song"],
-        "happy":      ["happy joyful cheerful feel-good music", "a bright upbeat positive song"],
-        "party":      ["energetic celebratory party music", "a festive crowd-pleasing anthem"],
-        "relaxed":    ["calm relaxed mellow gentle music", "a soft soothing laid-back song"],
-        "sad":        ["sad melancholic emotional music", "a sorrowful heartbreaking song"],
+        "happy": ["happy joyful cheerful feel-good music", "a bright upbeat positive song"],
+        "party": ["energetic celebratory party music", "a festive crowd-pleasing anthem"],
+        "relaxed": ["calm relaxed mellow gentle music", "a soft soothing laid-back song"],
+        "sad": ["sad melancholic emotional music", "a sorrowful heartbreaking song"],
     ]
 
     /// Recompute `moodEmbeds` from `moodPrompts` via the text tower so mood

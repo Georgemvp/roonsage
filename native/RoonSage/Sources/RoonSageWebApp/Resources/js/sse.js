@@ -1,4 +1,5 @@
 import { send } from './api.js';
+import { t } from './i18n.js';
 
 /// Reads a stream of events until it ends. An `error` event, or an end without `complete`, is thrown.
 export async function streamSSE(path, body, handlers) {
@@ -12,7 +13,7 @@ export async function streamSSE(path, body, handlers) {
   let buffer = '';
   let complete = false;
   while (true) {
-    const { value, done } = await reader.read().catch(() => { throw new Error('De verbinding werd verbroken.'); });
+    const { value, done } = await reader.read().catch(() => { throw new Error(t('sse.lost')); });
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
     let end;
@@ -23,10 +24,10 @@ export async function streamSSE(path, body, handlers) {
       const text = lines.filter(l => l.startsWith('data:')).map(l => l.slice(5).trim()).join('');
       if (!text) continue;
       const data = JSON.parse(text);
-      if (event === 'error') throw new Error(data.message || 'Het maken is mislukt.');
+      if (event === 'error') throw new Error(data.message || t('sse.failed'));
       if (event === 'complete') complete = true;
       handlers[event]?.(data);
     }
   }
-  if (!complete) throw new Error('De verbinding stopte voordat de mix klaar was.');
+  if (!complete) throw new Error(t('sse.stopped'));
 }

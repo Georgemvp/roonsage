@@ -13,24 +13,31 @@ public actor WikipediaClient {
     public struct Summary: Sendable {
         public let text: String
         public let lang: String
+        public let url: String?
+
+        public init(text: String, lang: String, url: String? = nil) {
+            self.text = text
+            self.lang = lang
+            self.url = url
+        }
     }
 
-    public func summary(title: String, langs: [String] = ["nl", "en"]) async -> Summary? {
+    public func summary(title: String, langs: [String] = ["nl", "en"], timeout: TimeInterval = 15) async -> Summary? {
         for lang in langs {
-            if let text = await fetch(title: title, lang: lang), !text.isEmpty {
-                return Summary(text: text, lang: lang)
+            if let hit = await fetch(title: title, lang: lang, timeout: timeout), !hit.text.isEmpty {
+                return hit
             }
         }
         return nil
     }
 
-    private func fetch(title: String, lang: String) async -> String? {
+    private func fetch(title: String, lang: String, timeout: TimeInterval) async -> Summary? {
         // Wikipedia expects spaces as underscores; percent-encode the rest of the path.
         let path = title.replacingOccurrences(of: " ", with: "_")
         guard let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let url = URL(string: "https://\(lang).wikipedia.org/api/rest_v1/page/summary/\(encoded)")
         else { return nil }
-        var req = URLRequest(url: url, timeoutInterval: 15)
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.setValue("RoonSage/2.0 ( https://github.com/georgemvp/roonsage )", forHTTPHeaderField: "User-Agent")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
@@ -39,6 +46,12 @@ public actor WikipediaClient {
         else { return nil }
         // Disambiguation / list pages have no real editorial body.
         if let type = json["type"] as? String, type != "standard" { return nil }
-        return (json["extract"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let text = (json["extract"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            return nil
+        }
+        let desktopURL = ((json["content_urls"] as? [String: Any])?["desktop"] as? [String: Any])?["page"] as? String
+        let fallbackURL = "https://\(lang).wikipedia.org/wiki/\(encoded)"
+        let pageURL = (desktopURL?.hasPrefix("https://") == true) ? desktopURL : fallbackURL
+        return Summary(text: text, lang: lang, url: pageURL)
     }
 }

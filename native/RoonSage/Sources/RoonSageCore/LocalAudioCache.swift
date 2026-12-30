@@ -270,8 +270,7 @@ public enum LocalAudioCache {
         guard fm.fileExists(atPath: bare.path) else { return nil }
         guard let ext = fileExtension(ofFileAt: bare) else { return bare }
         let renamed = dir.appendingPathComponent("\(base).\(ext)")
-        do { try fm.moveItem(at: bare, to: renamed); return renamed }
-        catch { return bare }
+        do { try fm.moveItem(at: bare, to: renamed); return renamed } catch { return bare }
     }
 
     /// Where to write `data` for `base`: with the extension its header calls for.

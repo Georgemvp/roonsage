@@ -15,8 +15,21 @@ permissions:
   contents: write
 
 jobs:
+  # A tag can sit on a commit that never went through a pull request, so the tests run here too.
+  test:
+    name: swift test
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - run: cd native/RoonProtocol && swift test
+      - env:
+          ROONSAGE_CLAP_CPU_ONLY: "1"
+        run: cd native/RoonSage && swift test
+
   build:
     name: Build Analyzer DMG
+    needs: test
     runs-on: macos-15
     timeout-minutes: 60
     env:

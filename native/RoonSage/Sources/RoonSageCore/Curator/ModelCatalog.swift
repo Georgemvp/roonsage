@@ -32,6 +32,9 @@ public enum ModelCatalog {
     }
 
     public static let entries: [Entry] = [
+        // Apple Intelligence (on-device, free)
+        Entry(provider: "apple intelligence", model: "on-device", label: "Apple Intelligence (On-Device)", context: 4_096,
+              inputCostPerMillion: 0.0, outputCostPerMillion: 0.0, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false),
         // Anthropic
         Entry(provider: "anthropic", model: "claude-opus-5-5", label: "Claude Opus 5.5", context: 1_000_000,
               inputCostPerMillion: 4.00, outputCostPerMillion: 20.00, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false),
@@ -92,6 +95,12 @@ public enum ModelCatalog {
         guard provider == .custom, let host = url?.host()?.lowercased() else { return provider.rawValue.lowercased() }
         let known = ["mistral.ai": "mistral", "openai.com": "openai", "googleapis.com": "gemini"]
         return known.first { host == $0.key || host.hasSuffix("." + $0.key) }?.value ?? "custom"
+    }
+
+    /// The model to ask when `config`'s model thinks without end; nil when there is no need or no known choice.
+    static func withoutReasoning(_ config: LLMConfig) -> String? {
+        guard reasoningEffort(model: config.effectiveModel) != nil, vendor(of: config) == "mistral" else { return nil }
+        return "mistral-small-latest"
     }
 
     static func reasoningEffort(model: String) -> String? {

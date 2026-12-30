@@ -44,6 +44,7 @@ This builds the image from source. To use the published image instead, replace `
 | `ROONSAGE_SHARE_TOKEN` | *(auto)* | Optional fixed access token |
 | `ROONSAGE_LLM_API_KEY` | *(none)* | Optional AI provider API key |
 | `ROONSAGE_PLEX_TOKEN` | *(none)* | Optional Plex token (when using `plex_roon`) |
+| `TZ` | `UTC` | Time zone of the container, for example `Europe/Amsterdam`. Schedules have their own zone; the hours and days in your listening numbers and Your Year follow this one |
 | `ROONSAGE_AUTO_START` | `true` | Automatically start the analysis pipeline on launch |
 
 ## Optional: Enable CLAP Sonic Search (ONNX Runtime)

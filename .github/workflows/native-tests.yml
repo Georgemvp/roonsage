@@ -49,6 +49,28 @@ jobs:
       - name: Localization keys
         run: native/scripts/check-localization.sh --strict
 
+  # The web page in a real browser, against made-up answers. Needs no Mac.
+  web:
+    name: web page in the browser
+    # Playwright 1.59 has no browser for Ubuntu 26.04, which ubuntu-latest is now.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: native/webtests
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: native/webtests/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+
   test:
     name: swift test + release build
     # Intel runner: hosted macOS arm64 runners hit capacity limits in Dec 2026

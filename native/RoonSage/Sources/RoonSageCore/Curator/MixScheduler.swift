@@ -135,6 +135,9 @@ public actor MixScheduler {
         var spent = 0.0
 
         do {
+            if askAI == nil, !LLMConfigStore.isEnabled(for: .scheduled) {
+                throw LLMError.featureDisabled("mix")
+            }
             // Before asking the AI: without Plex OR a Roon M3U8 folder, the answer could not be saved anywhere.
             var previous: [String] = []
             if let plexClient {

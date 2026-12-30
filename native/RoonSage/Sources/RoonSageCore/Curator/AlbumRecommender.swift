@@ -86,9 +86,11 @@ public enum AlbumRecommender {
         llmConfig: LLMConfig = LLMConfigStore.load(),
         askAI: SmartMixGenerator.AskAI? = nil
     ) async throws -> [AlbumSummary] {
-        guard askAI != nil || llmConfig.provider == .ollama || !llmConfig.apiKey.isEmpty else { throw MixError.aiNotConfigured }
+        guard askAI != nil || LLMConfigStore.isEnabled(for: .album) else { throw LLMError.featureDisabled("album") }
+        let effectiveConfig = LLMConfigStore.resolve(for: .album, base: llmConfig) ?? llmConfig
+        guard askAI != nil || effectiveConfig.isConfigured else { throw MixError.aiNotConfigured }
         let ask = askAI ?? { system, user, maxTokens in
-            try await LLMClient.shared.completeWithUsage(system: system, user: user, config: llmConfig, jsonMode: true,
+            try await LLMClient.shared.completeWithUsage(system: system, user: user, config: effectiveConfig, jsonMode: true,
                                                          temperature: 0.4, maxTokens: maxTokens, timeout: 180, purpose: .album)
         }
         let all = await preview(database: database, genres: genres, decades: decades, limit: .max)
@@ -122,7 +124,7 @@ public enum AlbumRecommender {
         let numbered = pool.enumerated().map { idx, a -> String in
             "\(idx + 1). \(a.artist) - \(a.album)\(a.year.map { " (\($0))" } ?? "") [\(a.genres.joined(separator: ", "))]"
         }.joined(separator: "\n")
-        let dutch = SmartMixGenerator.playlistLanguage.lowercased() == "dutch"
+        let dutch = SmartMixGenerator.isDutch
         let system = """
         You recommend albums from the listener's own library, strictly from the numbered list. Return JSON:
         {"picks": [{"n": 1, "artist": "...", "reason": "..."}]}. Pick the \(count) albums that fit the request best, \

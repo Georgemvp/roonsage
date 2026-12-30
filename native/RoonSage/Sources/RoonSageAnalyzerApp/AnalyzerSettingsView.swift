@@ -1,6 +1,6 @@
 import AppKit
 import RoonSageCore
-import RoonSageUI
+import RoonSageLocalization
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -23,6 +23,21 @@ struct AnalyzerSettingsView: View {
     @State private var weatherLatText = "52.37"
     @State private var weatherLonText = "4.90"
     @State private var unifiedSaved = false
+    @State private var enrichMode: EnrichmentConfig.Mode = .onDemand
+    @State private var enrichScope: EnrichmentConfig.Scope = .all
+    @State private var enrichTTLDays = 0
+    @State private var enrichWikipedia = true
+    @State private var enrichMusicBrainz = true
+    @State private var enrichDiscogs = false
+    @State private var enrichLastfm = false
+    @State private var enrichDeezer = true
+    @State private var enrichAudioDB = true
+    @State private var enrichGenius = false
+    @State private var geniusToken = ""
+    @State private var audioDBKey = ""
+    @State private var enrichStoragePath = ""
+    @State private var enrichStorageError: String?
+    @State private var enrichSpaceSummary = ""
 
     // Plex
     @State private var plexPinCode: String?
@@ -38,6 +53,7 @@ struct AnalyzerSettingsView: View {
     @State private var llmTestStatus: String?
     @State private var llmTestOK = false
     @State private var isTestingLLM = false
+    @State private var llmFeatures: [LLMFeature: LLMFeatureSetting] = [:]
 
     // ListenBrainz / Discogs / Last.fm
     @State private var lbToken = ""
@@ -380,6 +396,56 @@ struct AnalyzerSettingsView: View {
             }
         }
 
+        Section(LS("analyzer.llm.featuresTitle")) {
+            Text(LS("analyzer.llm.featuresIntro"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ForEach(LLMFeature.allCases, id: \.rawValue) { feature in
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(featureTitle(feature), isOn: Binding(
+                        get: { llmFeatures[feature]?.enabled ?? true },
+                        set: { value in
+                            var s = llmFeatures[feature] ?? LLMFeatureSetting()
+                            s.enabled = value
+                            llmFeatures[feature] = s
+                            saveLLMFeatures()
+                        }
+                    ))
+                    Text(featureHelp(feature))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Picker("", selection: Binding(
+                            get: { llmFeatures[feature]?.provider ?? "" },
+                            set: { value in
+                                var s = llmFeatures[feature] ?? LLMFeatureSetting()
+                                s.provider = value
+                                llmFeatures[feature] = s
+                                saveLLMFeatures()
+                            }
+                        )) {
+                            Text(LS("analyzer.llm.inherit")).tag("")
+                            ForEach(LLMConfig.Provider.allCases, id: \.rawValue) { prov in
+                                Text(prov.rawValue).tag(prov.rawValue)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 140)
+                        TextField(LS("analyzer.llm.modelPlaceholder"), text: Binding(
+                            get: { llmFeatures[feature]?.model ?? "" },
+                            set: { value in
+                                var s = llmFeatures[feature] ?? LLMFeatureSetting()
+                                s.model = value
+                                llmFeatures[feature] = s
+                                saveLLMFeatures()
+                            }
+                        ))
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+
         Section("ListenBrainz") {
             HStack {
                 SecureField(LS("settings.listenbrainzToken"), text: $lbToken)
@@ -465,6 +531,84 @@ struct AnalyzerSettingsView: View {
                     Task { try? await Task.sleep(for: .seconds(2)); discogsSaved = false }
                 }
             }
+        }
+
+        Section(LS("analyzer.enrichment.title")) {
+            Picker(LS("analyzer.enrichment.mode"), selection: $enrichMode) {
+                Text(LS("analyzer.enrichment.off")).tag(EnrichmentConfig.Mode.off)
+                Text(LS("analyzer.enrichment.onDemand")).tag(EnrichmentConfig.Mode.onDemand)
+                Text(LS("analyzer.enrichment.background")).tag(EnrichmentConfig.Mode.background)
+            }
+            Picker(LS("analyzer.enrichment.scope"), selection: $enrichScope) {
+                Text(LS("analyzer.enrichment.scopeAll")).tag(EnrichmentConfig.Scope.all)
+                Text(LS("analyzer.enrichment.scopeFavorites")).tag(EnrichmentConfig.Scope.favorites)
+            }
+            Picker(LS("analyzer.enrichment.ttl"), selection: $enrichTTLDays) {
+                Text(LS("analyzer.enrichment.ttlUnlimited")).tag(0)
+                Text(LS("analyzer.enrichment.ttl90")).tag(90)
+                Text(LS("analyzer.enrichment.ttl365")).tag(365)
+            }
+            Toggle("Wikipedia", isOn: $enrichWikipedia)
+            Toggle("MusicBrainz", isOn: $enrichMusicBrainz)
+            Toggle("Deezer", isOn: $enrichDeezer)
+            Toggle("TheAudioDB", isOn: $enrichAudioDB)
+            Toggle("Discogs", isOn: $enrichDiscogs)
+            Toggle("Genius", isOn: $enrichGenius)
+            Toggle("Last.fm (Pro)", isOn: $enrichLastfm)
+            HStack {
+                SecureField(LS("analyzer.enrichment.geniusToken"), text: $geniusToken)
+                Button(LS("settings.save")) {
+                    let t = geniusToken.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if t.isEmpty { KeychainStore.delete(key: "genius_token") } else { KeychainStore.save(key: "genius_token", value: t) }
+                    saveEnrichment()
+                }
+            }
+            HStack {
+                SecureField(LS("analyzer.enrichment.audiodbKey"), text: $audioDBKey)
+                Button(LS("settings.save")) {
+                    let k = audioDBKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if k.isEmpty { KeychainStore.delete(key: "audiodb_api_key") } else { KeychainStore.save(key: "audiodb_api_key", value: k) }
+                    saveEnrichment()
+                }
+            }
+            if !enrichSpaceSummary.isEmpty {
+                LabeledContent(LS("analyzer.enrichment.spaceUsed"), value: enrichSpaceSummary)
+            }
+            HStack {
+                TextField(LS("analyzer.enrichment.storageHint"), text: $enrichStoragePath)
+                Button(LS("analyzer.enrichment.chooseFolder")) {
+                    let panel = NSOpenPanel()
+                    panel.canChooseFiles = false
+                    panel.canChooseDirectories = true
+                    panel.canCreateDirectories = true
+                    if panel.runModal() == .OK, let url = panel.url {
+                        enrichStoragePath = url.path
+                    }
+                }
+                Button(LS("settings.save")) {
+                    Task { await applyEnrichmentStorage() }
+                }
+                if !enrichStoragePath.isEmpty {
+                    Button(LS("analyzer.enrichment.useDefault")) {
+                        enrichStoragePath = ""
+                        Task { await applyEnrichmentStorage() }
+                    }
+                }
+            }
+            if let err = enrichStorageError {
+                Text(err).font(.caption).foregroundStyle(.red)
+            }
+            Text(LS("analyzer.enrichment.help")).font(.caption).foregroundStyle(.secondary)
+            .onChange(of: enrichMode) { _, _ in saveEnrichment() }
+            .onChange(of: enrichScope) { _, _ in saveEnrichment() }
+            .onChange(of: enrichTTLDays) { _, _ in saveEnrichment() }
+            .onChange(of: enrichWikipedia) { _, _ in saveEnrichment() }
+            .onChange(of: enrichMusicBrainz) { _, _ in saveEnrichment() }
+            .onChange(of: enrichDiscogs) { _, _ in saveEnrichment() }
+            .onChange(of: enrichLastfm) { _, _ in saveEnrichment() }
+            .onChange(of: enrichDeezer) { _, _ in saveEnrichment() }
+            .onChange(of: enrichAudioDB) { _, _ in saveEnrichment() }
+            .onChange(of: enrichGenius) { _, _ in saveEnrichment() }
         }
 
         Section(LS("analyzer.settings.dataset")) {
@@ -643,6 +787,7 @@ struct AnalyzerSettingsView: View {
         llmBaseURL = cfg.baseURL
         llmModel = cfg.model
         llmApiKey = cfg.apiKey
+        llmFeatures = LLMConfigStore.loadFeatureSettings()
         dwEnabled = client.discoverWeeklyEnabled
         dwInterval = client.discoverWeeklyIntervalDays
         dwCount = client.discoverWeeklyTrackCount
@@ -653,12 +798,98 @@ struct AnalyzerSettingsView: View {
         discCooldown = client.discoveryRejectionCooldownDays
         let webPort = UserDefaults.standard.integer(forKey: "unified_web_port")
         unifiedWebPortText = webPort > 0 ? String(webPort) : ""
-        playlistLanguage = SmartMixGenerator.playlistLanguage
+        playlistLanguage = SmartMixGenerator.playlistLanguage.lowercased()
         roonPlaylistDir = RoonM3U8Exporter.playlistDirectory
         listenBrainzUser = UserDefaults.standard.string(forKey: "listenbrainz_user") ?? ""
         weatherEnabled = WeatherService.isEnabled
         weatherLatText = String(format: "%.2f", WeatherService.latitude)
         weatherLonText = String(format: "%.2f", WeatherService.longitude)
+        let enrich = EnrichmentConfig.load()
+        enrichMode = enrich.mode
+        enrichScope = enrich.scope
+        enrichTTLDays = enrich.ttlDays
+        enrichWikipedia = enrich.wikipediaEnabled
+        enrichMusicBrainz = enrich.musicBrainzEnabled
+        enrichDiscogs = enrich.discogsEnabled
+        enrichLastfm = enrich.lastfmEnabled
+        enrichDeezer = enrich.deezerEnabled
+        enrichAudioDB = enrich.audioDBEnabled
+        enrichGenius = enrich.geniusEnabled
+        geniusToken = KeychainStore.load(key: "genius_token") ?? ""
+        audioDBKey = KeychainStore.load(key: "audiodb_api_key") ?? ""
+        enrichStoragePath = enrich.storagePath
+        Task { await refreshEnrichmentSpace() }
+    }
+
+    private func refreshEnrichmentSpace() async {
+        guard let db = client.database else { return }
+        let s = await db.enrichmentSummaryCounts()
+        let size = ByteCountFormatter.string(fromByteCount: s.dataBytes, countStyle: .file)
+        enrichSpaceSummary = String(format: LS("analyzer.enrichment.spaceSummary"), size, s.artists, s.albums, s.songs)
+    }
+
+    private func saveEnrichment() {
+        EnrichmentConfig.save(EnrichmentConfig(
+            mode: enrichMode,
+            scope: enrichScope,
+            ttlDays: enrichTTLDays,
+            wikipediaEnabled: enrichWikipedia,
+            musicBrainzEnabled: enrichMusicBrainz,
+            discogsEnabled: enrichDiscogs,
+            lastfmEnabled: enrichLastfm,
+            deezerEnabled: enrichDeezer,
+            audioDBEnabled: enrichAudioDB,
+            geniusEnabled: enrichGenius,
+            storagePath: EnrichmentConfig.load().storagePath
+        ))
+    }
+
+    private func applyEnrichmentStorage() async {
+        let trimmed = enrichStoragePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = EnrichmentConfig.load().storagePath
+        guard trimmed != current else { return }
+        do {
+            _ = try await EnrichmentStore.shared.validateAndPrepare(rawPath: trimmed)
+            if let db = client.database {
+                _ = try await EnrichmentStore.shared.migrate(from: current, to: trimmed, libraryDB: db)
+            }
+            var updated = EnrichmentConfig.load()
+            updated.storagePath = trimmed
+            EnrichmentConfig.save(updated)
+            enrichStoragePath = trimmed
+            enrichStorageError = nil
+            await refreshEnrichmentSpace()
+            await client.unifiedRouter?.clearHostCache()
+        } catch {
+            enrichStorageError = error.localizedDescription
+        }
+    }
+
+    private func saveLLMFeatures() {
+        LLMConfigStore.saveFeatureSettings(llmFeatures)
+        Task { await client.unifiedRouter?.clearHostCache() }
+    }
+
+    private func featureTitle(_ feature: LLMFeature) -> String {
+        switch feature {
+        case .mix: LS("analyzer.llm.feature.mix.title")
+        case .host: LS("analyzer.llm.feature.host.title")
+        case .prompt: LS("analyzer.llm.feature.prompt.title")
+        case .album: LS("analyzer.llm.feature.album.title")
+        case .discovery: LS("analyzer.llm.feature.discovery.title")
+        case .chat: LS("analyzer.llm.feature.chat.title")
+        }
+    }
+
+    private func featureHelp(_ feature: LLMFeature) -> String {
+        switch feature {
+        case .mix: LS("analyzer.llm.feature.mix.help")
+        case .host: LS("analyzer.llm.feature.host.help")
+        case .prompt: LS("analyzer.llm.feature.prompt.help")
+        case .album: LS("analyzer.llm.feature.album.help")
+        case .discovery: LS("analyzer.llm.feature.discovery.help")
+        case .chat: LS("analyzer.llm.feature.chat.help")
+        }
     }
 
     private func lfStartAuth() async {

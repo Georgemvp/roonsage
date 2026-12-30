@@ -14,6 +14,7 @@ public enum SmartMixGenerator {
     public static let tasteWeight = 1.2
     public static let waveAmplitude = 0.12
     public static let oversampleFactor = 1.4
+    static let clapMoodNames = ["danceable", "aggressive", "happy", "party", "relaxed", "sad"]
 
     public struct GenerateRequest: Sendable, Codable {
         public var prompt: String?
@@ -35,6 +36,7 @@ public enum SmartMixGenerator {
         public var useWeather: Bool?
         public var energyArc: String?
         public var discovery: Bool?
+        public var adventurousness: Double?
         public var genreHint: Bool?
         public var keepKeys: [String]?
         public var leaveOutKeys: [String]?
@@ -54,7 +56,7 @@ public enum SmartMixGenerator {
             momentWeekday: Int? = nil, momentDaypart: String? = nil,
             momentAuto: Bool? = false, momentTitle: Bool? = true,
             useWeather: Bool? = true, energyArc: String? = "auto",
-            discovery: Bool? = false, genreHint: Bool? = false,
+            discovery: Bool? = false, adventurousness: Double? = nil, genreHint: Bool? = false,
             keepKeys: [String]? = nil, leaveOutKeys: [String]? = nil,
             scheduleID: String? = nil, scheduleName: String? = nil,
             saveToHistory: Bool? = true
@@ -68,14 +70,14 @@ public enum SmartMixGenerator {
             self.momentWeekday = momentWeekday; self.momentDaypart = momentDaypart
             self.momentAuto = momentAuto; self.momentTitle = momentTitle
             self.useWeather = useWeather; self.energyArc = energyArc
-            self.discovery = discovery; self.genreHint = genreHint
+            self.discovery = discovery; self.adventurousness = adventurousness; self.genreHint = genreHint
             self.keepKeys = keepKeys; self.leaveOutKeys = leaveOutKeys
             self.scheduleID = scheduleID; self.scheduleName = scheduleName
             self.saveToHistory = saveToHistory
         }
 
         enum CodingKeys: String, CodingKey {
-            case prompt, genres, decades, artists, seasonal, discovery
+            case prompt, genres, decades, artists, seasonal, discovery, adventurousness
             case seedTrackID = "seed_track_key"
             case excludeArtists = "exclude_artists"
             case includeUntagged = "include_untagged"
@@ -103,7 +105,7 @@ public enum SmartMixGenerator {
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             func get<T: Decodable>(_ type: T.Type, _ key: CodingKeys) -> T? {
-                (try? c.decodeIfPresent(type, forKey: key)) ?? nil
+                (try? c.decodeIfPresent(type, forKey: key))
             }
             self.init(
                 prompt: get(String.self, .prompt), seedTrackID: get(String.self, .seedTrackID),
@@ -117,7 +119,8 @@ public enum SmartMixGenerator {
                 momentWeekday: get(Int.self, .momentWeekday), momentDaypart: get(String.self, .momentDaypart),
                 momentAuto: get(Bool.self, .momentAuto), momentTitle: get(Bool.self, .momentTitle),
                 useWeather: get(Bool.self, .useWeather), energyArc: get(String.self, .energyArc),
-                discovery: get(Bool.self, .discovery), genreHint: get(Bool.self, .genreHint),
+                discovery: get(Bool.self, .discovery), adventurousness: get(Double.self, .adventurousness),
+                genreHint: get(Bool.self, .genreHint),
                 keepKeys: get([String].self, .keepKeys), leaveOutKeys: get([String].self, .leaveOutKeys),
                 scheduleID: get(String.self, .scheduleID), scheduleName: get(String.self, .scheduleName),
                 saveToHistory: get(Bool.self, .saveToHistory)
@@ -165,6 +168,9 @@ public enum SmartMixGenerator {
         public let discoveryIDs: [String]?
     }
 
+    /// The stored value is "dutch" or "Dutch", depending on whether the setting was ever saved.
+    public static var isDutch: Bool { playlistLanguage.lowercased() == "dutch" }
+
     public static var playlistLanguage: String {
         get {
             UserDefaults.standard.string(forKey: "playlist_language")
@@ -194,17 +200,22 @@ public enum SmartMixGenerator {
         let started = Date()
         let trace = MixTrace(started: started)
         do {
-            guard askAI != nil || llmConfig.provider == .ollama || !llmConfig.apiKey.isEmpty else {
+            let purpose: LLMUsage.Purpose = request.scheduleID == nil ? .mix : .scheduled
+            guard askAI != nil || LLMConfigStore.isEnabled(for: purpose) else {
+                throw LLMError.featureDisabled("mix")
+            }
+            let effectiveConfig = LLMConfigStore.resolve(for: purpose, base: llmConfig) ?? llmConfig
+            guard askAI != nil || effectiveConfig.isConfigured else {
                 throw MixError.aiNotConfigured
             }
             return try await build(
                 request: request, database: database, tasteModel: tasteModel, discoveryEngine: discoveryEngine,
-                runLog: runLog, llmConfig: llmConfig, textEmbed: textEmbed,
+                runLog: runLog, llmConfig: effectiveConfig, textEmbed: textEmbed,
                 askAI: askAI ?? { system, user, maxTokens in
                     try await LLMClient.shared.completeWithUsage(
-                        system: system, user: user, config: llmConfig, jsonMode: true,
+                        system: system, user: user, config: effectiveConfig, jsonMode: true,
                         temperature: 0.4, maxTokens: maxTokens, timeout: 300,
-                        purpose: request.scheduleID == nil ? .mix : .scheduled
+                        purpose: purpose
                     )
                 },
                 runID: runID, started: started, trace: trace, emit: emit
@@ -261,7 +272,7 @@ public enum SmartMixGenerator {
         let wantCount = max(5, min(100, request.trackCount ?? 25))
         let maxAI = min(MixSelection.candidateLimit(config: llmConfig),
                         max(100, min(maxCandidates, request.maxTracksToAI ?? maxCandidates)))
-        let isDutch = playlistLanguage.lowercased() == "dutch"
+        let isDutch = Self.isDutch
         let isTest = request.test ?? false
         let isScheduled = request.scheduleID != nil
         let saveHistory = (request.saveToHistory ?? true) && !isTest
@@ -293,9 +304,18 @@ public enum SmartMixGenerator {
         if !MixSelection.asksForOuttakes(request.prompt ?? "") {
             library = library.filter { keepSet.contains($0.id) || $0.id == seedID || !TrackIdentity.looksLikeOuttake(title: $0.title) }
         }
+        if !MixSelection.asksForRemixes(prompt) {
+            library = library.filter { keepSet.contains($0.id) || $0.id == seedID || !TrackIdentity.looksLikeRemix(title: $0.title) }
+        }
         let banned = Set(await database.bannedTrackIDs(for: request.scheduleID).map(canonical))
         let avoid = Set((request.leaveOutKeys ?? []).map(canonical)).union(banned).subtracting(keepSet)
         let genresByID = await database.trackGenresMap()
+        if HolidayFilter.isEnabled, !HolidayFilter.isInSeason(date: started), !HolidayFilter.promptAsksForHoliday(prompt) {
+            library = library.filter { t in
+                keepSet.contains(t.id) || t.id == seedID
+                    || !HolidayFilter.looksLikeHoliday(title: t.title, album: t.album, genres: Array(genresByID[t.id] ?? []))
+            }
+        }
         let moodsByID = await database.plexMoodsByTrackID()
         var lbBonuses: [String: Double] = [:]
         for (id, bonus) in await database.listenBrainzRecBonuses() {
@@ -323,7 +343,7 @@ public enum SmartMixGenerator {
         let seasonText = DutchSeasons.context(for: targetDay, mode: seasonalMode)
         let daypartText = Dayparts.context(weekday: resolvedMoment.weekday, daypart: resolvedMoment.daypart)
         var weatherText = ""
-        if (request.useWeather ?? true), WeatherService.isEnabled {
+        if request.useWeather ?? true, WeatherService.isEnabled {
             if let dp = resolvedMoment.daypart, let def = Dayparts.definitions[dp] {
                 weatherText = await WeatherService.shared.forMoment(
                     day: targetDay, startHour: def.startHour, endHour: def.endHour,
@@ -341,7 +361,8 @@ public enum SmartMixGenerator {
         var brief = MixBrief()
         if request.discovery != true, !context.isEmpty {
             emit("progress", ["step": "fetching", "message": isDutch ? "Je wens begrijpen..." : "Understanding your request..."])
-            let moodNames = await database.allMoodNames().map(\.mood)
+            let plexMoodNames = await database.allMoodNames().map(\.mood)
+            let moodNames = plexMoodNames.isEmpty ? Self.clapMoodNames : plexMoodNames
             let genreNames = await database.topGenres(limit: 80).map(\.genre)
             do {
                 let reply = try await askAI(MixBrief.systemPrompt(moods: moodNames, genres: genreNames), "Request: \(context)", 1500)
@@ -356,7 +377,16 @@ public enum SmartMixGenerator {
                               "artists_named": brief.artists.count, "genres": brief.genres])
 
         // 3. Discovery corner, or everything that fits the chosen filters
-        var pool = library.filter { !avoid.contains($0.id) }
+        let keepSongs = Set(library.lazy.filter { keepSet.contains($0.id) || $0.id == seedID }.map {
+            VarietyEngine.songKey(artist: $0.artist, title: $0.title)
+        })
+        let avoidSongs = Set(library.lazy.filter { avoid.contains($0.id) }.map {
+            VarietyEngine.songKey(artist: $0.artist, title: $0.title)
+        }).subtracting(keepSongs)
+        var pool = library.filter {
+            keepSet.contains($0.id) || $0.id == seedID
+                || (!avoid.contains($0.id) && !avoidSongs.contains(VarietyEngine.songKey(artist: $0.artist, title: $0.title)))
+        }
         let namedArtists = Set((request.artists ?? []).map { TrackIdentity.normalisedPrimaryArtist($0) })
         let artistsAreFilter = !namedArtists.isEmpty
         let wantedGenres = Set((request.genres ?? []).map { $0.lowercased() })
@@ -412,11 +442,25 @@ public enum SmartMixGenerator {
             avoid: avoid.union(keepSet), needed: wantCount * 8
         )
         if !artistsAreFilter { pool = pool.filter { !skipSongs.contains($0.id) } }
-        // Played in the last two weeks: leave it out while enough others remain.
-        let recentlyHeard = Set(listens.lazy.filter { $0.timestamp >= started.timeIntervalSince1970 - 14 * 86_400 }
-            .compactMap(\.trackID).map(canonical))
-        let fresh = pool.filter { !recentlyHeard.contains($0.id) || keepSet.contains($0.id) }
+        // Played in the last two weeks: leave it out while enough others remain (by id or song key).
+        let recentListens = listens.filter { $0.timestamp >= started.timeIntervalSince1970 - 14 * 86_400 }
+        let recentlyHeard = Set(recentListens.compactMap(\.trackID).map(canonical))
+        let recentlyHeardSongs = Set(recentListens.map { VarietyEngine.songKey(artist: $0.artist, title: $0.title) })
+        let fresh = pool.filter {
+            keepSet.contains($0.id) || $0.id == seedID
+                || (!recentlyHeard.contains($0.id) && !recentlyHeardSongs.contains(VarietyEngine.songKey(artist: $0.artist, title: $0.title)))
+        }
         if fresh.count >= wantCount * 8 { pool = fresh }
+        if isScheduled, !artistsAreFilter {
+            let cooldownArtists = VarietyEngine.recentArtists(from: recentRefs, withinHours: 24)
+            if !cooldownArtists.isEmpty {
+                let cooled = pool.filter {
+                    keepSet.contains($0.id) || $0.id == seedID
+                        || cooldownArtists.isDisjoint(with: TrackIdentity.creditedArtists($0.artist))
+                }
+                if cooled.count >= wantCount * 8 { pool = cooled }
+            }
+        }
         let artistPens = VarietyEngine.artistPenalties(pool: pool, recent: recentRefs)
 
         var sound: [String: Double] = [:]
@@ -432,6 +476,8 @@ public enum SmartMixGenerator {
         let fittingArtists = Set(brief.artists.map { TrackIdentity.normalisedPrimaryArtist($0) }).union(namedArtists)
         let briefGenres = Set(brief.genres.map { $0.lowercased() })
         let wantedMoods = Set(brief.moods)
+        let moodCal = Self.buildMoodCalibration(from: library)
+        let clapTargets = Self.clapMoodTargets(for: wantedMoods)
 
         var scores: [String: Double] = [:]
         for t in pool {
@@ -439,8 +485,23 @@ public enum SmartMixGenerator {
             if fittingArtists.contains(TrackIdentity.normalisedPrimaryArtist(t.artist)) { s += 2.0 }
             if !wantedGenres.isEmpty, !genresAreFilter, hasGenre(t, wantedGenres) { s += 2.0 }
             if !briefGenres.isEmpty, hasGenre(t, briefGenres) { s += 1.0 }
-            if let ms = moodsByID[t.id], !wantedMoods.isEmpty {
-                s += min(3, Double(ms.intersection(wantedMoods).count)) * 0.6
+            if let ms = moodsByID[t.id], !ms.isEmpty {
+                if !wantedMoods.isEmpty {
+                    s += min(3, Double(ms.intersection(wantedMoods).count)) * 0.6
+                }
+            } else if !clapTargets.moods.isEmpty {
+                let fm = t.floatMoods
+                var matches = 0
+                for m in clapTargets.moods {
+                    let hit = moodCal.map { cal in
+                        fm[m].map { cal.calibratedScore(m, $0) >= 0.5 } ?? false
+                    } ?? ((fm[m] ?? 0) >= 0.35)
+                    if hit { matches += 1 }
+                }
+                if matches > 0 { s += min(2.0, Double(matches)) * 0.6 }
+            }
+            if clapTargets.valenceSign != 0, let val = t.attributes["valence"] {
+                s += Double(clapTargets.valenceSign) * (val - 0.5) * 0.8
             }
             if let rank = tasteRanks[t.id] {
                 // Plateau top 20% so taste keeps out misfits without narrowing every mix to the same hits
@@ -509,10 +570,13 @@ public enum SmartMixGenerator {
         // 5. The AI chooses
         emit("progress", ["step": "ai_working", "message": isDutch ? "Nummers kiezen met AI..." : "Selecting tracks with AI..."])
         var quota: [String: Int]?
-        if isScheduled, request.discovery != true, !artistsAreFilter {
-            quota = ListenerBalance.quotas(
-                count: wantCount, shares: ListenerBalance.sampleShares(
-                    ownMix: hist.ownMix, outcomes: RunInsightsEngine.groupOutcomes(store: runLog)))
+        if request.discovery != true, !artistsAreFilter, isScheduled || request.adventurousness != nil {
+            var shares = ListenerBalance.sampleShares(
+                ownMix: hist.ownMix, outcomes: RunInsightsEngine.groupOutcomes(store: runLog))
+            if let adv = request.adventurousness {
+                shares = ListenerBalance.adjustShares(shares, adventurousness: adv)
+            }
+            quota = ListenerBalance.quotas(count: wantCount, shares: shares)
         }
         let toPick = wantCount - min(pinnedTracks.count, wantCount - 1)
         let oversample = max(toPick + 3, Int((Double(toPick) * oversampleFactor).rounded(.up)))
@@ -542,16 +606,19 @@ public enum SmartMixGenerator {
             parts.append("The listener keeps these tracks. Do not pick them again; choose what sits well next to them:\n"
                 + pinnedTracks.map { "- \($0.artist) - \($0.title)" }.joined(separator: "\n"))
         }
-        parts.append("Candidates:\n" + candidateLines(candidates, moods: moodsByID, groups: groupByID))
+        parts.append("Candidates:\n" + candidateLines(candidates, moods: moodsByID, groups: groupByID, moodCalibration: moodCal))
         let system = curatorPrompt(picks: oversample, onePerArtist: !artistsAreFilter, dutch: isDutch)
         let user = parts.joined(separator: "\n\n")
+
+        // Thinking grows with the number of picks; other models only need room for the answer.
+        let room = ModelCatalog.reasoningEffort(model: llmConfig.effectiveModel) == nil ? 8192 : min(max(8192, oversample * 600), 40_000)
 
         var best = MixSelection.Outcome()
         var received = 0
         for attempt in 1...2 {
             let reply: LLMClient.CompletionWithUsage
             do {
-                reply = try await askAI(system, user, 8192)
+                reply = try await askAI(system, user, room)
             } catch {
                 throw MixError.aiFailed(error.localizedDescription)
             }
@@ -591,8 +658,35 @@ public enum SmartMixGenerator {
 
         // 7. Flow ordering + 50% wave / smooth A/B on scheduled runs
         let useWave = isScheduled && Bool.random()
-        let ordered = Self.orderByFlow(tracks: best.tracks, arc: arc, waveAmplitude: useWave ? waveAmplitude : 0)
-        trace.stage("flow", ["arc": arc, "shape": useWave ? "wave" : "smooth"])
+        var flowVectors: [String: [Float]] = [:]
+        if let matrix {
+            let idxByKey = matrix.indexByKey()
+            flowVectors.reserveCapacity(best.tracks.count)
+            for t in best.tracks {
+                if let row = idxByKey[t.id] {
+                    flowVectors[t.id] = matrix.vector(at: row)
+                }
+            }
+        }
+        let ordered = Self.orderByFlow(
+            tracks: best.tracks, arc: arc, waveAmplitude: useWave ? waveAmplitude : 0, embeddings: flowVectors
+        )
+        var flowMeta: [String: Any] = ["arc": arc, "shape": useWave ? "wave" : "smooth"]
+        if ordered.count > 1, !flowVectors.isEmpty {
+            let unitFlow = flowVectors.compactMapValues(Self.unitVector)
+            var simSum = 0.0
+            var simPairs = 0
+            for pair in zip(ordered, ordered.dropFirst()) {
+                if let dist = Self.sonicDistance(unitFlow[pair.0.id], unitFlow[pair.1.id]) {
+                    simSum += 1.0 - dist
+                    simPairs += 1
+                }
+            }
+            if simPairs > 0 {
+                flowMeta["sonic_avg_sim"] = ((simSum / Double(simPairs)) * 1000).rounded() / 1000
+            }
+        }
+        trace.stage("flow", flowMeta)
 
         // 8. Title and story, written about the tracks that are really in it
         emit("progress", ["step": "narrative", "message": isDutch ? "Het verhaal schrijven..." : "Writing the story..."])
@@ -691,9 +785,16 @@ public enum SmartMixGenerator {
                 "taste": d.taste as Any? ?? NSNull(), "lb": lbBonuses[d.ratingKey] != nil,
             ]
         }
+        let loggedSchedule: String = {
+            guard let name = request.scheduleName, !name.isEmpty else { return "ui" }
+            if request.momentAuto == true, request.momentTitle != false, let ml = momentLabel {
+                return MixScheduler.momentTitle(name, label: ml)
+            }
+            return name
+        }()
         runLog.write(kind: "runs", record: [
             "run_id": runID,
-            "schedule": request.scheduleName ?? "ui",
+            "schedule": loggedSchedule,
             "schedule_id": request.scheduleID as Any? ?? NSNull(),
             "outcome": "ok",
             "test": isTest,
@@ -735,16 +836,92 @@ public enum SmartMixGenerator {
 
     // MARK: - Prompts
 
+    /// Samples up to `maxSample` tracks deterministically to calibrate raw CLAP mood cosines against the library.
+    static func buildMoodCalibration(from library: [UnifiedTrackMeta], maxSample: Int = 4000) -> MoodCalibration? {
+        let indices = library.indices.filter {
+            if let raw = library[$0].moodsJSON, !raw.isEmpty { return true }
+            return false
+        }
+        guard indices.count >= 8, maxSample > 0 else { return nil }
+        let step = max(1, indices.count / maxSample)
+        var sampled: [[String: Float]] = []
+        sampled.reserveCapacity(min(indices.count, maxSample + 1))
+        for pos in Swift.stride(from: 0, to: indices.count, by: step) {
+            let fm = library[indices[pos]].floatMoods
+            if !fm.isEmpty { sampled.append(fm) }
+        }
+        guard sampled.count >= 8 else { return nil }
+        return MoodCalibration(moodDictionaries: sampled)
+    }
+
+    /// Maps Plex/CLAP mood tags onto the 6 CLAP mood axes plus a coarse valence direction (`+1` bright, `-1` dark, `0` neutral).
+    static func clapMoodTargets(for wantedMoods: Set<String>) -> (moods: Set<String>, valenceSign: Int) {
+        guard !wantedMoods.isEmpty else { return ([], 0) }
+        let lower = Set(wantedMoods.map { $0.lowercased() })
+        let axisMap: [(axis: String, terms: Set<String>)] = [
+            ("relaxed", ["relaxed", "calm/peaceful", "calm", "soothing", "gentle", "soft/quiet", "laid-back/mellow",
+                         "mellow", "delicate", "meditative", "ethereal", "dreamy", "intimate", "ambient", "atmospheric",
+                         "nocturnal", "warm", "smooth", "tender", "reflective", "peaceful", "restrained", "sparse", "languid"]),
+            ("sad", ["sad", "melancholy", "gloomy", "dark", "brooding", "bleak", "somber", "plaintive", "poignant",
+                     "bittersweet", "wistful", "yearning", "nostalgic", "sentimental", "tense/anxious", "ominous",
+                     "weary", "lonely", "heartbreaking"]),
+            ("happy", ["happy", "cheerful", "sunny", "joyous", "playful", "upbeat", "bright", "fun", "carefree",
+                       "amiable/good-natured", "uplifting", "summery", "feel-good", "sweet", "whimsical"]),
+            ("aggressive", ["aggressive", "intense", "fiery", "angry", "hostile", "fierce", "belligerent", "volatile",
+                            "visceral", "explosive", "harsh", "heavy", "rowdy", "raucous", "rebellious", "brash",
+                            "manic", "urgent"]),
+            ("danceable", ["danceable", "groovy", "funky", "pulsing", "kinetic", "driving", "rhythmic", "club", "bouncy"]),
+            ("party", ["party", "celebratory", "festive", "exuberant", "euphoric", "rollicking", "boisterous",
+                       "lively", "rousing", "exciting", "thrilling", "fun"]),
+        ]
+        var targetMoods: Set<String> = []
+        for (axis, terms) in axisMap where !lower.isDisjoint(with: terms) {
+            targetMoods.insert(axis)
+        }
+        let bright: Set<String> = [
+            "happy", "cheerful", "sunny", "joyous", "playful", "upbeat", "bright", "fun",
+            "exuberant", "carefree", "celebratory", "summery", "uplifting", "feel-good", "party",
+        ]
+        let dark: Set<String> = [
+            "sad", "melancholy", "gloomy", "dark", "brooding", "bleak", "somber",
+            "plaintive", "poignant", "tense/anxious", "ominous", "bittersweet", "wistful", "heartbreaking",
+        ]
+        let wantsBright = !lower.isDisjoint(with: bright)
+        let wantsDark = !lower.isDisjoint(with: dark)
+        let valenceSign = (wantsBright && !wantsDark) ? 1 : ((wantsDark && !wantsBright) ? -1 : 0)
+        return (targetMoods, valenceSign)
+    }
+
     /// One numbered line per candidate. The explicit `String` matters: without it Swift picks GRDB's `SQL`
     /// for the interpolation in this module and the AI receives a debug dump instead of the songs.
     static func candidateLines(
-        _ candidates: [UnifiedTrackMeta], moods: [String: Set<String>] = [:], groups: [String: String] = [:]
+        _ candidates: [UnifiedTrackMeta], moods: [String: Set<String>] = [:], groups: [String: String] = [:],
+        moodCalibration: MoodCalibration? = nil
     ) -> String {
         let lines: [String] = candidates.enumerated().map { idx, t -> String in
             var cues: [String] = []
             if let b = t.bpm, b > 0 { cues.append("\(Int(b.rounded()))bpm") }
             if let e = t.energy { cues.append("e\(Int((e * 10).rounded()))") }
-            if let ms = moods[t.id], !ms.isEmpty { cues.append(ms.sorted().prefix(3).joined(separator: "/")) }
+            let attrs = t.attributes
+            if let v = attrs["valence"] {
+                cues.append("v\(Int((min(1, max(0, v)) * 10).rounded()))")
+            }
+            if let ac = attrs["acousticness"] {
+                if ac >= 0.72 { cues.append("acoustic") } else if ac <= 0.15 { cues.append("electronic") }
+            }
+            if let inst = attrs["instrumentalness"], inst >= 0.65 {
+                cues.append("instrumental")
+            }
+            if let ms = moods[t.id], !ms.isEmpty {
+                cues.append(ms.sorted().prefix(3).joined(separator: "/"))
+            } else {
+                let fm = t.floatMoods
+                if !fm.isEmpty {
+                    let cm = moodCalibration?.topMoods(fm, limit: 2, zFloor: 0.6)
+                        ?? MoodCalibration.uncalibratedTopMoods(fm, limit: 2, floor: 0.35)
+                    if !cm.isEmpty { cues.append(cm.joined(separator: "/")) }
+                }
+            }
             if let g = groups[t.id] { cues.append(g) }
             let cueText = cues.isEmpty ? "" : " [\(cues.joined(separator: ", "))]"
             let year = t.year.map { " (\($0))" } ?? ""
@@ -764,7 +941,7 @@ public enum SmartMixGenerator {
         """
         You are a music curator making a playlist from a listener's own library.
         Select ONLY from the numbered candidate list: a track that is not on it is not in the library.
-        Notes in [brackets] are measured from the audio: tempo, energy (e0 calm - e10 intense), moods, and whether \
+        Notes in [brackets] are measured from the audio: tempo, energy (e0 calm - e10 intense), valence (v0 dark/melancholic - v10 bright/joyful), acoustic/electronic/instrumental character, moods, and whether \
         the listener has heard the song before (heard), knows the artist but not the song (artist), or neither (new). \
         Trust them over what you assume from a title.
         The request comes first. Every pick has to fit it; leave out what doesn't, however well known.
@@ -807,14 +984,38 @@ public enum SmartMixGenerator {
         case "high": base = 0.78
         default: base = 0.55
         }
-        let zig = waveAmplitude > 0 ? sin(fraction * .pi * 6.0) * waveAmplitude : 0
+        let zig = waveAmplitude > 0 ? sin(fraction * .pi * 6.0) * sin(fraction * .pi) * waveAmplitude : 0
         return min(1.0, max(0.0, base + zig))
     }
 
+    static func arcPenalty(energy: Double, target: Double) -> Double {
+        let d = abs(energy - target)
+        return d * 2.0 + d * d * 4.0
+    }
+
+    static func unitVector(_ v: [Float]) -> [Float]? {
+        guard !v.isEmpty else { return nil }
+        var sumSq: Float = 0
+        vDSP_svesq(v, 1, &sumSq, vDSP_Length(v.count))
+        let n = sumSq.squareRoot()
+        guard n > 1e-9 else { return nil }
+        let inv = 1.0 / n
+        return v.map { $0 * inv }
+    }
+
+    static func sonicDistance(_ a: [Float]?, _ b: [Float]?) -> Double? {
+        guard let a, let b, !a.isEmpty, a.count == b.count else { return nil }
+        var dot: Float = 0
+        vDSP_dotpr(a, 1, b, 1, &dot, vDSP_Length(a.count))
+        return min(1.0, max(0.0, 1.0 - Double(dot)))
+    }
+
     public static func orderByFlow(
-        tracks: [UnifiedTrackMeta], arc: String, waveAmplitude: Double = 0
+        tracks: [UnifiedTrackMeta], arc: String, waveAmplitude: Double = 0,
+        embeddings: [String: [Float]] = [:]
     ) -> [UnifiedTrackMeta] {
         guard tracks.count > 2, arc != "none" else { return tracks }
+        let unitByID = embeddings.compactMapValues(Self.unitVector)
         var remaining = tracks
         let target0 = targetEnergy(position: 0, arc: arc, waveAmplitude: waveAmplitude)
         let firstIdx = remaining.indices.min {
@@ -826,36 +1027,46 @@ public enum SmartMixGenerator {
             let pos = Double(ordered.count) / Double(max(1, tracks.count - 1))
             let targetE = targetEnergy(position: pos, arc: arc, waveAmplitude: waveAmplitude)
             let prev = ordered.last!
-            let prevArtist = TrackIdentity.normalisedPrimaryArtist(prev.artist)
+            let prevArtists = Set(TrackIdentity.creditedArtists(prev.artist))
+            let prevVec = unitByID[prev.id]
             let bestIdx = remaining.indices.min { i, j in
                 func cost(_ t: UnifiedTrackMeta) -> Double {
-                    var c = abs((t.energy ?? 0.5) - targetE) * 2.0
+                    var c = Self.arcPenalty(energy: t.energy ?? 0.5, target: targetE)
                     c += JourneyEngine.transitionPenalty(prev, t)
-                    if TrackIdentity.normalisedPrimaryArtist(t.artist) == prevArtist { c += 5.0 }
+                    if let d = Self.sonicDistance(prevVec, unitByID[t.id]) {
+                        c += d * sonicWeight
+                    }
+                    if !prevArtists.isDisjoint(with: TrackIdentity.creditedArtists(t.artist)) { c += 5.0 }
                     return c
                 }
                 return cost(remaining[i]) < cost(remaining[j])
             } ?? 0
             ordered.append(remaining.remove(at: bestIdx))
         }
-        return smoothed(ordered) { targetEnergy(position: $0, arc: arc, waveAmplitude: waveAmplitude) }
+        return smoothed(ordered, embeddings: unitByID) { targetEnergy(position: $0, arc: arc, waveAmplitude: waveAmplitude) }
     }
 
     /// Picking the best next song each time leaves the misfits for the end. This swaps two songs, or turns a stretch
     /// around, as long as the whole gets better: energy near its target, songs that run into each other, and no
     /// artist twice in a row.
-    static func smoothed(_ tracks: [UnifiedTrackMeta], target: (Double) -> Double) -> [UnifiedTrackMeta] {
+    static func smoothed(
+        _ tracks: [UnifiedTrackMeta], embeddings: [String: [Float]] = [:],
+        target: (Double) -> Double
+    ) -> [UnifiedTrackMeta] {
         let n = tracks.count
         guard n > 2 else { return tracks }
+        let unitByID = embeddings.compactMapValues(Self.unitVector)
+        let unitVecs = tracks.map { unitByID[$0.id] }
         let targets = (0..<n).map { target(Double($0) / Double(n - 1)) }
-        let artists = tracks.map { TrackIdentity.normalisedPrimaryArtist($0.artist) }
-        let place = tracks.map { t in targets.map { abs((t.energy ?? 0.5) - $0) * 2.0 } }
+        let artistSets = tracks.map { Set(TrackIdentity.creditedArtists($0.artist)) }
+        let place = tracks.map { t in targets.map { Self.arcPenalty(energy: t.energy ?? 0.5, target: $0) } }
         let link = tracks.indices.map { i in
             tracks.indices.map { j -> Double in
                 guard i != j else { return 0 }
                 return JourneyEngine.transitionPenalty(tracks[i], tracks[j])
                     + (1 - (MixFit(from: tracks[i], to: tracks[j]).score ?? 0.5)) * fitWeight
-                    + (artists[i] == artists[j] ? 5.0 : 0)
+                    + (sonicDistance(unitVecs[i], unitVecs[j]) ?? 0) * sonicWeight
+                    + (!artistSets[i].isDisjoint(with: artistSets[j]) ? 5.0 : 0)
             }
         }
         var order = Array(0..<n)
@@ -886,4 +1097,5 @@ public enum SmartMixGenerator {
 
     /// What a jump between two songs weighs against energy: as much as one song sitting 0.3 off its target.
     private static let fitWeight = 0.6
+    private static let sonicWeight = 0.8
 }

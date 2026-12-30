@@ -90,6 +90,7 @@ public final class FeatureStore {
     public let databasePath: String
     private let cachedCount = OSAllocatedUnfairLock<Int>(initialState: 0)
     private let cachedStats = OSAllocatedUnfairLock<(stats: AnalyzerStats, at: ContinuousClock.Instant)?>(initialState: nil)
+    private let statsFlightLock = NSLock()
 
     private static func nowISO() -> String { Date().ISO8601Format() }
 
@@ -544,7 +545,7 @@ public final class FeatureStore {
                 }
             return LyricsProvider.Resolved(plain: row["plain"], synced: synced,
                                            source: row["source"] ?? "")
-        }) ?? nil
+        })
     }
 
     /// Record what a read found — including nothing. `checkedAt` is stamped
@@ -671,7 +672,7 @@ public final class FeatureStore {
             try Row.fetchOne(db, sql: "SELECT embedding_model FROM track_features WHERE file_path = ? AND \(Self.mtimeMatchSQL)",
                              arguments: [path, mtime])
         }
-        guard let row = r ?? nil else { return (false, nil) }
+        guard let row = r else { return (false, nil) }
         return (true, row["embedding_model"] as String?)
     }
 
@@ -693,7 +694,7 @@ public final class FeatureStore {
                 SELECT embedding_model, file_path, file_mtime FROM track_features WHERE match_key = ?
                 """, arguments: [matchKey])
         }
-        guard let row = r ?? nil else { return nil }
+        guard let row = r else { return nil }
         return (row["embedding_model"] as String?, row["file_path"] as String?, row["file_mtime"] as Double? ?? 0)
     }
 
@@ -803,6 +804,13 @@ public final class FeatureStore {
         }) ?? []
     }
 
+    /// The attempts stay as they are: a check is not another round.
+    public func setUnreadableReason(path: String, reason: String) throws {
+        try dbWriter.write { db in
+            try db.execute(sql: "UPDATE unreadable_files SET last_error = ? WHERE path = ?", arguments: [reason, path])
+        }
+    }
+
     public func clearUnreadable(path: String) throws {
         try dbWriter.write { db in
             try db.execute(sql: "DELETE FROM unreadable_files WHERE path = ?", arguments: [path])
@@ -843,6 +851,19 @@ public final class FeatureStore {
     /// Reads all dashboard/pipeline counters in one aggregate pass instead of 11 separate queries.
     /// Pass a positive `maxAge` (seconds) to reuse a recent snapshot and avoid repeated full-table scans.
     public func stats(maxAge: TimeInterval = 0) -> AnalyzerStats {
+        if maxAge > 0 {
+            let now = ContinuousClock.now
+            if let entry = cachedStats.withLock({ $0 }),
+               entry.at.duration(to: now) < .seconds(maxAge) {
+                return entry.stats
+            }
+        }
+        // Single-flight coalescing: when multiple callers request cached stats simultaneously
+        // (e.g. UI refresh + /health + stage callback), run one scan and let waiters
+        // reuse the freshly computed snapshot instead of piling up SQLite reads.
+        // An explicit `maxAge <= 0` always forces a fresh scan.
+        statsFlightLock.lock()
+        defer { statsFlightLock.unlock() }
         if maxAge > 0 {
             let now = ContinuousClock.now
             if let entry = cachedStats.withLock({ $0 }),
@@ -1206,7 +1227,7 @@ public final class FeatureStore {
         if let p = real((try? dbWriter.read { db in
             try String.fetchOne(db, sql: "SELECT file_path FROM track_features WHERE match_key = ?",
                                 arguments: [key])
-        }) ?? nil) { return p }
+        })) { return p }
         // Fallback: the stored PK is an older-scheme key. Resolve against the
         // memoized current-scheme map instead of rescanning the whole table.
         return currentKeyPathMap()[key]
@@ -2191,7 +2212,7 @@ public final class FeatureStore {
     public func genreMBID(_ genre: String) -> String? {
         (try? dbWriter.read { db in
             try String.fetchOne(db, sql: "SELECT mbid FROM genre_taxonomy WHERE genre = ?", arguments: [genre])
-        }) ?? nil
+        })
     }
 
     /// Of `names`, the genres whose parent relation hasn't been resolved yet —
@@ -2218,7 +2239,7 @@ public final class FeatureStore {
     public func taxonomyComplete() -> Bool {
         let v = (try? dbWriter.read { db in
             try String.fetchOne(db, sql: "SELECT value FROM analyzer_meta WHERE key = 'taxonomy_complete'")
-        }) ?? nil
+        })
         return v == "1"
     }
 

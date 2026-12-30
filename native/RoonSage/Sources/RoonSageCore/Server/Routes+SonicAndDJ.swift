@@ -16,7 +16,8 @@ extension UnifiedAPIRouter {
             guard let embed = bridge.textEmbed, let qVec = embed(q), !qVec.isEmpty else {
                 return Self.errorResponse("503 Service Unavailable", "CLAP text encoder unavailable")
             }
-            return await Self.rankByVector(qVec, limit: limit, database: database)
+            let skipHoliday = HolidayFilter.isEnabled && !HolidayFilter.isInSeason() && !HolidayFilter.promptAsksForHoliday(q)
+            return await Self.rankByVector(qVec, limit: limit, skipHoliday: skipHoliday, database: database)
         }
 
         // Luister mee (audio clip search) via AnalyzerBridge
@@ -43,7 +44,7 @@ extension UnifiedAPIRouter {
             }
             let idx = matrix.indexByKey()
             guard plusIDs.contains(where: { idx[$0] != nil }) else {
-                return Self.errorResponse("400 Bad Request", "Kies minstens één nummer dat al op klank is geanalyseerd.")
+                return Self.errorResponse("400 Bad Request", ServerText.say("Kies minstens één nummer dat al op klank is geanalyseerd.", "Choose at least one track that has been analysed."))
             }
             var acc = [Float](repeating: 0, count: matrix.dim)
             for id in plusIDs {
@@ -104,14 +105,16 @@ extension UnifiedAPIRouter {
             guard !rows.isEmpty else { return Self.jsonResponse(["tracks": []]) }
             let seed = seedID.flatMap { sid in known.first { $0.id == sid } }
             if seedID != nil, seed == nil {
-                return Self.errorResponse("400 Bad Request", "Van dit nummer zijn tempo en toonsoort nog niet bekend.")
+                return Self.errorResponse("400 Bad Request", ServerText.say("Van dit nummer zijn tempo en toonsoort nog niet bekend.", "The tempo and key of this track are not known yet."))
             }
             let start = seed ?? rows.randomElement()!
             // Mixing well is not enough: the next track also has to sound like it belongs, and be somebody else's.
             let matrix = await database.embeddingsMatrix()
             let near = matrix.map { SoundAffinity.bonuses(near: [start.id], matrix: $0, allowed: Set(rows.map(\.id))) } ?? [:]
             var artists: Set<String> = [TrackIdentity.normalisedPrimaryArtist(start.artist)]
-            var used: Set<String> = [start.id]
+            func song(_ t: UnifiedTrackMeta) -> String { VarietyEngine.songKey(artist: t.artist, title: t.title) }
+            let songs = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, song($0)) })
+            var used: Set<String> = [song(start)]
             var set = [start]
             while set.count < targetCount {
                 let last = set.last!
@@ -123,11 +126,11 @@ extension UnifiedAPIRouter {
                     let tempo = abs((t.bpm ?? bpm0) - bpm0) / (last.ending == "fade" ? 15.0 : 10.0)
                     return keyPen + tempo - (near[t.id] ?? 0)
                 }
-                let free = rows.lazy.filter { !used.contains($0.id) }.map { (cost($0), $0) }.sorted { $0.0 < $1.0 }
+                let free = rows.lazy.filter { !used.contains(songs[$0.id] ?? $0.id) }.map { (cost($0), $0) }.sorted { $0.0 < $1.0 }
                 guard let chosen = (free.first { !artists.contains(TrackIdentity.normalisedPrimaryArtist($0.1.artist)) } ?? free.first)?.1
                 else { break }
                 artists.insert(TrackIdentity.normalisedPrimaryArtist(chosen.artist))
-                used.insert(chosen.id)
+                used.insert(song(chosen))
                 set.append(chosen)
             }
             return Self.jsonResponse(["tracks": set.map(Self.trackDict)])
@@ -154,7 +157,7 @@ extension UnifiedAPIRouter {
         // MediaSage fetched the analyses over HTTP; here they are in the same database.
         if method == "POST", path == "/api/audio/import" {
             await cache.forget()
-            return Self.jsonResponse(["started": false, "ok": true, "detail": "Analyses staan al in dezelfde bibliotheek."])
+            return Self.jsonResponse(["started": false, "ok": true, "detail": ServerText.say("Analyses staan al in dezelfde bibliotheek.", "The analyses are already in the same library.")])
         }
 
         // Analyzer status, diagnostics, progress, unreadable, pause/resume, calibration & Plex mood sync
@@ -232,6 +235,7 @@ extension UnifiedAPIRouter {
         _ queryVec: [Float],
         limit: Int,
         excluding: Set<String> = [],
+        skipHoliday: Bool = false,
         database: DatabaseManager
     ) async -> (String, Data, String) {
         guard let matrix = await database.embeddingsMatrix(), queryVec.count == matrix.dim else {
@@ -255,12 +259,18 @@ extension UnifiedAPIRouter {
             .filter { !excluding.contains(matrix.keys[$0]) && (!hasPlex || TrackKey.isPlex(matrix.keys[$0])) }
             .sorted { scores[$0] > scores[$1] }
         var hits: [Int] = []
-        for r in ranked where hits.count < limit {
+        for r in ranked where hits.count < limit * 2 {
             if seen.insert(matrix.matchKeys[r]).inserted { hits.append(r) }
         }
         let byID = await database.unifiedTracks(ids: hits.map { matrix.keys[$0] })
-        return jsonResponse(["tracks": hits.compactMap { r -> [String: Any]? in
-            byID[matrix.keys[r]].map { trackDict($0).merging(["score": (Double(scores[r]) * 1000).rounded() / 1000]) { a, _ in a } }
-        }])
+        let genres = skipHoliday ? await database.trackGenresMap() : [:]
+        // The match key still tells "Bad" from "Bad - Live"; for a list to play they are one song.
+        let songs = Set(VarietyEngine.distinctSongs(hits.compactMap { byID[matrix.keys[$0]] }).map(\.id))
+        let rows = hits.compactMap { r -> [String: Any]? in
+            guard let t = byID[matrix.keys[r]], songs.contains(t.id) else { return nil }
+            if skipHoliday && HolidayFilter.looksLikeHoliday(title: t.title, album: t.album, genres: Array(genres[t.id] ?? [])) { return nil }
+            return trackDict(t).merging(["score": (Double(scores[r]) * 1000).rounded() / 1000]) { a, _ in a }
+        }
+        return jsonResponse(["tracks": Array(rows.prefix(limit))])
     }
 }

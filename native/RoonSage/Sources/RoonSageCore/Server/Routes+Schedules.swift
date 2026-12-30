@@ -18,6 +18,7 @@ extension UnifiedAPIRouter {
                 "schedule_ids": all.map(\.id),
                 "create": Self.creation(of: all),
                 "weather": weather.map { ["temp": $0.temp as Any, "rain_mm": $0.rainMm, "nl": $0.nl, "en": $0.en] as [String: Any] } ?? NSNull(),
+                "holiday_season": HolidayFilter.isInSeason(date: now),
                 "schedules": await scheduleDicts(all),
             ])
         }
@@ -99,6 +100,12 @@ extension UnifiedAPIRouter {
                         return Self.errorResponse("404 Not Found", "Schedule not found")
                     }
                     let d = Self.parseJSONBody(body)
+                    // Before anything changes: the rename below also reaches Plex and Roon.
+                    guard Self.validTime(frequency: d["frequency"] as? String ?? sched.frequency,
+                                         hour: d["hour"] as? Int ?? sched.hour,
+                                         weekday: d["weekday"] as? Int ?? sched.weekday) else {
+                        return Self.errorResponse("400 Bad Request", ServerText.say("Dit tijdstip kan niet.", "This is not a valid time."))
+                    }
                     if let t = d["playlist_title"] as? String, !t.isEmpty {
                         if t != sched.playlistTitle {
                             RoonM3U8Exporter.renamePlaylist(old: sched.playlistTitle, new: t)
@@ -118,12 +125,21 @@ extension UnifiedAPIRouter {
                        let reqData = try? JSONSerialization.data(withJSONObject: Self.requestObject(sched).merging(changes) { _, new in new }),
                        let reqStr = String(data: reqData, encoding: .utf8) {
                         sched.requestJSON = reqStr
+                        if let excl = changes["exclude_from_taste"] as? Bool {
+                            if excl {
+                                _ = try? await database.addTasteExclusion(kind: "schedule", value: sched.id, label: sched.playlistTitle)
+                            } else {
+                                try? await database.deleteTasteExclusion(id: "schedule::\(sched.id)")
+                            }
+                        }
                     }
                     sched.nextRunAt = ISO8601DateFormatter().string(
                         from: MixScheduler.nextRunAt(frequency: sched.frequency, hour: sched.hour,
                                                      weekday: sched.weekday, timeZoneIdentifier: sched.timezone)
                     )
-                    try? await database.upsertScheduledMix(sched)
+                    do { try await database.upsertScheduledMix(sched) } catch {
+                        return Self.errorResponse("500 Internal Server Error", error.localizedDescription)
+                    }
                     return Self.jsonResponse(await scheduleDict(sched))
                 }
                 if method == "DELETE" {
@@ -138,13 +154,12 @@ extension UnifiedAPIRouter {
                                 } catch PlexClient.PlexError.http(404) {
                                     // Already gone.
                                 } catch {
-                                    return Self.errorResponse("502 Bad Gateway", "De playlist kon niet uit Plex worden verwijderd. \(error.localizedDescription)")
+                                    return Self.errorResponse("502 Bad Gateway", ServerText.say("De playlist kon niet uit Plex worden verwijderd.", "The playlist could not be removed from Plex.") + " \(error.localizedDescription)")
                                 }
                             }
                         }
                     }
-                    try? await database.deleteScheduledMix(id: id)
-                    return Self.jsonResponse(["deleted": true])
+                    return await Self.deleted { try await database.deleteScheduledMix(id: id) }
                 }
             }
 
@@ -184,11 +199,15 @@ extension UnifiedAPIRouter {
                         plexClient: plex, playlistID: pid,
                         albumKeys: (latest.map(MixScheduler.trackIDs) ?? []).compactMap { tracks[$0]?.albumKey },
                         title: latest?.momentLabel?.capitalized ?? base, subtitle: latest?.momentLabel == nil ? "" : base)
-                    return ok ? Self.jsonResponse(["ok": true]) : Self.errorResponse("502 Bad Gateway", "De hoes kon niet worden gemaakt.")
+                    return ok ? Self.jsonResponse(["ok": true]) : Self.errorResponse("502 Bad Gateway", ServerText.say("De hoes kon niet worden gemaakt.", "The cover could not be made."))
                 }
             }
         }
         return nil
+    }
+
+    static func validTime(frequency: String, hour: Int, weekday: Int) -> Bool {
+        ["daily", "weekly", "dayparts"].contains(frequency) && (0...23).contains(hour) && (0...6).contains(weekday)
     }
 
     private static func timezone(_ d: [String: Any]) -> String? {
@@ -227,7 +246,7 @@ extension UnifiedAPIRouter {
         var narrative = ""
         if let rid = d["result_id"] as? String, !rid.isEmpty {
             guard let result = await database.getMixResult(id: rid) else {
-                return Self.errorResponse("404 Not Found", "Deze mix is niet meer bewaard.")
+                return Self.errorResponse("404 Not Found", ServerText.say("Deze mix is niet meer bewaard.", "This mix is no longer kept."))
             }
             request = request ?? result.requestJSON.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
             firstRun = (try? JSONDecoder().decode([SmartMixGenerator.GeneratedTrackDTO].self, from: Data(result.snapshotJSON.utf8))) ?? []
@@ -239,12 +258,12 @@ extension UnifiedAPIRouter {
            let known = try? await plex.playlists().first(where: { $0.id == playlistID }) { title = known.title }
         let prompt = d["prompt"] as? String ?? ""
         guard let reqObj = request ?? (prompt.isEmpty ? nil : ["prompt": prompt]) else {
-            return Self.errorResponse("400 Bad Request", "Omschrijf wat voor muziek je wilt.")
+            return Self.errorResponse("400 Bad Request", ServerText.say("Omschrijf wat voor muziek je wilt.", "Describe the music you want."))
         }
         let reqJSON = (try? JSONSerialization.data(withJSONObject: reqObj)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         let freq = (d["frequency"] as? String) ?? "daily", hour = (d["hour"] as? Int) ?? 6, wd = (d["weekday"] as? Int) ?? 0
-        guard ["daily", "weekly", "dayparts"].contains(freq), (0...23).contains(hour), (0...6).contains(wd) else {
-            return Self.errorResponse("400 Bad Request", "Dit tijdstip kan niet.")
+        guard Self.validTime(frequency: freq, hour: hour, weekday: wd) else {
+            return Self.errorResponse("400 Bad Request", ServerText.say("Dit tijdstip kan niet.", "This is not a valid time."))
         }
         let tz = Self.timezone(d) ?? TimeZone.current.identifier
         let iso = ISO8601DateFormatter()

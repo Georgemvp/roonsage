@@ -47,8 +47,7 @@ extension RoonClient {
         // Re-tapping the active thumb clears it.
         let newKind: TrackFeedbackKind? = feedbackByMatchKey[matchKey] == kind ? nil : kind
 
-        if let newKind { feedbackByMatchKey[matchKey] = newKind }
-        else { feedbackByMatchKey[matchKey] = nil }
+        if let newKind { feedbackByMatchKey[matchKey] = newKind } else { feedbackByMatchKey[matchKey] = nil }
 
         await persistFeedback(matchKey: matchKey, title: title, artist: artist, kind: newKind)
 
