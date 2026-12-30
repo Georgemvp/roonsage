@@ -28,13 +28,11 @@ en een gebundelde EN+NL ES6-webapp.
 - `style.css` is gesplitst in `css/base.css` plus één bestand per scherm.
 - Live op de mini en openbaar uitgebracht als `analyzer-v3.19.1`.
 
-**2026-12-30: "Update de Readme helemaal, zet er ook nieuwe foto's bij" (Casper) — lokaal op branch `docs/readme-3.19.1`, niet gepusht.**
+**2026-12-30: "Update de Readme helemaal, zet er ook nieuwe foto's bij" (Casper) — via een pull request van `docs/readme-3.19.1` naar `main`.**
 - `README.md` en `README.nl.md` nieuw, 15 foto's van de webpagina en 6 van de Mac-app, met verzonnen bibliotheek (`native/webtests/demo.mjs`).
 - Meegenomen: songtekst opent bij de gezongen regel (`loadLyrics` in `js/nowplaying.js`), nog niet uitgerold op de mini; echte tellingen en tijdstippen uit `fixtures.json` gehaald.
 
 ## Next
-**README-branch:** pushen en samenvoegen op verzoek van Casper; daarna de vijf ongebruikte foto's `docs/images/webapp/{discover,mixes,schedules,search,taste}.png` weghalen als Casper dat goed vindt.
-
 **Navidrome-audit 2026-12-29:** kandidaten en afgewezen ideeën staan in `docs/NAVIDROME_AUDIT.md`; de eerste is een OpenSubsonic-API. Navidrome is GPL-3.0: geen code overnemen zolang RoonSage MIT is.
 
 **Audit 2026-12-29, wat nog open staat:**
