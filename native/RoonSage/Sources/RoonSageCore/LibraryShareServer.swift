@@ -49,6 +49,388 @@ import UIKit
 ///   GET  /system/tasks → [TaskScheduler.TaskInfo] (cadans + laatste uitkomst per job)
 ///   POST /system/tasks/{name}/run → trigger een job nu (409 als hij al draait)
 ///   POST /api/discovery/accept|reject|run, /api/system/tasks/{name}/run → same actions, for a dashboard on this Mac
+#if canImport(Darwin)
+/// Non-blocking single-queue (`kqueue` / `DispatchSource`) IPv4 loopback TCP forwarder.
+/// Bound strictly to `127.0.0.1:<listenPort>` via POSIX `bind` + `SO_REUSEADDR` so it coexists
+/// with Tailscale Serve holding `<tailnet-ip>:<listenPort>` (which causes `NWListener` to fail
+/// with `EADDRINUSE`), while keeping zero blocked threads regardless of concurrent keep-alive/SSE count.
+private final class LoopbackPortAlias: @unchecked Sendable {
+    private static let highWaterMark = 256 * 1024
+    private static let readChunkSize = 65536
+    private static let queueKey = DispatchSpecificKey<Bool>()
+
+    private final class SourceSlot {
+        let source: any DispatchSourceProtocol
+        var isSuspended = false
+        var isCancelled = false
+
+        init(_ source: any DispatchSourceProtocol) {
+            self.source = source
+        }
+
+        func resume() {
+            guard isSuspended, !isCancelled else { return }
+            isSuspended = false
+            source.resume()
+        }
+
+        func suspend() {
+            guard !isSuspended, !isCancelled else { return }
+            isSuspended = true
+            source.suspend()
+        }
+
+        func cancel() {
+            guard !isCancelled else { return }
+            isCancelled = true
+            source.cancel()
+            if isSuspended {
+                isSuspended = false
+                source.resume()
+            }
+        }
+    }
+
+    private final class FDCloser {
+        let fd: Int32
+        var remaining = 2
+
+        init(_ fd: Int32) {
+            self.fd = fd
+        }
+
+        func done() {
+            remaining -= 1
+            if remaining == 0 { Darwin.close(fd) }
+        }
+    }
+
+    private final class RelayPair {
+        private let clientFD: Int32
+        private let backendFD: Int32
+        private let queue: DispatchQueue
+        private let onClose: (ObjectIdentifier) -> Void
+
+        private var clientRead: SourceSlot!
+        private var clientWrite: SourceSlot!
+        private var backendRead: SourceSlot!
+        private var backendWrite: SourceSlot!
+
+        private var toBackend = Data()
+        private var toClient = Data()
+        private var clientEOF = false
+        private var backendEOF = false
+        private var clientShutdownSent = false
+        private var backendShutdownSent = false
+        private var backendConnecting: Bool
+        private var isTornDown = false
+
+        init(clientFD: Int32, backendFD: Int32, backendConnecting: Bool,
+             queue: DispatchQueue, onClose: @escaping (ObjectIdentifier) -> Void) {
+            self.clientFD = clientFD
+            self.backendFD = backendFD
+            self.backendConnecting = backendConnecting
+            self.queue = queue
+            self.onClose = onClose
+        }
+
+        func start() {
+            let cRead = DispatchSource.makeReadSource(fileDescriptor: clientFD, queue: queue)
+            let cWrite = DispatchSource.makeWriteSource(fileDescriptor: clientFD, queue: queue)
+            let bRead = DispatchSource.makeReadSource(fileDescriptor: backendFD, queue: queue)
+            let bWrite = DispatchSource.makeWriteSource(fileDescriptor: backendFD, queue: queue)
+
+            clientRead = SourceSlot(cRead)
+            clientWrite = SourceSlot(cWrite)
+            backendRead = SourceSlot(bRead)
+            backendWrite = SourceSlot(bWrite)
+
+            cRead.setEventHandler { [weak self] in self?.handleRead(fromClient: true) }
+            bRead.setEventHandler { [weak self] in self?.handleRead(fromClient: false) }
+            cWrite.setEventHandler { [weak self] in self?.handleWrite(toClient: true) }
+            bWrite.setEventHandler { [weak self] in self?.handleWrite(toClient: false) }
+
+            let clientCloser = FDCloser(clientFD)
+            let backendCloser = FDCloser(backendFD)
+            cRead.setCancelHandler { clientCloser.done() }
+            cWrite.setCancelHandler { clientCloser.done() }
+            bRead.setCancelHandler { backendCloser.done() }
+            bWrite.setCancelHandler { backendCloser.done() }
+
+            clientRead.source.resume()
+            backendRead.source.resume()
+            clientWrite.isSuspended = true
+            if backendConnecting {
+                backendWrite.source.resume()
+            } else {
+                backendWrite.isSuspended = true
+            }
+        }
+
+        private func handleRead(fromClient: Bool) {
+            guard !isTornDown else { return }
+            let fd = fromClient ? clientFD : backendFD
+            var buf = [UInt8](repeating: 0, count: LoopbackPortAlias.readChunkSize)
+            while !isTornDown {
+                let n = buf.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+                if n > 0 {
+                    if fromClient {
+                        toBackend.append(contentsOf: buf[0..<n])
+                        if toBackend.count >= LoopbackPortAlias.highWaterMark {
+                            clientRead.suspend()
+                        }
+                        backendWrite.resume()
+                        if toBackend.count >= LoopbackPortAlias.highWaterMark { break }
+                    } else {
+                        toClient.append(contentsOf: buf[0..<n])
+                        if toClient.count >= LoopbackPortAlias.highWaterMark {
+                            backendRead.suspend()
+                        }
+                        clientWrite.resume()
+                        if toClient.count >= LoopbackPortAlias.highWaterMark { break }
+                    }
+                } else if n == 0 {
+                    if fromClient {
+                        clientEOF = true
+                        clientRead.suspend()
+                        if toBackend.isEmpty { sendShutdown(toClient: false) }
+                    } else {
+                        backendEOF = true
+                        backendRead.suspend()
+                        if toClient.isEmpty { sendShutdown(toClient: true) }
+                    }
+                    checkFinished()
+                    return
+                } else {
+                    if errno == EAGAIN || errno == EWOULDBLOCK { return }
+                    if errno == EINTR { continue }
+                    teardown()
+                    return
+                }
+            }
+        }
+
+        private func handleWrite(toClient isClient: Bool) {
+            guard !isTornDown else { return }
+            if !isClient, backendConnecting {
+                var sockErr: Int32 = 0
+                var len = socklen_t(MemoryLayout<Int32>.size)
+                if getsockopt(backendFD, SOL_SOCKET, SO_ERROR, &sockErr, &len) != 0 || sockErr != 0 {
+                    teardown()
+                    return
+                }
+                backendConnecting = false
+            }
+
+            let fd = isClient ? clientFD : backendFD
+            while !isTornDown {
+                let count = isClient ? toClient.count : toBackend.count
+                if count == 0 {
+                    if isClient {
+                        clientWrite.suspend()
+                        if backendEOF { sendShutdown(toClient: true) }
+                    } else {
+                        backendWrite.suspend()
+                        if clientEOF { sendShutdown(toClient: false) }
+                    }
+                    checkFinished()
+                    return
+                }
+                let written = isClient
+                    ? toClient.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+                    : toBackend.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+                if written > 0 {
+                    if isClient {
+                        if written == toClient.count {
+                            toClient.removeAll(keepingCapacity: toClient.count <= LoopbackPortAlias.readChunkSize)
+                        } else {
+                            toClient = Data(toClient.dropFirst(written))
+                        }
+                        if toClient.count < LoopbackPortAlias.highWaterMark && !backendEOF {
+                            backendRead.resume()
+                        }
+                    } else {
+                        if written == toBackend.count {
+                            toBackend.removeAll(keepingCapacity: toBackend.count <= LoopbackPortAlias.readChunkSize)
+                        } else {
+                            toBackend = Data(toBackend.dropFirst(written))
+                        }
+                        if toBackend.count < LoopbackPortAlias.highWaterMark && !clientEOF {
+                            clientRead.resume()
+                        }
+                    }
+                } else if written < 0 {
+                    if errno == EAGAIN || errno == EWOULDBLOCK { return }
+                    if errno == EINTR { continue }
+                    teardown()
+                    return
+                } else {
+                    return
+                }
+            }
+        }
+
+        private func sendShutdown(toClient isClient: Bool) {
+            if isClient {
+                guard !clientShutdownSent else { return }
+                clientShutdownSent = true
+                Darwin.shutdown(clientFD, SHUT_WR)
+            } else {
+                guard !backendShutdownSent else { return }
+                backendShutdownSent = true
+                Darwin.shutdown(backendFD, SHUT_WR)
+            }
+        }
+
+        private func checkFinished() {
+            if clientEOF && backendEOF && toBackend.isEmpty && toClient.isEmpty {
+                teardown()
+            }
+        }
+
+        func teardown() {
+            guard !isTornDown else { return }
+            isTornDown = true
+            onClose(ObjectIdentifier(self))
+            clientRead?.cancel()
+            clientWrite?.cancel()
+            backendRead?.cancel()
+            backendWrite?.cancel()
+        }
+    }
+
+    private let listenPort: UInt16
+    private let targetPort: UInt16
+    private let queue = DispatchQueue(label: "nl.roonsage.web-alias", qos: .userInitiated)
+    private var listenSource: (any DispatchSourceRead)?
+    private var activePairs: [ObjectIdentifier: RelayPair] = [:]
+
+    init(listenPort: UInt16, targetPort: UInt16) {
+        self.listenPort = listenPort
+        self.targetPort = targetPort
+        queue.setSpecific(key: Self.queueKey, value: true)
+    }
+
+    func start() throws {
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        Self.configureSocket(fd, reuseAddr: true)
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = listenPort.bigEndian
+        addr.sin_addr = in_addr(s_addr: INADDR_LOOPBACK.bigEndian)
+
+        let bindRes = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bindRes == 0 else {
+            let code = POSIXErrorCode(rawValue: errno) ?? .EADDRINUSE
+            Darwin.close(fd)
+            throw POSIXError(code)
+        }
+        guard Darwin.listen(fd, SOMAXCONN) == 0 else {
+            let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+            Darwin.close(fd)
+            throw POSIXError(code)
+        }
+
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler { [weak self] in self?.acceptPending(listenFD: fd) }
+        source.setCancelHandler { Darwin.close(fd) }
+        queue.sync { listenSource = source }
+        source.resume()
+        Log.info("share-server: unified web alias listening on 127.0.0.1:\(listenPort) -> 127.0.0.1:\(targetPort) (kqueue)", category: .network)
+    }
+
+    func stop() {
+        let body = {
+            if let source = self.listenSource {
+                self.listenSource = nil
+                source.cancel()
+            }
+            let pairs = Array(self.activePairs.values)
+            self.activePairs.removeAll()
+            for pair in pairs { pair.teardown() }
+        }
+        if DispatchQueue.getSpecific(key: Self.queueKey) == true {
+            body()
+        } else {
+            queue.sync(execute: body)
+        }
+    }
+
+    private func acceptPending(listenFD: Int32) {
+        while true {
+            let clientFD = Darwin.accept(listenFD, nil, nil)
+            if clientFD < 0 {
+                if errno == EAGAIN || errno == EWOULDBLOCK { return }
+                if errno == EINTR { continue }
+                return
+            }
+            Self.configureSocket(clientFD, reuseAddr: false)
+            let (backendFD, connecting) = Self.openBackendSocket(port: targetPort)
+            guard backendFD >= 0 else {
+                Darwin.close(clientFD)
+                continue
+            }
+            let pair = RelayPair(
+                clientFD: clientFD,
+                backendFD: backendFD,
+                backendConnecting: connecting,
+                queue: queue
+            ) { [weak self] id in
+                self?.activePairs.removeValue(forKey: id)
+            }
+            activePairs[ObjectIdentifier(pair)] = pair
+            pair.start()
+        }
+    }
+
+    private static func configureSocket(_ fd: Int32, reuseAddr: Bool) {
+        var one: Int32 = 1
+        if reuseAddr {
+            setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+        }
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, socklen_t(MemoryLayout<Int32>.size))
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags >= 0 {
+            _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+        }
+    }
+
+    private static func openBackendSocket(port: UInt16) -> (fd: Int32, connecting: Bool) {
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return (-1, false) }
+        configureSocket(fd, reuseAddr: false)
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr = in_addr(s_addr: INADDR_LOOPBACK.bigEndian)
+        let res = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        if res == 0 { return (fd, false) }
+        if errno == EINPROGRESS { return (fd, true) }
+        Darwin.close(fd)
+        return (-1, false)
+    }
+
+    deinit {
+        stop()
+    }
+}
+#endif
+
 private actor LibraryCacheStore {
     private var cache: (sig: String, data: Data)?
 
@@ -347,9 +729,11 @@ public final class LibraryShareServer: @unchecked Sendable {
     #if canImport(Network)
     private let serverQueue = DispatchQueue(label: "nl.roonsage.share-server", qos: .userInitiated)
     private var listener: NWListener?
-    private var webListener: NWListener?
     #elseif os(Linux)
     private var linuxServer: LinuxHTTPServer?
+    #endif
+    #if canImport(Darwin)
+    private var webAlias: LoopbackPortAlias?
     #endif
 
     // /library is rebuilt (tens of MB for a large library) on each request, and
@@ -399,25 +783,15 @@ public final class LibraryShareServer: @unchecked Sendable {
         self.linuxServer = server
         #endif
 
-        #if canImport(Network)
-        // Optional secondary non-blocking alias listener (e.g. :5765 at cutover from Docker MediaSage),
-        // bound strictly to IPv4 loopback 127.0.0.1:<webPort> so it does not collide with Tailscale Serve.
-        if webPort > 0, webPort != port, let aliasPort = NWEndpoint.Port(rawValue: webPort) {
-            let aliasParams = NWParameters.tcp
-            aliasParams.allowLocalEndpointReuse = true
-            aliasParams.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: aliasPort)
+        #if canImport(Darwin)
+        // Optional secondary non-blocking alias listener (e.g. :5765 at cutover from Docker MediaSage).
+        // Uses a single-queue kqueue/DispatchSource forwarder bound strictly to 127.0.0.1:<webPort>
+        // because NWListener collides with Tailscale Serve holding <tailnet-ip>:5765.
+        if webPort > 0, webPort != port {
+            let alias = LoopbackPortAlias(listenPort: webPort, targetPort: port)
             do {
-                let aliasListener = try NWListener(using: aliasParams)
-                let aliasPortNumber = webPort
-                aliasListener.stateUpdateHandler = { state in
-                    if case .failed(let error) = state {
-                        Log.error("share-server: unified web alias failed on 127.0.0.1:\(aliasPortNumber): \(error)", category: .network)
-                    }
-                }
-                aliasListener.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
-                aliasListener.start(queue: serverQueue)
-                self.webListener = aliasListener
-                Log.info("share-server: unified web alias listening on 127.0.0.1:\(webPort) (NWListener)", category: .network)
+                try alias.start()
+                self.webAlias = alias
             } catch {
                 Log.error("share-server: unified web alias failed on 127.0.0.1:\(webPort): \(error)", category: .network)
             }
@@ -429,11 +803,13 @@ public final class LibraryShareServer: @unchecked Sendable {
         #if canImport(Network)
         listener?.cancel()
         listener = nil
-        webListener?.cancel()
-        webListener = nil
         #elseif os(Linux)
         linuxServer?.stop()
         linuxServer = nil
+        #endif
+        #if canImport(Darwin)
+        webAlias?.stop()
+        webAlias = nil
         #endif
     }
 
