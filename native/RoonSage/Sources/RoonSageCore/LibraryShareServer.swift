@@ -49,159 +49,6 @@ import UIKit
 ///   GET  /system/tasks → [TaskScheduler.TaskInfo] (cadans + laatste uitkomst per job)
 ///   POST /system/tasks/{name}/run → trigger een job nu (409 als hij al draait)
 ///   POST /api/discovery/accept|reject|run, /api/system/tasks/{name}/run → same actions, for a dashboard on this Mac
-#if canImport(Darwin)
-private final class LoopbackPortAlias: @unchecked Sendable {
-    private let listenPort: UInt16
-    private let targetPort: UInt16
-    private let lock = NSLock()
-    private var listenFD: Int32 = -1
-
-    init(listenPort: UInt16, targetPort: UInt16) {
-        self.listenPort = listenPort
-        self.targetPort = targetPort
-    }
-
-    func start() throws {
-        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-        Self.configureSocket(fd, reuseAddr: true)
-
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = listenPort.bigEndian
-        addr.sin_addr = in_addr(s_addr: INADDR_LOOPBACK.bigEndian)
-
-        let bindRes = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
-        guard bindRes == 0 else {
-            let code = POSIXErrorCode(rawValue: errno) ?? .EADDRINUSE
-            Darwin.close(fd)
-            throw POSIXError(code)
-        }
-        guard Darwin.listen(fd, SOMAXCONN) == 0 else {
-            let code = POSIXErrorCode(rawValue: errno) ?? .EIO
-            Darwin.close(fd)
-            throw POSIXError(code)
-        }
-
-        lock.withLock { listenFD = fd }
-        Log.info("share-server: unified web alias listening on 127.0.0.1:\(listenPort) -> 127.0.0.1:\(targetPort)", category: .network)
-
-        let target = targetPort
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            while let self {
-                let currentFD = self.lock.withLock { self.listenFD }
-                guard currentFD >= 0 else { break }
-                let clientFD = Darwin.accept(currentFD, nil, nil)
-                if clientFD < 0 {
-                    if self.lock.withLock({ self.listenFD }) < 0 { break }
-                    continue
-                }
-                Self.configureSocket(clientFD, reuseAddr: false)
-                DispatchQueue.global(qos: .userInitiated).async {
-                    Self.forward(clientFD: clientFD, targetPort: target)
-                }
-            }
-        }
-    }
-
-    func stop() {
-        let fd = lock.withLock { () -> Int32 in
-            let current = listenFD
-            listenFD = -1
-            return current
-        }
-        if fd >= 0 {
-            Darwin.shutdown(fd, SHUT_RDWR)
-            Darwin.close(fd)
-        }
-    }
-
-    private static func configureSocket(_ fd: Int32, reuseAddr: Bool) {
-        var one: Int32 = 1
-        if reuseAddr {
-            setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
-        }
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, socklen_t(MemoryLayout<Int32>.size))
-    }
-
-    private static func connectLoopback(port: UInt16) -> Int32 {
-        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { return -1 }
-        configureSocket(fd, reuseAddr: false)
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = port.bigEndian
-        addr.sin_addr = in_addr(s_addr: INADDR_LOOPBACK.bigEndian)
-        let res = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
-        guard res == 0 else {
-            Darwin.close(fd)
-            return -1
-        }
-        return fd
-    }
-
-    private static func forward(clientFD: Int32, targetPort: UInt16) {
-        let backendFD = connectLoopback(port: targetPort)
-        guard backendFD >= 0 else {
-            Darwin.close(clientFD)
-            return
-        }
-        let group = DispatchGroup()
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            relay(from: clientFD, to: backendFD)
-            group.leave()
-        }
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            relay(from: backendFD, to: clientFD)
-            group.leave()
-        }
-        group.notify(queue: DispatchQueue.global(qos: .utility)) {
-            Darwin.close(clientFD)
-            Darwin.close(backendFD)
-        }
-    }
-
-    private static func relay(from src: Int32, to dst: Int32) {
-        var buf = [UInt8](repeating: 0, count: 65536)
-        while true {
-            let n = buf.withUnsafeMutableBytes { Darwin.read(src, $0.baseAddress, $0.count) }
-            if n <= 0 { break }
-            var written = 0
-            while written < n {
-                let w = buf.withUnsafeBytes { raw -> Int in
-                    Darwin.write(dst, raw.baseAddress!.advanced(by: written), n - written)
-                }
-                if w <= 0 {
-                    Darwin.shutdown(dst, SHUT_WR)
-                    return
-                }
-                written += w
-            }
-        }
-        Darwin.shutdown(dst, SHUT_WR)
-    }
-
-    deinit {
-        stop()
-    }
-}
-#endif
-
 private actor LibraryCacheStore {
     private var cache: (sig: String, data: Data)?
 
@@ -498,12 +345,11 @@ public final class LibraryShareServer: @unchecked Sendable {
     private let database: DatabaseManager
     public let unifiedRouter: UnifiedAPIRouter
     #if canImport(Network)
+    private let serverQueue = DispatchQueue(label: "nl.roonsage.share-server", qos: .userInitiated)
     private var listener: NWListener?
+    private var webListener: NWListener?
     #elseif os(Linux)
     private var linuxServer: LinuxHTTPServer?
-    #endif
-    #if canImport(Darwin)
-    private var webAlias: LoopbackPortAlias?
     #endif
 
     // /library is rebuilt (tens of MB for a large library) on each request, and
@@ -540,7 +386,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         // device so a user with several servers can tell them apart.
         if advertise { listener.service = NWListener.Service(name: Self.thisDeviceName, type: Self.bonjourType) }
         listener.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
-        listener.start(queue: .global())
+        listener.start(queue: serverQueue)
         self.listener = listener
         #elseif os(Linux)
         let server = LinuxHTTPServer(port: port) { [weak self] req in
@@ -553,15 +399,25 @@ public final class LibraryShareServer: @unchecked Sendable {
         self.linuxServer = server
         #endif
 
-        #if canImport(Darwin)
-        // Optional secondary alias listener (e.g. :5765 at cutover from Docker MediaSage).
-        // Uses a Darwin POSIX IPv4-loopback TCP forwarder bound strictly to 127.0.0.1:<webPort>
-        // because NWListener collides with Tailscale Serve holding <tailnet-ip>:5765.
-        if webPort > 0, webPort != port {
-            let alias = LoopbackPortAlias(listenPort: webPort, targetPort: port)
+        #if canImport(Network)
+        // Optional secondary non-blocking alias listener (e.g. :5765 at cutover from Docker MediaSage),
+        // bound strictly to IPv4 loopback 127.0.0.1:<webPort> so it does not collide with Tailscale Serve.
+        if webPort > 0, webPort != port, let aliasPort = NWEndpoint.Port(rawValue: webPort) {
+            let aliasParams = NWParameters.tcp
+            aliasParams.allowLocalEndpointReuse = true
+            aliasParams.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: aliasPort)
             do {
-                try alias.start()
-                self.webAlias = alias
+                let aliasListener = try NWListener(using: aliasParams)
+                let aliasPortNumber = webPort
+                aliasListener.stateUpdateHandler = { state in
+                    if case .failed(let error) = state {
+                        Log.error("share-server: unified web alias failed on 127.0.0.1:\(aliasPortNumber): \(error)", category: .network)
+                    }
+                }
+                aliasListener.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
+                aliasListener.start(queue: serverQueue)
+                self.webListener = aliasListener
+                Log.info("share-server: unified web alias listening on 127.0.0.1:\(webPort) (NWListener)", category: .network)
             } catch {
                 Log.error("share-server: unified web alias failed on 127.0.0.1:\(webPort): \(error)", category: .network)
             }
@@ -573,13 +429,11 @@ public final class LibraryShareServer: @unchecked Sendable {
         #if canImport(Network)
         listener?.cancel()
         listener = nil
+        webListener?.cancel()
+        webListener = nil
         #elseif os(Linux)
         linuxServer?.stop()
         linuxServer = nil
-        #endif
-        #if canImport(Darwin)
-        webAlias?.stop()
-        webAlias = nil
         #endif
     }
 
@@ -739,7 +593,7 @@ public final class LibraryShareServer: @unchecked Sendable {
             default: break
             }
         }
-        conn.start(queue: .global())
+        conn.start(queue: serverQueue)
     }
 
     /// Whether `receive` may schedule another read when more header/body bytes
@@ -892,7 +746,9 @@ public final class LibraryShareServer: @unchecked Sendable {
 
         Task {
             let id = await PlaybackEventHub.shared.subscribe(zone: zone) { frame in
-                conn.send(content: frame, completion: .contentProcessed { _ in })
+                conn.send(content: frame, completion: .contentProcessed { err in
+                    if err != nil { conn.cancel() }
+                })
             }
             // The connection's own state handler is what ends the subscription:
             // a phone that walks out of Wi-Fi never sends a goodbye.
@@ -903,6 +759,10 @@ public final class LibraryShareServer: @unchecked Sendable {
                     conn.cancel()
                 default: break
                 }
+            }
+            // Arm a passive read so a remote TCP FIN cancels immediately instead of lingering until the next write.
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, isComplete, error in
+                if isComplete || error != nil { conn.cancel() }
             }
             Log.info("share-server: event stream opened for \(peerIP)\(zone.map { " (zone \($0))" } ?? "")", category: .network)
         }

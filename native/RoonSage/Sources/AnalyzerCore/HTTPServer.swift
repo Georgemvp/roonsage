@@ -101,6 +101,7 @@ public final class HTTPServer: @unchecked Sendable {
         clapLock.lock(); defer { clapLock.unlock() }; return _clap
     }
     #if canImport(Network)
+    private let serverQueue = DispatchQueue(label: "nl.roonsage.http-server", qos: .userInitiated)
     private var listener: NWListener?
     private var memoryPressureSource: (any DispatchSourceMemoryPressure)?
     #elseif os(Linux)
@@ -172,7 +173,7 @@ public final class HTTPServer: @unchecked Sendable {
             }
         }
         listener.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
-        listener.start(queue: .global())
+        listener.start(queue: serverQueue)
         if readySem.wait(timeout: .now() + 2.0) == .timedOut {
             listener.cancel()
             throw NSError(domain: "com.roonsage.http", code: -1,
@@ -235,7 +236,7 @@ public final class HTTPServer: @unchecked Sendable {
                 break
             }
         }
-        conn.start(queue: .global())
+        conn.start(queue: serverQueue)
     }
 
     /// Buffers incoming bytes across TCP segments until `\r\n\r\n` arrives (capped at 32 KB).

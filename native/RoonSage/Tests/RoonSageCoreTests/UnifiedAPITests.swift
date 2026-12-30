@@ -1,3 +1,6 @@
+#if canImport(Darwin)
+import Darwin
+#endif
 import Foundation
 import RoonSageWebApp
 import XCTest
@@ -482,4 +485,66 @@ final class UnifiedAPITests: XCTestCase {
         let validDisconnected = try await post(["zone_id": "zone-1", "how": "absolute", "seconds": 42.5])
         XCTAssertEqual(validDisconnected, "503 Service Unavailable")
     }
+
+    #if canImport(Darwin)
+    /// Regression test for thread-pool starvation: holding 80 keep-alive connections open on `webPort`
+    /// must not block additional requests on either `webPort` or the primary port.
+    func testWebAliasHandles80ConcurrentKeepAliveConnectionsWithoutStarvation() async throws {
+        let prevToken = LibraryShareServer.cachedToken
+        LibraryShareServer.cachedToken = "test-token"
+        defer { LibraryShareServer.cachedToken = prevToken }
+
+        let primaryPort: UInt16 = 57693
+        let aliasPort: UInt16 = 57694
+        let server = LibraryShareServer(
+            port: primaryPort,
+            webPort: aliasPort,
+            database: db,
+            advertise: false,
+            bridge: AnalyzerBridge(webAppRootURL: WebAppBundle.rootURL)
+        )
+        try server.start()
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(300))
+
+        func openKeepAlive(port: UInt16) -> Int32 {
+            let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { return -1 }
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = port.bigEndian
+            addr.sin_addr = in_addr(s_addr: INADDR_LOOPBACK.bigEndian)
+            let ok = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            guard ok == 0 else { Darwin.close(fd); return -1 }
+            let req = Data("GET /api/livez HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nConnection: keep-alive\r\n\r\n".utf8)
+            _ = req.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+            return fd
+        }
+
+        var fds: [Int32] = []
+        defer { for fd in fds where fd >= 0 { Darwin.close(fd) } }
+        for _ in 0..<80 {
+            let fd = openKeepAlive(port: aliasPort)
+            XCTAssertGreaterThanOrEqual(fd, 0, "Expected keep-alive socket connect to succeed on :\(aliasPort)")
+            fds.append(fd)
+        }
+        try await Task.sleep(for: .milliseconds(250))
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 2
+        cfg.timeoutIntervalForResource = 2
+        let session = URLSession(configuration: cfg)
+        defer { session.invalidateAndCancel() }
+
+        let (_, aliasResp) = try await session.data(from: URL(string: "http://127.0.0.1:\(aliasPort)/api/livez")!)
+        XCTAssertEqual((aliasResp as? HTTPURLResponse)?.statusCode, 200)
+        let (_, mainResp) = try await session.data(from: URL(string: "http://127.0.0.1:\(primaryPort)/health")!)
+        XCTAssertEqual((mainResp as? HTTPURLResponse)?.statusCode, 200)
+    }
+    #endif
 }
