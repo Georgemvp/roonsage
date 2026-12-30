@@ -27,4 +27,8 @@ These services do get requests, and therefore see your IP address:
 |---|---|---|
 | MusicBrainz, Deezer | Artist, title and album of your tracks | Genre and popularity lookups. On by default; the setup wizard and Settings can turn them off |
 | GitHub | Nothing about you or your library | Daily check for a new version, and when you download the CLAP model |
-| Plex, Last.fm, ListenBrainz, Discogs, an AI provider | What that feature needs, such as listens or a playlist request | Only after you connect the account or enter a key |
+| LRCLIB | Artist, title, album and length | Lyrics of songs that have none in the file, in the background for the whole library |
+| Wikipedia, MusicBrainz, Deezer, TheAudioDB | Names of artists, albums and songs | Facts about what plays. Each has a switch under Settings → Enrichment |
+| Deezer, MusicBrainz, ListenBrainz | Names of artists that you play | Discover |
+| Open-Meteo | Your coordinates | Only after you enter them for the weather |
+| Plex, Last.fm, ListenBrainz, Discogs, Genius, an AI provider | What that feature needs, such as listens or a playlist request | Only after you connect the account or enter a key |

@@ -20,6 +20,7 @@ history.
 ### Unreleased
 
 - **Fixed:** the listening room opens at the line that is being sung. Before, the lyrics stood at the top until the next line came.
+- **Docs:** the setup guide is new and written from the code; the old roadmap is gone.
 - **Docs:** new README in English and Dutch with new pictures. `native/scripts/readme-screenshots.sh <version>` makes them again from made-up data.
 
 ### Analyzer v3.19.1 — Repairs and a calmer page (2026-12-30)

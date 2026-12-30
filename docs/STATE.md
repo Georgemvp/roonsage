@@ -33,6 +33,8 @@ en een gebundelde EN+NL ES6-webapp.
 - `README.md` en `README.nl.md` nieuw, 15 foto's van de webpagina en 6 van de Mac-app, met verzonnen bibliotheek (`native/webtests/demo.mjs`).
 - Meegenomen: songtekst opent bij de gezongen regel (`loadLyrics` in `js/nowplaying.js`), nog niet uitgerold op de mini; echte tellingen en tijdstippen uit `fixtures.json` gehaald.
 
+**2026-12-30: "Fix alles" (Casper) — `SETUP.md` opnieuw geschreven op basis van de code, `native/ROADMAP.md` weg (staat in git), `CONTRIBUTING.md`, `SECURITY.md` en `docs/DOCKER.md` bijgewerkt via `docs/setup-guide`. Daarna 3.19.2 op de mini voor de songtekstreparatie, zonder openbare release.**
+
 ## Next
 **Navidrome-audit 2026-12-29:** kandidaten en afgewezen ideeën staan in `docs/NAVIDROME_AUDIT.md`; de eerste is een OpenSubsonic-API. Navidrome is GPL-3.0: geen code overnemen zolang RoonSage MIT is.
 
@@ -120,7 +122,6 @@ en een gebundelde EN+NL ES6-webapp.
 - Geschiedenis van 3.6.0 t/m 3.19.0 — RESULT: staat volledig in `docs/STATE-archief-2026-12-30.md`.
 
 ## Open items
-- `SETUP.md` is verouderd (v3.4, oude Mac-app, Anthropic als standaard, ~30 MCP-tools met AI-generatie, `ROONSAGE_SERVER_URL` die `RoonSageMCP` niet leest); `native/ROADMAP.md` gaat over app v1.5.28. De README linkt er niet meer naar: herschrijven of weghalen (2026-12-30).
 - De openbare geschiedenis bevat in `1082d8a` nog de oude `fixtures.json` met echte tellingen (aantal nummers, keer gespeeld per dag, AI-kosten; geen namen of adressen). Alleen weg te halen door de geschiedenis te herschrijven; keuze aan Casper (2026-12-30).
 - 3.19.1 met de hand proberen: play/pauze/volgende in een echte Roon-zone (er speelde niets tijdens de controle) en het koppelscherm op een telefoon die niet vertrouwd is; beide zijn alleen met tests gecontroleerd (2026-12-30).
 - Klanksferen: de titels van Apple Intelligence zijn soms krom ("Zachte klanken zacht"); overweeg een controle op herhaalde woorden in `EditorialTranslator` (2026-12-30).

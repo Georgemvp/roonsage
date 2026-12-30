@@ -8,7 +8,7 @@ import Foundation
 // artists — the LB social graph, a different angle than artist-to-artist
 // similarity). NOT implemented: Tag Radio — it returns recordings, not artists,
 // requiring a per-recording MusicBrainz lookup (a second rate-limited resolve
-// pass); scoped out for now, see native/ROADMAP.md.
+// pass); scoped out for now.
 
 public struct ListenBrainzRadioProducer: DiscoveryProducer {
     public let id = "listenbrainz-radio"

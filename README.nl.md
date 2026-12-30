@@ -12,7 +12,7 @@ RoonSage analyseert de klank van de nummers op je schijf, leert wat je graag hoo
 [![Swift 5.9+](https://img.shields.io/badge/Swift-5.9+-F05138.svg)](https://swift.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-[English](README.md) · [Installeren](#installeren) · [Wat het doet](#wat-het-doet) · [AI en kosten](#ai-en-kosten) · [Privacy](#privacy) · [Ontwikkelen](#ontwikkelen) · [API](docs/API.md)
+[English](README.md) · [Installeren](#installeren) · [Wat het doet](#wat-het-doet) · [AI en kosten](#ai-en-kosten) · [Privacy](#privacy) · [Ontwikkelen](#ontwikkelen) · [Installatiegids](SETUP.md) · [API](docs/API.md)
 
 </div>
 
@@ -57,10 +57,14 @@ De eerste analyse leest elk nummer helemaal, dus bij een grote bibliotheek duurt
 
 Voor zoeken op klank moet je eenmalig een model exporteren. Dat en alle variabelen staan in de [Docker-gids](docs/DOCKER.md) (Engels).
 
+Op de server zelf opent de pagina altijd. Een ander apparaat vraagt de eerste keer om een code: vul `ROONSAGE_SHARE_TOKEN` in `docker-compose.yml` in en gebruik die op de pagina.
+
 ### Daarna, bij Instellingen
 
 - Kies een **AI-aanbieder** als je mixen wilt.
 - Vul de **map voor Roon-playlists** in als je mixen in Roon wilt bewaren. RoonSage zet daar `.m3u8`-bestanden neer; Roon moet die map in de gaten houden.
+
+Andere diensten, toegang voor apparaten en oplossingen voor problemen staan in de [installatiegids](SETUP.md) (Engels).
 
 ---
 
@@ -178,7 +182,7 @@ Je muziek, de analyse, je geschiedenis en wat RoonSage over je heeft geleerd sta
 - **Naar andere bronnen voor feiten:** namen van artiesten, albums en nummers. Wikipedia, MusicBrainz, Deezer en TheAudioDB staan aan en worden gevraagd als het nodig is; Discogs, Last.fm en Genius doen mee zodra je een sleutel invult. Je zet elke bron, of alles, uit bij **Instellingen → Verrijking**.
 - **Voor Ontdekken:** namen van artiesten die je draait, naar diensten als Deezer, MusicBrainz, ListenBrainz en Last.fm. De AI krijgt ze ook, tenzij je ontdekken daar uitzet.
 - **Naar ListenBrainz en Last.fm:** wat je draait, als je ze koppelt.
-- **Naar LRCLIB:** artiest en titel, voor songteksten.
+- **Naar LRCLIB:** artiest, titel en album van nummers zonder songtekst in het bestand. Dit loopt op de achtergrond voor je hele bibliotheek.
 - **Naar Open-Meteo:** je locatie, alleen als je die invult voor het weer.
 - **Naar GitHub:** elke dag een controle op updates door de Mac-app.
 

@@ -11,7 +11,7 @@ The actively-developed RoonSage: a single unified macOS app (`RoonSage Analyzer.
 | `iosapp/` | Legacy standalone iOS/iPadOS client (xcodegen — `project.yml` is the source of truth). The bundled webapp at `:5767` works directly on iPhone and iPad as a PWA. |
 | `assets/` | App icons + generators (`make-icon.swift`, `make-analyzer-icon.swift`, `make-launch-logo.swift`, `make-icns.sh`). |
 | `scripts/` | Release build (`build-analyzer-release.sh`), local deploy (`deploy-analyzer-local.sh`), migration/cutover scripts, and model setup. |
-| `docs/`, `ROADMAP.md`, `SIGNING.md` | Native docs. Architecture: [`../docs/UNIFIED_ARCHITECTURE.md`](../docs/UNIFIED_ARCHITECTURE.md) and [`../docs/NATIVE_APP_AUDIT.md`](../docs/NATIVE_APP_AUDIT.md). |
+| `docs/`, `SIGNING.md` | Native docs. Architecture: [`../docs/UNIFIED_ARCHITECTURE.md`](../docs/UNIFIED_ARCHITECTURE.md) and [`../docs/NATIVE_APP_AUDIT.md`](../docs/NATIVE_APP_AUDIT.md). |
 
 ## Common commands
 
@@ -31,7 +31,7 @@ cd RoonSage && swift build -c release -Xswiftc -strict-concurrency=complete
 swiftlint lint --config ../.swiftlint.yml
 
 # Package the Analyzer / Unified Server app + DMG
-./scripts/build-analyzer-release.sh 3.4.0
+./scripts/build-analyzer-release.sh <version>
 ```
 
 ## Releases

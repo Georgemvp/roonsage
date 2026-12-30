@@ -28,6 +28,10 @@ This builds the image from source. To use the published image instead, replace `
 
 3. Open the WebApp at `http://<host-ip>:5767`, configure your AI provider in **Settings**, and authorize **RoonSage** in **Roon → Settings → Extensions**.
 
+The server itself (`localhost`) always has access. Any other device needs an access code the first time: set `ROONSAGE_SHARE_TOKEN` to a code of your own and enter it on the page. After that you can approve new devices under **Analyzer → Devices**.
+
+Roon has to see the playlist folder and the music in the same position to each other as the container does (`/playlists` next to `/music`), because the `.m3u8` files use relative paths.
+
 ## Environment Variables
 
 | Variable | Default | Description |
