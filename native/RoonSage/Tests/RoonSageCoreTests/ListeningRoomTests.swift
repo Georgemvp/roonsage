@@ -794,7 +794,9 @@ final class ListeningRoomTests: XCTestCase {
             XCTAssertTrue(nlFacts.contains("Supertramp"))
             XCTAssertTrue(nlFacts.contains("AIR Studios, Montserrat"))
             XCTAssertTrue(nlFacts.contains("Good Natured"))
-            XCTAssertTrue(nlFacts.contains("Covered by: Rod Stewart"))
+            XCTAssertTrue(nlFacts.contains("Gecoverd door: Rod Stewart"))
+            let enFacts = bundle.factSentences(dutch: false).joined(separator: " ")
+            XCTAssertTrue(enFacts.contains("Covered by: Rod Stewart"))
 
             let status = try await call("GET", "/api/enrichment/status")
             XCTAssertEqual(status["deezer_artists"] as? Int, 1)
@@ -1162,6 +1164,77 @@ final class ListeningRoomTests: XCTestCase {
             MusicBrainzDiscoveryClient.normalizedAlbumKey("David Live (2005 Mix, Remastered Version)", artist: "David Bowie"),
             "david live"
         )
+    }
+
+    func testWikipediaSummaryLooksMusicalRejectsNonMusicalSubstringTraps() {
+        XCTAssertFalse(DJHost.summaryLooksMusical("The United States of America (USA) is a country with a large population in North America."))
+        XCTAssertFalse(DJHost.summaryLooksMusical("A bank is a financial institution that accepts deposits from the public and makes loans."))
+        XCTAssertFalse(DJHost.summaryLooksMusical("Nirvana, in the Indian religions, is the concept of an individual's passions being extinguished."))
+        XCTAssertFalse(DJHost.summaryLooksMusical("September is de negende maand van het jaar in de gregoriaanse kalender en heeft 30 dagen."))
+        XCTAssertFalse(DJHost.summaryLooksMusical("The biceps or biceps brachii is a large muscle that lies on the front of the upper arm."))
+        XCTAssertFalse(DJHost.summaryLooksMusical("An archive is an accumulation of historical records or materials in any medium."))
+        XCTAssertFalse(DJHost.summaryLooksMusical("Archduke Franz Ferdinand of Austria was the heir presumptive to the throne."))
+        XCTAssertFalse(DJHost.summaryLooksMusical("Sweetness is a basic taste most commonly perceived when eating foods rich in sugar."))
+
+        XCTAssertTrue(DJHost.summaryLooksMusical("Aerosmith is een Amerikaanse rockband uit Boston."))
+        XCTAssertTrue(DJHost.summaryLooksMusical("Bear McCreary is een Amerikaans filmcomponist."))
+        XCTAssertTrue(DJHost.summaryLooksMusical("America is an American folk rock band formed in London."))
+        XCTAssertTrue(DJHost.summaryLooksMusical("Adele is een Britse popzangeres."))
+        XCTAssertTrue(DJHost.summaryLooksMusical("BLØF is een Nederlandse poprockband, afkomstig uit Zeeland."))
+    }
+
+    func testDJHostDeduplicatesOverlappingWikiAndAudioDBStories() {
+        let track = UnifiedTrackMeta(id: "plex::601", title: "Yellow", artist: "Coldplay", album: "Parachutes", year: 2000)
+        let facts = DJHost.Facts(sentences: ["Je hoorde dit al 17 keer."])
+        let trivia: [EnrichedFactCard] = [
+            EnrichedFactCard(tag: "Verhaal", source: "Genius", text: "Yellow is the second single from Parachutes.", kind: "story"),
+            EnrichedFactCard(tag: "Over het album", source: "TheAudioDB",
+                             text: "Parachutes is the debut studio album by the British rock band Coldplay released on 10 July 2000 by Parlophone.",
+                             kind: "album"),
+            EnrichedFactCard(tag: "Uitgavenotities", source: "Discogs",
+                             text: "Recorded at Rockfield Studios in Wales and Parr Street in Liverpool.", kind: "notes"),
+        ]
+        let ctx = DJHost.TrackContext(
+            albumNote: "Parachutes is the debut studio album by British alternative rock band Coldplay, released by Parlophone on 10 July 2000.",
+            triviaCards: trivia
+        )
+        let cards = DJHost.buildCards(aiLine: nil, style: .facts, track: track, facts: facts, ctx: ctx, dutch: true)
+        let albumStories = cards.filter { $0.kind == "album" }
+        XCTAssertEqual(albumStories.count, 1)
+        XCTAssertTrue(cards.prefix(4).contains { $0.kind == "notes" })
+    }
+
+    func testEnrichedFactCardsFormatDutchDatesRelationsAndStripDiscogsNumbers() {
+        let bundle = EnrichedFactBundle(
+            artist: ArtistEnrichment(artistKey: "coldplay", artistName: "Coldplay", area: "London", beginYear: 1996, audiodbMood: "Dreamy"),
+            album: AlbumEnrichment(
+                albumKey: "coldplay|parachutes", artistName: "Coldplay", albumTitle: "Parachutes",
+                firstReleaseDate: "2000-07-10", studioAlbumNumber: 1, studioAlbumTotal: 10,
+                discogsReleaseID: 123, discogsLabel: "Rhino Records (2)", discogsCountry: "Europe",
+                discogsStyles: ["Alternative Rock"], discogsCredits: ["Producer: Kansas (2)", "Engineer: Andrea Wright (2)"]
+            ),
+            song: SongEnrichment(
+                songKey: "coldplay|yellow", artistName: "Coldplay", songTitle: "Yellow",
+                geniusSongID: 99, geniusReleaseDate: "November 4, 1972",
+                geniusRecordingLocation: "Rockfield Studios",
+                geniusRelations: ["Sampled in: Someone to Call My Lover by Janet Jackson"]
+            )
+        )
+        // Check album without firstReleaseDate exercises geniusReleaseDate Dutch formatting.
+        let noAlbDateBundle = EnrichedFactBundle(
+            artist: bundle.artist,
+            album: AlbumEnrichment(albumKey: "a|b", artistName: "America", albumTitle: "Homecoming", discogsStyles: ["Folk Rock"]),
+            song: bundle.song
+        )
+        let nlCards = bundle.factCards(dutch: true)
+        XCTAssertTrue(nlCards.contains { $0.kind == "album" && $0.text.lowercased().contains("debuutalbum") })
+        XCTAssertTrue(nlCards.contains { $0.kind == "connections" && $0.text.contains("Gesampled in: Someone to Call My Lover door Janet Jackson") })
+        XCTAssertTrue(nlCards.contains { $0.kind == "release" && $0.text.contains("Rhino Records") && !$0.text.contains("(2)") })
+        XCTAssertTrue(nlCards.contains { $0.kind == "credits" && $0.text.contains("Kansas") && $0.text.contains("Andrea Wright") && !$0.text.contains("(2)") })
+        XCTAssertTrue(nlCards.contains { $0.kind == "mood" && $0.text.contains("Dreamy") })
+
+        let noAlbCards = noAlbDateBundle.factCards(dutch: true)
+        XCTAssertTrue(noAlbCards.contains { $0.kind == "recording" && $0.text.contains("op 4 november 1972") })
     }
 
     // MARK: - Starting by itself

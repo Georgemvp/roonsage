@@ -131,7 +131,8 @@ public actor DiscogsClient {
         }
 
         let labels = detail["labels"] as? [[String: Any]] ?? []
-        let primaryLabel = (labels.first { ($0["entity_type"] as? String) == "1" } ?? labels.first)?["name"] as? String
+        let rawLabel = (labels.first { ($0["entity_type"] as? String) == "1" } ?? labels.first)?["name"] as? String
+        let primaryLabel = rawLabel.map { Self.stripDisambiguationSuffix($0) }
         let country = (detail["country"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let year = (detail["year"] as? Int).flatMap { $0 > 1900 ? $0 : nil }
         let styles = Array(((detail["styles"] as? [String]) ?? []).filter { !$0.isEmpty }.prefix(5))
@@ -140,10 +141,11 @@ public actor DiscogsClient {
         var credits: [String] = []
         var seenCredits = Set<String>()
         for entry in (detail["extraartists"] as? [[String: Any]]) ?? [] {
-            guard let name = entry["name"] as? String, !name.isEmpty,
+            guard let rawName = entry["name"] as? String, !rawName.isEmpty,
                   let role = entry["role"] as? String, !role.isEmpty else { continue }
             let lowerRole = role.lowercased()
             guard allowedRoles.contains(where: { lowerRole.contains($0) }) else { continue }
+            let name = Self.stripDisambiguationSuffix(rawName)
             let line = "\(role): \(name)"
             if seenCredits.insert(line.lowercased()).inserted {
                 credits.append(line)
@@ -161,6 +163,12 @@ public actor DiscogsClient {
             credits: credits,
             notes: notes
         ))
+    }
+
+    /// Removes Discogs numeric disambiguation suffixes like `"Andrea Wright (2)"` -> `"Andrea Wright"`.
+    public nonisolated static func stripDisambiguationSuffix(_ name: String) -> String {
+        name.replacingOccurrences(of: #"\s+\(\d+\)$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public nonisolated static func cleanNotes(_ raw: String?, maxChars: Int = 1200) -> String? {

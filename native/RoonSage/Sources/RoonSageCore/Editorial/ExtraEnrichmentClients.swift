@@ -287,7 +287,9 @@ public actor GeniusClient {
             "samples": "Samples",
             "sampled_in": "Sampled in",
             "covered_by": "Covered by",
+            "covers": "Cover of",
             "interpolates": "Interpolates",
+            "interpolated_by": "Interpolated in",
         ]
         for rel in (song["song_relationships"] as? [[String: Any]]) ?? [] {
             guard let kind = rel["relationship_type"] as? String,
@@ -296,10 +298,10 @@ public actor GeniusClient {
             let names = songs.compactMap { s -> String? in
                 guard let full = s["full_title"] as? String, !full.isEmpty else { return nil }
                 return full.replacingOccurrences(of: "\u{00a0}", with: " ")
-            }.prefix(2)
+            }.prefix(3)
             if !names.isEmpty {
                 relations.append("\(label): \(names.joined(separator: ", "))")
-                if relations.count >= 3 { break }
+                if relations.count >= 4 { break }
             }
         }
 

@@ -733,8 +733,9 @@ public struct EnrichedFactBundle: Sendable, Equatable {
                                             kind: "credits", url: gURL))
             }
             if !s.geniusRelations.isEmpty {
+                let formatted = s.geniusRelations.prefix(3).map { Self.formatRelation($0, dutch: nl) }
                 out.append(EnrichedFactCard(tag: nl ? "Verband" : "Connections", source: "Genius",
-                                            text: s.geniusRelations.prefix(2).joined(separator: " · ") + ".",
+                                            text: formatted.joined(separator: " · ") + ".",
                                             kind: "connections", url: gURL))
             }
         }
@@ -743,29 +744,44 @@ public struct EnrichedFactBundle: Sendable, Equatable {
             let rgURL = mbReleaseGroupURL
             let dcURL = discogsReleaseURL
             let dateStr = alb.firstReleaseDate.map { Self.formatDate($0, dutch: nl) }
+            let annivPrefix = (alb.firstReleaseDate ?? song?.geniusReleaseDate)
+                .flatMap { Self.releaseDayAnniversary($0, dutch: nl) } ?? ""
             if let num = alb.studioAlbumNumber, let total = alb.studioAlbumTotal, total >= num {
+                let milestone: String
+                if num == 1 {
+                    milestone = nl
+                        ? "debuutalbum — het 1e van \(total) studioalbums"
+                        : "debut album — the 1st of \(total) studio albums"
+                } else if num == total, total > 1, artist?.endYear != nil {
+                    milestone = nl
+                        ? "het laatste (\(num)e) studioalbum"
+                        : "the final (\(Self.ordinal(num))) studio album"
+                } else {
+                    milestone = nl
+                        ? "het \(num)e van \(total) studioalbums"
+                        : "the \(Self.ordinal(num)) of \(total) studio albums"
+                }
                 let text: String
                 if let dateStr {
                     text = nl
-                        ? "\(alb.albumTitle) was het \(num)e van \(total) studioalbums (verschenen \(dateStr))."
-                        : "\(alb.albumTitle) was the \(Self.ordinal(num)) of \(total) studio albums (released \(dateStr))."
+                        ? "\(annivPrefix)\(alb.albumTitle) was \(milestone) (verschenen \(dateStr))."
+                        : "\(annivPrefix)\(alb.albumTitle) was \(milestone) (released \(dateStr))."
                 } else {
-                    text = nl
-                        ? "\(alb.albumTitle) was het \(num)e van \(total) studioalbums."
-                        : "\(alb.albumTitle) was the \(Self.ordinal(num)) of \(total) studio albums."
+                    text = "\(annivPrefix)\(alb.albumTitle) was \(milestone)."
                 }
                 out.append(EnrichedFactCard(tag: "Album", source: "MusicBrainz", text: text, kind: "album", url: rgURL))
             } else if let dateStr {
                 out.append(EnrichedFactCard(tag: "Album", source: "MusicBrainz",
                                             text: nl
-                                                ? "\(alb.albumTitle) verscheen voor het eerst \(dateStr)."
-                                                : "\(alb.albumTitle) was first released \(dateStr).",
+                                                ? "\(annivPrefix)\(alb.albumTitle) verscheen voor het eerst \(dateStr)."
+                                                : "\(annivPrefix)\(alb.albumTitle) was first released \(dateStr).",
                                             kind: "album", url: rgURL))
             }
 
             if alb.discogsLabel != nil || !alb.discogsStyles.isEmpty {
                 var parts: [String] = []
-                if let label = alb.discogsLabel, !label.isEmpty {
+                if let rawLabel = alb.discogsLabel, !rawLabel.isEmpty {
+                    let label = DiscogsClient.stripDisambiguationSuffix(rawLabel)
                     let countrySuffix = alb.discogsCountry.map { " (\($0))" } ?? ""
                     parts.append(nl ? "Uitgebracht op \(label)\(countrySuffix)" : "Released on \(label)\(countrySuffix)")
                 }
@@ -778,7 +794,9 @@ public struct EnrichedFactBundle: Sendable, Equatable {
                                             kind: "release", url: dcURL))
             }
             if !alb.discogsCredits.isEmpty {
-                let joined = alb.discogsCredits.prefix(3).joined(separator: ", ")
+                let joined = alb.discogsCredits.prefix(3)
+                    .map { DiscogsClient.stripDisambiguationSuffix($0) }
+                    .joined(separator: ", ")
                 out.append(EnrichedFactCard(tag: nl ? "Albumcredits" : "Album credits", source: "Discogs",
                                             text: "Credits: \(joined).",
                                             kind: "credits", url: dcURL))
@@ -800,6 +818,10 @@ public struct EnrichedFactBundle: Sendable, Equatable {
             let joined = moodStyleParts.joined(separator: " · ")
             out.append(EnrichedFactCard(tag: nl ? "Sfeer & stijl" : "Mood & style", source: "TheAudioDB",
                                         text: nl ? "Sfeer & stijl: \(joined)." : "Mood & style: \(joined).",
+                                        kind: "mood"))
+        } else if let mood = album?.audiodbMood ?? artist?.audiodbMood, !mood.isEmpty {
+            out.append(EnrichedFactCard(tag: nl ? "Sfeer" : "Mood", source: "TheAudioDB",
+                                        text: nl ? "Sfeer: \(mood)." : "Mood: \(mood).",
                                         kind: "mood"))
         }
 
@@ -838,26 +860,26 @@ public struct EnrichedFactBundle: Sendable, Equatable {
         if let desc = GeniusClient.sanitizeDescription(song?.geniusDescription, maxChars: 1400) {
             let full = Self.compactTrivia(desc, maxChars: 1400)
             out.append(EnrichedFactCard(tag: nl ? "Verhaal" : "Song story", source: "Genius",
-                                        text: Self.trimTrivia(full, maxChars: 220),
+                                        text: Self.trimTrivia(full, maxChars: 360),
                                         kind: "story", url: geniusSongURL, fullText: full))
         }
         if let notes = DiscogsClient.cleanNotes(album?.discogsNotes, maxChars: 1400) {
             let full = Self.compactTrivia(notes, maxChars: 1400)
             out.append(EnrichedFactCard(tag: nl ? "Uitgavenotities" : "Release notes", source: "Discogs",
-                                        text: Self.trimTrivia(full, maxChars: 220),
+                                        text: Self.trimTrivia(full, maxChars: 360),
                                         kind: "notes", url: discogsReleaseURL, fullText: full))
         }
         if let albDesc = album?.audiodbDescription, !albDesc.isEmpty {
             let full = Self.compactTrivia(albDesc, maxChars: 1400)
             out.append(EnrichedFactCard(tag: nl ? "Over het album" : "About the album", source: "TheAudioDB",
-                                        text: Self.trimTrivia(full, maxChars: 220),
+                                        text: Self.trimTrivia(full, maxChars: 360),
                                         kind: "album", fullText: full))
         }
         let adbBio = nl ? (artist?.audiodbBioNL ?? artist?.audiodbBioEN) : (artist?.audiodbBioEN ?? artist?.audiodbBioNL)
         if let adbBio, !adbBio.isEmpty {
             let full = Self.compactTrivia(adbBio, maxChars: 1400)
             out.append(EnrichedFactCard(tag: nl ? "Biografie" : "Biography", source: "TheAudioDB",
-                                        text: Self.trimTrivia(full, maxChars: 220),
+                                        text: Self.trimTrivia(full, maxChars: 360),
                                         kind: "biography", fullText: full))
         }
         return out
@@ -923,21 +945,77 @@ public struct EnrichedFactBundle: Sendable, Equatable {
         return String(n)
     }
 
-    private static func formatDate(_ raw: String, dutch nl: Bool) -> String {
-        let parts = raw.split(separator: "-").compactMap { Int($0) }
-        guard let year = parts.first else { return raw }
-        if parts.count == 3 {
-            let nlMonths = ["januari", "februari", "maart", "april", "mei", "juni",
-                            "juli", "augustus", "september", "oktober", "november", "december"]
-            let enMonths = ["January", "February", "March", "April", "May", "June",
-                            "July", "August", "September", "October", "November", "December"]
-            let monthIdx = parts[1] - 1
-            if (0..<12).contains(monthIdx) {
-                let month = nl ? nlMonths[monthIdx] : enMonths[monthIdx]
-                return nl ? "op \(parts[2]) \(month) \(year)" : "on \(parts[2]) \(month) \(year)"
+    private static func formatRelation(_ raw: String, dutch nl: Bool) -> String {
+        guard nl else { return raw }
+        var out = raw
+        let prefixes: [(String, String)] = [
+            ("Samples: ", "Samplet: "),
+            ("Sampled in: ", "Gesampled in: "),
+            ("Covered by: ", "Gecoverd door: "),
+            ("Cover of: ", "Cover van: "),
+            ("Interpolates: ", "Interpoleert: "),
+            ("Interpolated in: ", "Geïnterpoleerd in: "),
+        ]
+        for (en, nlPrefix) in prefixes where out.hasPrefix(en) {
+            out = nlPrefix + out.dropFirst(en.count)
+            break
+        }
+        return out.replacingOccurrences(of: " by ", with: " door ")
+    }
+
+    private static func parseReleaseDateParts(_ raw: String) -> (year: Int, month: Int?, day: Int?)? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isoParts = trimmed.split(separator: "-").compactMap { Int($0) }
+        if !isoParts.isEmpty, isoParts[0] >= 1900, isoParts[0] <= 2100 {
+            let month = isoParts.count >= 2 && (1...12).contains(isoParts[1]) ? isoParts[1] : nil
+            let day = isoParts.count >= 3 && (1...31).contains(isoParts[2]) ? isoParts[2] : nil
+            return (isoParts[0], month, day)
+        }
+        let enMonths = [
+            "january", "february", "march", "april", "may", "june",
+            "july", "august", "september", "october", "november", "december",
+        ]
+        let lower = trimmed.lowercased()
+        for (idx, mName) in enMonths.enumerated() where lower.hasPrefix(mName + " ") {
+            let rest = trimmed.dropFirst(mName.count + 1)
+                .replacingOccurrences(of: ",", with: "")
+                .split(whereSeparator: \.isWhitespace)
+                .compactMap { Int($0) }
+            if rest.count == 2, (1...31).contains(rest[0]), (1900...2100).contains(rest[1]) {
+                return (rest[1], idx + 1, rest[0])
+            }
+            if rest.count == 1, (1900...2100).contains(rest[0]) {
+                return (rest[0], idx + 1, nil)
             }
         }
-        return "in \(year)"
+        return nil
+    }
+
+    private static func releaseDayAnniversary(_ raw: String, dutch nl: Bool, now: Date = Date()) -> String? {
+        guard let parsed = parseReleaseDateParts(raw), let month = parsed.month, let day = parsed.day else { return nil }
+        let cal = Calendar.current
+        let comps = cal.dateComponents([.year, .month, .day], from: now)
+        guard comps.month == month, comps.day == day, let todayYear = comps.year, parsed.year < todayYear else { return nil }
+        let years = todayYear - parsed.year
+        return nl
+            ? "Op deze dag uitgebracht, precies \(years) jaar geleden! "
+            : "Released on this exact day \(years) years ago! "
+    }
+
+    private static func formatDate(_ raw: String, dutch nl: Bool) -> String {
+        guard let parsed = parseReleaseDateParts(raw) else { return raw }
+        let nlMonths = ["januari", "februari", "maart", "april", "mei", "juni",
+                        "juli", "augustus", "september", "oktober", "november", "december"]
+        let enMonths = ["January", "February", "March", "April", "May", "June",
+                        "July", "August", "September", "October", "November", "December"]
+        if let month = parsed.month {
+            let mName = nl ? nlMonths[month - 1] : enMonths[month - 1]
+            if let day = parsed.day {
+                return nl ? "op \(day) \(mName) \(parsed.year)" : "on \(mName) \(day), \(parsed.year)"
+            }
+            return "in \(mName) \(parsed.year)"
+        }
+        return "in \(parsed.year)"
     }
 
     private static func ordinal(_ n: Int) -> String {

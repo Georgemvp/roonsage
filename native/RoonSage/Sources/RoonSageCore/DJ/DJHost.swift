@@ -333,8 +333,11 @@ public actor DJHost {
         switch await database.cachedEnrichmentEditorial(entityType: entityType, entityKey: entityKey, kind: kind, maxAgeDays: maxAgeDays) {
         case .fresh(let editorial):
             guard let body = editorial?.body, !body.isEmpty else { return nil }
-            let cachedURL = await wikiURLCache.get(urlKey) ?? wikiSearchURL(query: searchFallback, dutch: kind == "nl")
-            return (body, cachedURL)
+            if Self.summaryLooksMusical(body) {
+                let cachedURL = await wikiURLCache.get(urlKey) ?? wikiSearchURL(query: searchFallback, dutch: kind == "nl")
+                return (body, cachedURL)
+            }
+            if cacheOnly { return nil }
         case .stale, .missing:
             if cacheOnly { return nil }
         }
@@ -397,8 +400,9 @@ public actor DJHost {
             return hit
         }
         let candidates: [(String, String)] = dutch
-            ? [("band", "nl"), ("band", "en"), ("zanger", "nl"), ("muzikant", "nl"), ("musician", "en"), ("singer", "en")]
-            : [("band", "en"), ("musician", "en"), ("singer", "en")]
+            ? [("band", "nl"), ("band", "en"), ("zanger", "nl"), ("zangeres", "nl"), ("muzikant", "nl"),
+               ("musician", "en"), ("singer", "en"), ("rapper", "en"), ("duo", "en"), ("DJs", "en")]
+            : [("band", "en"), ("musician", "en"), ("singer", "en"), ("rapper", "en"), ("duo", "en"), ("DJs", "en")]
         for (suffix, lang) in candidates {
             if let hit = await wiki.summary(title: "\(artist) (\(suffix))", langs: [lang], timeout: 5),
                summaryLooksMusical(hit.text) {
@@ -439,15 +443,47 @@ public actor DJHost {
     }
 
     static func summaryLooksMusical(_ summary: String) -> Bool {
-        let lower = summary.lowercased()
-        let markers = [
-            "song", "single", "album", "band", "rock", "pop", "jazz", "soul", "funk", "hip hop", "hip-hop",
-            "musician", "singer", "songwriter", "guitarist", "pianist", "drummer", "composer", "producer",
-            "record", "recording", "music", "track", "lp", "ep", "chart", "billboard", "grammy",
-            "nummer", "lied", "muzikant", "zanger", "zangeres", "componist", "gitarist", "muziek",
-            "platenlabel", "muziekgroep", "popgroep", "rockband", "debuutalbum", "studioalbum", "hitlijst",
+        let compact = summary.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+        guard !compact.isEmpty else { return false }
+        let lower = compact.lowercased()
+        let firstSentence = lower.components(separatedBy: ". ").first ?? String(lower.prefix(260))
+
+        let strongMusical = #"\b(band|musician|singer|zanger|zangeres|muzikant|album|song|muziek|music|componist|composer|orkest|orchestra|rapper|dj|diskjockey|gitarist|pianist|pianiste|drummer|vocalist|conductor|dirigent|tenor|soundtrack|filmmuziek|muziekproducent|record producer|[a-zà-ÿ]*(?:rockband|popband|folkband|jazzband|indieband|metalband|punkband|waveband|fusionband|eenmansband|popboyband|popgroep|rockgroep|funkgroep|muziekgroep|hiphopgroep|housegroep|bluesgroepen|jazzfunk-groep|hiphopensemble|houseact|producersduo|synthesizerduo|jazzkwartet|zanger|zangeres|muzikant|musicus|componist|saxofonist|contrabassist))\b"#
+        let disqualifiers = [
+            "is a country", "is a continent", "is the capital", "is a city", "is a town", "is a village",
+            "is a municipality", "is a state", "is a landlocked state", "is an island country",
+            "is a fertile area", "is the largest of greece", "is een land", "is een gemeente", "is een stad",
+            "is een maand", "is a financial institution", "is a medieval fortress", "is a large-caliber",
+            "is a muscle", "is a large muscle", "is an even-toed", "is a genus", "is a species",
+            "is a basic taste", "is a surname", "is a small object", "is the region between",
+            "is the time after", "is an accumulation of historical", "atmosphere of earth",
+            "abrahamic religions", "indian religions", "archduke ", "is a bullfighter",
+            "is a performer in the activity of bullfighting", "letter of the greek alphabet",
+            "superhero film", "animated comedy-drama", "video game", "television series",
+            "is a series of connected vehicles", "is a grammatical article",
+            "ontvoering, kidnapping", "is een handpop", "is een kinderprogramma", "this is a list of",
         ]
-        return markers.contains { lower.contains($0) }
+        if disqualifiers.contains(where: { firstSentence.contains($0) }),
+           firstSentence.range(of: strongMusical, options: .regularExpression) == nil {
+            return false
+        }
+
+        let excludedCompounds = [
+            "husband", "contraband", "armband", "rubberband", "autoband", "verbond",
+            "headband", "wristband", "broadband", "wideband", "narrowband", "sideband",
+            "baseband", "passband", "stopband", "disband",
+        ]
+        var cleaned = lower
+        for word in excludedCompounds where cleaned.contains(word) {
+            cleaned = cleaned.replacingOccurrences(of: word, with: " ")
+        }
+
+        let corePattern = #"\b(band|bands|music|musical|musician|musicians|singer|singers|singer-songwriter|songwriter|songwriters|song|songs|guitarist|pianist|pianiste|drummer|bassist|vocalist|rapper|rappers|composer|orchestra|symphony|choir|ensemble|disc jockey|diskjockey|dj|producer|record producer|record label|album|albums|studio album|debut album|extended play|soundtrack|discography|billboard|grammy|brit award|rock|pop|jazz|blues|hip-hop|hip hop|synthpop|electropop|techno|house|trance|heavy metal|punk|indie|folk|r&b|rhythm-and-blues|soul|funk|reggae|disco|afrobeat|bossa nova|flamenco|gospel|grunge|new wave|newwave|deephouse|concert|concerts|conductor|lp|ep|muziek|muzikaal|muzikale|muzikant|muzikanten|musicus|popmusicus|zanger|zangeres|zangduo|zanggroep|componist|componiste|gitarist|basgitaar|dirigent|dirigente|orkest|platenlabel|platenmaatschappij|hitlijst|hitlijsten|top 40|single|singles|debuutsingle|filmmuziek|cabaretier|chansonnier|liedjesschrijver|frontman|frontvrouw|leadzanger|multi-instrumentalist|boyband|popboyband|girlband|meidenband|meidengroep|supergroep|muziekact|muziekproject|popartiest|rockopera|symfonie|tenor|sopraan|soprano|bariton|baritone|mezzo-soprano|violist|violinist|cellist|saxophonist|saxofonist|trompettist|trumpeter|fluitist|flutist|organist|toetsenist|keyboardist|hiphopformatie|popduo|rockduo|muziekduo|muziektrio|dames-popgroep|house-act|deephouse-act|houseact|producersduo|synthesizerduo|eenmansband|fusionband|jazzkwartet|hiphopensemble|modernsoulcollectief)\b"#
+        if cleaned.range(of: corePattern, options: .regularExpression) != nil {
+            return true
+        }
+        let compoundPattern = #"\b[a-zà-ÿ]*(?:rockband|popband|folkband|jazzband|indieband|metalband|punkband|waveband|fusionband|eenmansband|popgroep|rockgroep|funkgroep|muziekgroep|hiphopgroep|housegroep|bluesgroepen|muziektrio|muziekduo|studioalbum|debuutalbum|verzamelalbum|muziekalbum|soloalbum|livealbum|zanger|zangeres|operazangers|muzikant|musicus|componist|gitarist|saxofonist|contrabassist|producent|formatie|rockduo|popduo|diskjockey|collectief)\b"#
+        return cleaned.range(of: compoundPattern, options: .regularExpression) != nil
     }
 
     public func line(for track: UnifiedTrackMeta, after previous: UnifiedTrackMeta?, before next: UnifiedTrackMeta? = nil,
@@ -460,7 +496,7 @@ public actor DJHost {
         let hourBucket = style == .auto ? String(Calendar.current.component(.hour, from: now) / 2) : ""
         let key = [
             track.id, previous?.id ?? "", next?.id ?? "", style.rawValue, hourBucket,
-            dutch ? "nl" : "en", String(day), "v7", tag, hostCfgTag, personaTag,
+            dutch ? "nl" : "en", String(day), "v8", tag, hostCfgTag, personaTag,
         ].joined(separator: "|")
         let previousText = lines[key]?.text
         if !refresh {
@@ -688,7 +724,7 @@ public actor DJHost {
         }
         if let songNote = ctx.songNote, !songNote.isEmpty {
             songStoryCards.append(Card(tag: nl ? "Over het nummer" : "About the song", source: "Wikipedia",
-                                       text: Self.trimExtract(songNote, maxChars: 220), ai: false,
+                                       text: Self.trimExtract(songNote, maxChars: 360), ai: false,
                                        kind: "wiki", url: ctx.songURL, fullText: songNote))
         }
         for tc in ctx.triviaCards where tc.kind == "album" {
@@ -698,7 +734,7 @@ public actor DJHost {
         }
         if let albumNote = ctx.albumNote, !albumNote.isEmpty {
             let card = Card(tag: nl ? "Over het album" : "About the album", source: "Wikipedia",
-                            text: Self.trimExtract(albumNote, maxChars: 220), ai: false,
+                            text: Self.trimExtract(albumNote, maxChars: 360), ai: false,
                             kind: "album", url: ctx.albumURL, fullText: albumNote)
             if demoteAlbum { demoted.append(card) } else { albumStoryCards.append(card) }
         }
@@ -709,7 +745,7 @@ public actor DJHost {
         }
         if let artistNote = ctx.artistNote, !artistNote.isEmpty {
             let card = Card(tag: nl ? "Over de artiest" : "About the artist", source: "Wikipedia",
-                            text: Self.trimExtract(artistNote, maxChars: 220), ai: false,
+                            text: Self.trimExtract(artistNote, maxChars: 360), ai: false,
                             kind: "biography", url: ctx.artistURL, fullText: artistNote)
             if demoteArtist { demoted.append(card) } else { artistBioCards.append(card) }
         }
@@ -722,6 +758,9 @@ public actor DJHost {
             releaseNoteCards.append(Card(tag: tc.tag, source: tc.source, text: tc.text, ai: false,
                                          kind: tc.kind, url: tc.url, fullText: tc.fullText ?? tc.text, artists: tc.artists))
         }
+
+        albumStoryCards = Self.dedupeStoryGroup(albumStoryCards, preferDutch: nl)
+        artistBioCards = Self.dedupeStoryGroup(artistBioCards, preferDutch: nl)
 
         let storyCards = songStoryCards + albumStoryCards + releaseNoteCards + artistBioCards
         let ordered = lead + Array(storyCards.prefix(3)) + metaCards + Array(storyCards.dropFirst(3)) + demoted
@@ -736,6 +775,41 @@ public actor DJHost {
             if out.count >= 12 { break }
         }
         return out
+    }
+
+    private static func looksDutch(_ text: String) -> Bool {
+        text.range(of: #"\b(een|het|van|uit|werd|door|haar|zijn|met|opgericht)\b"#,
+                   options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    private static func storiesOverlap(_ a: String, _ b: String) -> Bool {
+        func tokens(_ s: String) -> Set<String> {
+            Set(s.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count >= 4 })
+        }
+        let setA = tokens(a)
+        let setB = tokens(b)
+        let minCount = min(setA.count, setB.count)
+        guard minCount >= 6 else { return false }
+        let overlap = Double(setA.intersection(setB).count) / Double(minCount)
+        return overlap >= 0.45
+    }
+
+    /// Keeps distinct stories inside the same category, preferring Dutch prose when requested (else longer text).
+    private static func dedupeStoryGroup(_ cards: [Card], preferDutch: Bool) -> [Card] {
+        guard cards.count > 1 else { return cards }
+        let ranked = cards.sorted { lhs, rhs in
+            let lNL = preferDutch && looksDutch(lhs.fullText ?? lhs.text)
+            let rNL = preferDutch && looksDutch(rhs.fullText ?? rhs.text)
+            if lNL != rNL { return lNL }
+            return (lhs.fullText ?? lhs.text).count > (rhs.fullText ?? rhs.text).count
+        }
+        var kept: [Card] = []
+        for card in ranked {
+            let body = card.fullText ?? card.text
+            if kept.contains(where: { storiesOverlap($0.fullText ?? $0.text, body) }) { continue }
+            kept.append(card)
+        }
+        return kept
     }
 
     // MARK: - Facts
@@ -778,7 +852,14 @@ public actor DJHost {
             fmt.locale = Locale(identifier: nl ? "nl_NL" : "en_US")
             fmt.dateFormat = "MMMM yyyy"
             let label = fmt.string(from: first)
-            plain.append(nl ? "Je draaide dit voor het eerst in \(label)." : "You first played this in \(label).")
+            let years = Int(now.timeIntervalSince(first) / (365.25 * 86_400))
+            if years >= 3 {
+                plain.append(nl
+                    ? "Al \(years) jaar in jouw rotatie — je draaide dit voor het eerst in \(label)."
+                    : "In your rotation for \(years) years — you first played this in \(label).")
+            } else {
+                plain.append(nl ? "Je draaide dit voor het eerst in \(label)." : "You first played this in \(label).")
+            }
         }
         if ownedByArtist >= 2, !t.artist.isEmpty {
             plain.append(nl ? "In je bibliotheek staan \(ownedByArtist) nummers van \(t.artist)." : "Your library holds \(ownedByArtist) songs by \(t.artist).")
@@ -856,8 +937,8 @@ public actor DJHost {
         if hasNotes {
             system = """
                 You are a radio host introducing a song with a vivid, factual mini-story. Voice: \(voice)
-                Write in \(lang). Write 2 to 3 natural sentences (roughly 35 to 65 words). No greeting, no emoji, no quotation marks.
-                Lead with the most interesting real fact from Background notes (about the song, the album, the artist or the label), and optionally weave in one Listener library fact if it adds warmth or context.
+                Write in \(lang). Write 3 to 4 vivid, natural sentences (roughly 55 to 95 words). No greeting, no emoji, no quotation marks.
+                Lead with the single most intriguing concrete detail or anecdote from Background notes (recording studio, sample/cover connection, song origin story, album milestone, or producer craft) rather than a generic encyclopedia opener, and weave in a Listener library fact when it adds warmth.
                 Use ONLY the facts provided below. Never invent years, chart positions, sales figures, studio locations, people or trivia that are not in the notes.
                 Only write numbers as digits if those exact digits appear in the notes; keep written-out ordinals like fifth/fourth as words (e.g. vijfde/vierde).\(directives)
                 """
@@ -931,7 +1012,7 @@ public actor DJHost {
     /// Whether a line stays with the facts, as far as that can be checked: every number has to be grounded,
     /// and when there are no editorial background notes every capitalized name has to be present verbatim too.
     static func isTrue(_ line: String, to facts: Facts) -> Bool {
-        guard (15...520).contains(line.count) else { return false }
+        guard (15...760).contains(line.count) else { return false }
         let source = (facts.sentences + facts.notes + facts.names).joined(separator: " ")
         let allowed = extractNumbers(source, expandDerivatives: true)
         let claimed = extractNumbers(line, expandDerivatives: false)
