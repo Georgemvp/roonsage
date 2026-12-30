@@ -80,7 +80,21 @@ extension UnifiedAPIRouter {
 
         if method == "GET", path == "/api/library/search" {
             let limit = min(200, max(1, Int(query["limit"] ?? "40") ?? 40))
-            let found = await database.searchUnifiedTracks(query["q"] ?? "", limit: limit)
+            let q = query["q"] ?? ""
+            var found = await database.searchUnifiedTracks(q, limit: limit)
+            if found.count < limit, q.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 {
+                let themeIDs = await database.searchTrackIDsByLyricTheme(q, limit: limit - found.count)
+                if !themeIDs.isEmpty {
+                    let seenIDs = Set(found.map(\.id))
+                    let extraIDs = themeIDs.filter { !seenIDs.contains($0) }
+                    if !extraIDs.isEmpty {
+                        let byID = await database.unifiedTracks(ids: extraIDs)
+                        for id in extraIDs {
+                            if let track = byID[id] { found.append(track) }
+                        }
+                    }
+                }
+            }
             return Self.jsonResponse(found.map { t in
                 Self.trackDict(t).merging(["art_url": "/api/art/\(t.albumKey ?? t.id)"]) { a, _ in a }
             })

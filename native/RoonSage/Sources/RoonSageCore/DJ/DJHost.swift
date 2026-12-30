@@ -58,13 +58,16 @@ public actor DJHost {
         public var extraNotes: [String] = []
         public var factCards: [EnrichedFactCard] = []
         public var triviaCards: [EnrichedFactCard] = []
+        public var themes: [String] = []
+        public var themeSummary: String?
 
         public init(label: String? = nil, genres: [String] = [], songNote: String? = nil,
                     albumNote: String? = nil, artistNote: String? = nil,
                     songURL: String? = nil, albumURL: String? = nil, artistURL: String? = nil,
                     listeners: Int? = nil,
                     factSentences: [String] = [], extraNotes: [String] = [],
-                    factCards: [EnrichedFactCard] = [], triviaCards: [EnrichedFactCard] = []) {
+                    factCards: [EnrichedFactCard] = [], triviaCards: [EnrichedFactCard] = [],
+                    themes: [String] = [], themeSummary: String? = nil) {
             self.label = label
             self.genres = genres
             self.songNote = songNote
@@ -78,6 +81,8 @@ public actor DJHost {
             self.extraNotes = extraNotes
             self.factCards = factCards
             self.triviaCards = triviaCards
+            self.themes = themes
+            self.themeSummary = themeSummary
         }
 
         public var notes: [String] {
@@ -85,6 +90,10 @@ public actor DJHost {
             if let songNote, !songNote.isEmpty { out.append("Song: \(DJHost.trimExtract(songNote, maxChars: 450))") }
             if let albumNote, !albumNote.isEmpty { out.append("Album: \(DJHost.trimExtract(albumNote, maxChars: 450))") }
             if let artistNote, !artistNote.isEmpty { out.append("Artist: \(DJHost.trimExtract(artistNote, maxChars: 450))") }
+            if let themeSummary, !themeSummary.isEmpty {
+                let tagStr = themes.isEmpty ? "" : " (\(themes.joined(separator: ", ")))"
+                out.append("Lyric themes\(tagStr): \(themeSummary)")
+            }
             out.append(contentsOf: extraNotes)
             if let label, !label.isEmpty { out.append("Label: \(label)") }
             if !genres.isEmpty { out.append("Genres: \(genres.joined(separator: ", "))") }
@@ -192,7 +201,7 @@ public actor DJHost {
 
     static let askLLM: Ask = { system, user in
         guard let config = LLMConfigStore.resolve(for: .host) else { return nil }
-        guard config.provider == .ollama || !config.apiKey.isEmpty else { return nil }
+        guard config.isConfigured else { return nil }
         return try? await LLMClient.shared.complete(system: system, user: user, config: config, temperature: 0.8, maxTokens: 2200, purpose: .host)
     }
 
@@ -255,6 +264,9 @@ public actor DJHost {
         let songRes = await songHit
         let albumRes = await albumHit
         let artistRes = await artistHit
+        let matchKey = TrackIdentity.matchKey(artist: track.artist, album: nil, title: track.title)
+        let lyricTheme = await database.trackLyricTheme(matchKey: matchKey)
+        let themeSummary = dutch ? (lyricTheme?.summaryNL ?? lyricTheme?.summaryEN) : (lyricTheme?.summaryEN ?? lyricTheme?.summaryNL)
         return TrackContext(
             label: meta.label ?? bundle.album?.discogsLabel ?? bundle.album?.audiodbLabel ?? bundle.artist?.audiodbLabel,
             genres: meta.genres,
@@ -268,7 +280,9 @@ public actor DJHost {
             factSentences: bundle.factSentences(dutch: dutch),
             extraNotes: bundle.backgroundNotes(includeBio: style != .facts, dutch: dutch),
             factCards: bundle.factCards(dutch: dutch),
-            triviaCards: bundle.triviaCards(dutch: dutch)
+            triviaCards: bundle.triviaCards(dutch: dutch),
+            themes: lyricTheme?.themes ?? [],
+            themeSummary: themeSummary
         )
     }
 
@@ -505,7 +519,7 @@ public actor DJHost {
         let hourBucket = style == .auto ? String(Calendar.current.component(.hour, from: now) / 2) : ""
         let key = [
             track.id, previous?.id ?? "", next?.id ?? "", style.rawValue, hourBucket,
-            dutch ? "nl" : "en", String(day), "v9", tag, hostCfgTag, personaTag,
+            dutch ? "nl" : "en", String(day), "v10", tag, hostCfgTag, personaTag,
         ].joined(separator: "|")
         let previousText = lines[key]?.text
         if !refresh {
@@ -853,7 +867,22 @@ public actor DJHost {
             }
         }
 
-        let ordered = lead + freshStories + prunedMeta + demoted
+        var themeCard: Card?
+        if let summary = ctx.themeSummary, !summary.isEmpty {
+            let overlapsSong = bestSong.map { storiesOverlap($0.fullText ?? $0.text, summary) } ?? false
+            if !overlapsSong {
+                let prefix = ctx.themes.isEmpty ? "" : (nl ? "Thema's: \(ctx.themes.joined(separator: ", ")) · " : "Themes: \(ctx.themes.joined(separator: ", ")) · ")
+                let text = "\(prefix)\(summary)"
+                themeCard = Card(tag: nl ? "Tekstthema" : "Lyric theme", source: "Apple Intelligence",
+                                 text: Self.trimExtract(text, maxChars: 320), ai: false,
+                                 kind: "theme", fullText: text)
+            }
+        }
+
+        let crossLinks = prunedMeta.filter { $0.kind == "cross_link" }
+        let otherMeta = prunedMeta.filter { $0.kind != "cross_link" }
+        let themeList = themeCard.map { [$0] } ?? []
+        let ordered = lead + freshStories + crossLinks + themeList + otherMeta + demoted
 
         var seen = Set<String>()
         var out: [Card] = []
@@ -870,6 +899,12 @@ public actor DJHost {
     private static let translatableKinds: Set<String> = ["story", "wiki", "album", "biography", "notes"]
 
     private static func localizeNarrativeCards(_ cards: [Card], database: DatabaseManager, translate: Translate) async -> [Card] {
+        let needsWork = cards.contains { card in
+            translatableKinds.contains(card.kind) && !card.ai
+                && (card.fullText ?? card.text).count >= 20
+                && !EditorialTranslator.isDutch(card.fullText ?? card.text)
+        }
+        if needsWork { await EditorialTranslator.shared.beginInteractive() }
         var out: [Card] = []
         out.reserveCapacity(cards.count)
         for card in cards {
@@ -897,6 +932,7 @@ public actor DJHost {
                 out.append(card)
             }
         }
+        if needsWork { await EditorialTranslator.shared.endInteractive() }
         return out
     }
 

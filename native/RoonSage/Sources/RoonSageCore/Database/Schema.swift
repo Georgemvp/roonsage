@@ -1180,6 +1180,18 @@ enum Schema {
             }
         }
 
+        // Apple Intelligence background lyrical theme & mood extraction over track_lyrics.
+        migrator.registerMigration("v64_lyric_themes") { db in
+            try db.create(table: "track_lyric_themes", ifNotExists: true) { t in
+                t.primaryKey("match_key", .text)
+                t.column("themes_json", .text).notNull()
+                t.column("mood", .text)
+                t.column("summary_nl", .text)
+                t.column("summary_en", .text)
+                t.column("analyzed_at", .text).notNull()
+            }
+        }
+
         try migrator.migrate(db)
     }
 }

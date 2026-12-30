@@ -447,7 +447,7 @@ final class AnalyzerModel {
         Task { [weak self] in
             let summary = await Task.detached(priority: .utility) { () -> (Bool, String) in
                 let llm = LLMConfigStore.load()
-                let configured = llm.provider == .ollama || !llm.apiKey.isEmpty
+                let configured = llm.isConfigured
                 return (configured, llm.effectiveModel)
             }.value
             guard let self else { return }

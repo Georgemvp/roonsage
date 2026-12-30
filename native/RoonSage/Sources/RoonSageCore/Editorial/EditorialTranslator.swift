@@ -13,6 +13,30 @@ public actor EditorialTranslator {
     public static let shared = EditorialTranslator()
 
     private var inFlight: [String: Task<String?, Never>] = [:]
+    private var activeInteractiveCount = 0
+
+    public func beginInteractive() { activeInteractiveCount += 1 }
+    public func endInteractive() { activeInteractiveCount = max(0, activeInteractiveCount - 1) }
+    public func shouldYieldBackground() -> Bool { activeInteractiveCount > 0 }
+
+    /// General-purpose on-device Apple Intelligence completion (`FoundationModels`, macOS 26+ / iOS 26+).
+    /// Returns `nil` when Apple Intelligence is unavailable or rejects/fails the request.
+    public func completeOnDevice(system: String, user: String) async -> String? {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, iOS 26.0, *) {
+            guard case .available = SystemLanguageModel.default.availability else { return nil }
+            let session = LanguageModelSession(instructions: system)
+            do {
+                let response = try await session.respond(to: user)
+                let text = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? nil : text
+            } catch {
+                return nil
+            }
+        }
+        #endif
+        return nil
+    }
 
     private static let instructions = """
         You are a precise music-editorial translator. Translate the given English music trivia into natural, idiomatic Dutch.
@@ -103,7 +127,7 @@ public actor EditorialTranslator {
             var raw: String? = await Self.translateWithAppleIntelligence(compact)
             if raw == nil, allowCloudFallback,
                let config = LLMConfigStore.resolve(for: .host),
-               config.provider == .ollama || !config.apiKey.isEmpty {
+               config.isConfigured, config.provider != .appleIntelligence {
                 usedSource = "LLM"
                 raw = try? await LLMClient.shared.complete(
                     system: Self.instructions,
@@ -149,6 +173,21 @@ public actor EditorialTranslator {
         return out
     }
 
+    /// Translates existing English enrichment backlog into `editorial_cache` (`dj_tr_nl`) via on-device
+    /// Apple Intelligence, yielding immediately if a live interactive request arrives.
+    public func translateBacklogBatch(database: DatabaseManager, limit: Int = 15) async -> Int {
+        guard Self.isAppleIntelligenceAvailable, !shouldYieldBackground(), limit > 0 else { return 0 }
+        let candidates = await database.untranslatedEnrichmentTexts(limit: limit)
+        var done = 0
+        for text in candidates {
+            if Task.isCancelled || shouldYieldBackground() { break }
+            if await translateToDutch(text, database: database, allowCloudFallback: false) != nil {
+                done += 1
+            }
+        }
+        return done
+    }
+
     private static func translateWithAppleIntelligence(_ text: String) async -> String? {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, iOS 26.0, *) {
@@ -172,9 +211,15 @@ public actor EditorialTranslator {
                 s = String(s.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
-        s = s.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”„"))
-            .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
-            .joined(separator: " ")
+        let quotePairs: [(Character, Character)] = [("\"", "\""), ("“", "”"), ("„", "”"), ("„", "\"")]
+        for (open, close) in quotePairs where s.count >= 2 && s.first == open && s.last == close {
+            let inner = String(s.dropFirst().dropLast())
+            if !inner.contains(open) && !inner.contains(close) {
+                s = inner
+                break
+            }
+        }
+        s = s.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
         guard !s.isEmpty else { return nil }
 
         let refusals = ["i cannot", "i'm sorry", "ik kan", "here is the", "hier is de", "sorry,"]

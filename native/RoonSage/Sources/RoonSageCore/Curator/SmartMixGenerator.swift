@@ -202,7 +202,7 @@ public enum SmartMixGenerator {
                 throw LLMError.featureDisabled("mix")
             }
             let effectiveConfig = LLMConfigStore.resolve(for: purpose, base: llmConfig) ?? llmConfig
-            guard askAI != nil || effectiveConfig.provider == .ollama || !effectiveConfig.apiKey.isEmpty else {
+            guard askAI != nil || effectiveConfig.isConfigured else {
                 throw MixError.aiNotConfigured
             }
             return try await build(

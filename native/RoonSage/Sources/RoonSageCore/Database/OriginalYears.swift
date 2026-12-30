@@ -220,6 +220,17 @@ public enum ListeningRoomJobs {
                 guard let (db, _) = await current(), EnrichmentConfig.load().mode == .background else { return .skipped }
                 return await LibraryEnricher.enrichBatch(database: db, limit: 25) > 0 ? .retry(after: 60) : .retry(after: 6 * 3600)
             }
+            await TaskScheduler.shared.register(name: "dj-translate-backlog", title: "Muziekverhalen vertalen", interval: 6 * 3600, initialDelay: 90) {
+                guard let (db, _) = await current(),
+                      SmartMixGenerator.playlistLanguage == "dutch",
+                      EditorialTranslator.isAppleIntelligenceAvailable else { return .skipped }
+                return await EditorialTranslator.shared.translateBacklogBatch(database: db, limit: 15) > 0 ? .retry(after: 90) : .retry(after: 6 * 3600)
+            }
+            await TaskScheduler.shared.register(name: "lyric-themes", title: "Songtekstthema's analyseren", interval: 6 * 3600, initialDelay: 150) {
+                guard let (db, _) = await current(),
+                      EditorialTranslator.isAppleIntelligenceAvailable else { return .skipped }
+                return await LyricThemeAnalyzer.analyzeBatch(database: db, limit: 12) > 0 ? .retry(after: 120) : .retry(after: 6 * 3600)
+            }
         }
     }
 

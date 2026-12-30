@@ -296,7 +296,7 @@ extension UnifiedAPIRouter {
         out.genres = known.filter { $0.count > 2 && lower.contains($0.lowercased()) }
         if ["rustig", "calm", "slaap"].contains(where: lower.contains) { out.arc = "wind_down" } else if ["opbouw", "build"].contains(where: lower.contains) { out.arc = "build" } else if ["feest", "party", "energie"].contains(where: lower.contains) { out.arc = "peak" }
         guard let llm = LLMConfigStore.resolve(for: .prompt),
-              !prompt.isEmpty, llm.provider == .ollama || !llm.apiKey.isEmpty else { return out }
+              !prompt.isEmpty, llm.isConfigured else { return out }
         let system = """
         You read a playlist request. Return JSON: {"genres": [], "decades": [], "artists": []}.
         - genres: up to 8 that fit, exactly as written in: \(known.joined(separator: ", "))

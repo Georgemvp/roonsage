@@ -32,6 +32,9 @@ public enum ModelCatalog {
     }
 
     public static let entries: [Entry] = [
+        // Apple Intelligence (on-device, free)
+        Entry(provider: "apple intelligence", model: "on-device", label: "Apple Intelligence (On-Device)", context: 4_096,
+              inputCostPerMillion: 0.0, outputCostPerMillion: 0.0, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false),
         // Anthropic
         Entry(provider: "anthropic", model: "claude-opus-5-5", label: "Claude Opus 5.5", context: 1_000_000,
               inputCostPerMillion: 4.00, outputCostPerMillion: 20.00, longContextThreshold: nil, longInputCostPerMillion: nil, longOutputCostPerMillion: nil, legacy: false),

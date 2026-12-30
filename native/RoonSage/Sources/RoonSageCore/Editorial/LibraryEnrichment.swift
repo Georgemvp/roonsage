@@ -622,18 +622,33 @@ public struct EnrichedFactCard: Sendable, Equatable {
     }
 }
 
+public struct LibraryCrossConnection: Sendable, Equatable {
+    public let kind: String      // "studio" | "producer" | "mixer"
+    public let name: String      // e.g. "Rockfield Studios", "Craig Silvey"
+    public let artists: [String] // up to 3 other artists in the user's library
+
+    public init(kind: String, name: String, artists: [String]) {
+        self.kind = kind
+        self.name = name
+        self.artists = artists
+    }
+}
+
 public struct EnrichedFactBundle: Sendable, Equatable {
     public var artist: ArtistEnrichment?
     public var album: AlbumEnrichment?
     public var song: SongEnrichment?
     public var similarInLibrary: [String]
+    public var crossConnections: [LibraryCrossConnection]
 
     public init(artist: ArtistEnrichment? = nil, album: AlbumEnrichment? = nil,
-                song: SongEnrichment? = nil, similarInLibrary: [String] = []) {
+                song: SongEnrichment? = nil, similarInLibrary: [String] = [],
+                crossConnections: [LibraryCrossConnection] = []) {
         self.artist = artist
         self.album = album
         self.song = song
         self.similarInLibrary = similarInLibrary
+        self.crossConnections = crossConnections
     }
 
     public func factSentences(dutch nl: Bool) -> [String] {
@@ -868,6 +883,31 @@ public struct EnrichedFactBundle: Sendable, Equatable {
                                         text: nl ? "In jouw bibliotheek verwant aan \(peers)." : "In your library alongside \(peers).",
                                         kind: "similar",
                                         artists: similarInLibrary))
+        }
+
+        // Cross-connections inside the user's own collection (shared recording studio, producer, or mixer).
+        for conn in crossConnections.prefix(2) where !conn.artists.isEmpty {
+            let peers = Self.humanList(conn.artists, lastJoin: nl ? " en " : " and ")
+            let text: String
+            switch conn.kind {
+            case "studio":
+                text = nl
+                    ? "Zelfde opnamestudio (\(conn.name)) als \(peers) in jouw bibliotheek."
+                    : "Same recording studio (\(conn.name)) as \(peers) in your library."
+            case "producer":
+                text = nl
+                    ? "Producer \(conn.name) werkte ook aan jouw muziek van \(peers)."
+                    : "Producer \(conn.name) also worked on your music by \(peers)."
+            default:
+                text = nl
+                    ? "\(conn.name) werkte ook aan jouw albums van \(peers)."
+                    : "\(conn.name) also worked on your albums by \(peers)."
+            }
+            out.append(EnrichedFactCard(tag: nl ? "In jouw collectie" : "In your collection",
+                                        source: "RoonSage",
+                                        text: text,
+                                        kind: "cross_link",
+                                        artists: conn.artists))
         }
 
         return out
@@ -1565,6 +1605,177 @@ extension DatabaseManager {
         }) ?? []
     }
 
+    /// Finds other artists in the user's library sharing the same recording studio, producer, or mixer.
+    public func libraryCrossConnections(
+        artist: String,
+        recordingLocation: String?,
+        producers: [String],
+        credits: [String]
+    ) async -> [LibraryCrossConnection] {
+        let selfPrimary = TrackIdentity.normalise(TrackIdentity.primaryArtist(artist))
+        guard !selfPrimary.isEmpty else { return [] }
+
+        var rawCandidates: [(kind: String, name: String, artists: [String])] = []
+
+        // 1. Shared recording studio (from Genius recording location)
+        if let rawLoc = recordingLocation, !rawLoc.isEmpty {
+            let firstSeg = rawLoc.split(whereSeparator: { ";,(".contains($0) }).first.map(String.init) ?? rawLoc
+            let studio = firstSeg.trimmingCharacters(in: .whitespacesAndNewlines)
+            let genericPlaces: Set<String> = [
+                "studio", "studios", "home", "home studio", "london", "new york", "los angeles",
+                "paris", "berlin", "nashville", "chicago", "uk", "us", "usa", "england", "california",
+            ]
+            if studio.count >= 6, !genericPlaces.contains(studio.lowercased()) {
+                let pattern = "%\(studio.lowercased())%"
+                let peers = await readEnrichment { db -> [String] in
+                    try String.fetchAll(db, sql: """
+                        SELECT DISTINCT artist_name FROM song_enrichment
+                        WHERE LOWER(genius_recording_location) LIKE ?
+                        LIMIT 20
+                        """, arguments: [pattern])
+                } ?? []
+                let other = peers.filter { TrackIdentity.normalise(TrackIdentity.primaryArtist($0)) != selfPrimary }
+                if !other.isEmpty {
+                    let owned = await matchingArtistsInLibrary(other)
+                    if !owned.isEmpty {
+                        rawCandidates.append((kind: "studio", name: studio, artists: owned))
+                    }
+                }
+            }
+        }
+
+        // 2. Shared producer (Genius) or mixer/producer (Discogs)
+        var seenPeople = Set<String>()
+        var peopleToCheck: [(kind: String, name: String)] = []
+        for p in producers.prefix(2) {
+            let clean = DiscogsClient.stripDisambiguationSuffix(p)
+            let norm = TrackIdentity.normalise(clean)
+            if clean.count >= 5, norm != selfPrimary, seenPeople.insert(norm).inserted {
+                peopleToCheck.append((kind: "producer", name: clean))
+            }
+        }
+        for c in credits.prefix(5) {
+            let stripped = DiscogsClient.stripDisambiguationSuffix(c)
+            guard let colon = stripped.firstIndex(of: ":") else { continue }
+            let role = stripped[..<colon].lowercased()
+            guard role.contains("mix") || role.contains("producer") else { continue }
+            let name = stripped[stripped.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            let norm = TrackIdentity.normalise(name)
+            if name.count >= 5, norm != selfPrimary, seenPeople.insert(norm).inserted {
+                peopleToCheck.append((kind: role.contains("mix") ? "mixer" : "producer", name: name))
+            }
+        }
+
+        for person in peopleToCheck.prefix(3) {
+            let pattern = "%\(person.name.lowercased())%"
+            let peers = await readEnrichment { db -> [String] in
+                let fromSongs = try String.fetchAll(db, sql: """
+                    SELECT DISTINCT artist_name FROM song_enrichment
+                    WHERE LOWER(genius_producers_json) LIKE ?
+                    LIMIT 15
+                    """, arguments: [pattern])
+                let fromAlbums = try String.fetchAll(db, sql: """
+                    SELECT DISTINCT artist_name FROM album_enrichment
+                    WHERE LOWER(discogs_credits_json) LIKE ?
+                    LIMIT 15
+                    """, arguments: [pattern])
+                return fromSongs + fromAlbums
+            } ?? []
+            let other = peers.filter { TrackIdentity.normalise(TrackIdentity.primaryArtist($0)) != selfPrimary }
+            if !other.isEmpty {
+                let owned = await matchingArtistsInLibrary(other)
+                if !owned.isEmpty {
+                    rawCandidates.append((kind: person.kind, name: person.name, artists: owned))
+                    if rawCandidates.count >= 2 { break }
+                }
+            }
+        }
+
+        return rawCandidates.prefix(2).map {
+            LibraryCrossConnection(kind: $0.kind, name: $0.name, artists: $0.artists)
+        }
+    }
+
+    /// Picks up to `limit` untranslated English enrichment texts (prioritized by play count) for background
+    /// Apple Intelligence translation into `editorial_cache` (`dj_tr_nl`).
+    func untranslatedEnrichmentTexts(limit: Int) async -> [String] {
+        guard limit > 0 else { return [] }
+        let existingKeys: Set<String> = await readEnrichment { db -> Set<String> in
+            let rows = try String.fetchAll(db, sql: """
+                SELECT entity_key FROM editorial_cache
+                WHERE entity_type = 'dj_tr_nl' AND body IS NOT NULL AND body != ''
+                """)
+            return Set(rows)
+        } ?? []
+
+        let topArtists: [String] = (try? await pool.read { db in
+            try String.fetchAll(db, sql: """
+                SELECT LOWER(artist) AS a FROM listening_history
+                WHERE artist IS NOT NULL AND artist != ''
+                GROUP BY LOWER(artist)
+                ORDER BY COUNT(*) DESC
+                LIMIT 250
+                """)
+        }) ?? []
+        let priorityRank = Dictionary(topArtists.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { a, _ in a })
+
+        let candidates: [(rank: Int, text: String)] = await readEnrichment { db -> [(Int, String)] in
+            var pool: [(Int, String)] = []
+            for r in try Row.fetchAll(db, sql: """
+                SELECT artist_name, genius_description FROM song_enrichment
+                WHERE genius_description IS NOT NULL AND LENGTH(genius_description) >= 35
+                LIMIT 400
+                """) {
+                if let raw = r["genius_description"] as String?,
+                   let clean = GeniusClient.sanitizeDescription(raw, maxChars: 1400) {
+                    let a = ((r["artist_name"] as String?) ?? "").lowercased()
+                    pool.append((priorityRank[a] ?? 1000, clean))
+                }
+            }
+            for r in try Row.fetchAll(db, sql: """
+                SELECT artist_name, audiodb_description, discogs_notes FROM album_enrichment
+                WHERE (audiodb_description IS NOT NULL AND LENGTH(audiodb_description) >= 35)
+                   OR (discogs_notes IS NOT NULL AND LENGTH(discogs_notes) >= 35)
+                LIMIT 400
+                """) {
+                let a = ((r["artist_name"] as String?) ?? "").lowercased()
+                let rank = (priorityRank[a] ?? 1000) + 1
+                if let desc = r["audiodb_description"] as String?, desc.count >= 35 {
+                    pool.append((rank, desc))
+                }
+                if let notes = r["discogs_notes"] as String?,
+                   let clean = DiscogsClient.cleanNotes(notes, maxChars: 1200) {
+                    pool.append((rank + 2, clean))
+                }
+            }
+            for r in try Row.fetchAll(db, sql: """
+                SELECT artist_name, audiodb_bio_en FROM artist_enrichment
+                WHERE audiodb_bio_en IS NOT NULL AND LENGTH(audiodb_bio_en) >= 35
+                  AND (audiodb_bio_nl IS NULL OR audiodb_bio_nl = '')
+                LIMIT 300
+                """) {
+                if let bio = r["audiodb_bio_en"] as String? {
+                    let a = ((r["artist_name"] as String?) ?? "").lowercased()
+                    pool.append(((priorityRank[a] ?? 1000) + 1, bio))
+                }
+            }
+            return pool
+        } ?? []
+
+        var out: [String] = []
+        var seen = existingKeys
+        for item in candidates.sorted(by: { $0.rank < $1.rank }) {
+            let compact = item.text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+            guard compact.count >= 25, !EditorialTranslator.isDutch(compact) else { continue }
+            let key = EditorialTranslator.cacheKey(for: compact)
+            if seen.insert(key).inserted {
+                out.append(compact)
+                if out.count >= limit { break }
+            }
+        }
+        return out
+    }
+
     /// Picks artist+album pairs that are missing or stale for any enabled source, ordered by play count then size.
     /// Uses no row limit when `config.scope == .all`, and limits to the top 250 pairs for `.favorites`.
     func topUnenrichedTargets(config: EnrichmentConfig, limit: Int, dutch: Bool = false) async -> [(artist: String, album: String)] {
@@ -2061,8 +2272,20 @@ public enum LibraryEnricher {
         if config.lastfmEnabled { candidateSimilar.append(contentsOf: filteredArtist?.similar ?? []) }
         if config.deezerEnabled { candidateSimilar.append(contentsOf: filteredArtist?.deezerSimilar ?? []) }
         let similarInLibrary = await database.matchingArtistsInLibrary(candidateSimilar)
+        let crossConnections = await database.libraryCrossConnections(
+            artist: primary,
+            recordingLocation: filteredSong?.geniusRecordingLocation,
+            producers: filteredSong?.geniusProducers ?? [],
+            credits: filteredAlbum?.discogsCredits ?? []
+        )
 
-        return (EnrichedFactBundle(artist: filteredArtist, album: filteredAlbum, song: filteredSong, similarInLibrary: similarInLibrary), touchedSources)
+        return (EnrichedFactBundle(
+            artist: filteredArtist,
+            album: filteredAlbum,
+            song: filteredSong,
+            similarInLibrary: similarInLibrary,
+            crossConnections: crossConnections
+        ), touchedSources)
     }
 
     /// Background enrichment pass prioritized by play count and library size.

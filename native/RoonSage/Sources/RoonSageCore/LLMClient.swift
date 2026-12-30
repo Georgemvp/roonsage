@@ -6,15 +6,16 @@ import FoundationNetworking
 
 public struct LLMConfig: Sendable {
     public enum Provider: String, Sendable, CaseIterable {
-        case ollama    = "Ollama"
-        case anthropic = "Anthropic"
-        case openai    = "OpenAI"
-        case gemini    = "Gemini"
-        case mistral   = "Mistral"
-        case custom    = "Custom"
+        case ollama            = "Ollama"
+        case appleIntelligence = "Apple Intelligence"
+        case anthropic         = "Anthropic"
+        case openai            = "OpenAI"
+        case gemini            = "Gemini"
+        case mistral           = "Mistral"
+        case custom            = "Custom"
 
-        /// Cloud providers authenticate with an API key; Ollama is local.
-        public var needsAPIKey: Bool { self != .ollama }
+        /// Cloud providers authenticate with an API key; Ollama and Apple Intelligence are local.
+        public var needsAPIKey: Bool { self != .ollama && self != .appleIntelligence }
         /// Self-hosted providers expose a configurable base URL.
         public var usesBaseURL: Bool { self == .ollama || self == .custom }
 
@@ -24,12 +25,13 @@ public struct LLMConfig: Sendable {
         /// it still fits a 16 GB Mac mini next to Roon Core.
         public var defaultModel: String {
             switch self {
-            case .ollama:    "qwen3:8b"
-            case .anthropic: "claude-haiku-4-5-20251001"
-            case .openai:    "gpt-4.1-mini"
-            case .gemini:    "gemini-2.5-flash"
-            case .mistral:   "mistral-small-latest"
-            case .custom:    ""
+            case .ollama:            "qwen3:8b"
+            case .appleIntelligence: "on-device"
+            case .anthropic:         "claude-haiku-4-5-20251001"
+            case .openai:            "gpt-4.1-mini"
+            case .gemini:            "gemini-2.5-flash"
+            case .mistral:           "mistral-small-latest"
+            case .custom:            ""
             }
         }
     }
@@ -37,6 +39,9 @@ public struct LLMConfig: Sendable {
     public var baseURL: String
     public var model: String
     public var apiKey: String
+
+    /// True when the provider needs no API key (Ollama, Apple Intelligence) or has one configured.
+    public var isConfigured: Bool { !provider.needsAPIKey || !apiKey.isEmpty }
 
     public init(
         provider: Provider = .ollama,
@@ -356,6 +361,12 @@ public actor LLMClient {
         case .ollama:
             return try await ollamaChat(system: system, user: user, config: config,
                                         jsonMode: jsonMode, temperature: temperature, maxTokens: maxTokens)
+        case .appleIntelligence:
+            await EditorialTranslator.shared.beginInteractive()
+            let text = await EditorialTranslator.shared.completeOnDevice(system: system, user: user)
+            await EditorialTranslator.shared.endInteractive()
+            guard let text else { throw LLMError.invalidResponse }
+            return text
         case .anthropic:
             return try await anthropicMessages(system: system, user: user, config: config,
                                                temperature: temperature, maxTokens: maxTokens, purpose: purpose)
@@ -436,6 +447,12 @@ public actor LLMClient {
         case .ollama:
             let text = try await ollamaChat(system: system, user: user, config: config,
                                             jsonMode: jsonMode, temperature: temperature, maxTokens: maxTokens)
+            return (text, .init(), "stop")
+        case .appleIntelligence:
+            await EditorialTranslator.shared.beginInteractive()
+            let text = await EditorialTranslator.shared.completeOnDevice(system: system, user: user)
+            await EditorialTranslator.shared.endInteractive()
+            guard let text else { throw LLMError.invalidResponse }
             return (text, .init(), "stop")
         case .anthropic:
             guard let url = URL(string: "https://api.anthropic.com/v1/messages") else { throw LLMError.badURL }
@@ -640,7 +657,9 @@ public actor LLMClient {
         guard LLMConfigStore.isEnabled(for: purpose) else {
             throw LLMError.featureDisabled(LLMFeature.from(purpose: purpose)?.rawValue ?? purpose.rawValue)
         }
-        guard config.provider != .anthropic else { throw LLMError.toolsUnsupported(config.provider.rawValue) }
+        guard config.provider != .anthropic && config.provider != .appleIntelligence else {
+            throw LLMError.toolsUnsupported(config.provider.rawValue)
+        }
         guard let url = URL(string: Self.openAIEndpoint(for: config)) else { throw LLMError.badURL }
         let body = Self.chatRequestBody(messages: messages, tools: tools, model: config.effectiveModel,
                                         temperature: temperature, maxTokens: maxTokens)

@@ -120,7 +120,7 @@ public final class UnifiedAPIRouter: Sendable {
                 "plex_connected": plexOK,
                 "library_mode": LibraryMode.current.rawValue,
                 "media_server": plexOK ? "plex" : "roon",
-                "llm_configured": llm.provider == .ollama || !llm.apiKey.isEmpty,
+                "llm_configured": llm.isConfigured,
                 "roon": [
                     "enabled": RoonM3U8Exporter.isEnabled, "folder": folder,
                     "writable": RoonM3U8Exporter.isEnabled && FileManager.default.isWritableFile(atPath: folder),
@@ -178,7 +178,7 @@ public final class UnifiedAPIRouter: Sendable {
                     "version": Self.appVersion,
                     "llm_provider": llm.provider.rawValue,
                     "llm_providers": LLMConfig.Provider.allCases.map(\.rawValue),
-                    "llm_configured": llm.provider == .ollama || !llm.apiKey.isEmpty,
+                    "llm_configured": llm.isConfigured,
                     "plex_connected": plexOK,
                     "library_mode": LibraryMode.current.rawValue,
                     "media_server": plexOK ? "plex" : "roon",

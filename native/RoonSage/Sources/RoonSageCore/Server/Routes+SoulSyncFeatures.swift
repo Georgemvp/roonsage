@@ -387,33 +387,81 @@ extension UnifiedAPIRouter {
     }
 
     private func translateLyrics(_ d: [String: Any]) async -> (String, Data, String) {
-        let lines = ((d["lines"] as? [String]) ?? []).prefix(120)
+        let lines = Array(((d["lines"] as? [String]) ?? []).prefix(120))
         let targetLang = (d["target_lang"] as? String) == "nl" ? "Dutch" : "English"
         guard !lines.isEmpty else { return Self.errorResponse("400 Bad Request", "lines required") }
-        guard let llm = LLMConfigStore.resolve(for: .host),
-              llm.provider == .ollama || !llm.apiKey.isEmpty else {
-            return Self.errorResponse("400 Bad Request", "AI is disabled or not configured for host/lyrics.")
-        }
+
         let joined = lines.enumerated().map { "\($0.offset): \($0.element)" }.joined(separator: "\n")
-        let cacheKey = "lyr_tr_\(targetLang)_\(joined.hashValue)"
-        let data = await cache.value(cacheKey, seconds: 86_400) {
-            let system = "Translate each numbered lyric line naturally into \(targetLang). Keep the exact same number of lines and preserve numbering 'N: <translation>'. Output ONLY the translated lines."
-            guard let reply = try? await LLMClient.shared.completeWithUsage(
-                system: system, user: joined, config: llm, jsonMode: false, maxTokens: 2500, purpose: .host
-            ) else {
-                return Data("{}".utf8)
-            }
+        let entityType = "lyr_tr_\(targetLang.lowercased())"
+        let entityKey = EditorialTranslator.cacheKey(for: joined)
+        if case let .fresh(ed) = await database.cachedEnrichmentEditorial(
+            entityType: entityType, entityKey: entityKey, kind: targetLang.lowercased(), maxAgeDays: 0
+        ), let body = ed?.body, let cachedData = body.data(using: .utf8), cachedData.count > 2 {
+            return ("200 OK", cachedData, "application/json")
+        }
+
+        let system = "Translate each numbered lyric line naturally into \(targetLang). Keep the exact same number of lines and preserve numbering 'N: <translation>'. Output ONLY the translated lines."
+
+        // Prefer free on-device Apple Intelligence in 15-line chunks (fits 4k context cleanly).
+        if EditorialTranslator.isAppleIntelligenceAvailable {
+            await EditorialTranslator.shared.beginInteractive()
             var map: [Int: String] = [:]
-            for raw in reply.text.split(separator: "\n") {
-                let s = String(raw).trimmingCharacters(in: .whitespaces)
-                if let colon = s.firstIndex(of: ":"), let idx = Int(s[..<colon].trimmingCharacters(in: .whitespaces)) {
-                    map[idx] = String(s[s.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+            let chunkSize = 15
+            var offset = 0
+            while offset < lines.count {
+                let end = min(offset + chunkSize, lines.count)
+                let chunk = (offset..<end).map { "\($0): \(lines[$0])" }.joined(separator: "\n")
+                if let text = await EditorialTranslator.shared.completeOnDevice(system: system, user: chunk) {
+                    for raw in text.split(separator: "\n") {
+                        let s = String(raw).trimmingCharacters(in: .whitespaces)
+                        if let colon = s.firstIndex(of: ":"), let idx = Int(s[..<colon].trimmingCharacters(in: .whitespaces)) {
+                            let val = String(s[s.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+                            if !val.isEmpty { map[idx] = val }
+                        }
+                    }
+                }
+                offset = end
+            }
+            await EditorialTranslator.shared.endInteractive()
+            if !map.isEmpty {
+                let outLines = lines.enumerated().map { map[$0.offset] ?? $0.element }
+                if let payload = try? JSONSerialization.data(withJSONObject: [
+                    "lines": outLines, "lang": targetLang, "source": "Apple Intelligence",
+                ]), let bodyStr = String(data: payload, encoding: .utf8) {
+                    await database.saveEnrichmentEditorial(
+                        entityType: entityType, entityKey: entityKey, kind: targetLang.lowercased(),
+                        editorial: Editorial(body: bodyStr, source: "Apple Intelligence")
+                    )
+                    return ("200 OK", payload, "application/json")
                 }
             }
-            let outLines = lines.enumerated().map { map[$0.offset] ?? $0.element }
-            return (try? JSONSerialization.data(withJSONObject: ["lines": outLines, "lang": targetLang])) ?? Data("{}".utf8)
         }
-        guard data.count > 2 else { return Self.errorResponse("502 Bad Gateway", "Translation failed") }
+
+        guard let llm = LLMConfigStore.resolve(for: .host), llm.isConfigured else {
+            return Self.errorResponse("400 Bad Request", "AI is disabled or not configured for host/lyrics.")
+        }
+        guard let reply = try? await LLMClient.shared.completeWithUsage(
+            system: system, user: joined, config: llm, jsonMode: false, maxTokens: 2500, purpose: .host
+        ) else {
+            return Self.errorResponse("502 Bad Gateway", "Translation failed")
+        }
+        var map: [Int: String] = [:]
+        for raw in reply.text.split(separator: "\n") {
+            let s = String(raw).trimmingCharacters(in: .whitespaces)
+            if let colon = s.firstIndex(of: ":"), let idx = Int(s[..<colon].trimmingCharacters(in: .whitespaces)) {
+                map[idx] = String(s[s.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        let outLines = lines.enumerated().map { map[$0.offset] ?? $0.element }
+        guard let data = try? JSONSerialization.data(withJSONObject: [
+            "lines": outLines, "lang": targetLang, "source": llm.provider.rawValue,
+        ]), let bodyStr = String(data: data, encoding: .utf8) else {
+            return Self.errorResponse("502 Bad Gateway", "Translation failed")
+        }
+        await database.saveEnrichmentEditorial(
+            entityType: entityType, entityKey: entityKey, kind: targetLang.lowercased(),
+            editorial: Editorial(body: bodyStr, source: llm.provider.rawValue)
+        )
         return ("200 OK", data, "application/json")
     }
 

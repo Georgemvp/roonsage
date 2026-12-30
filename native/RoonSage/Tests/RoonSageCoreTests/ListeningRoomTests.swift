@@ -1324,6 +1324,103 @@ final class ListeningRoomTests: XCTestCase {
         XCTAssertEqual(storyCard?.fullText, "Dit nummer werd geschreven tijdens een autorit door Californië in 1972.")
     }
 
+    func testEditorialTranslatorSanitizePreservesSongTitleQuotes() {
+        let titled = "“Ventura Highway” was de eerste single van America’s tweede album Homecoming."
+        XCTAssertEqual(EditorialTranslator.sanitizeTranslation(titled, source: titled), titled)
+
+        let wrapped = "\"Dit hele verhaal is keurig vertaald naar natuurlijk Nederlands zonder extra quotes.\""
+        XCTAssertEqual(
+            EditorialTranslator.sanitizeTranslation(wrapped, source: "This whole story is cleanly translated into natural Dutch."),
+            "Dit hele verhaal is keurig vertaald naar natuurlijk Nederlands zonder extra quotes."
+        )
+    }
+
+    func testAppleIntelligenceProviderConfigurationAndCatalog() {
+        XCTAssertFalse(LLMConfig.Provider.appleIntelligence.needsAPIKey)
+        XCTAssertFalse(LLMConfig.Provider.appleIntelligence.usesBaseURL)
+        let cfg = LLMConfig(provider: .appleIntelligence, model: "")
+        XCTAssertTrue(cfg.isConfigured)
+        XCTAssertEqual(cfg.effectiveModel, "on-device")
+        XCTAssertEqual(ModelCatalog.estimateCost(config: cfg, promptTokens: 1000, completionTokens: 500), 0.0)
+    }
+
+    func testLibraryCrossConnectionsFindSharedStudioProducerAndMixer() async throws {
+        try await add(901, artist: "Coldplay", album: "Parachutes", year: 2000)
+        try await add(902, artist: "Queen", album: "A Night at the Opera", year: 1975)
+        try await add(903, artist: "Oasis", album: "Morning Glory", year: 1995)
+        try await add(904, artist: "The National", album: "Trouble Will Find Me", year: 2013)
+        try await add(905, artist: "Arcade Fire", album: "WE", year: 2022)
+
+        await db.upsertSongEnrichment(SongEnrichment(
+            songKey: "queen|bohemian rhapsody", artistName: "Queen", songTitle: "Bohemian Rhapsody",
+            geniusSongID: 1, geniusRecordingLocation: "Rockfield Studios, Wales", geniusFetchedAt: "2026-12-30T10:00:00Z"
+        ))
+        await db.upsertSongEnrichment(SongEnrichment(
+            songKey: "oasis|wonderwall", artistName: "Oasis", songTitle: "Wonderwall",
+            geniusSongID: 2, geniusRecordingLocation: "Rockfield Studios (Monmouth)", geniusFetchedAt: "2026-12-30T10:00:00Z"
+        ))
+        await db.upsertAlbumEnrichment(AlbumEnrichment(
+            albumKey: "arcade fire|we", artistName: "Arcade Fire", albumTitle: "WE",
+            discogsReleaseID: 3, discogsCredits: ["Mixed By: Craig Silvey"], discogsFetchedAt: "2026-12-30T10:00:00Z"
+        ))
+
+        let studioConns = await db.libraryCrossConnections(
+            artist: "Coldplay",
+            recordingLocation: "Rockfield Studios (Rockfield, Wales)",
+            producers: ["Coldplay"],
+            credits: []
+        )
+        XCTAssertEqual(studioConns.first?.kind, "studio")
+        XCTAssertEqual(studioConns.first?.name, "Rockfield Studios")
+        XCTAssertTrue(Set(studioConns.first?.artists ?? []).isSuperset(of: ["Queen", "Oasis"]))
+
+        let mixConns = await db.libraryCrossConnections(
+            artist: "The National",
+            recordingLocation: nil,
+            producers: [],
+            credits: ["Mixed By: Craig Silvey"]
+        )
+        XCTAssertEqual(mixConns.first?.kind, "mixer")
+        XCTAssertEqual(mixConns.first?.artists, ["Arcade Fire"])
+
+        let bundle = EnrichedFactBundle(crossConnections: studioConns)
+        let card = try XCTUnwrap(bundle.factCards(dutch: true).first { $0.kind == "cross_link" })
+        XCTAssertTrue(card.text.contains("Rockfield Studios"))
+        XCTAssertTrue(card.artists.contains("Queen"))
+    }
+
+    func testLyricThemeParsingPersistenceSearchAndDJCard() async throws {
+        let fenced = """
+            ```json
+            {"themes":["nostalgie","onderweg","jeugd"],"mood":"mijmerend","summary_nl":"Een terugblik op jeugdherinneringen langs de weg.","summary_en":"A reflection on childhood memories along the road."}
+            ```
+            """
+        let parsed = try XCTUnwrap(LyricThemeAnalyzer.parseThemeJSON(fenced))
+        XCTAssertEqual(parsed.themes, ["nostalgie", "onderweg", "jeugd"])
+        XCTAssertEqual(parsed.mood, "mijmerend")
+
+        try await add(910, artist: "America", album: "Homecoming", year: 1972)
+        await db.upsertTrackLyricTheme(TrackLyricTheme(
+            matchKey: "mk-910",
+            themes: parsed.themes,
+            mood: parsed.mood,
+            summaryNL: parsed.summaryNL,
+            summaryEN: parsed.summaryEN
+        ))
+        let loadedOpt = await db.trackLyricTheme(matchKey: "mk-910")
+        let loaded = try XCTUnwrap(loadedOpt)
+        XCTAssertEqual(loaded.themes, ["nostalgie", "onderweg", "jeugd"])
+
+        let hits = await db.searchTrackIDsByLyricTheme("nostalgie", limit: 10)
+        XCTAssertEqual(hits, ["plex::910"])
+
+        let ctx = DJHost.TrackContext(themes: loaded.themes, themeSummary: loaded.summaryNL)
+        let cards = DJHost.buildCards(aiLine: nil, style: .facts, facts: DJHost.Facts(sentences: ["Test."]), ctx: ctx, dutch: true)
+        let themeCard = try XCTUnwrap(cards.first { $0.kind == "theme" })
+        XCTAssertEqual(themeCard.source, "Apple Intelligence")
+        XCTAssertTrue(themeCard.text.contains("nostalgie"))
+    }
+
     // MARK: - Starting by itself
 
     func testOnlyAScheduleWithAZoneStartsTheMusic() {

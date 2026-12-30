@@ -77,6 +77,7 @@ extension UnifiedAPIRouter {
         if method == "GET", path == "/api/enrichment/status" {
             let snap = await LibraryEnricherStatus.shared.snapshot()
             let overview = await database.enrichmentOverview()
+            let themeCounts = await database.lyricThemeCounts()
             let storage = database.enrichmentStorageInfo()
             let cfg = EnrichmentConfig.load()
             let task = await TaskScheduler.shared.info().first { $0.name == "library-enrichment" }
@@ -112,6 +113,8 @@ extension UnifiedAPIRouter {
                 "wiki_entries": overview.wikiEntries,
                 "translations_nl": overview.translationsNL,
                 "apple_intelligence_available": EditorialTranslator.isAppleIntelligenceAvailable,
+                "lyric_themes_enriched": themeCounts.enriched,
+                "lyric_themes_total": themeCounts.total,
                 "data_bytes": overview.dataBytes,
                 "storage_path": storage.resolvedPath,
                 "storage_configured": storage.configuredPath,

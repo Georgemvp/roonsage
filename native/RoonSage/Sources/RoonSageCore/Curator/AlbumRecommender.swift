@@ -88,7 +88,7 @@ public enum AlbumRecommender {
     ) async throws -> [AlbumSummary] {
         guard askAI != nil || LLMConfigStore.isEnabled(for: .album) else { throw LLMError.featureDisabled("album") }
         let effectiveConfig = LLMConfigStore.resolve(for: .album, base: llmConfig) ?? llmConfig
-        guard askAI != nil || effectiveConfig.provider == .ollama || !effectiveConfig.apiKey.isEmpty else { throw MixError.aiNotConfigured }
+        guard askAI != nil || effectiveConfig.isConfigured else { throw MixError.aiNotConfigured }
         let ask = askAI ?? { system, user, maxTokens in
             try await LLMClient.shared.completeWithUsage(system: system, user: user, config: effectiveConfig, jsonMode: true,
                                                          temperature: 0.4, maxTokens: maxTokens, timeout: 180, purpose: .album)

@@ -420,7 +420,7 @@ public struct SonicRadioView: View {
 
     private var llmConfigured: Bool {
         let c = LLMConfigStore.load()
-        return c.provider == .ollama || !c.apiKey.isEmpty
+        return c.isConfigured
     }
 
     @ViewBuilder

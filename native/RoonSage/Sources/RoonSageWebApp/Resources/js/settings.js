@@ -238,7 +238,7 @@ function renderUsage(data) {
   if (!el) return;
   const rows = data?.rows || [];
   if (!rows.length) {
-    const free = config?.llm_provider === 'Ollama';
+    const free = config?.llm_provider === 'Ollama' || config?.llm_provider === 'Apple Intelligence';
     el.innerHTML = `<p class="muted">${esc(free ? t('usage.ollamaFree') : t('usage.empty'))}</p>`;
     return;
   }
@@ -374,7 +374,7 @@ function form() {
   $('#i-ai-card').innerHTML = `<h2>AI</h2><div class="fields"><label class="field">${esc(t('set.provider'))}<select name="llm_provider">${(c.llm_providers || []).map(p => opt(p, p === 'Custom' ? t('set.custom') : p, c.llm_provider)).join('')}</select></label>
     <label class="field">${esc(t('set.model'))}<input name="llm_model" value="${esc(c.llm_model)}" list="i-models" autocapitalize="off" autocomplete="off"><datalist id="i-models"></datalist></label>
     <label class="field wide" id="i-url">${esc(t('set.baseUrl'))}<input name="llm_base_url" value="${esc(c.llm_base_url)}" inputmode="url" autocapitalize="off"></label>
-    <label class="field wide">${esc(t('set.apiKey'))}<input name="llm_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_api_key ? t('set.keySet') : t('set.keyEmpty'))}"></label></div>
+    <label class="field wide" id="i-key">${esc(t('set.apiKey'))}<input name="llm_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_api_key ? t('set.keySet') : t('set.keyEmpty'))}"></label></div>
     <h2>${esc(t('set.aiFeaturesTitle'))}</h2>
     <p class="ai-features-intro">${esc(t('set.aiFeaturesIntro'))}</p>
     <div class="ai-features" id="i-ai-features"></div>
@@ -406,6 +406,8 @@ function form() {
   const suit = () => {
     const custom = provider.value === 'Custom';
     $('#i-url').hidden = !custom && provider.value !== 'Ollama';
+    const keyField = $('#i-key');
+    if (keyField) keyField.hidden = provider.value === 'Apple Intelligence';
     $('#i-models').innerHTML = modelOptions(provider.value);
   };
   provider.onchange = () => { $('[name=llm_model]', root).value = ''; suit(); };
@@ -419,7 +421,7 @@ function form() {
   featuresBox.innerHTML = featureOrder.map((fid) => {
     const f = savedFeatures[fid] || { enabled: true, provider: '', model: '', base_url: '' };
     const effectiveProv = f.provider || c.llm_provider || 'Ollama';
-    const altCloud = f.provider && f.provider !== c.llm_provider && f.provider !== 'Ollama';
+    const altCloud = f.provider && f.provider !== c.llm_provider && f.provider !== 'Ollama' && f.provider !== 'Apple Intelligence';
     const needsURL = f.provider === 'Ollama' || f.provider === 'Custom';
     const hasAltKey = Boolean(provKeys[f.provider]);
     return `<div class="ai-feature-row${f.enabled === false ? ' off' : ''}" data-ai-feature="${fid}">
@@ -456,7 +458,7 @@ function form() {
       if (list) list.innerHTML = modelOptions(p || provider.value);
       $('[data-f-url-wrap]', row).hidden = !(p === 'Ollama' || p === 'Custom');
       const keyWrap = $('[data-f-key-wrap]', row);
-      const isAltCloud = Boolean(p && p !== provider.value && p !== 'Ollama');
+      const isAltCloud = Boolean(p && p !== provider.value && p !== 'Ollama' && p !== 'Apple Intelligence');
       keyWrap.hidden = !isAltCloud;
       if (isAltCloud) {
         keyWrap.firstChild.textContent = t('set.aiAltKey', { p });
