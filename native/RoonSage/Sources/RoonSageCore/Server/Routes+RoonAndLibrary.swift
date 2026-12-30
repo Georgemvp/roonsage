@@ -80,17 +80,25 @@ extension UnifiedAPIRouter {
 
         if method == "GET", path == "/api/library/search" {
             let limit = min(200, max(1, Int(query["limit"] ?? "40") ?? 40))
-            let q = query["q"] ?? ""
-            var found = await database.searchUnifiedTracks(q, limit: limit)
-            if found.count < limit, q.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 {
-                let themeIDs = await database.searchTrackIDsByLyricTheme(q, limit: limit - found.count)
-                if !themeIDs.isEmpty {
-                    let seenIDs = Set(found.map(\.id))
-                    let extraIDs = themeIDs.filter { !seenIDs.contains($0) }
-                    if !extraIDs.isEmpty {
-                        let byID = await database.unifiedTracks(ids: extraIDs)
-                        for id in extraIDs {
-                            if let track = byID[id] { found.append(track) }
+            let theme = (query["theme"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            var found: [UnifiedTrackMeta]
+            if !theme.isEmpty {
+                let themeIDs = await database.searchTrackIDsByLyricTheme(theme, limit: limit)
+                let byID = await database.unifiedTracks(ids: themeIDs)
+                found = themeIDs.compactMap { byID[$0] }
+            } else {
+                let q = query["q"] ?? ""
+                found = await database.searchUnifiedTracks(q, limit: limit)
+                if found.count < limit, q.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 {
+                    let themeIDs = await database.searchTrackIDsByLyricTheme(q, limit: limit - found.count)
+                    if !themeIDs.isEmpty {
+                        let seenIDs = Set(found.map(\.id))
+                        let extraIDs = themeIDs.filter { !seenIDs.contains($0) }
+                        if !extraIDs.isEmpty {
+                            let byID = await database.unifiedTracks(ids: extraIDs)
+                            for id in extraIDs {
+                                if let track = byID[id] { found.append(track) }
+                            }
                         }
                     }
                 }

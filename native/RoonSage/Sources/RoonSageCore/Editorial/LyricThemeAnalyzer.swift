@@ -128,6 +128,70 @@ extension DatabaseManager {
                 """, arguments: [pattern, pattern, pattern, pattern, limit])
         }) ?? []
     }
+
+    /// Aggregates the most frequent extracted lyrical themes across the library.
+    public func topLyricThemes(limit: Int = 18) async -> [(theme: String, count: Int)] {
+        guard limit > 0 else { return [] }
+        return (try? await pool.read { db in
+            let rows = try String.fetchAll(db, sql: "SELECT themes_json FROM track_lyric_themes WHERE themes_json != '[]'")
+            var counts: [String: Int] = [:]
+            let decoder = JSONDecoder()
+            for raw in rows {
+                guard let arr = try? decoder.decode([String].self, from: Data(raw.utf8)) else { continue }
+                for item in arr {
+                    let key = item.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    guard key.count >= 2 else { continue }
+                    counts[key, default: 0] += 1
+                }
+            }
+            return counts
+                .map { (theme: $0.key, count: $0.value) }
+                .sorted { ($0.count, $1.theme) > ($1.count, $0.theme) }
+                .prefix(limit)
+                .map { $0 }
+        }) ?? []
+    }
+
+    /// Aggregates lyrical themes and dominant mood across analyzed tracks by an artist.
+    public func artistLyricThemes(
+        artist: String,
+        limit: Int = 6
+    ) async -> (themes: [(theme: String, count: Int)], dominantMood: String?) {
+        let trimmed = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, limit > 0 else { return ([], nil) }
+        return (try? await pool.read { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT lt.themes_json, lt.mood
+                FROM track_lyric_themes lt
+                JOIN tracks t ON t.match_key = lt.match_key
+                WHERE LOWER(t.artist) = LOWER(?) AND lt.themes_json != '[]'
+                GROUP BY lt.match_key
+                """, arguments: [trimmed])
+            var themeCounts: [String: Int] = [:]
+            var moodCounts: [String: Int] = [:]
+            let decoder = JSONDecoder()
+            for row in rows {
+                if let raw = row["themes_json"] as String?,
+                   let arr = try? decoder.decode([String].self, from: Data(raw.utf8)) {
+                    for item in arr {
+                        let key = item.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        if key.count >= 2 { themeCounts[key, default: 0] += 1 }
+                    }
+                }
+                if let mood = (row["mood"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                   !mood.isEmpty {
+                    moodCounts[mood, default: 0] += 1
+                }
+            }
+            let themes = themeCounts
+                .map { (theme: $0.key, count: $0.value) }
+                .sorted { ($0.count, $1.theme) > ($1.count, $0.theme) }
+                .prefix(limit)
+                .map { $0 }
+            let dominantMood = moodCounts.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
+            return (themes: themes, dominantMood: dominantMood)
+        }) ?? (themes: [], dominantMood: nil)
+    }
 }
 
 public enum LyricThemeAnalyzer {

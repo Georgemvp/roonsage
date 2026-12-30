@@ -66,7 +66,10 @@ const HOST_ICONS = {
   recording: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/>',
   credits: '<path d="M4 7h10M4 12h16M4 17h8M17 5l2 2-5 5-2-2z"/>',
   connections: '<path d="M10 13a5 5 0 0 0 7.1 0l2.1-2.1a5 5 0 0 0-7.1-7.1L10.8 5M14 11a5 5 0 0 0-7.1 0l-2.1 2.1a5 5 0 0 0 7.1 7.1l1.3-1.3"/>',
+  cross_link: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.3 7.1l3.1 8.5M15.7 7.1l-3.1 8.5M8.5 6h7"/>',
   album: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/>',
+  album_credits: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+  theme: '<path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6zM5 19l4-1M15 19l4-1"/>',
   release: '<path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
   lineup: '<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 19a6 6 0 0 1 12 0M14 19a4.5 4.5 0 0 1 7-3.6"/>',
   mood: '<path d="M3 12h3l2-6 3 12 3-8 2 4 2-2h3"/>',
@@ -1339,10 +1342,11 @@ function renderLinerNotes() {
           const full = c.full_text || c.text;
           const link = safeURL(c.url);
           const isThisSpeaking = isSpeaking && speakingCardIdx === idx;
+          const srcLabel = c.source ? `${c.source === 'Apple Intelligence' ? '✦ ' : ''}${c.source}` : '';
           return `<article class="st-liner-card${c.ai ? ' is-ai' : ''}" data-kind="${esc(kind)}">
             <div class="st-liner-card-head">
               <span class="st-host-tag${c.ai ? ' is-ai' : ''}" data-kind="${esc(kind)}">${hostIcon(kind)}${esc(c.tag || t('stage.voice'))}</span>
-              ${c.source ? (link ? `<a class="st-host-src is-link" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(c.source)} ↗</a>` : `<span class="st-host-src">${esc(c.source)}</span>`) : ''}
+              ${srcLabel ? (link ? `<a class="st-host-src is-link" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(srcLabel)} ↗</a>` : `<span class="st-host-src${c.source === 'Apple Intelligence' ? ' is-apple-ai' : ''}">${esc(srcLabel)}</span>`) : ''}
             </div>
             <p class="st-liner-text">${esc(full)}</p>
             ${Array.isArray(c.artists) && c.artists.length ? `<div class="st-host-artists">${c.artists.map(name => `<button type="button" class="st-artist-chip" data-liner-artist="${esc(name)}">${esc(name)}</button>`).join('')}</div>` : ''}

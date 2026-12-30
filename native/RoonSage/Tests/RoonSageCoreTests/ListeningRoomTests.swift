@@ -1110,6 +1110,15 @@ final class ListeningRoomTests: XCTestCase {
         let stickerCorp = "Sony Music Entertainment International Services GmbH. Sticker reads: Features the #1 singles Under Control and Blame."
         XCTAssertNil(DiscogsClient.cleanNotes(stickerCorp))
 
+        let abbrevSafe = "Features Under Control feat. Hurts and Summer with St. Germain. Licensed from EMI Records Ltd. as the copyright holder. Recorded live at Abbey Road 88875008972."
+        let cleanedAbbrev = DiscogsClient.cleanNotes(abbrevSafe)
+        XCTAssertNotNil(cleanedAbbrev)
+        XCTAssertTrue(cleanedAbbrev?.contains("feat. Hurts") ?? false)
+        XCTAssertTrue(cleanedAbbrev?.contains("St. Germain") ?? false)
+        XCTAssertFalse(cleanedAbbrev?.lowercased().contains("copyright holder") ?? true)
+        XCTAssertFalse(cleanedAbbrev?.contains("88875008972") ?? true)
+        XCTAssertTrue(cleanedAbbrev?.contains("Recorded live at Abbey Road") ?? false)
+
         let coldplayNote = "Thanks to everyone who has helped and supported us. This album is for Sara Champion. Durations do not appear on the release. Track B6 is hidden (not mentioned anywhere in the release). Issued with picture inner bag. Matte cover."
         let cleanedColdplay = DiscogsClient.cleanNotes(coldplayNote)
         XCTAssertNotNil(cleanedColdplay)
@@ -1430,6 +1439,43 @@ final class ListeningRoomTests: XCTestCase {
         let themeCard = try XCTUnwrap(cards.first { $0.kind == "theme" })
         XCTAssertEqual(themeCard.source, "Apple Intelligence")
         XCTAssertTrue(themeCard.text.contains("nostalgie"))
+
+        try await add(911, artist: "America", album: "Ventura", year: 1972)
+        try await add(912, artist: "Coldplay", album: "Parachutes", year: 2000)
+        await db.upsertTrackLyricTheme(TrackLyricTheme(matchKey: "mk-911", themes: ["nostalgie", "vrijheid"], mood: "mijmerend"))
+        await db.upsertTrackLyricTheme(TrackLyricTheme(matchKey: "mk-912", themes: ["toewijding", "vrijheid"], mood: "warm"))
+
+        let topThemes = await db.topLyricThemes(limit: 10)
+        XCTAssertEqual(topThemes.first?.theme, "nostalgie")
+        XCTAssertEqual(topThemes.first?.count, 2)
+        let artistThemes = await db.artistLyricThemes(artist: "America", limit: 6)
+        XCTAssertEqual(artistThemes.themes.first?.theme, "nostalgie")
+        XCTAssertEqual(artistThemes.themes.first?.count, 2)
+        XCTAssertEqual(artistThemes.dominantMood, "mijmerend")
+    }
+
+    func testArtistCrossConnectionsAggregateStudiosAndProducers() async throws {
+        try await add(921, artist: "Coldplay", album: "Parachutes", year: 2000)
+        try await add(922, artist: "Queen", album: "A Night at the Opera", year: 1975)
+        try await add(923, artist: "Muse", album: "Absolution", year: 2003)
+
+        await db.upsertSongEnrichment(SongEnrichment(
+            songKey: "coldplay|yellow", artistName: "Coldplay", songTitle: "Yellow",
+            geniusSongID: 10, geniusRecordingLocation: "Rockfield Studios, Wales",
+            geniusProducers: ["Ken Nelson"], geniusFetchedAt: "2026-12-30T10:00:00Z"
+        ))
+        await db.upsertSongEnrichment(SongEnrichment(
+            songKey: "queen|bohemian rhapsody", artistName: "Queen", songTitle: "Bohemian Rhapsody",
+            geniusSongID: 11, geniusRecordingLocation: "Rockfield Studios, Wales", geniusFetchedAt: "2026-12-30T10:00:00Z"
+        ))
+        await db.upsertSongEnrichment(SongEnrichment(
+            songKey: "muse|time is running out", artistName: "Muse", songTitle: "Time Is Running Out",
+            geniusSongID: 12, geniusProducers: ["Ken Nelson"], geniusFetchedAt: "2026-12-30T10:00:00Z"
+        ))
+
+        let conns = await db.artistCrossConnections(artist: "Coldplay", limit: 3)
+        XCTAssertTrue(conns.contains { $0.kind == "studio" && $0.name == "Rockfield Studios" && $0.artists.contains("Queen") })
+        XCTAssertTrue(conns.contains { $0.kind == "producer" && $0.name == "Ken Nelson" && $0.artists.contains("Muse") })
     }
 
     // MARK: - Starting by itself

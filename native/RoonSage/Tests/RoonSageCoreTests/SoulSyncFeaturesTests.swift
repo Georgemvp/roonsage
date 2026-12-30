@@ -170,4 +170,55 @@ final class SoulSyncFeaturesTests: XCTestCase {
         let bad = ["Bad (2012 Remaster)", "Bad", "Beat It"].map { UnifiedTrackMeta(id: $0, title: $0, artist: "Michael Jackson") }
         XCTAssertEqual(VarietyEngine.distinctSongs(bad).map(\.id), ["Bad (2012 Remaster)", "Beat It"])
     }
+
+    func testAppleIntelligenceRoutesThemesArtistFallbackAndConfigFlag() async throws {
+        let (router, db) = try await makeRouter()
+        try await db.pool.write { d in
+            try d.execute(sql: """
+                INSERT INTO tracks (id, title, artist, album, album_key, year, is_live, match_key, source)
+                VALUES ('plex::1', 'Yellow', 'Coldplay', 'Parachutes', 'plex::a1', 2000, 0, 'mk-1', 'plex'),
+                       ('plex::2', 'Supermassive', 'Muse', 'Black Holes', 'plex::a2', 2006, 0, 'mk-2', 'plex')
+                """)
+            try d.execute(sql: """
+                INSERT INTO song_enrichment (song_key, artist_name, song_title, genius_recording_location, genius_producers_json)
+                VALUES ('coldplay|yellow', 'Coldplay', 'Yellow', 'Rockfield Studios, Wales', '["Ken Nelson"]'),
+                       ('muse|supermassive', 'Muse', 'Supermassive', 'Rockfield Studios, Wales', '["Rich Costey"]')
+                """)
+        }
+        await db.upsertTrackLyricTheme(TrackLyricTheme(
+            matchKey: "mk-1", themes: ["verlangen", "toewijding"], mood: "warm",
+            summaryNL: "Gaat over onvoorwaardelijke toewijding.", summaryEN: "About unconditional devotion."
+        ))
+        await db.saveEnrichmentEditorial(
+            entityType: "dj_artist",
+            entityKey: TrackIdentity.normalisedPrimaryArtist("Coldplay"),
+            kind: "nl",
+            editorial: Editorial(body: "Coldplay is een Britse rockband die in 1997 in Londen werd opgericht.", source: "Wikipedia")
+        )
+
+        let (_, cfgBody) = try await call(router, "GET", "/api/config")
+        XCTAssertNotNil(cfgBody["apple_intelligence_available"] as? Bool)
+
+        let (_, topBody) = try await call(router, "GET", "/api/lyric-themes/top?limit=10")
+        let topThemes = try XCTUnwrap(topBody["themes"] as? [[String: Any]])
+        XCTAssertEqual(topThemes.first?["count"] as? Int, 1)
+        XCTAssertTrue(topThemes.contains { ($0["theme"] as? String) == "verlangen" })
+
+        let searchRes = await router.handle(method: "GET", path: "/api/library/search", target: "/api/library/search?theme=toewijding&limit=10", body: Data())
+        let (_, searchData, _) = try XCTUnwrap(searchRes)
+        let searchArr = try XCTUnwrap(try? JSONSerialization.jsonObject(with: searchData) as? [[String: Any]])
+        XCTAssertEqual(searchArr.map { $0["title"] as? String }, ["Yellow"])
+
+        let (_, profBody) = try await call(router, "GET", "/api/artist/profile?name=Coldplay&lang=nl")
+        let enr = try XCTUnwrap(profBody["enrichment"] as? [String: Any])
+        XCTAssertTrue((enr["bio"] as? String)?.contains("Britse rockband") ?? false)
+        let themes = try XCTUnwrap(profBody["lyric_themes"] as? [[String: Any]])
+        XCTAssertTrue(themes.contains { ($0["theme"] as? String) == "verlangen" })
+        let conns = try XCTUnwrap(profBody["cross_connections"] as? [[String: Any]])
+        XCTAssertTrue(conns.contains { ($0["name"] as? String) == "Rockfield Studios" && (($0["artists"] as? [String])?.contains("Muse") ?? false) })
+
+        let (yrStatus, yrBody) = try await call(router, "GET", "/api/year-in-review/story?year=2026&lang=nl")
+        XCTAssertEqual(yrStatus, "200 OK")
+        XCTAssertEqual(yrBody["available"] as? Bool, false)
+    }
 }

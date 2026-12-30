@@ -220,10 +220,23 @@ async function status() {
       ? `<div class="muted" style="font-size:11.5px;overflow-wrap:anywhere">${esc(t(isCustom ? 'set.enrichStorageLine' : 'set.enrichStorageDataLine', { path: enrich.storage_path, size: dataSize }))}</div>`
       : '';
     const errLine = enrich.last_error ? `<div style="color:var(--let)">${esc(enrich.last_error)}</div>` : '';
+    const trNL = Number(enrich.translations_nl || 0);
+    const ltDone = Number(enrich.lyric_themes_enriched || 0);
+    const ltTotal = Number(enrich.lyric_themes_total || 0);
+    const ltPct = ltTotal > 0 ? Math.min(100, Math.round((ltDone / ltTotal) * 1000) / 10) : 0;
+    const aiStrip = (enrich.apple_intelligence_available || trNL > 0 || ltTotal > 0)
+      ? `<div class="enrich-ai-strip">
+          <div class="row between" style="gap:8px;flex-wrap:wrap;font-size:12px">
+            <span class="ai-source-tag">✦ Apple Intelligence${enrich.apple_intelligence_available ? ` · ${esc(t('set.aiLocalReady'))}` : ''}</span>
+            <span class="muted">${esc(t('set.enrichAIStats', { tr: num(trNL), a: num(ltDone), b: num(ltTotal) }))}</span>
+          </div>
+          ${ltTotal > 0 ? `<div class="enrich-ai-bar" role="progressbar" aria-valuenow="${Math.round(ltPct)}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(t('set.enrichThemesBar'))}"><i style="width:${Math.max(ltDone > 0 ? 1 : 0, ltPct)}%"></i></div>` : ''}
+        </div>`
+      : '';
     const logItems = (enrich.recent_log || []).slice(0, 6).map(entry =>
       `<li>${esc(entry.target)}${entry.sources?.length ? ` <span class="muted">(${esc(entry.sources.join(', '))})</span>` : ''}</li>`
     ).join('');
-    enrichEl.innerHTML = `<div>${stateLine}</div><div>${countsLine}</div><div style="font-size:12px">${esc(srcLine)}</div>${storageLine}${errLine}${logItems ? `<ul class="lines" style="margin-top:6px;font-size:12px">${logItems}</ul>` : ''}`;
+    enrichEl.innerHTML = `<div>${stateLine}</div><div>${countsLine}</div><div style="font-size:12px">${esc(srcLine)}</div>${aiStrip}${storageLine}${errLine}${logItems ? `<ul class="lines" style="margin-top:6px;font-size:12px">${logItems}</ul>` : ''}`;
   } else {
     enrichEl.textContent = t('set.enrichCounts', { a: num(cfg?.enrichment_artists_count || 0), b: num(cfg?.enrichment_albums_count || 0) });
   }
@@ -377,6 +390,13 @@ function form() {
     <label class="field wide" id="i-key">${esc(t('set.apiKey'))}<input name="llm_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_api_key ? t('set.keySet') : t('set.keyEmpty'))}"></label></div>
     <h2>${esc(t('set.aiFeaturesTitle'))}</h2>
     <p class="ai-features-intro">${esc(t('set.aiFeaturesIntro'))}</p>
+    ${c.apple_intelligence_available ? `<div class="ai-apple-banner">
+      <div>
+        <span class="ai-source-tag">✦ Apple Intelligence · €0</span>
+        <p>${esc(t('set.aiAppleBannerDesc'))}</p>
+      </div>
+      <button type="button" class="btn sm primary" id="i-ai-optimize-local">${esc(t('set.aiOptimizeLocal'))}</button>
+    </div>` : ''}
     <div class="ai-features" id="i-ai-features"></div>
     <div class="card-sub-fields" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--lijn);display:grid;gap:10px">
       <label class="field wide">${esc(t('set.djPersona'))}<input name="dj_host_persona" maxlength="240" value="${esc(c.dj_host_persona || '')}" placeholder="${esc(t('set.djPersonaHint'))}" autocomplete="off"></label>
@@ -467,6 +487,18 @@ function form() {
       $('[data-f-model]', row).value = '';
     }
   };
+
+  $('#i-ai-optimize-local', root)?.addEventListener('click', () => {
+    ['host', 'prompt', 'album', 'discovery'].forEach((fid) => {
+      const row = $(`[data-ai-feature="${fid}"]`, featuresBox);
+      if (!row) return;
+      const sel = $('[data-f-provider]', row);
+      if (!sel || ![...sel.options].some(o => o.value === 'Apple Intelligence')) return;
+      sel.value = 'Apple Intelligence';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    toast(t('set.aiOptimizedToast'));
+  });
 }
 
 const coord = (v) => {

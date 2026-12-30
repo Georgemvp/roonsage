@@ -1,10 +1,10 @@
 import { apiGet, apiPost } from './api.js';
-import { t, locale } from './i18n.js';
+import { t, locale, lang } from './i18n.js';
 import { play, canPlay } from './roon.js';
 import { openArtistModal } from './artist.js';
 import { $, esc, num, toast, busy, skeletonKpis, skeletonCards, empty, cover } from './ui.js';
 
-let root, data = null, curYear = new Date().getFullYear();
+let root, data = null, yearStory = null, storyTurn = 0, lastStoryStatus = '', curYear = new Date().getFullYear();
 
 export function initYear() {
   root = $('#tab-jaar');
@@ -93,7 +93,10 @@ function render() {
   }
   const hours = Math.round((data.estimated_minutes || 0) / 60);
   const maxG = Math.max(1, ...(data.top_genres || []).map(g => g.plays));
+  yearStory = null;
   $('#y-body').innerHTML = `
+    <p id="y-story-status" class="sr" role="status"></p>
+    <div id="y-story"></div>
     <div class="kpis">
       <div class="kpi"><span class="kpi-label">${esc(t('year.plays'))}</span><span class="kpi-val">${num(data.total_plays)}</span></div>
       <div class="kpi"><span class="kpi-label">${esc(t('year.hours'))}</span><span class="kpi-val">${esc(t('common.hoursShort', { n: num(hours) }))}</span></div>
@@ -123,6 +126,60 @@ function render() {
       ${data.top_genres.map(g => `<div class="usage-bd-row"><div><span>${esc(g.genre)}</span><b>${num(g.plays)}</b></div><div class="usage-bd-track"><i style="width:${Math.max(5, Math.round((g.plays / maxG) * 100))}%"></i></div></div>`).join('')}
     </section>` : ''}`;
   showNewest();
+  loadYearStory(data.year, false);
+}
+
+async function loadYearStory(year, refresh = false) {
+  const box = $('#y-story', root);
+  const statusEl = $('#y-story-status', root);
+  if (!box) return;
+  const mine = ++storyTurn;
+  box.hidden = false;
+  box.innerHTML = `<article class="card ai-story-card skeleton" aria-busy="true" inert aria-hidden="true">
+    <div class="ai-story-head"><span class="pill accent">${esc(t('year.storyTitle'))}</span></div>
+    <h2></h2>
+    <p></p>
+  </article>`;
+  const announce = (msg) => {
+    if (!statusEl) return;
+    let text = msg;
+    if (text && text === lastStoryStatus) text += '\u00A0';
+    lastStoryStatus = text;
+    statusEl.textContent = text;
+  };
+  announce(t('year.storyLoading'));
+  try {
+    const res = await apiGet(`/api/year-in-review/story?year=${year}&lang=${lang()}${refresh ? '&refresh=1' : ''}`);
+    if (mine !== storyTurn) return;
+    announce('');
+    if (!res?.available) {
+      box.hidden = true;
+      box.innerHTML = '';
+      yearStory = null;
+      return;
+    }
+    yearStory = { ...res, year };
+    const paras = Array.isArray(res.paragraphs) ? res.paragraphs : [];
+    box.innerHTML = `<article class="card ai-story-card reveal-card">
+      <div class="ai-story-head">
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <span class="pill accent">✦ ${esc(res.persona || t('year.storyTitle'))}</span>
+          <span class="ai-source-tag">✦ ${esc(res.source || 'Apple Intelligence')}</span>
+        </div>
+        <button type="button" class="icon-btn" id="y-story-refresh" aria-label="${esc(t('year.storyRefresh'))}" title="${esc(t('year.storyRefresh'))}">↻</button>
+      </div>
+      <h2 class="ai-story-headline">${esc(res.headline || '')}</h2>
+      ${paras.map(p => `<p class="ai-story-para">${esc(p)}</p>`).join('')}
+      ${res.highlight ? `<blockquote class="ai-story-quote">${esc(res.highlight)}</blockquote>` : ''}
+    </article>`;
+    $('#y-story-refresh', box)?.addEventListener('click', () => loadYearStory(year, true));
+  } catch (_) {
+    if (mine !== storyTurn) return;
+    announce('');
+    box.hidden = true;
+    box.innerHTML = '';
+    yearStory = null;
+  }
 }
 
 function exportPNG() {
@@ -135,10 +192,18 @@ function exportPNG() {
   ctx.fillStyle = bg; ctx.fillRect(0, 0, 1080, 1350);
   ctx.fillStyle = '#9488ff'; ctx.font = '700 32px system-ui, sans-serif';
   ctx.fillText(`ROONSAGE · ${data.year}`, 80, 120);
+  if (yearStory && yearStory.year === data.year && yearStory.persona) {
+    ctx.fillStyle = '#c4b5fd'; ctx.font = '600 30px system-ui, sans-serif';
+    ctx.fillText(`✦ ${yearStory.persona}`, 80, 168);
+  }
   ctx.fillStyle = '#ffffff'; ctx.font = '700 92px system-ui, sans-serif';
-  ctx.fillText(`${num(data.total_plays)} plays`, 80, 240);
+  ctx.fillText(`${num(data.total_plays)} plays`, 80, 260);
   ctx.fillStyle = '#b6b1c6'; ctx.font = '500 38px system-ui, sans-serif';
-  ctx.fillText(`${Math.round((data.estimated_minutes || 0) / 60)} hours · ${num(data.distinct_artists)} artists · ${data.longest_streak}d streak`, 80, 310);
+  ctx.fillText(`${Math.round((data.estimated_minutes || 0) / 60)} hours · ${num(data.distinct_artists)} artists · ${data.longest_streak}d streak`, 80, 326);
+  if (yearStory && yearStory.year === data.year && yearStory.headline) {
+    ctx.fillStyle = '#e8e4f0'; ctx.font = 'italic 500 32px system-ui, sans-serif';
+    ctx.fillText(String(yearStory.headline).slice(0, 56), 80, 382);
+  }
   ctx.fillStyle = '#9488ff'; ctx.font = '700 28px system-ui, sans-serif';
   ctx.fillText(t('year.topArtists').toUpperCase(), 80, 440);
   ctx.fillStyle = '#f5f5f8'; ctx.font = '600 44px system-ui, sans-serif';

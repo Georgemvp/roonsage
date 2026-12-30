@@ -6,7 +6,7 @@ import { initGalaxy, loadGalaxy } from './galaxy.js';
 import { openArtistModal, looksLikeMusicURL, resolveAndShowLink } from './artist.js';
 import { $, $$, esc, toast, busy, loading, empty, problem, plural, cover, albumKey, trackList, trackPicker, segments } from './ui.js';
 
-let root, setMode, plus, minus, start, smartSeeds, timer, turn = 0, recentLoaded = false, lastSmartTracks = [];
+let root, setMode, plus, minus, start, smartSeeds, timer, turn = 0, recentLoaded = false, themesLoaded = false, activeTheme = '', lastSmartTracks = [];
 
 export function initSearch() {
   root = $('#tab-zoeken');
@@ -33,6 +33,10 @@ export function initSearch() {
       <div data-mode="name" hidden>
         <label class="sr" for="z-q">${esc(t('search.label'))}</label>
         <input id="z-q" type="search" placeholder="${esc(t('search.placeholder'))}">
+        <div id="z-themes-wrap" class="theme-strip" hidden>
+          <span class="search-group-label">✦ ${esc(t('search.themesHeading'))}</span>
+          <div id="z-themes" class="chips"></div>
+        </div>
       </div>
 
       <form data-mode="mix" class="ai-prompt-box" hidden>
@@ -109,9 +113,14 @@ export function initSearch() {
     $('#z-mode button[aria-pressed="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
     $('#z-recent').hidden = m !== 'name' || $('#z-q').value.trim().length > 1;
     clear();
-    if (m === 'name') byName();
+    if (m === 'name') { byName(); loadTopThemes(); }
     if (m === 'smart') { loadSavedSmart(); previewSmart(); }
     if (m === 'map') loadGalaxy();
+  });
+
+  $('#z-themes')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-theme-chip]');
+    if (b) searchTheme(b.dataset.themeChip);
   });
 
   plus = trackPicker($('#z-plus'), { label: t('search.plus'), max: 4 });
@@ -201,7 +210,10 @@ function results(tracks, meta = {}) {
     statusEl.onclick = null;
   }
   statusEl.innerHTML = `<div class="search-results-bar">
-    <p class="muted mono" style="font-size:12px">${plural(n, t('mix.trackOne'), t('mix.trackMany'))}</p>
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      ${meta.themeBadge ? `<span class="pill accent">✦ ${esc(t('search.themeBadge', { theme: meta.themeBadge }))}</span>` : ''}
+      <p class="muted mono" style="font-size:12px">${plural(n, t('mix.trackOne'), t('mix.trackMany'))}</p>
+    </div>
     <div class="row">
       ${playableKeys.length ? `<button type="button" class="btn primary sm" id="z-play-all">▶ ${esc(t('search.playAll'))}</button>` : ''}
       <button type="button" class="btn sm" id="z-open-mix">${esc(t('search.openAsMix'))}</button>
@@ -228,6 +240,8 @@ function find(button, work, meta = {}) {
 }
 
 async function byName() {
+  activeTheme = '';
+  syncThemeChipPressed();
   const q = $('#z-q').value.trim();
   $('#z-recent').hidden = q.length > 1;
   if (looksLikeMusicURL(q)) {
@@ -320,8 +334,50 @@ async function loadSavedSmart() {
   } catch (_) { wrap.hidden = true; }
 }
 
+function syncThemeChipPressed() {
+  $$('[data-theme-chip]', root).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.themeChip === activeTheme)));
+}
+
+async function loadTopThemes() {
+  if (themesLoaded) return;
+  const wrap = $('#z-themes-wrap'), box = $('#z-themes');
+  if (!wrap || !box) return;
+  themesLoaded = true;
+  try {
+    const res = await apiGet('/api/lyric-themes/top?limit=18');
+    const items = res?.themes || [];
+    if (!items.length) { wrap.hidden = true; return; }
+    wrap.hidden = false;
+    box.innerHTML = items.map(it => `<button type="button" class="chip theme-chip" data-theme-chip="${esc(it.theme)}" aria-pressed="${it.theme === activeTheme}">✦ ${esc(it.theme)} <small class="muted">${it.count}</small></button>`).join('');
+  } catch (_) {
+    themesLoaded = false;
+    wrap.hidden = true;
+  }
+}
+
+export function searchTheme(theme) {
+  const clean = String(theme || '').trim();
+  if (!clean) return;
+  location.hash = '#zoeken';
+  setMode('name');
+  loadTopThemes();
+  activeTheme = clean.toLowerCase();
+  $('#z-q').value = clean;
+  $('#z-recent').hidden = true;
+  syncThemeChipPressed();
+  clear();
+  const mine = turn;
+  $('#z-status').innerHTML = loading(t('search.searching'));
+  apiGet(`/api/library/search?theme=${encodeURIComponent(clean)}&limit=60`)
+    .then((tracks) => {
+      if (mine === turn) results(tracks, { title: `✦ ${clean}`, story: t('search.themeBadge', { theme: clean }), themeBadge: clean });
+    })
+    .catch((e) => { if (mine === turn) $('#z-status').innerHTML = problem(e); });
+}
+
 export const loadSearch = () => {
   if (!recentLoaded) loadRecent();
+  loadTopThemes();
   if (!$('[data-mode=map]', root).hidden) loadGalaxy();
 };
 

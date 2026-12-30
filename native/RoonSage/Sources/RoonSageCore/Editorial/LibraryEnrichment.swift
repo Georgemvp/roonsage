@@ -1696,6 +1696,67 @@ extension DatabaseManager {
         }
     }
 
+    /// Aggregates studios, producers, and mixers across an artist's enriched songs and albums,
+    /// returning other artists owned in the library who share them.
+    public func artistCrossConnections(artist: String, limit: Int = 3) async -> [LibraryCrossConnection] {
+        let trimmed = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, limit > 0 else { return [] }
+        let gathered = await readEnrichment { db -> (locations: [String], producers: [String], credits: [String]) in
+            let songRows = try Row.fetchAll(db, sql: """
+                SELECT DISTINCT genius_recording_location, genius_producers_json
+                FROM song_enrichment
+                WHERE LOWER(artist_name) = LOWER(?)
+                LIMIT 25
+                """, arguments: [trimmed])
+            let albumRows = try Row.fetchAll(db, sql: """
+                SELECT DISTINCT discogs_credits_json
+                FROM album_enrichment
+                WHERE LOWER(artist_name) = LOWER(?)
+                LIMIT 20
+                """, arguments: [trimmed])
+            let decoder = JSONDecoder()
+            var locations: [String] = []
+            var producers: [String] = []
+            var credits: [String] = []
+            for row in songRows {
+                if let loc = row["genius_recording_location"] as String?, !loc.isEmpty { locations.append(loc) }
+                if let pj = row["genius_producers_json"] as String?,
+                   let arr = try? decoder.decode([String].self, from: Data(pj.utf8)) {
+                    producers.append(contentsOf: arr)
+                }
+            }
+            for row in albumRows {
+                if let cj = row["discogs_credits_json"] as String?,
+                   let arr = try? decoder.decode([String].self, from: Data(cj.utf8)) {
+                    credits.append(contentsOf: arr)
+                }
+            }
+            return (locations, producers, credits)
+        }
+        guard let gathered else { return [] }
+
+        var found: [LibraryCrossConnection] = []
+        var seen = Set<String>()
+        for loc in gathered.locations {
+            let hits = await libraryCrossConnections(artist: trimmed, recordingLocation: loc, producers: [], credits: [])
+            for h in hits where seen.insert("\(h.kind)|\(h.name.lowercased())").inserted {
+                found.append(h)
+                if found.count >= limit { return found }
+            }
+        }
+        let creditHits = await libraryCrossConnections(
+            artist: trimmed,
+            recordingLocation: nil,
+            producers: gathered.producers,
+            credits: gathered.credits
+        )
+        for h in creditHits where seen.insert("\(h.kind)|\(h.name.lowercased())").inserted {
+            found.append(h)
+            if found.count >= limit { return found }
+        }
+        return found
+    }
+
     /// Picks up to `limit` untranslated English enrichment texts (prioritized by play count) for background
     /// Apple Intelligence translation into `editorial_cache` (`dj_tr_nl`).
     func untranslatedEnrichmentTexts(limit: Int) async -> [String] {

@@ -1,8 +1,8 @@
 import { apiGet, apiPost, apiDelete } from './api.js';
-import { t } from './i18n.js';
+import { t, lang } from './i18n.js';
 import { play, playAlbum, canPlay } from './roon.js';
 import { promptAndRun } from './mixes.js';
-import { searchSound } from './search.js';
+import { searchSound, searchTheme } from './search.js';
 import { $, esc, num, toast, failed, busy, loading, cover, openSheet, closeSheet, when } from './ui.js';
 
 // MARK: Rich Artist Modal ("Jij & deze artiest")
@@ -12,7 +12,7 @@ export async function openArtistModal(name) {
   if (!clean) return;
   const d = openSheet(`<div class="artist-modal"><h3>${esc(clean)}</h3>${loading()}</div>`);
   try {
-    const p = await apiGet(`/api/artist/profile?name=${encodeURIComponent(clean)}`);
+    const p = await apiGet(`/api/artist/profile?name=${encodeURIComponent(clean)}&lang=${lang()}`);
     const enr = p.enrichment || {};
     const months = p.months || [];
     const maxM = Math.max(1, ...months.map(m => m.plays || 0));
@@ -21,10 +21,18 @@ export async function openArtistModal(name) {
       enr.begin_year ? `${enr.begin_year}${enr.end_year ? `–${enr.end_year}` : '–'}` : '',
       enr.deezer_fans ? `${num(enr.deezer_fans)} fans` : (enr.lastfm_listeners ? `${num(enr.lastfm_listeners)} listeners` : ''),
     ].filter(Boolean);
-    const bio = typeof enr.bio === 'string' && enr.bio.length > 20 ? enr.bio.slice(0, 420) : '';
+    const fullBio = typeof enr.bio === 'string' && enr.bio.length > 20 ? enr.bio : '';
+    const bioShort = fullBio.length > 680 ? fullBio.slice(0, 680) : fullBio;
     const members = Array.isArray(enr.members) ? enr.members.slice(0, 8) : [];
     const similar = Array.isArray(enr.similar) ? enr.similar.slice(0, 8).map(s => typeof s === 'string' ? s : (s?.name || '')).filter(Boolean) : [];
+    const themes = Array.isArray(p.lyric_themes) ? p.lyric_themes.slice(0, 6) : [];
+    const conns = Array.isArray(p.cross_connections) ? p.cross_connections.slice(0, 3) : [];
     const excluded = Boolean(p.taste_excluded);
+    const connLabel = (k) => {
+      if (k === 'studio') return t('artist.connStudio');
+      if (k === 'mixer') return t('artist.connMixer');
+      return t('artist.connProducer');
+    };
 
     d.innerHTML = `<div class="sheet-body artist-modal">
       <div class="sheet-head">
@@ -49,6 +57,7 @@ export async function openArtistModal(name) {
         </div>
         ${months.some(m => m.plays > 0) ? `<div class="artist-months" aria-label="12 months">${months.map(m => `<i title="${esc(m.month)}: ${m.plays}" style="height:${m.plays ? Math.max(10, Math.round((m.plays / maxM) * 100)) : 4}%"></i>`).join('')}</div>` : ''}
       </section>
+      <div id="am-story" data-artist="${esc(p.name)}"></div>
 
       ${p.top_tracks?.length ? `<section class="artist-sec">
         <h3>${esc(t('artist.topTracks'))}</h3>
@@ -70,14 +79,43 @@ export async function openArtistModal(name) {
         <div class="search-album-strip">${p.missing_albums.slice(0, 4).map((al, i) => `<div class="search-album-btn"><span><b>${esc(al.album)}</b><small>${esc(al.year || '')}</small></span><button type="button" class="btn sm" data-wish-al="${i}">${esc(t('ss.wishlist'))}</button></div>`).join('')}</div>
       </section>` : ''}
 
-      ${bio ? `<section class="artist-sec"><h3>${esc(t('artist.bio'))}</h3><p class="muted" style="font-size:13px">${esc(bio)}${enr.bio?.length > 420 ? '…' : ''}</p></section>` : ''}
+      ${conns.length ? `<section class="artist-sec">
+        <h3>${esc(t('artist.connections'))}</h3>
+        <div class="artist-conn-list">${conns.map(c => `<div class="artist-conn-row">
+          <span class="artist-conn-meta">${esc(connLabel(c.kind))} <b>${esc(c.name)}</b></span>
+          <div class="chips">${(c.artists || []).map(a => `<button type="button" class="chip" data-sim-art="${esc(a)}">${esc(a)}</button>`).join('')}</div>
+        </div>`).join('')}</div>
+      </section>` : ''}
+
+      ${themes.length ? `<section class="artist-sec">
+        <h3>${esc(t('artist.lyricThemes'))}${p.lyric_mood ? ` <span class="pill">${esc(p.lyric_mood)}</span>` : ''}</h3>
+        <div class="chips">${themes.map(th => `<button type="button" class="chip theme-chip" data-theme-q="${esc(th.theme)}">✦ ${esc(th.theme)} <small class="muted">${num(th.count)}</small></button>`).join('')}</div>
+      </section>` : ''}
+
+      ${fullBio ? `<section class="artist-sec"><h3>${esc(t('artist.bio'))}${enr.bio_translated ? ' <span class="ai-source-tag">✦ Apple Intelligence</span>' : ''}</h3>${fullBio.length > 680 ? `<p class="muted" style="font-size:13px">${esc(bioShort)}…</p><details class="artist-bio-more"><summary>${esc(t('artist.readMore'))}</summary><p class="muted" style="font-size:13px;margin-top:6px">${esc(fullBio)}</p></details>` : `<p class="muted" style="font-size:13px">${esc(fullBio)}</p>`}</section>` : ''}
       ${members.length ? `<section class="artist-sec"><h3>${esc(t('artist.members'))}</h3><div class="chips">${members.map(m => `<span class="chip still">${esc(typeof m === 'string' ? m : (m.name || ''))}</span>`).join('')}</div></section>` : ''}
       ${similar.length ? `<section class="artist-sec"><h3>${esc(t('artist.similar'))}</h3><div class="chips">${similar.map(s => `<button type="button" class="chip" data-sim-art="${esc(s)}">${esc(s)}</button>`).join('')}</div></section>` : ''}
       <button type="button" class="btn" data-close>${esc(t('common.close'))}</button>
     </div>`;
 
+    const storySlot = $('#am-story', d);
+    if (storySlot) {
+      apiGet(`/api/artist/story?name=${encodeURIComponent(p.name)}&lang=${lang()}`).then((st) => {
+        if (!d.isConnected || $('#am-story', d)?.dataset.artist !== p.name || !st?.available) return;
+        storySlot.innerHTML = `<article class="artist-ai-portrait reveal-card">
+          <div class="row between" style="gap:8px;flex-wrap:wrap">
+            <b class="artist-ai-tagline">${esc(st.tagline || t('artist.youAnd'))}</b>
+            <span class="ai-source-tag">✦ ${esc(st.source || 'Apple Intelligence')}</span>
+          </div>
+          <p>${esc(st.portrait || '')}</p>
+        </article>`;
+      }).catch(() => {});
+    }
+
     d.onclick = (e) => {
       if (e.target.closest('[data-close]')) { closeSheet(); return; }
+      const thBtn = e.target.closest('[data-theme-q]');
+      if (thBtn) { closeSheet(); searchTheme(thBtn.dataset.themeQ); return; }
       const sim = e.target.closest('[data-sim-art]');
       if (sim) { openArtistModal(sim.dataset.simArt); return; }
       const ptr = e.target.closest('[data-play-tr]');

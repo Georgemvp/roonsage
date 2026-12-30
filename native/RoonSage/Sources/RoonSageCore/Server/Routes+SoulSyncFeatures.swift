@@ -47,11 +47,68 @@ extension UnifiedAPIRouter {
             return Self.jsonResponse(["deleted": true, "id": id])
         }
 
-        // 2. Artist Personal Profile ("Jij & deze artiest")
+        // 2. Artist Personal Profile ("Jij & deze artiest") & AI Portrait
         if method == "GET", path == "/api/artist/profile" {
             let name = (query["name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { return Self.errorResponse("400 Bad Request", "name required") }
-            return Self.jsonResponse(await database.artistPersonalProfile(name: name))
+            let dutch = Self.resolveDutch(query)
+            var profile = await database.artistPersonalProfile(name: name)
+            if var enr = profile["enrichment"] as? [String: Any] {
+                if dutch, let country = enr["country"] as? String, !country.isEmpty {
+                    enr["country"] = EnrichedFactBundle.translatePlace(country, dutch: true)
+                }
+                if dutch, let bio = enr["bio"] as? String, bio.count > 20, !EditorialTranslator.isDutch(bio) {
+                    await EditorialTranslator.shared.beginInteractive()
+                    let translated = await EditorialTranslator.shared.translateToDutch(
+                        bio, database: database, allowCloudFallback: false
+                    )
+                    await EditorialTranslator.shared.endInteractive()
+                    if let translated {
+                        enr["bio"] = translated
+                        enr["bio_translated"] = true
+                    }
+                }
+                profile["enrichment"] = enr
+            }
+            return Self.jsonResponse(profile)
+        }
+        if method == "GET", path == "/api/artist/story" {
+            let name = (query["name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return Self.errorResponse("400 Bad Request", "name required") }
+            let dutch = Self.resolveDutch(query)
+            let refresh = query["refresh"] == "1" || query["refresh"] == "true"
+            let profile = await database.artistPersonalProfile(name: name)
+            let enr = profile["enrichment"] as? [String: Any] ?? [:]
+            let topTracks = (profile["top_tracks"] as? [[String: Any]] ?? []).compactMap { $0["title"] as? String }
+            let themes = (profile["lyric_themes"] as? [[String: Any]] ?? []).compactMap { $0["theme"] as? String }
+            let conns = (profile["cross_connections"] as? [[String: Any]] ?? []).compactMap { c -> String? in
+                guard let cn = c["name"] as? String, let arts = c["artists"] as? [String], !arts.isEmpty else { return nil }
+                return "\(cn): \(arts.prefix(3).joined(separator: ", "))"
+            }
+            let input = ArtistPortraitInput(
+                name: name,
+                totalPlays: profile["total_plays"] as? Int ?? 0,
+                rank: profile["rank"] as? Int,
+                totalArtists: profile["total_artists"] as? Int ?? 0,
+                firstPlayed: (profile["first_played"] as? String).map { String($0.prefix(10)) },
+                lastPlayed: (profile["last_played"] as? String).map { String($0.prefix(10)) },
+                albumCount: (profile["albums"] as? [[String: Any]])?.count ?? 0,
+                topTracks: topTracks,
+                bioExcerpt: enr["bio"] as? String ?? "",
+                lyricThemes: themes,
+                connections: conns
+            )
+            guard let story = await EditorialTranslator.shared.artistPortrait(
+                for: input, dutch: dutch, refresh: refresh, database: database
+            ) else {
+                return Self.jsonResponse(["available": false])
+            }
+            return Self.jsonResponse([
+                "available": true,
+                "tagline": story.tagline,
+                "portrait": story.portrait,
+                "source": story.source,
+            ])
         }
 
         // 3. Universal Music Link Resolver (Odesli/song.link + direct catalog fallback)
@@ -103,14 +160,59 @@ extension UnifiedAPIRouter {
             return await translateLyrics(Self.parseJSONBody(body))
         }
 
-        // 6. Sounds of Your Library (Sonic Scenes)
+        // 6. Sounds of Your Library (Sonic Scenes) & Lyric Themes
         if method == "GET", path == "/api/sonic/scenes" {
-            return Self.jsonResponse(["scenes": await sonicScenes().map { sc in
-                [
-                    "id": sc.id, "title": sc.title, "subtitle": "\(sc.trackIDs.count) tracks · \(sc.bpm) bpm",
-                    "track_count": sc.trackIDs.count, "avg_bpm": sc.bpm, "avg_energy": sc.energy, "art_keys": sc.artKeys,
-                ] as [String: Any]
-            }])
+            let dutch = Self.resolveDutch(query)
+            let scenes = await sonicScenes()
+            var uncached: [SceneCopyInput] = []
+            var out: [[String: Any]] = []
+            for sc in scenes {
+                let copy = await EditorialTranslator.shared.cachedSceneCopy(
+                    sceneID: sc.id, bpm: sc.bpm, dutch: dutch, database: database
+                )
+                if copy == nil {
+                    uncached.append(SceneCopyInput(
+                        id: sc.id,
+                        primaryGenre: sc.primaryGenre,
+                        bpm: sc.bpm,
+                        energy: sc.energy,
+                        trackCount: sc.trackIDs.count,
+                        sampleArtists: sc.sampleArtists
+                    ))
+                }
+                out.append([
+                    "id": sc.id,
+                    "title": copy?.title ?? sc.title,
+                    "tagline": Self.orNull(copy?.tagline),
+                    "ai_curated": copy != nil,
+                    "ai_source": Self.orNull(copy?.source),
+                    "subtitle": "\(sc.trackIDs.count) tracks · \(sc.bpm) bpm",
+                    "track_count": sc.trackIDs.count,
+                    "avg_bpm": sc.bpm,
+                    "avg_energy": sc.energy,
+                    "art_keys": sc.artKeys,
+                ])
+            }
+            let pending = !uncached.isEmpty && EditorialTranslator.isAppleIntelligenceAvailable
+            if pending {
+                let db = database
+                let batch = uncached
+                Task.detached(priority: .utility) {
+                    await EditorialTranslator.shared.warmSceneCopies(batch, dutch: dutch, database: db)
+                }
+            }
+            return Self.jsonResponse(["scenes": out, "ai_pending": pending])
+        }
+        if method == "GET", path == "/api/lyric-themes/top" {
+            let limit = min(40, max(1, Int(query["limit"] ?? "18") ?? 18))
+            let top = await database.topLyricThemes(limit: limit)
+            let counts = await database.lyricThemeCounts()
+            return Self.jsonResponse([
+                "themes": top.map { ["theme": $0.theme, "count": $0.count] as [String: Any] },
+                "total_analyzed": counts.enriched,
+                "total_lyrics": counts.total,
+                "apple_intelligence_available": EditorialTranslator.isAppleIntelligenceAvailable,
+            ])
         }
         if method == "POST", path == "/api/sonic/scenes/mix" {
             let id = Self.parseJSONBody(body)["id"] as? String ?? ""
@@ -152,11 +254,95 @@ extension UnifiedAPIRouter {
             return Self.jsonResponse(["deleted": true])
         }
 
-        // 8. Year in Review ("Jouw Jaar")
+        // 8. Year in Review ("Jouw Jaar") & AI Listening Stories
         if method == "GET", path == "/api/year-in-review" {
             let curYear = Calendar(identifier: .gregorian).component(.year, from: Date())
             let year = query["year"].flatMap(Int.init) ?? curYear
             return Self.jsonResponse(await database.yearInReviewWeb(year: year))
+        }
+        if method == "GET", path == "/api/year-in-review/story" {
+            let curYear = Calendar(identifier: .gregorian).component(.year, from: Date())
+            let year = query["year"].flatMap(Int.init) ?? curYear
+            let dutch = Self.resolveDutch(query)
+            let refresh = query["refresh"] == "1" || query["refresh"] == "true"
+            let review = await database.yearInReviewWeb(year: year)
+            let totalPlays = review["total_plays"] as? Int ?? 0
+            guard totalPlays > 0 else { return Self.jsonResponse(["available": false]) }
+            let biggestDay: (date: String, count: Int)? = (review["biggest_day"] as? [String: Any]).flatMap { d in
+                guard let date = d["date"] as? String, let count = d["count"] as? Int else { return nil }
+                return (date, count)
+            }
+            let topArtists = (review["top_artists"] as? [[String: Any]] ?? []).compactMap { a -> YearStoryInput.CountItem? in
+                guard let n = a["artist"] as? String, let c = a["plays"] as? Int else { return nil }
+                return YearStoryInput.CountItem(name: n, plays: c)
+            }
+            let topTracks = (review["top_tracks"] as? [[String: Any]] ?? []).compactMap { tr -> YearStoryInput.TrackItem? in
+                guard let t = tr["title"] as? String, let a = tr["artist"] as? String, let c = tr["plays"] as? Int else { return nil }
+                return YearStoryInput.TrackItem(title: t, artist: a, plays: c)
+            }
+            let topGenres = (review["top_genres"] as? [[String: Any]] ?? []).compactMap { g -> YearStoryInput.CountItem? in
+                guard let n = g["genre"] as? String, let c = g["plays"] as? Int else { return nil }
+                return YearStoryInput.CountItem(name: n, plays: c)
+            }
+            let input = YearStoryInput(
+                year: year,
+                totalPlays: totalPlays,
+                hours: Int((Double(review["estimated_minutes"] as? Int ?? 0) / 60.0).rounded()),
+                distinctArtists: review["distinct_artists"] as? Int ?? 0,
+                distinctTracks: review["distinct_tracks"] as? Int ?? 0,
+                longestStreak: review["longest_streak"] as? Int ?? 0,
+                peakHour: review["peak_hour"] as? Int ?? 20,
+                biggestDay: biggestDay,
+                topArtists: topArtists,
+                topTracks: topTracks,
+                topGenres: topGenres
+            )
+            guard let story = await EditorialTranslator.shared.yearStory(
+                for: input, dutch: dutch, refresh: refresh, database: database
+            ) else {
+                return Self.jsonResponse(["available": false])
+            }
+            return Self.jsonResponse([
+                "available": true,
+                "year": year,
+                "persona": story.persona,
+                "headline": story.headline,
+                "paragraphs": story.paragraphs,
+                "highlight": story.highlight,
+                "source": story.source,
+            ])
+        }
+        if method == "GET", path == "/api/taste/story" {
+            let dutch = Self.resolveDutch(query)
+            let refresh = query["refresh"] == "1" || query["refresh"] == "true"
+            let prof = await profile()
+            let hist = await history()
+            let status = await tasteModel.status(database: database)
+            let weights = (status["weights"] as? [String: Double]) ?? [:]
+            let pos = weights.filter { $0.value > 0.05 }.sorted { $0.value > $1.value }.prefix(4).map(\.key)
+            let neg = weights.filter { $0.value < -0.05 }.sorted { $0.value < $1.value }.prefix(3).map(\.key)
+            let input = TastePortraitInput(
+                favourites: prof.favourites,
+                lately: prof.lately,
+                topGenres: prof.genres,
+                eras: prof.years,
+                familiarShare: hist.ownMix["heard"] ?? 0,
+                artistShare: hist.ownMix["artist"] ?? 0,
+                discoveryShare: hist.ownMix["new"] ?? 0,
+                topPositiveSignals: Array(pos),
+                topNegativeSignals: Array(neg)
+            )
+            guard let portrait = await EditorialTranslator.shared.tastePortrait(
+                for: input, dutch: dutch, refresh: refresh, database: database
+            ) else {
+                return Self.jsonResponse(["available": false])
+            }
+            return Self.jsonResponse([
+                "available": true,
+                "headline": portrait.headline,
+                "summary": portrait.summary,
+                "source": portrait.source,
+            ])
         }
 
         // 9. Global Activity & Provider Outage Pauses
@@ -465,11 +651,20 @@ extension UnifiedAPIRouter {
         return ("200 OK", data, "application/json")
     }
 
+    private static func resolveDutch(_ query: [String: String]) -> Bool {
+        if let rawLang = query["lang"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !rawLang.isEmpty {
+            return rawLang == "nl"
+        }
+        return SmartMixGenerator.playlistLanguage == "dutch"
+    }
+
     /// A mood and a genre with all its songs, one version of each. The card shows its best-known songs; every mix is
     /// drawn from the whole of it.
     struct SonicScene: Sendable {
         let id: String
         let title: String
+        let primaryGenre: String
+        let sampleArtists: [String]
         let trackIDs: [String]
         let bpm: Int
         let energy: Double
@@ -478,7 +673,7 @@ extension UnifiedAPIRouter {
 
     private func sonicScenes() async -> [SonicScene] {
         let db = database
-        return await cache.value("sonic_scenes_v2", seconds: 1800, stale: 86_400) { await Self.buildSonicScenes(database: db) }
+        return await cache.value("sonic_scenes_v3", seconds: 1800, stale: 86_400) { await Self.buildSonicScenes(database: db) }
     }
 
     static func buildSonicScenes(database: DatabaseManager) async -> [SonicScene] {
@@ -507,12 +702,25 @@ extension UnifiedAPIRouter {
             let avgB = sample.compactMap(\.bpm).reduce(0, +) / Double(sample.count)
             let moodLabel = avgE < 0.38 ? "Late-Night" : (avgE > 0.70 ? "Peak-Time" : "Warm")
             var artKeys: [String] = []
+            var sampleArtists: [String] = []
+            var seenArtists = Set<String>()
             for t in sample {
-                if let ak = t.albumKey, !ak.isEmpty, !artKeys.contains(ak) { artKeys.append(ak) }
-                if artKeys.count >= 4 { break }
+                if let ak = t.albumKey, !ak.isEmpty, !artKeys.contains(ak), artKeys.count < 4 { artKeys.append(ak) }
+                let artist = TrackIdentity.primaryArtist(t.artist)
+                if !artist.isEmpty, seenArtists.insert(artist.lowercased()).inserted, sampleArtists.count < 6 {
+                    sampleArtists.append(artist)
+                }
             }
-            return SonicScene(id: key, title: "\(moodLabel) \(primary)", trackIDs: tracks.map(\.id),
-                              bpm: Int(avgB.rounded()), energy: (avgE * 100).rounded() / 100, artKeys: artKeys)
+            return SonicScene(
+                id: key,
+                title: "\(moodLabel) \(primary)",
+                primaryGenre: primary,
+                sampleArtists: sampleArtists,
+                trackIDs: tracks.map(\.id),
+                bpm: Int(avgB.rounded()),
+                energy: (avgE * 100).rounded() / 100,
+                artKeys: artKeys
+            )
         }
     }
 

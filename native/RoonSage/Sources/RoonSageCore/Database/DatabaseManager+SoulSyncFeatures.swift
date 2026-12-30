@@ -318,12 +318,6 @@ extension DatabaseManager {
                 if let sJson = er["deezer_similar_json"] as String? ?? er["similar_json"] as String?,
                    let arr = try? JSONSerialization.jsonObject(with: Data(sJson.utf8)) { enr["similar"] = arr }
             }
-            if enr["bio"] == nil || enr["bio"] is NSNull {
-                if let w = try String.fetchOne(db, sql: "SELECT value FROM editorial_cache WHERE key LIKE ? LIMIT 1", arguments: ["dj_artist%\(normWanted)%"]),
-                   w.count > 20 {
-                    enr["bio"] = w
-                }
-            }
             // Owned albums
             let albums = try Row.fetchAll(db, sql: """
                 SELECT album, MAX(year) AS yr, MAX(album_key) AS ak, COUNT(*) AS tc
@@ -368,6 +362,22 @@ extension DatabaseManager {
             return (enr, albums, missing, topTracks, excluded)
         }) ?? ([:], [], [], [], false)
 
+        var enr = dbInfo.0
+        if enr["bio"] == nil || enr["bio"] is NSNull {
+            for wikiKind in ["nl", "en"] {
+                if case let .fresh(editorial) = await cachedEnrichmentEditorial(
+                    entityType: "dj_artist",
+                    entityKey: normWanted,
+                    kind: wikiKind,
+                    maxAgeDays: 0
+                ), let body = editorial?.body, body.count > 20 {
+                    enr["bio"] = body
+                    break
+                }
+            }
+        }
+        let artistThemes = await artistLyricThemes(artist: wanted, limit: 6)
+        let crossLinks = await artistCrossConnections(artist: wanted, limit: 3)
         let artKey = (dbInfo.1.first?["album_key"] as? String) ?? ""
         return [
             "name": wanted,
@@ -381,8 +391,11 @@ extension DatabaseManager {
             "top_tracks": dbInfo.3,
             "albums": dbInfo.1,
             "missing_albums": dbInfo.2,
-            "enrichment": dbInfo.0,
+            "enrichment": enr,
             "taste_excluded": dbInfo.4,
+            "lyric_themes": artistThemes.themes.map { ["theme": $0.theme, "count": $0.count] as [String: Any] },
+            "lyric_mood": artistThemes.dominantMood ?? NSNull(),
+            "cross_connections": crossLinks.map { ["kind": $0.kind, "name": $0.name, "artists": $0.artists] as [String: Any] },
         ]
     }
 

@@ -1,5 +1,5 @@
 import { apiGet, apiDelete } from './api.js';
-import { t } from './i18n.js';
+import { t, lang } from './i18n.js';
 import { searchSound } from './search.js';
 import { openArtistModal } from './artist.js';
 import { animateCounters, animateRings } from './motion.js';
@@ -12,7 +12,7 @@ const SIGNAL_KEYS = [
 ];
 const RING_R = 54;
 const RING_C = 2 * Math.PI * RING_R;
-let root, insightDays = 30;
+let root, insightDays = 30, tasteStoryTurn = 0;
 
 export function initTaste() {
   root = $('#tab-smaak');
@@ -88,9 +88,11 @@ export async function loadTaste() {
       <h2>${esc(model.trained ? t('taste.heroTitleReady') : t('taste.heroTitleIdle'))}</h2>
       <p>${esc(model.trained ? t('taste.heroDesc', { n: num(model.positives) }) : t('taste.notEnough'))}</p>
       ${model.auc ? `<p class="mono" style="font-size:12px">${esc(t('taste.auc', { pct: aucPct }))}</p>` : ''}
+      <div id="s-taste-story" class="taste-story" hidden></div>
     </div>
   </div>`;
   animateRings($('#s-hero'));
+  loadTasteStory();
 
   const tags = [...(p.genres || []), ...(p.years || [])];
   const exclList = excl.status === 'fulfilled' ? (excl.value.exclusions || []) : [];
@@ -127,4 +129,23 @@ export async function loadTaste() {
       <p class="muted">${esc(t('taste.exclDesc'))}</p>
       ${exclList.length ? `<div class="chips">${exclList.map(x => `<span class="chip">${esc(x.label)} <button type="button" class="excl-x" data-del-excl="${esc(x.id)}" aria-label="${esc(t('common.delete'))}">×</button></span>`).join('')}</div>` : empty(t('taste.exclEmpty'))}
     </section>`;
+}
+
+async function loadTasteStory() {
+  const el = $('#s-taste-story', root);
+  if (!el) return;
+  const mine = ++tasteStoryTurn;
+  try {
+    const res = await apiGet(`/api/taste/story?lang=${lang()}`);
+    if (mine !== tasteStoryTurn || !res?.available) return;
+    el.hidden = false;
+    el.innerHTML = `<div class="row" style="gap:8px;flex-wrap:wrap;align-items:baseline">
+      <b class="taste-story-headline">${esc(res.headline || '')}</b>
+      <span class="ai-source-tag">✦ ${esc(res.source || 'Apple Intelligence')}</span>
+    </div>
+    <p class="taste-story-text">${esc(res.summary || '')}</p>`;
+    el.classList.add('reveal-card');
+  } catch (_) {
+    if (mine === tasteStoryTurn) el.hidden = true;
+  }
 }

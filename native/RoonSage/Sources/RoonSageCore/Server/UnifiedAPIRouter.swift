@@ -179,6 +179,7 @@ public final class UnifiedAPIRouter: Sendable {
                     "llm_provider": llm.provider.rawValue,
                     "llm_providers": LLMConfig.Provider.allCases.map(\.rawValue),
                     "llm_configured": llm.isConfigured,
+                    "apple_intelligence_available": EditorialTranslator.isAppleIntelligenceAvailable,
                     "plex_connected": plexOK,
                     "library_mode": LibraryMode.current.rawValue,
                     "media_server": plexOK ? "plex" : "roon",

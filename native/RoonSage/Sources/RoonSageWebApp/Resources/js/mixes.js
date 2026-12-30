@@ -521,19 +521,26 @@ const sceneMix = (sc) => apiPost('/api/sonic/scenes/mix', { id: sc.id });
 /// The scene is handed over as it is while this device plays: Safari needs the player to start inside the tap.
 const playScene = (sc) => play({ title: sc.title, scene: sc.id });
 
-async function loadScenes() {
+let sceneRetryTimer = null;
+
+async function loadScenes(isRetry = false) {
   const wrap = $('#m-scenes-wrap'), rail = $('#m-scenes');
   if (!wrap || !rail) return;
+  if (!isRetry && sceneRetryTimer) { clearTimeout(sceneRetryTimer); sceneRetryTimer = null; }
   try {
-    const { scenes } = await apiGet('/api/sonic/scenes');
-    if (!scenes?.length) { wrap.hidden = true; return; }
+    const res = await apiGet(`/api/sonic/scenes?lang=${lang()}`);
+    const scenes = res?.scenes || [];
+    if (!scenes.length) { wrap.hidden = true; return; }
     wrap.hidden = false;
-    rail.innerHTML = scenes.map((sc, i) => `<article class="scene-card" data-scene="${i}">
+    const prevScroll = rail.scrollLeft;
+    rail.innerHTML = scenes.map((sc, i) => `<article class="scene-card${sc.ai_curated ? ' is-curated' : ''}" data-scene="${i}">
       ${mosaic((sc.art_keys || []).map(k => ({ album_key: k })), '')}
       <b>${esc(sc.title)}</b>
+      ${sc.tagline ? `<p class="scene-tagline">${esc(sc.tagline)}</p>` : ''}
       <small class="mono muted">${esc(sc.subtitle)}</small>
       <div class="row" style="gap:6px"><button type="button" class="btn primary sm" data-sc-play="${i}">▶</button><button type="button" class="btn sm" data-sc-open="${i}">${esc(t('scenes.openMix'))}</button></div>
     </article>`).join('');
+    if (isRetry) rail.scrollLeft = prevScroll;
     rail.onclick = (e) => {
       const p = e.target.closest('[data-sc-play]');
       if (p) { const sc = scenes[Number(p.dataset.scPlay)]; if (sc) busy(p, () => playScene(sc)); return; }
@@ -542,9 +549,12 @@ async function loadScenes() {
         const sc = scenes[Number(o.dataset.scOpen)];
         if (sc) busy(o, async () => {
           const { tracks } = await sceneMix(sc);
-          show({ title: sc.title, story: t('scenes.sub'), tracks: tracks || [] });
+          show({ title: sc.title, story: sc.tagline || t('scenes.sub'), tracks: tracks || [] });
         });
       }
     };
-  } catch (_) { wrap.hidden = true; }
+    if (res?.ai_pending && !isRetry) {
+      sceneRetryTimer = setTimeout(() => loadScenes(true), 5500);
+    }
+  } catch (_) { if (!isRetry) wrap.hidden = true; }
 }

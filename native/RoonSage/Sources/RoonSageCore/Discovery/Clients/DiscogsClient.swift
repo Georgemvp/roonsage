@@ -195,16 +195,23 @@ public actor DiscogsClient {
         for rawLine in raw.components(separatedBy: .newlines) {
             let trimmedLine = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedLine.isEmpty else { continue }
-            let segments = trimmedLine.components(separatedBy: ". ")
+            let segments = Self.splitSentences(trimmedLine)
             var keptSegments: [String] = []
             for (idx, rawSeg) in segments.enumerated() {
-                let seg = rawSeg.trimmingCharacters(in: .whitespacesAndNewlines)
+                var seg = rawSeg.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !seg.isEmpty else { continue }
+                seg = seg.replacingOccurrences(of: #"\s+\d{8,}\.?$"#, with: "", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !seg.isEmpty else { continue }
                 let lower = seg.lowercased()
                 if boilerplate.contains(where: { lower.contains($0) }) { continue }
                 if (copyrightPrefixes.contains(where: { lower.hasPrefix($0) })
                     || legalOrCorp.contains(where: { lower.contains($0) }))
                     && !copyrightKeepers.contains(where: { lower.contains($0) }) {
+                    continue
+                }
+                if seg.count < 20, seg.contains(where: { $0.isNumber }),
+                   !copyrightKeepers.contains(where: { lower.contains($0) }) {
                     continue
                 }
                 let restored = (idx < segments.count - 1 && !seg.hasSuffix(".") && !seg.hasSuffix("!") && !seg.hasSuffix("?"))
@@ -234,6 +241,40 @@ public actor DiscogsClient {
             return String(prefix[..<space]) + "…"
         }
         return String(prefix) + "…"
+    }
+
+    private nonisolated static let sentenceAbbreviations: Set<String> = [
+        "feat", "ft", "ltd", "inc", "corp", "co", "st", "mr", "mrs", "ms", "dr",
+        "jr", "sr", "vol", "no", "nos", "op", "cat", "b.v", "s.r.l", "u.s",
+        "u.s.a", "u.k", "p.r.c", "gmbh", "incl", "approx", "est", "bros", "dept",
+    ]
+
+    /// Splits a line into sentences on `". "` without breaking after common abbreviations or single-letter initials.
+    private nonisolated static func splitSentences(_ line: String) -> [String] {
+        var result: [String] = []
+        var segmentStart = line.startIndex
+        var cursor = line.startIndex
+        while let dotSpace = line.range(of: ". ", range: cursor..<line.endIndex) {
+            let before = line[segmentStart..<dotSpace.lowerBound]
+            let lastToken = before
+                .split(whereSeparator: { $0.isWhitespace })
+                .last
+                .map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: "([\"'“”‘’")) }
+                .map { $0.lowercased() } ?? ""
+            let isAbbrev = sentenceAbbreviations.contains(lastToken)
+                || (lastToken.count == 1 && lastToken.allSatisfy(\.isLetter))
+            if isAbbrev {
+                cursor = dotSpace.upperBound
+                continue
+            }
+            result.append(String(before))
+            segmentStart = dotSpace.upperBound
+            cursor = dotSpace.upperBound
+        }
+        if segmentStart < line.endIndex {
+            result.append(String(line[segmentStart...]))
+        }
+        return result
     }
 
     // MARK: - Primary label for a seed artist
