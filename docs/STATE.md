@@ -22,11 +22,11 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
-**2026-12-30: "Fix alles!" (Casper) — alles uit de audit van RoonSage in analyzer 3.19.1, op branch `feat/audit-upgrade-3.8` (PR #59, concept).**
+**2026-12-30: "Fix alles!" (Casper) — alles uit de audit van RoonSage in analyzer 3.19.1, samengevoegd met `main` als `1082d8a` (PR #59).**
 - Zes reparaties (`6e0cd77`): een nieuwere wachtrij stopt de oudere per zone, mislukt afspelen meldt een fout (`502`), DJ-feiten, controle op het verhaal van Jouw Jaar, cijfers in eigen tijd in plaats van UTC, rechten van gasten op het thuisnetwerk.
 - Webapp (`521922d`): live bijwerken via `/api/events?only=now` (`js/live.js`), koppelscherm (`js/pair.js`), servertekst in de taal van de pagina (`ServerText.swift`), rustiger spelerbalk, Klank-AI-beginscherm, snellere artiest- en jaarpagina's, sterrenkaart klaargezet bij de start.
 - `style.css` is gesplitst in `css/base.css` plus één bestand per scherm.
-- Live op de mini; branch en tag NIET gepusht: wacht op akkoord van Casper. PR #59 is nog een concept.
+- Live op de mini en openbaar uitgebracht als `analyzer-v3.19.1`. Er loopt niets.
 
 ## Next
 **Navidrome-audit 2026-12-29:** kandidaten en afgewezen ideeën staan in `docs/NAVIDROME_AUDIT.md`; de eerste is een OpenSubsonic-API. Navidrome is GPL-3.0: geen code overnemen zolang RoonSage MIT is.
@@ -99,7 +99,7 @@ en een gebundelde EN+NL ES6-webapp.
 - test/build: `cd native/RoonSage && swift build && swift test`; release: `swift build -c release --product RoonSageAnalyzerApp`; lint: `swiftlint lint --config .swiftlint.yml`
 - `xcode-select` wijst naar de CLT: zet `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` voor `swift test` (anders "unable to resolve module dependency: 'XCTest'") en voor swiftlint (anders mist `sourcekitdInProc`). `swift test` schrijft in het echte `~/Library/Application Support/RoonSage/logs/roonsage.log`.
 - iOS: `cd native/iosapp && xcodegen generate`, dan `xcodebuild -project RoonSageiOS.xcodeproj -scheme RoonSageiOS -sdk iphonesimulator -derivedDataPath build/dd build`
-- Tag-namespaces: app `vX.Y.Z` · iOS `ios-vX.Y.Z` · analyzer `analyzer-vX.Y.Z`. Laatst getagd: v1.10.301 / ios-v1.7.266 / analyzer-v3.19.0 (ook op GitHub uitgebracht).
+- Tag-namespaces: app `vX.Y.Z` · iOS `ios-vX.Y.Z` · analyzer `analyzer-vX.Y.Z`. Laatst getagd: v1.10.301 / ios-v1.7.266 / analyzer-v3.19.1 (ook op GitHub uitgebracht).
 - Analyzer uitrollen op de mini: `native/scripts/deploy-analyzer-local.sh <versie>` (bouwt, tekent met Developer ID, zet de oude terug als de nieuwe niet antwoordt). Een tag levert een DMG, geen uitrol.
 - Alle controles in één keer: `native/scripts/check-local.sh HEAD --no-report` (schone kopie van een commit, ~3 min).
 - MusicBrainz antwoordt vaak 503 met `Retry-After: 1` als het druk is; dat is geen storing (`BusyRetry` in `AudioAnalysis/ProviderGate.swift`).
@@ -109,6 +109,7 @@ en een gebundelde EN+NL ES6-webapp.
 - CSS: een regel hoort in het bestand van zijn scherm; gebruiken meer schermen hem, dan in `css/base.css`. Dat wordt eerst geladen, `themes.css` als laatste.
 
 ## Done
+- Release `analyzer-v3.19.1` (2026-12-30) — RESULT: CI op PR #59 en `main` groen (ook de browsertests), controlegetallen van DMG en CLI kloppen, app getekend met Developer ID, Docker-image `3.19.1` en `latest` voor amd64 en arm64. De browsertests draaien op `ubuntu-24.04`: Playwright 1.59 kent Ubuntu 26.04 niet.
 - Audit in 3.19.1 uitgerold (2026-12-30) — RESULT: `check-local.sh` groen op `b7d67f4` (1480 tests, 10 overgeslagen, 0 fouten; 11 browsertests), CSS-splitsing gelijk op 350.430 elementen, live: sterrenkaart 0,11 s kort na herstart (was 3,9 s), Jouw Jaar 0,20 s en daarna 0,001 s, artiestpagina 0,28 s en daarna 0,002 s, sferen met 32 verschillende hoezen, diagnostiek `healthy`. Vorige app: `.bak-3.19.0-20261230161353`.
 - Geschiedenis van 3.6.0 t/m 3.19.0 — RESULT: staat volledig in `docs/STATE-archief-2026-12-30.md`.
 
