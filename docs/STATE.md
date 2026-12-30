@@ -26,9 +26,15 @@ en een gebundelde EN+NL ES6-webapp.
 - Zes reparaties (`6e0cd77`): een nieuwere wachtrij stopt de oudere per zone, mislukt afspelen meldt een fout (`502`), DJ-feiten, controle op het verhaal van Jouw Jaar, cijfers in eigen tijd in plaats van UTC, rechten van gasten op het thuisnetwerk.
 - Webapp (`521922d`): live bijwerken via `/api/events?only=now` (`js/live.js`), koppelscherm (`js/pair.js`), servertekst in de taal van de pagina (`ServerText.swift`), rustiger spelerbalk, Klank-AI-beginscherm, snellere artiest- en jaarpagina's, sterrenkaart klaargezet bij de start.
 - `style.css` is gesplitst in `css/base.css` plus één bestand per scherm.
-- Live op de mini en openbaar uitgebracht als `analyzer-v3.19.1`. Er loopt niets.
+- Live op de mini en openbaar uitgebracht als `analyzer-v3.19.1`.
+
+**2026-12-30: "Update de Readme helemaal, zet er ook nieuwe foto's bij" (Casper) — lokaal op branch `docs/readme-3.19.1`, niet gepusht.**
+- `README.md` en `README.nl.md` nieuw, 15 foto's van de webpagina en 6 van de Mac-app, met verzonnen bibliotheek (`native/webtests/demo.mjs`).
+- Meegenomen: songtekst opent bij de gezongen regel (`loadLyrics` in `js/nowplaying.js`), nog niet uitgerold op de mini; echte tellingen en tijdstippen uit `fixtures.json` gehaald.
 
 ## Next
+**README-branch:** pushen en samenvoegen op verzoek van Casper; daarna de vijf ongebruikte foto's `docs/images/webapp/{discover,mixes,schedules,search,taste}.png` weghalen als Casper dat goed vindt.
+
 **Navidrome-audit 2026-12-29:** kandidaten en afgewezen ideeën staan in `docs/NAVIDROME_AUDIT.md`; de eerste is een OpenSubsonic-API. Navidrome is GPL-3.0: geen code overnemen zolang RoonSage MIT is.
 
 **Audit 2026-12-29, wat nog open staat:**
@@ -106,6 +112,7 @@ en een gebundelde EN+NL ES6-webapp.
 - GUI-verificatie: `~/bin/rs-sim` (iOS-simulator) en `~/bin/macui` (analyzer-app). Volledige route in het archief onder ## Facts.
 - Metingen 2026-08-23: 85.948 regels eigen Swift / 454 bestanden · 82 views · 50 migraties · 17 externe API's · 1 dependency (GRDB) · 1074 tests.
 - Browsertests: `cd native/webtests && npm ci && npx playwright install chromium && npm test`; een al aanwezige browser met `CHROMIUM=<pad>`. `PROXY=http://127.0.0.1:5767 PORT=4174 node server.mjs` toont de lokale pagina met echte gegevens, alleen lezen. `fixtures.json` bevat verzonnen namen: nooit echte antwoorden vastleggen.
+- README-foto's: `native/scripts/readme-screenshots.sh <versie>` (met `CHROMIUM=<pad>` voor een browser die er al is); `DEMO=1 node server.mjs` toont de verzonnen bibliotheek.
 - CSS: een regel hoort in het bestand van zijn scherm; gebruiken meer schermen hem, dan in `css/base.css`. Dat wordt eerst geladen, `themes.css` als laatste.
 
 ## Done
@@ -114,6 +121,7 @@ en een gebundelde EN+NL ES6-webapp.
 - Geschiedenis van 3.6.0 t/m 3.19.0 — RESULT: staat volledig in `docs/STATE-archief-2026-12-30.md`.
 
 ## Open items
+- De openbare geschiedenis bevat in `1082d8a` nog de oude `fixtures.json` met echte tellingen (aantal nummers, keer gespeeld per dag, AI-kosten; geen namen of adressen). Alleen weg te halen door de geschiedenis te herschrijven; keuze aan Casper (2026-12-30).
 - 3.19.1 met de hand proberen: play/pauze/volgende in een echte Roon-zone (er speelde niets tijdens de controle) en het koppelscherm op een telefoon die niet vertrouwd is; beide zijn alleen met tests gecontroleerd (2026-12-30).
 - Klanksferen: de titels van Apple Intelligence zijn soms krom ("Zachte klanken zacht"); overweeg een controle op herhaalde woorden in `EditorialTranslator` (2026-12-30).
 - `css/base.css` is nog 1.985 regels en er staan ~45 regels met `!important` in de CSS; ze hangen af van de toestand van de pagina, dus alleen per stuk weghalen (2026-12-30).

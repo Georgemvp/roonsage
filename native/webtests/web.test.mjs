@@ -186,3 +186,15 @@ test('an analyzer tab that gets no answer says so', () => withPage(DESKTOP, asyn
   await page.locator('#an-tab-devices').click();
   await until('the reason shows', async () => (await page.locator('main').innerText()).includes('kapot'));
 }));
+
+test('lyrics open at the line that is being sung', () => withPage(DESKTOP, async (page) => {
+  // Forty lines are over at once and the next one is hours away, so nothing moves the text after it opens.
+  const synced = Array.from({ length: 60 }, (_, i) => ({ time: i < 40 ? i / 100 : 9000 + i, text: `Regel ${i}` }));
+  await page.route('**/api/lyrics?*', r => r.fulfill({ json: { isInstrumental: false, plain: '', synced } }));
+  await page.goto(`${BASE}/#speelt`);
+  await page.locator('.st-lyrics p.now').waitFor();
+  await until('the line is in view', () => page.evaluate(() => {
+    const box = document.querySelector('.st-lyrics').getBoundingClientRect(), now = document.querySelector('.st-lyrics p.now').getBoundingClientRect();
+    return now.top > box.top && now.bottom < box.bottom;
+  }), 3000);
+}));

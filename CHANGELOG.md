@@ -17,6 +17,11 @@ summarise the major native milestones. RoonSage began as a Docker web app; that
 source and its changelog were removed on 2026-12-25 and are still in the git
 history.
 
+### Unreleased
+
+- **Fixed:** the listening room opens at the line that is being sung. Before, the lyrics stood at the top until the next line came.
+- **Docs:** new README in English and Dutch with new pictures. `native/scripts/readme-screenshots.sh <version>` makes them again from made-up data.
+
 ### Analyzer v3.19.1 — Repairs and a calmer page (2026-12-30)
 
 - **Fixed:** starting a second mix while the first was still loading no longer continues in the wrong zone; a command that Roon refuses is reported as failed; the DJ no longer turns birth years into founding years; the story of your year is checked against the real totals; listening numbers use your own time instead of UTC; guests on the home network can no longer change settings.

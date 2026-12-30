@@ -10,7 +10,10 @@ const root = process.env.WEBROOT || path.join(here, '../RoonSage/Sources/RoonSag
 const port = Number(process.env.PORT || 4173), proxy = process.env.PROXY;
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 const PIXEL = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#6a5acd"/></svg>';
-const fixtures = proxy ? {} : JSON.parse(await readFile(path.join(here, 'fixtures.json'), 'utf8'));
+const made = proxy ? {} : JSON.parse(await readFile(path.join(here, 'fixtures.json'), 'utf8'));
+// DEMO=1 is the library in the README pictures.
+const demo = process.env.DEMO === '1' ? await import('./demo.mjs') : null;
+const fixtures = demo ? demo.demoFixtures(made) : made;
 const seen = {};
 let state = fresh();
 
@@ -68,7 +71,7 @@ http.createServer(async (req, res) => {
       state.streams.add(res);
       return req.on('close', () => state.streams.delete(res));
     }
-    if (p.startsWith('/api/art/')) { res.writeHead(200, { 'Content-Type': 'image/svg+xml' }); return res.end(PIXEL); }
+    if (p.startsWith('/api/art/')) { res.writeHead(200, { 'Content-Type': 'image/svg+xml' }); return res.end(demo ? demo.demoCover(decodeURIComponent(p)) : PIXEL); }
     if (state.down > 0 && p.startsWith('/api/roon')) { state.down -= 1; return req.socket.destroy(); }
     if (p === '/api/roon/now') return json(res, state.zones);
     if (p === '/api/roon') {

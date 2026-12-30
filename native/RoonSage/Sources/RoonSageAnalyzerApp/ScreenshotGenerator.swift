@@ -96,7 +96,7 @@ enum ScreenshotGenerator {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text("v2.1.0")
+                    Text("v\(AnalyzerUpdater.currentVersion)")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.tertiary)
                 }
