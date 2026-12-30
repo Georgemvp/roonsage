@@ -1677,11 +1677,11 @@ html:has(.stage[open]) { overflow: hidden; }
 .stage .st-buttons .main:active { scale: .94; }
 .stage .st-pause, .stage.playing .st-play { display: none; }
 .stage.playing .st-pause { display: block; }
-.st-top, .st-buttons { transition: opacity .5s; }
+.st-top { transition: opacity .5s; }
 @media (hover: hover) and (min-width: 821px) and (min-aspect-ratio: 1/1) {
-  .stage.idle .st-top, .stage.idle .st-buttons { opacity: 0; }
+  .stage.idle .st-top { opacity: 0; }
   .stage.idle { cursor: none; }
-  .stage.idle :is(.st-top, .st-buttons):focus-within { opacity: 1; }
+  .stage.idle .st-top:focus-within { opacity: 1; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .stage.playing .st-disc { animation: st-spin 1.8s linear infinite; }
