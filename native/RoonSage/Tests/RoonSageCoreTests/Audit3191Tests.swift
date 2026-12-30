@@ -236,7 +236,7 @@ final class Audit3191Tests: XCTestCase {
             LibraryShareServer.authorize(method: method, path: path, header: "\(method) \(path) HTTP/1.1\r\nHost: example.com\r\n",
                                          loopback: false, peerIP: "203.0.113.77") != nil
         }
-        for path in ["/", "/style.css", "/js/app.js", "/css/base.css", "/icons/icon-192.png", "/fonts/a.woff2"] {
+        for path in ["/", "/themes.css", "/js/app.js", "/css/base.css", "/icons/icon-192.png", "/fonts/a.woff2"] {
             XCTAssertFalse(denied("GET", path), path)
             XCTAssertTrue(denied("POST", path), path)
         }

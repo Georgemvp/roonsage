@@ -1,0 +1,189 @@
+/* Analyzer (js/analyzer.js). Loaded after base.css; a rule that more screens use belongs there. */
+.an-hero-head { display: grid; gap: 6px; }
+.an-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.an-badge.bad { background: color-mix(in oklab, var(--stuk) 20%, transparent); color: var(--stuk); }
+
+.an-summary-card {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 22px; align-items: center;
+}
+.an-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.an-kpis-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+
+.progress-ring-wrapper { position: relative; display: grid; place-items: center; width: 120px; height: 120px; flex: none; }
+progress.progress-ring {
+  appearance: none; -webkit-appearance: none;
+  --size: 120px; --thickness: 12px;
+  --track-color: var(--kaart-4); --fill-color: var(--acc-licht);
+  --value: attr(value type(<number>));
+  width: var(--size); height: var(--size);
+  border-radius: 50%; border: var(--thickness) solid transparent;
+  background: conic-gradient(var(--fill-color) calc(var(--value) * 1%), var(--track-color) 0);
+  background-clip: border-area; background-origin: border-box;
+  transition: --value 0s ease-in-out;
+}
+@media (prefers-reduced-motion: no-preference) {
+  progress.progress-ring { transition-duration: 0.45s; }
+}
+@supports not (background-clip: border-area) {
+  progress.progress-ring {
+    border: 0;
+    mask-image: radial-gradient(transparent calc(50% - var(--thickness)), black calc(50% - var(--thickness) + 0.5px));
+    -webkit-mask-image: radial-gradient(transparent calc(50% - var(--thickness)), black calc(50% - var(--thickness) + 0.5px));
+  }
+}
+progress.progress-ring[value="100"] { --fill-color: var(--ok); }
+progress.progress-ring::-webkit-progress-bar { display: none; background: none; }
+progress.progress-ring::-webkit-progress-value { display: none; background: none; }
+progress.progress-ring::-moz-progress-bar { display: none; background: none; }
+@media (forced-colors: active) {
+  progress.progress-ring { forced-color-adjust: none; --fill-color: CanvasText; --track-color: Canvas; }
+}
+.progress-ring-content {
+  position: absolute; display: grid; place-items: center; line-height: 1.05; text-align: center;
+}
+
+progress.an-bar {
+  appearance: none; -webkit-appearance: none;
+  display: block; width: 100%; height: 7px; border: 0 solid; border-radius: 999px;
+  overflow: clip; background: var(--kaart-4); container-type: inline-size;
+  --progress-bar-fill: linear-gradient(90deg, var(--acc), var(--acc-licht));
+}
+progress.an-bar::-webkit-progress-bar { background: transparent; }
+progress.an-bar::-webkit-progress-value {
+  background: var(--progress-bar-fill); border-radius: 999px; transition: inline-size .3s var(--ease);
+}
+progress.an-bar::-moz-progress-bar {
+  background: var(--progress-bar-fill); border-radius: 999px; transition: inline-size .3s var(--ease);
+}
+
+.an-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.an-inline-form { display: flex; gap: 8px; align-items: center; }
+.an-inline-form input { flex: 1; min-width: 0; }
+
+.an-stages { display: grid; gap: 10px; }
+.an-stage {
+  padding: 13px 14px; border-radius: var(--r-m);
+  background: var(--kaart-2); border: 1px solid var(--lijn);
+  display: grid; gap: 9px;
+}
+.an-stage-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.an-stage-title { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+.an-stage-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tekst-3); flex: none; }
+.an-stage-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+.an-endpoints { display: grid; gap: 10px; }
+.an-endpoint-group { display: grid; gap: 6px; padding: 10px; border-radius: var(--r-m); background: var(--kaart-2); border: 1px solid var(--lijn); }
+.an-endpoint-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.an-endpoint-row > span { display: grid; gap: 2px; min-width: 0; }
+.an-endpoint-row code { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.an-device-row {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 11px 12px; border-radius: var(--r-m); background: var(--kaart-2); border: 1px solid var(--lijn);
+}
+
+.an-alert-row {
+  display: grid; gap: 5px; padding: 11px 12px; border-radius: var(--r-m);
+  background: color-mix(in oklab, var(--let) 8%, var(--kaart-2));
+  border: 1px solid color-mix(in oklab, var(--let) 28%, transparent);
+}
+.an-alert-row.error, .an-alert-row.critical {
+  background: color-mix(in oklab, var(--stuk) 8%, var(--kaart-2));
+  border-color: color-mix(in oklab, var(--stuk) 28%, transparent);
+}
+
+.an-events { display: grid; gap: 6px; max-height: 360px; overflow: auto; }
+.an-events li:last-child { border-bottom: 0; }
+.an-ev-dot { width: 7px; height: 7px; border-radius: 50%; margin-top: 5px; background: var(--acc-licht); }
+.an-ev-dot.warning { background: var(--let); }
+.an-ev-dot.error, .an-ev-dot.critical { background: var(--stuk); }
+.an-ev-cat { font-weight: 600; color: var(--tekst-2); overflow: hidden; text-overflow: ellipsis; }
+.an-ev-msg { overflow-wrap: anywhere; }
+
+/* Responsive tables (Modern Web Guidance) */
+.table-wrapper { overflow: auto; max-inline-size: 100%; max-block-size: min(460px, 72vh); container-type: inline-size; }
+.an-table thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--kaart); }
+.an-table th, .an-table td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--lijn); vertical-align: middle; }
+.an-table thead th { font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--tekst-2); }
+.an-table tbody th { font-weight: 500; position: sticky; inset-inline-start: 0; background: var(--kaart); }
+.an-file-name { font-weight: 600; color: var(--tekst); }
+.an-err-cell { color: var(--let); max-width: 280px; overflow-wrap: anywhere; }
+
+@container (width < 600px) {
+  .an-table, .an-table thead, .an-table tbody, .an-table tr, .an-table th, .an-table td { display: block; }
+  .an-table thead { display: none; }
+  .an-table tr { margin-block-end: 12px; border: 1px solid var(--lijn); border-radius: var(--r-m); overflow: hidden; background: var(--kaart-2); }
+  .an-table tbody th { position: static; background: var(--kaart-3); }
+  .an-table td { border-bottom: 1px solid var(--lijn); }
+  .an-table td:last-child { border-bottom: 0; }
+  .an-table td:nth-child(2)::before { content: var(--label-2) ": "; color: var(--tekst-2); font-weight: 600; }
+  .an-table td:nth-child(3)::before { content: var(--label-3) ": "; color: var(--tekst-2); font-weight: 600; }
+  .an-table td:nth-child(4)::before { content: var(--label-4) ": "; color: var(--tekst-2); font-weight: 600; }
+  .an-table td:nth-child(5)::before { content: var(--label-5) ": "; color: var(--tekst-2); font-weight: 600; }
+  .an-table td:nth-child(6)::before { content: var(--label-6) ": "; color: var(--tekst-2); font-weight: 600; }
+  .an-file-path { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+}
+
+@media (max-width: 1080px) {
+  .an-kpis-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 820px) {
+  .an-summary-card { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+  .an-kpis, .an-kpis-5, .an-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .an-grid-2 { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Analyzer Collapsible Done Group & Mobile Event Timestamps */
+.an-done-group {
+  border-radius: var(--r-m); border: 1px dashed var(--rand);
+  background: color-mix(in oklab, var(--ok) 4%, var(--kaart-2));
+  padding: 10px 14px;
+}
+.an-done-group .an-stages { margin-top: 10px; }
+@media (max-width: 1160px) {
+  .an-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 820px) {
+  .an-ev-msg { grid-column: 2 / -1; }
+}
+.health-finding:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+@media (min-width: 821px) { .an-prob-table .an-err-cell { min-width: 190px; overflow-wrap: normal; word-break: normal; } }
+
+.an-alert-row { grid-template-columns: minmax(0, 1fr); }
+.an-alert-row p { overflow-wrap: anywhere; }
+
+@media (max-width: 820px) {
+  .an-done-group { padding-block: 4px; }
+  .an-badge { font-size: 11.5px; }
+
+  /* ---- Analyzer ---- */
+  #an-top-actions { display: grid; grid-template-columns: minmax(max-content, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+  #an-top-actions .btn { padding-inline: 10px; white-space: nowrap; }
+  .an-stage { padding: 14px; gap: 12px; border-radius: 16px; }
+  .an-stage-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .an-stage-title { align-items: flex-start; }
+  .an-stage-dot { margin-top: 6px; }
+  .an-stage-title h3 { font-size: 15.5px; }
+  .an-stage-controls { justify-content: flex-end; gap: 12px; }
+  .an-stage-count { flex: 1 1 100%; font-size: 13px; }
+  .an-stage .btn.ghost { background: var(--kaart-3); color: var(--tekst); }
+  .an-stage-auto { flex: 1; min-height: 40px; gap: 10px; font-size: 14px; }
+  .an-table tbody th { grid-column: 1 / -1; padding: 11px 12px; }
+  .an-file-path { font-size: 12px; }
+  .an-ops-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .an-ops-table td { border: 0; padding: 9px 4px 9px 12px; font-size: 12.5px; }
+  .an-ops-table td { white-space: nowrap; }
+  .table-wrapper { max-block-size: none; }
+  .an-prob-table tr { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  .an-prob-table td { border: 0; padding: 9px 12px 0; font-size: 13px; }
+  .an-prob-table .an-err-cell, .an-prob-table td:last-child { grid-column: 1 / -1; max-width: none; }
+  .an-prob-table td:last-child { padding-block: 10px 12px; }
+  .an-prob-table td:last-child::before { content: none; }
+  .an-inline-form + .row > .btn { flex: 1 1 auto; }
+}
+
+/* The narrowest phones, and larger ones with display zoom on. */
+@media (max-width: 350px) {
+  #an-top-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #an-btn-primary { grid-column: 1 / -1; }
+}

@@ -82,7 +82,7 @@ Appended cleanly to `native/RoonSage/Sources/RoonSageCore/Database/Schema.swift`
 | Roon Control | `GET /api/roon`, `GET /api/roon/now`, `GET /api/roon/playlist`, `POST /api/roon/play`, `POST /api/roon/control`, `POST /api/roon/volume`, `POST /api/roon/play-album` |
 | Sonic Lab & DJ | `POST /api/sonic/search`, `POST /api/sonic/listen`, `POST /api/sonic/alchemy`, `GET /api/sonic/music-map`, `GET /api/sonic/galaxy`, `POST /api/sonic/tracks`, `POST /api/dj/set`, `GET /api/dj/live`, `POST /api/dj/fit`, `GET /api/dj/host`, `GET /api/lyrics` (`Routes+ListeningRoom.swift`) |
 | Analyzer & Calibration | `GET /api/analyzer/status`, `GET /api/analyzer/diagnostics`, `POST /api/analyzer/calibrate`, `POST /api/moods/sync` |
-| Webapp | `GET /`, `/style.css`, `/js/*`, `/icons/*` (path-traversal hardened) |
+| Webapp | `GET /`, `/themes.css`, `/css/*`, `/js/*`, `/icons/*` (path-traversal hardened) |
 | Legacy RoonSage | All existing `/health`, `/library`, `/playback`, `/command`, `/playlists`, `/history`, `/settings`, `/events`, etc. preserved |
 
 ## 6. Six-Phase Rollout & Migration

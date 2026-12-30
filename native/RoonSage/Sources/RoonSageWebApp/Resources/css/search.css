@@ -1,0 +1,76 @@
+/* Sound AI and the star map (js/search.js, js/galaxy.js). Loaded after base.css; a rule that more screens use belongs there. */
+.search-results-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 6px 0 10px; }
+
+/* ---- 2D Sound Map ---- */
+.gx-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gx-gap { flex: 1; }
+.gx-sky { position: relative; height: min(64vh, 720px); border-radius: var(--r-m); background: var(--map-bg); border: 1px solid var(--lijn); overflow: hidden; }
+.gx-sky canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#gx-ink { cursor: grab; touch-action: none; border-radius: inherit; }
+#gx-ink:active { cursor: grabbing; }
+#gx-ink.lasso { cursor: crosshair; }
+.gx-note { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 20px; pointer-events: none; }
+.gx-note:empty { display: none; }
+.gx-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 7px; }
+.gx-area { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; color: var(--tekst); }
+.gx-area small { display: block; }
+
+/* ---- Observatory 2.0 KeyWheel ---- */
+.gx-stage { display: grid; grid-template-columns: minmax(0, 1fr) 244px; gap: 12px; align-items: start; }
+@media (max-width: 960px) { .gx-stage { grid-template-columns: minmax(0, 1fr); } }
+.gx-wheel-card { padding: 12px; border-radius: var(--r-m); background: var(--kaart); border: 1px solid var(--lijn); display: grid; gap: 8px; justify-items: center; }
+.kw-svg { width: 210px; max-width: 100%; height: auto; display: block; }
+.kw-seg { stroke: var(--bg); stroke-width: 1.2; cursor: pointer; transition: fill-opacity .18s, stroke-width .18s; }
+.kw-seg:hover { stroke: var(--tekst); stroke-width: 1.8; }
+.kw-seg.on { stroke: var(--tekst); stroke-width: 2.6; fill-opacity: 1 !important; }
+
+/* Search Grouped Results */
+.search-groups { display: grid; gap: 12px; margin-bottom: 14px; }
+.search-group-block { display: grid; gap: 7px; }
+
+/* Galaxy Floating Maps-Style HUD & Tooltip */
+.gx-hud {
+  position: absolute; z-index: 4; display: flex; flex-direction: column; gap: 6px;
+  padding: 5px; border-radius: 14px;
+  background: color-mix(in oklab, var(--kaart) 80%, transparent);
+  backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%);
+  border: 1px solid var(--rand);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .28);
+}
+.gx-hud.tr { top: 12px; right: 12px; }
+.gx-hud.bl { bottom: 12px; left: 12px; flex-direction: row; align-items: center; }
+.gx-hud .btn.sm { min-height: 32px; padding: 0 10px; font-size: 12px; }
+.gx-tooltip[hidden] { display: none; }
+.gx-wheel-toggle { display: none; }
+@media (max-width: 960px) {
+  .gx-wheel-toggle { display: inline-flex; }
+  .gx-wheel-card.mob-collapsed { display: none !important; }
+}
+@media (max-width: 820px) {
+  .gx-tooltip { display: none !important; }
+}
+.gx-point-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+#z-home { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; margin-top: 22px; }
+#z-home .section-head { margin-bottom: 12px; }
+.z-map-card:hover { border-color: var(--acc-rand); }
+.z-stars {
+  height: 72px; border-radius: var(--r-s);
+  background:
+    radial-gradient(circle at 22% 34%, #fff 0 1.2px, transparent 2px), radial-gradient(circle at 64% 22%, #ffd9a0 0 1.6px, transparent 2.6px),
+    radial-gradient(circle at 78% 66%, #b9c8ff 0 1.4px, transparent 2.4px), radial-gradient(circle at 40% 74%, #fff 0 1px, transparent 1.8px),
+    radial-gradient(circle at 52% 48%, #d8b8ff 0 2px, transparent 3.2px), radial-gradient(circle at 12% 78%, #a0f0d4 0 1.2px, transparent 2px),
+    radial-gradient(ellipse at 55% 50%, rgba(123, 108, 246, .55), transparent 70%), #100e1c;
+}
+.smart-builder { display: grid; gap: 8px; }
+
+@media (max-width: 820px) {
+  #z-mode { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #z-mode button { padding-inline: 4px; }
+
+  .smart-builder .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .smart-builder .fields > .check, #sm-seeds { grid-column: 1 / -1; }
+  .smart-builder .row, .smart-builder #sm-name { width: 100% !important; }
+}
+
+.theme-strip { display: grid; gap: 8px; margin-top: 12px; }
+.theme-strip[hidden] { display: none; }

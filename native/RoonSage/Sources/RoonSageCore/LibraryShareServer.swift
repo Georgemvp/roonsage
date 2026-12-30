@@ -1415,7 +1415,7 @@ public final class LibraryShareServer: @unchecked Sendable {
 
     /// The bundled web page itself: the same public code for everybody, without a byte of the library.
     static func isAppShell(_ path: String) -> Bool {
-        ["/", "/style.css", "/themes.css", "/favicon.ico"].contains(path)
+        ["/", "/themes.css", "/favicon.ico"].contains(path)
             || ["/js/", "/css/", "/icons/", "/fonts/"].contains { path.hasPrefix($0) }
     }
 
@@ -1583,7 +1583,7 @@ public final class LibraryShareServer: @unchecked Sendable {
             return apiResp
         }
 
-        // Static bundled Webapp (/, /style.css, /themes.css, /js/*, /icons/*, /fonts/*) — HEAD supported (`send()` omits body).
+        // Static bundled Webapp (/, /themes.css, /css/*, /js/*, /icons/*, /fonts/*) — HEAD supported (`send()` omits body).
         if method == "GET" || method == "HEAD", let webRoot = unifiedRouter.bridge.webAppRootURL,
            Self.isAppShell(path) {
             if let asset = StaticFileServer.serve(requestPath: path, rootURL: webRoot) {

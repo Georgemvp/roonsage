@@ -8,7 +8,7 @@ RoonSage is now a unified native Swift/SwiftUI product. Per-release notes are pu
 on **[GitHub Releases](https://github.com/Georgemvp/roonsage/releases)** (the
 in-app updater consumes the same feed):
 
-- **Analyzer (Unified Server + Webapp + Linux Docker)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.7.1`)
+- **Analyzer (Unified Server + Webapp + Linux Docker)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.19.0`)
 - **iOS (legacy standalone)** — `ios-vX.Y.Z` (latest: `ios-v1.8.0`; the responsive webapp works on iPhone/iPad as a PWA)
 - **macOS desktop client** — `vX.Y.Z` (retired after `v1.10.301` and removed in v3.4.0)
 
@@ -16,6 +16,16 @@ The per-tag notes on GitHub are authoritative; the themed highlights below
 summarise the major native milestones. RoonSage began as a Docker web app; that
 source and its changelog were removed on 2026-12-25 and are still in the git
 history.
+
+### Analyzer v3.19.1 — Repairs and a calmer page (2026-12-30)
+
+- **Fixed:** starting a second mix while the first was still loading no longer continues in the wrong zone; a command that Roon refuses is reported as failed; the DJ no longer turns birth years into founding years; the story of your year is checked against the real totals; listening numbers use your own time instead of UTC; guests on the home network can no longer change settings.
+- **The page follows Roon live** over one open connection instead of asking every few seconds. One or two lost answers no longer show Roon as gone.
+- **Pairing screen:** a device without access can ask for it on the page; you approve it under Devices.
+- **Sound AI** opens with your earlier searches, sounds of your library and the star map. Texts from the server follow the language of the page.
+- Artist pages, Your Year and the star map open faster. Browser tests run on every pull request.
+
+Versions 3.8 to 3.19.0 are described in their GitHub releases and in `docs/STATE-archief-2026-12-30.md`.
 
 ### Analyzer v3.7.1 — Every analysed song counts (2026-12-28)
 

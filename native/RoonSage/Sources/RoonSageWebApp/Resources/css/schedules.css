@@ -1,0 +1,65 @@
+/* Scheduled mixes and the week (js/schedules.js). Loaded after base.css; a rule that more screens use belongs there. */
+.switch { position: relative; width: 48px; height: 36px; display: grid; align-items: center; flex: none; }
+.switch i::after { content: ""; display: block; width: 22px; height: 22px; margin: 2px; border-radius: 50%; background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,.25); transition: translate var(--d-mid) var(--ease); }
+.switch :checked + i::after { translate: 20px; }
+.switch :focus-visible + i { outline: 2px solid var(--acc-licht); outline-offset: 2px; }
+.plan-main { display: grid; gap: 5px; }
+.plan-buttons, .plan-tracks { grid-column: 1 / -1; }
+.plan.off .plan-cover, .plan.off .plan-main { opacity: .6; }
+.plan.offer { grid-template-columns: minmax(0, 1fr) auto; border-style: dashed; border-color: var(--acc-rand); background: color-mix(in oklab, var(--acc) 5%, var(--kaart)); align-items: center; }
+.plan-tracks { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); padding-top: 12px; border-top: 1px solid var(--lijn); }
+@media (max-width: 820px) {
+  .plan.offer { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---- The week ---- */
+.wk { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.wk-head { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.wk-now { display: grid; gap: 1px; padding: 12px 16px; border-radius: var(--r-m); border-left: 4px solid hsl(var(--h) 70% 60%); background: hsl(var(--h) 70% 60% / .13); }
+.wk-scroll { overflow-x: auto; margin: 0 -4px; padding: 0 4px 4px; }
+.wk-grid { display: grid; grid-template-columns: 74px repeat(7, minmax(104px, 1fr)); gap: 5px; min-width: 840px; }
+.wk-day.today { color: var(--acc-tekst); font-weight: 700; }
+.wk-cell { min-height: 62px; padding: 4px; display: grid; gap: 4px; align-content: start; border-radius: var(--r-s); background: var(--kaart-2); }
+.wk-cell.filled { background: hsl(var(--h) 60% 58% / .13); }
+.wk-cell.current { outline: 2px solid var(--acc-licht); outline-offset: -1px; }
+.wk-chip { display: grid; gap: 1px; min-width: 0; padding: 6px 8px; border: 0; border-radius: 8px; text-align: left; background: hsl(var(--h) 65% 60% / .3); border-left: 3px solid hsl(var(--h) 70% 60%); }
+.wk-chip:hover { background: hsl(var(--h) 65% 60% / .45); }
+
+/* Scheduled Compact Desktop Plan & Mobile Day Agenda */
+@media (min-width: 821px) {
+  .plan-main { gap: 6px; }
+  .plan-buttons { grid-column: 2 / -1; }
+}
+.wk-agenda { display: none; }
+@media (max-width: 700px) {
+  .wk-scroll { display: none; }
+  .wk-agenda { display: grid; gap: 10px; }
+  .wk-day-pills { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  .wk-day-pills::-webkit-scrollbar { display: none; }
+  .wk-day-pill.today { border-color: var(--acc-rand); }
+  .wk-day-pill[aria-pressed="true"] { background: var(--acc); border-color: transparent; color: var(--acc-contrast); }
+  .wk-agenda-list { display: grid; gap: 8px; }
+  .wk-agenda-row { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 10px; align-items: start; padding: 8px 10px; border-radius: var(--r-s); background: var(--kaart-2); }
+  .wk-agenda-row.current { outline: 2px solid var(--acc-licht); outline-offset: -1px; }
+  .wk-agenda-items { display: grid; gap: 5px; }
+}
+@media (max-width: 480px) {
+  .wk-head { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 820px) {
+
+  /* ---- Scheduled ---- */
+  .wk-day-pills { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
+  .wk-day-pill { min-width: 0; min-height: 44px; padding: 0; font-size: 14px; border-radius: 13px; }
+  .wk-agenda-row { padding: 11px 12px; border-radius: 13px; }
+  .wk-agenda-part { font-size: 14px; }
+  .wk-chip { min-height: 44px; align-content: center; }
+  .plan-main h2 { font-size: 17px; }
+  .plan-main p { text-wrap: wrap; }
+  .plan-buttons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+  .plan-buttons .btn { padding-inline: 2px; font-size: 13.5px; }
+  .wk-head { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .wk-now { padding: 11px 13px; }
+  .plan.offer { gap: 14px; }
+}
