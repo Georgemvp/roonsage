@@ -126,8 +126,8 @@ public actor AudioDBClient {
         }
         guard let json = await fetchJSON(url) else { return .unavailable }
         guard let list = json["artists"] as? [[String: Any]], let first = list.first else { return .notFound }
-        let bioNL = Self.cleanText(first["strBiographyNL"] as? String, maxChars: 500)
-        let bioEN = Self.cleanText((first["strBiographyEN"] as? String) ?? (first["strBiography"] as? String), maxChars: 500)
+        let bioNL = Self.cleanText(first["strBiographyNL"] as? String, maxChars: 1400)
+        let bioEN = Self.cleanText((first["strBiographyEN"] as? String) ?? (first["strBiography"] as? String), maxChars: 1400)
         return .found(ArtistInfo(
             style: Self.cleanField(first["strStyle"] as? String),
             mood: Self.cleanField(first["strMood"] as? String),
@@ -151,7 +151,7 @@ public actor AudioDBClient {
             (first["strDescriptionNL"] as? String)
                 ?? (first["strDescriptionEN"] as? String)
                 ?? (first["strDescription"] as? String),
-            maxChars: 450
+            maxChars: 1400
         )
         return .found(AlbumInfo(
             style: Self.cleanField(first["strStyle"] as? String),
@@ -271,11 +271,8 @@ public actor GeniusClient {
             return .notFound
         }
 
-        let rawDesc = ((song["description"] as? [String: Any])?["plain"] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let description: String? = (rawDesc.count >= 35 && rawDesc != "?")
-            ? DJHost.trimExtract(rawDesc, maxChars: 450)
-            : nil
+        let rawDesc = ((song["description"] as? [String: Any])?["plain"] as? String)
+        let description = Self.sanitizeDescription(rawDesc, maxChars: 1400)
         let releaseDate = (song["release_date_for_display"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let recLoc = (song["recording_location"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let producers = Array(((song["producer_artists"] as? [[String: Any]]) ?? [])
@@ -315,6 +312,24 @@ public actor GeniusClient {
             writers: writers,
             relations: relations
         ))
+    }
+
+    public nonisolated static func sanitizeDescription(_ raw: String?, maxChars: Int = 1400) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "?" else { return nil }
+        let stripped = trimmed.replacingOccurrences(
+            of: #"https?://\S+|www\.\S+"#,
+            with: " ",
+            options: [.regularExpression, .caseInsensitive]
+        )
+        let cleaned = stripped
+            .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+            .joined(separator: " ")
+        guard cleaned.count >= 35,
+              cleaned.split(separator: " ").count >= 5,
+              cleaned.contains(where: \.isLetter) else { return nil }
+        return DJHost.trimExtract(cleaned, maxChars: maxChars)
     }
 
     private enum FetchOutcome {

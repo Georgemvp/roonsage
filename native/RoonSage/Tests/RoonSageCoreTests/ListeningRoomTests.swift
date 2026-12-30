@@ -1059,6 +1059,111 @@ final class ListeningRoomTests: XCTestCase {
         }
     }
 
+    func testDJHostPrioritizesStoryCardsWithin12CardLimit() {
+        let track = UnifiedTrackMeta(id: "plex::501", title: "Ventura Highway", artist: "America", album: "Homecoming", year: 1972)
+        let next = UnifiedTrackMeta(id: "plex::502", title: "Yellow", artist: "Coldplay", album: "Parachutes", year: 2000)
+        let facts = DJHost.Facts(sentences: ["Je hoorde dit al 4 keer."])
+        let manyMeta: [EnrichedFactCard] = (1...10).map { i in
+            EnrichedFactCard(tag: "Meta \(i)", source: "MusicBrainz", text: "Meta feit nummer \(i).", kind: "fact")
+        }
+        let trivia: [EnrichedFactCard] = [
+            EnrichedFactCard(tag: "Verhaal", source: "Genius", text: "Verhaal over wolkenformaties langs de snelweg.", kind: "story"),
+            EnrichedFactCard(tag: "Uitgavenotities", source: "Discogs", text: "Opgenomen in The Record Plant in Los Angeles.", kind: "notes"),
+            EnrichedFactCard(tag: "Over het album", source: "TheAudioDB", text: "Tweede studioalbum van America uit 1972.", kind: "album"),
+            EnrichedFactCard(tag: "Biografie", source: "TheAudioDB", text: "America werd opgericht in Londen in 1970.", kind: "biography"),
+        ]
+        let ctx = DJHost.TrackContext(
+            songNote: "Wikipedia verhaal over Ventura Highway.",
+            albumNote: "Wikipedia artikel over Homecoming.",
+            artistNote: "Wikipedia biografie van America.",
+            factCards: manyMeta,
+            triviaCards: trivia
+        )
+        let cards = DJHost.buildCards(
+            aiLine: "Korte AI introductie.", style: .warm, track: track, next: next,
+            facts: facts, ctx: ctx, dutch: true
+        )
+        XCTAssertLessThanOrEqual(cards.count, 12)
+        XCTAssertTrue(cards.contains { $0.kind == "story" })
+        XCTAssertTrue(cards.contains { $0.kind == "wiki" })
+        let libIdx = cards.firstIndex { $0.kind == "library" } ?? Int.max
+        let storyIdx = cards.firstIndex { $0.kind == "story" } ?? Int.max
+        XCTAssertLessThan(libIdx, storyIdx)
+        XCTAssertLessThan(storyIdx, cards.firstIndex { $0.kind == "fact" } ?? Int.max)
+    }
+
+    func testNoiseFiltersCleanDiscogsPackagingAndGeniusURLs() {
+        let mixed = "6-panel digisleeve with 32-page lyrics booklet. Recorded at Clubhouse, Rhinebeck, NY in September 2012."
+        let cleaned = DiscogsClient.cleanNotes(mixed)
+        XCTAssertNotNil(cleaned)
+        XCTAssertFalse(cleaned?.lowercased().contains("digisleeve") ?? true)
+        XCTAssertTrue(cleaned?.contains("Recorded at Clubhouse") ?? false)
+
+        let packagingOnly = "Barcode: 123456. Printed in the U.S.A. Manufactured by Example Records. Jewel case."
+        XCTAssertNil(DiscogsClient.cleanNotes(packagingOnly))
+
+        let realPressing = "Original UK pressing recorded at Britannia Row Studios in London during spring 1976."
+        XCTAssertEqual(DiscogsClient.cleanNotes(realPressing), realPressing)
+
+        let longStory = String(repeating: "Recorded live to analog tape at Rockfield Studios in Wales. ", count: 25)
+        let cappedDiscogs = DiscogsClient.cleanNotes(longStory)
+        XCTAssertNotNil(cappedDiscogs)
+        XCTAssertGreaterThan(cappedDiscogs?.count ?? 0, 500)
+        XCTAssertLessThanOrEqual(cappedDiscogs?.count ?? 0, 1200)
+
+        XCTAssertNil(GeniusClient.sanitizeDescription("https://www.youtube.com/watch?v=rcimW6m98v4"))
+        XCTAssertNil(GeniusClient.sanitizeDescription("?"))
+        let inlineURL = "See https://example.com/interview for more. Written after a road trip through California clouds."
+        let cleanedGenius = GeniusClient.sanitizeDescription(inlineURL)
+        XCTAssertNotNil(cleanedGenius)
+        XCTAssertFalse(cleanedGenius?.contains("https://") ?? true)
+        XCTAssertTrue(cleanedGenius?.contains("California clouds") ?? false)
+
+        let longGenius = String(repeating: "This song was written during the 2000 sessions at Rockfield Studios in Wales. ", count: 22)
+        let cappedGenius = GeniusClient.sanitizeDescription(longGenius)
+        XCTAssertNotNil(cappedGenius)
+        XCTAssertGreaterThan(cappedGenius?.count ?? 0, 500)
+        XCTAssertLessThanOrEqual(cappedGenius?.count ?? 0, 1400)
+    }
+
+    func testEnrichmentOverviewCountsOnlyMatchedMusicBrainzRows() async throws {
+        await db.upsertArtistEnrichment(ArtistEnrichment(
+            artistKey: "artist hit", artistName: "Artist Hit", mbid: "mbid-123", mbFetchedAt: "2026-12-30T10:00:00Z"
+        ))
+        await db.upsertArtistEnrichment(ArtistEnrichment(
+            artistKey: "artist miss", artistName: "Artist Miss", mbid: nil, mbFetchedAt: "2026-12-30T10:00:00Z"
+        ))
+        await db.upsertAlbumEnrichment(AlbumEnrichment(
+            albumKey: "artist hit|album hit", artistName: "Artist Hit", albumTitle: "Album Hit",
+            mbReleaseGroupMBID: "rg-1", mbFetchedAt: "2026-12-30T10:00:00Z"
+        ))
+        await db.upsertAlbumEnrichment(AlbumEnrichment(
+            albumKey: "artist miss|album miss", artistName: "Artist Miss", albumTitle: "Album Miss",
+            mbReleaseGroupMBID: nil, mbFetchedAt: "2026-12-30T10:00:00Z"
+        ))
+
+        let overview = await db.enrichmentOverview()
+        XCTAssertEqual(overview.artistsEnriched, 2)
+        XCTAssertEqual(overview.mbArtists, 1)
+        XCTAssertEqual(overview.albumsEnriched, 2)
+        XCTAssertEqual(overview.mbAlbums, 1)
+    }
+
+    func testMusicBrainzNormalizedAlbumKeyStripsEditionAndRegionBrackets() {
+        XCTAssertEqual(
+            MusicBrainzDiscoveryClient.normalizedAlbumKey("Jaws 2 [Original Motion Picture Soundtrack]", artist: "John Williams"),
+            "jaws 2"
+        )
+        XCTAssertEqual(
+            MusicBrainzDiscoveryClient.normalizedAlbumKey("Out of Our Heads [US]", artist: "The Rolling Stones"),
+            "out of our heads"
+        )
+        XCTAssertEqual(
+            MusicBrainzDiscoveryClient.normalizedAlbumKey("David Live (2005 Mix, Remastered Version)", artist: "David Bowie"),
+            "david live"
+        )
+    }
+
     // MARK: - Starting by itself
 
     func testOnlyAScheduleWithAZoneStartsTheMusic() {

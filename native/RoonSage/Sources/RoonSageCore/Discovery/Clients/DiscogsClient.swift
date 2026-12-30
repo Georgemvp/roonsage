@@ -163,21 +163,58 @@ public actor DiscogsClient {
         ))
     }
 
-    private nonisolated static func cleanNotes(_ raw: String?) -> String? {
+    public nonisolated static func cleanNotes(_ raw: String?, maxChars: Int = 1200) -> String? {
         guard let raw else { return nil }
-        let lines = raw.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        let boilerplate = ["barcode", "matrix", "runout", "lacquer cut", "rights society", "pressing plant", "made in "]
-        let kept = lines.filter { line in
-            let lower = line.lowercased()
-            return !boilerplate.contains(where: { lower.contains($0) })
+        let boilerplate = [
+            "barcode", "matrix", "runout", "lacquer cut", "rights society", "pressing plant",
+            "made in ", "printed in ", "manufactured by", "distributed by", "marketed by",
+            "phonographic copyright", "all rights reserved", "trademarks and logos",
+            "cat#", "catalog number", "catalogue number", "jewel case", "digipak", "digisleeve",
+            "gatefold", "inner sleeve", "box set (of", "sticker (about", "spine and center",
+            "duration a side", "duration b side", "rear sleeve", "back cover", "hype sticker",
+            "obi strip", "180g", "180 gram", "colored vinyl", "coloured vinyl"
+        ]
+        let copyrightPrefixes = ["℗", "©", "(p)", "(c)"]
+        let copyrightKeepers = ["recorded", "mixed", "mastered", "produced", "sample", "studio", "written"]
+
+        var kept: [String] = []
+        for rawLine in raw.components(separatedBy: .newlines) {
+            let trimmedLine = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedLine.isEmpty else { continue }
+            let segments = trimmedLine.components(separatedBy: ". ")
+            var keptSegments: [String] = []
+            for (idx, rawSeg) in segments.enumerated() {
+                let seg = rawSeg.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !seg.isEmpty else { continue }
+                let lower = seg.lowercased()
+                if boilerplate.contains(where: { lower.contains($0) }) { continue }
+                if copyrightPrefixes.contains(where: { lower.hasPrefix($0) })
+                    && !copyrightKeepers.contains(where: { lower.contains($0) }) {
+                    continue
+                }
+                let restored = (idx < segments.count - 1 && !seg.hasSuffix(".") && !seg.hasSuffix("!") && !seg.hasSuffix("?"))
+                    ? "\(seg)."
+                    : seg
+                keptSegments.append(restored)
+            }
+            if !keptSegments.isEmpty {
+                kept.append(keptSegments.joined(separator: " "))
+            }
         }
+
         let joined = kept.joined(separator: " ")
-        guard joined.count >= 25 else { return nil }
-        if joined.count <= 350 { return joined }
-        let limit = joined.index(joined.startIndex, offsetBy: 350)
+            .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+            .joined(separator: " ")
+        guard joined.count >= 35, joined.split(separator: " ").count >= 6 else { return nil }
+        guard joined.count > maxChars else { return joined }
+        let limit = joined.index(joined.startIndex, offsetBy: maxChars)
         let prefix = joined[..<limit]
+        for marker in [". ", "! ", "? "] {
+            if let range = prefix.range(of: marker, options: .backwards) {
+                let candidate = String(prefix[..<range.lowerBound]) + marker.trimmingCharacters(in: .whitespaces)
+                if candidate.count >= 80 { return candidate }
+            }
+        }
         if let space = prefix.lastIndex(of: " ") {
             return String(prefix[..<space]) + "…"
         }

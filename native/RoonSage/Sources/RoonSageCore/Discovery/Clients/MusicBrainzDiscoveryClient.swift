@@ -251,6 +251,105 @@ public actor MusicBrainzDiscoveryClient {
         return OriginalYears.year(in: groups, artist: artist, album: album).map { .found($0) } ?? .notFound
     }
 
+    /// Strips edition qualifiers and trailing regional brackets like `[US]`, `[UK]`, `[Europe]`, or `(JP)`.
+    public nonisolated static func stripRegionalEdition(_ album: String, artist: String) -> String {
+        var s = AlbumEdition.baseTitle(album, artist: artist).trimmingCharacters(in: .whitespacesAndNewlines)
+        let regionPattern = #"\s*[(\[]\s*(?:us|usa|uk|eu|eur|europe|jp|jpn|japan|international|worldwide|de|fr|nl|au|ca|ww|explicit|clean)\s*[)\]]\s*$"#
+        while let r = s.range(of: regionPattern, options: [.regularExpression, .caseInsensitive]) {
+            let trimmed = String(s[..<r.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { break }
+            s = trimmed
+        }
+        return s
+    }
+
+    /// Canonical normalized album key stripping edition and regional qualifiers.
+    public nonisolated static func normalizedAlbumKey(_ album: String, artist: String) -> String {
+        TrackIdentity.normalise(stripRegionalEdition(album, artist: artist))
+    }
+
+    /// Fallback release-group lookup for albums missed by the studio-only discography list
+    /// (live albums, soundtracks, EPs, and edition variants).
+    public func lookupReleaseGroup(artist: String, album: String) async -> MBReleaseGroup? {
+        let cleanedTitle = Self.stripRegionalEdition(album, artist: artist)
+        let cleanedArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetNorm = TrackIdentity.normalise(cleanedTitle)
+        let artistNorm = TrackIdentity.normalise(cleanedArtist)
+        let primaryNorm = TrackIdentity.normalise(TrackIdentity.primaryArtist(cleanedArtist))
+        guard !cleanedTitle.isEmpty, !cleanedArtist.isEmpty, !targetNorm.isEmpty, !artistNorm.isEmpty else { return nil }
+        guard let url = url("/release-group", query: [
+            "query": "releasegroup:\(lucene(cleanedTitle)) AND artist:\(lucene(cleanedArtist))",
+            "limit": "10",
+        ]), let json = await getJSON(url),
+              let groups = json["release-groups"] as? [[String: Any]] else { return nil }
+
+        struct Candidate {
+            let group: MBReleaseGroup
+            let score: Int
+            let isCompilation: Bool
+            let dateKey: String
+        }
+        var best: Candidate?
+        for rg in groups {
+            guard let id = rg["id"] as? String, !id.isEmpty,
+                  let rgTitle = rg["title"] as? String, !rgTitle.isEmpty else { continue }
+
+            let credits = (rg["artist-credit"] as? [[String: Any]]) ?? []
+            let artistMatches = credits.isEmpty || credits.contains { entry in
+                let rawName = (entry["name"] as? String)
+                    ?? ((entry["artist"] as? [String: Any])?["name"] as? String)
+                    ?? ""
+                let n = TrackIdentity.normalise(rawName)
+                guard !n.isEmpty else { return false }
+                return n == artistNorm || n == primaryNorm
+                    || n.contains(primaryNorm) || primaryNorm.contains(n)
+            }
+            guard artistMatches else { continue }
+
+            let rgNorm = Self.normalizedAlbumKey(rgTitle, artist: cleanedArtist)
+            guard !rgNorm.isEmpty else { continue }
+            let matchScore: Int
+            if rgNorm == targetNorm {
+                matchScore = 3
+            } else if targetNorm.count >= 4, rgNorm.hasPrefix(targetNorm) || targetNorm.hasPrefix(rgNorm) {
+                matchScore = 2
+            } else if targetNorm.count >= 5, rgNorm.contains(targetNorm) || targetNorm.contains(rgNorm) {
+                matchScore = 1
+            } else {
+                continue
+            }
+
+            let secondary = (rg["secondary-types"] as? [String]) ?? []
+            let isComp = secondary.contains { $0.caseInsensitiveCompare("Compilation") == .orderedSame }
+            let firstDate = (rg["first-release-date"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            let candidate = Candidate(
+                group: MBReleaseGroup(
+                    mbid: id,
+                    title: rgTitle,
+                    primaryType: rg["primary-type"] as? String,
+                    firstReleaseDate: firstDate
+                ),
+                score: matchScore,
+                isCompilation: isComp,
+                dateKey: firstDate ?? "9999"
+            )
+            if let current = best {
+                let better: Bool
+                if candidate.score != current.score {
+                    better = candidate.score > current.score
+                } else if candidate.isCompilation != current.isCompilation {
+                    better = !candidate.isCompilation
+                } else {
+                    better = candidate.dateKey < current.dateKey
+                }
+                if better { best = candidate }
+            } else {
+                best = candidate
+            }
+        }
+        return best?.group
+    }
+
     // MARK: - Cover art (Cover Art Archive)
 
     /// The front cover for a release-group from the Cover Art Archive — the REAL

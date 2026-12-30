@@ -218,7 +218,7 @@ public enum ListeningRoomJobs {
             }
             await TaskScheduler.shared.register(name: "library-enrichment", title: "Muziekfeiten verrijken", interval: 6 * 3600, initialDelay: 60) {
                 guard let (db, _) = await current(), EnrichmentConfig.load().mode == .background else { return .skipped }
-                return await LibraryEnricher.enrichBatch(database: db, limit: 25) > 0 ? .retry(after: 120) : .retry(after: 6 * 3600)
+                return await LibraryEnricher.enrichBatch(database: db, limit: 25) > 0 ? .retry(after: 60) : .retry(after: 6 * 3600)
             }
         }
     }

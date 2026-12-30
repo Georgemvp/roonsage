@@ -297,6 +297,26 @@ public actor DJHost {
         return a != nil || b != nil
     }
 
+    /// Pre-warms Wikipedia song summary into the same `editorial_cache` key used by `DJHost`.
+    static func warmSongWikipedia(artist: String, title: String, dutch: Bool, database: DatabaseManager, maxAgeDays: Int) async -> Bool {
+        let primary = TrackIdentity.primaryArtist(artist).trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanSong = TrackIdentity.cleanTitle(title).trimmingCharacters(in: .whitespacesAndNewlines)
+        let kind = dutch ? "nl" : "en"
+        guard !primary.isEmpty, !cleanSong.isEmpty else { return false }
+        let hit = await cachedWikiNote(
+            entityType: "dj_song",
+            entityKey: "\(primary.lowercased())|\(cleanSong.lowercased())",
+            kind: kind,
+            database: database,
+            maxAgeDays: maxAgeDays,
+            skip: false,
+            searchFallback: "\(cleanSong) \(primary)"
+        ) {
+            await fetchSongSummary(song: cleanSong, artist: primary, dutch: dutch)
+        }
+        return hit != nil
+    }
+
     private static func cachedWikiNote(
         entityType: String,
         entityKey: String,
@@ -440,7 +460,7 @@ public actor DJHost {
         let hourBucket = style == .auto ? String(Calendar.current.component(.hour, from: now) / 2) : ""
         let key = [
             track.id, previous?.id ?? "", next?.id ?? "", style.rawValue, hourBucket,
-            dutch ? "nl" : "en", String(day), "v6", tag, hostCfgTag, personaTag,
+            dutch ? "nl" : "en", String(day), "v7", tag, hostCfgTag, personaTag,
         ].joined(separator: "|")
         let previousText = lines[key]?.text
         if !refresh {
@@ -597,15 +617,19 @@ public actor DJHost {
     static func buildCards(aiLine: String?, style: Style, track: UnifiedTrackMeta? = nil, next: UnifiedTrackMeta? = nil,
                            audioMoods: [String] = [], facts: Facts, ctx: TrackContext,
                            demoteArtist: Bool = false, demoteAlbum: Bool = false, dutch nl: Bool) -> [Card] {
-        var primary: [Card] = []
-        var wikiAndTrivia: [Card] = []
+        var lead: [Card] = []
+        var metaCards: [Card] = []
+        var songStoryCards: [Card] = []
+        var albumStoryCards: [Card] = []
+        var releaseNoteCards: [Card] = []
+        var artistBioCards: [Card] = []
         var demoted: [Card] = []
 
         if let aiLine, !aiLine.isEmpty {
-            primary.append(Card(tag: styleLabel(style, dutch: nl), source: "AI DJ", text: aiLine, ai: true, kind: "ai", fullText: aiLine))
+            lead.append(Card(tag: styleLabel(style, dutch: nl), source: "AI DJ", text: aiLine, ai: true, kind: "ai", fullText: aiLine))
         }
         if !facts.sentences.isEmpty {
-            primary.append(Card(
+            lead.append(Card(
                 tag: nl ? "Jouw bibliotheek" : "Your library",
                 source: "RoonSage",
                 text: facts.sentences.prefix(2).joined(separator: " "),
@@ -616,7 +640,7 @@ public actor DJHost {
         }
         if let track, let next, next.id != track.id {
             let upText = upNextText(from: track, to: next, dutch: nl)
-            primary.append(Card(
+            lead.append(Card(
                 tag: nl ? "Straks" : "Up next",
                 source: "Queue",
                 text: upText,
@@ -635,12 +659,12 @@ public actor DJHost {
                 if (demoteArtist && (fc.kind == "artist" || fc.kind == "lineup")) || (demoteAlbum && fc.kind == "album") {
                     demoted.append(card)
                 } else {
-                    primary.append(card)
+                    metaCards.append(card)
                 }
             }
         } else {
             for s in ctx.factSentences {
-                primary.append(Card(tag: nl ? "Muziekfeit" : "Music fact", source: nil, text: s, ai: false, kind: "fact", fullText: s))
+                metaCards.append(Card(tag: nl ? "Muziekfeit" : "Music fact", source: nil, text: s, ai: false, kind: "fact", fullText: s))
             }
         }
 
@@ -654,44 +678,62 @@ public actor DJHost {
                 parts.append(nl ? "einde: \(endLabel)" : "ending: \(endLabel)")
             }
             let text = parts.joined(separator: " · ") + "."
-            primary.append(Card(tag: nl ? "Klank & sfeer" : "Sound & mood", source: "RoonSage", text: text, ai: false, kind: "mood", fullText: text))
+            metaCards.append(Card(tag: nl ? "Klank & sfeer" : "Sound & mood", source: "RoonSage", text: text, ai: false, kind: "mood", fullText: text))
         }
 
+        // Order narrative stories: Genius song story -> Wikipedia song -> AudioDB/Wiki album -> Discogs notes -> Wiki/AudioDB artist bio.
+        for tc in ctx.triviaCards where tc.kind == "story" {
+            songStoryCards.append(Card(tag: tc.tag, source: tc.source, text: tc.text, ai: false,
+                                       kind: tc.kind, url: tc.url, fullText: tc.fullText ?? tc.text, artists: tc.artists))
+        }
         if let songNote = ctx.songNote, !songNote.isEmpty {
-            wikiAndTrivia.append(Card(tag: nl ? "Over het nummer" : "About the song", source: "Wikipedia",
-                                      text: Self.trimExtract(songNote, maxChars: 220), ai: false,
-                                      kind: "wiki", url: ctx.songURL, fullText: songNote))
+            songStoryCards.append(Card(tag: nl ? "Over het nummer" : "About the song", source: "Wikipedia",
+                                       text: Self.trimExtract(songNote, maxChars: 220), ai: false,
+                                       kind: "wiki", url: ctx.songURL, fullText: songNote))
+        }
+        for tc in ctx.triviaCards where tc.kind == "album" {
+            let card = Card(tag: tc.tag, source: tc.source, text: tc.text, ai: false,
+                            kind: tc.kind, url: tc.url, fullText: tc.fullText ?? tc.text, artists: tc.artists)
+            if demoteAlbum { demoted.append(card) } else { albumStoryCards.append(card) }
         }
         if let albumNote = ctx.albumNote, !albumNote.isEmpty {
             let card = Card(tag: nl ? "Over het album" : "About the album", source: "Wikipedia",
                             text: Self.trimExtract(albumNote, maxChars: 220), ai: false,
                             kind: "album", url: ctx.albumURL, fullText: albumNote)
-            if demoteAlbum { demoted.append(card) } else { wikiAndTrivia.append(card) }
+            if demoteAlbum { demoted.append(card) } else { albumStoryCards.append(card) }
+        }
+        for tc in ctx.triviaCards where tc.kind == "notes" {
+            let card = Card(tag: tc.tag, source: tc.source, text: tc.text, ai: false,
+                            kind: tc.kind, url: tc.url, fullText: tc.fullText ?? tc.text, artists: tc.artists)
+            if demoteAlbum { demoted.append(card) } else { releaseNoteCards.append(card) }
         }
         if let artistNote = ctx.artistNote, !artistNote.isEmpty {
             let card = Card(tag: nl ? "Over de artiest" : "About the artist", source: "Wikipedia",
                             text: Self.trimExtract(artistNote, maxChars: 220), ai: false,
                             kind: "biography", url: ctx.artistURL, fullText: artistNote)
-            if demoteArtist { demoted.append(card) } else { wikiAndTrivia.append(card) }
+            if demoteArtist { demoted.append(card) } else { artistBioCards.append(card) }
         }
-        for tc in ctx.triviaCards {
+        for tc in ctx.triviaCards where tc.kind == "biography" {
             let card = Card(tag: tc.tag, source: tc.source, text: tc.text, ai: false,
                             kind: tc.kind, url: tc.url, fullText: tc.fullText ?? tc.text, artists: tc.artists)
-            if (demoteArtist && tc.kind == "biography") || (demoteAlbum && (tc.kind == "album" || tc.kind == "notes")) {
-                demoted.append(card)
-            } else {
-                wikiAndTrivia.append(card)
-            }
+            if demoteArtist { demoted.append(card) } else { artistBioCards.append(card) }
         }
+        for tc in ctx.triviaCards where !["story", "album", "notes", "biography"].contains(tc.kind) {
+            releaseNoteCards.append(Card(tag: tc.tag, source: tc.source, text: tc.text, ai: false,
+                                         kind: tc.kind, url: tc.url, fullText: tc.fullText ?? tc.text, artists: tc.artists))
+        }
+
+        let storyCards = songStoryCards + albumStoryCards + releaseNoteCards + artistBioCards
+        let ordered = lead + Array(storyCards.prefix(3)) + metaCards + Array(storyCards.dropFirst(3)) + demoted
 
         var seen = Set<String>()
         var out: [Card] = []
-        for card in primary + wikiAndTrivia + demoted {
+        for card in ordered {
             let trimmed = card.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted else { continue }
             out.append(Card(tag: card.tag, source: card.source, text: trimmed, ai: card.ai,
                             kind: card.kind, url: card.url, fullText: card.fullText ?? trimmed, artists: card.artists))
-            if out.count >= 10 { break }
+            if out.count >= 12 { break }
         }
         return out
     }
