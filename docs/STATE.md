@@ -26,7 +26,7 @@ en een gebundelde EN+NL ES6-webapp.
 - Zes reparaties (`6e0cd77`): een nieuwere wachtrij stopt de oudere per zone, mislukt afspelen meldt een fout (`502`), DJ-feiten, controle op het verhaal van Jouw Jaar, cijfers in eigen tijd in plaats van UTC, rechten van gasten op het thuisnetwerk.
 - Webapp (`521922d`): live bijwerken via `/api/events?only=now` (`js/live.js`), koppelscherm (`js/pair.js`), servertekst in de taal van de pagina (`ServerText.swift`), rustiger spelerbalk, Klank-AI-beginscherm, snellere artiest- en jaarpagina's, sterrenkaart klaargezet bij de start.
 - `style.css` is gesplitst in `css/base.css` plus één bestand per scherm.
-- Uitrol: ZIE DONE.
+- Live op de mini; branch en tag NIET gepusht: wacht op akkoord van Casper. PR #59 is nog een concept.
 
 ## Next
 **Navidrome-audit 2026-12-29:** kandidaten en afgewezen ideeën staan in `docs/NAVIDROME_AUDIT.md`; de eerste is een OpenSubsonic-API. Navidrome is GPL-3.0: geen code overnemen zolang RoonSage MIT is.
@@ -109,9 +109,13 @@ en een gebundelde EN+NL ES6-webapp.
 - CSS: een regel hoort in het bestand van zijn scherm; gebruiken meer schermen hem, dan in `css/base.css`. Dat wordt eerst geladen, `themes.css` als laatste.
 
 ## Done
+- Audit in 3.19.1 uitgerold (2026-12-30) — RESULT: `check-local.sh` groen op `b7d67f4` (1480 tests, 10 overgeslagen, 0 fouten; 11 browsertests), CSS-splitsing gelijk op 350.430 elementen, live: sterrenkaart 0,11 s kort na herstart (was 3,9 s), Jouw Jaar 0,20 s en daarna 0,001 s, artiestpagina 0,28 s en daarna 0,002 s, sferen met 32 verschillende hoezen, diagnostiek `healthy`. Vorige app: `.bak-3.19.0-20261230161353`.
 - Geschiedenis van 3.6.0 t/m 3.19.0 — RESULT: staat volledig in `docs/STATE-archief-2026-12-30.md`.
 
 ## Open items
+- 3.19.1 met de hand proberen: play/pauze/volgende in een echte Roon-zone (er speelde niets tijdens de controle) en het koppelscherm op een telefoon die niet vertrouwd is; beide zijn alleen met tests gecontroleerd (2026-12-30).
+- Klanksferen: de titels van Apple Intelligence zijn soms krom ("Zachte klanken zacht"); overweeg een controle op herhaalde woorden in `EditorialTranslator` (2026-12-30).
+- `css/base.css` is nog 1.985 regels en er staan ~45 regels met `!important` in de CSS; ze hangen af van de toestand van de pagina, dus alleen per stuk weghalen (2026-12-30).
 - `GET /api/artist/story` (on-device Apple Intelligence): bij de live test op *Coldplay* noemde het `@Generable`-portret `Radiohead` terwijl `cross_connections` alleen *Dire Straits/Yes/Mike + The Mechanics* en *Queen/Oasis/Robert Plant* bevatte; overweeg een optionele grounding-check op artiestnamen in `artistPortrait`/`yearStory` (2026-12-30).
 - 11 `.m4a`-bestanden (o.a. America - Homecoming) bevatten FLAC: ze spelen goed, maar `MetadataReader` vindt geen artiest/titel ("empty track identity key"), dus staan ze na de controle weer op de probleemlijst. Oplossing: tags lezen naar inhoud in plaats van extensie, en deze reden vertalen in `analyzer.js`.
 - FLAKE: `NotificationServiceTests.testRejectedDeliveryIsCountedNotSwallowed` — faalde één keer in de volledige suite, 3/3 groen geïsoleerd (2026-08-23)

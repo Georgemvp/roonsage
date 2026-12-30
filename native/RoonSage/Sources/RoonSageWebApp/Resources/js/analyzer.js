@@ -444,7 +444,7 @@ function renderPipeline() {
       </div>
       <div class="kpis an-kpis">
         <div class="kpi"><span class="kpi-label">${esc(t('an.kpiTotal'))}</span><span class="kpi-val">${esc(num(total))}</span><span class="kpi-sub">${esc(fmtBytes(s.database_size_bytes))}</span></div>
-        <div class="kpi ${clap.ready ? 'ok' : 'warn'}"><span class="kpi-label">${esc(t('an.kpiEmbeddings'))}</span><span class="kpi-val">${esc(num(embedded))}</span><span class="kpi-sub">${esc(t('an.kpiOfTotal', { n: num(total) }))}${s.clap_v3 && s.clap_v3 < embedded ? ` · ${esc(t('an.newestModel', { n: num(s.clap_v3) }))}` : ''}</span></div>
+        <div class="kpi ${clap.ready ? 'ok' : 'warn'}"><span class="kpi-label">${esc(t('an.kpiEmbeddings'))}</span><span class="kpi-val">${esc(num(embedded))}</span><span class="kpi-sub">${esc(t('an.kpiOfTotal', { n: num(total) }))}</span></div>
         <div class="kpi"><span class="kpi-label">${esc(t('an.kpiTags'))}</span><span class="kpi-val">${esc(num(s.clap_tagged || s.tagged || 0))}</span><span class="kpi-sub">${esc(t('an.kpiLoudness', { n: num(s.loudness || 0) }))}</span></div>
         <div class="kpi ${(s.unreadable_count || 0) > 0 ? 'warn' : 'ok'}"><span class="kpi-label">${esc(t('an.kpiProblems'))}</span><span class="kpi-val">${esc(num(s.unreadable_count || 0))}</span><span class="kpi-sub">${esc(num(overview.memory_mb || 0))} MB RAM</span></div>
       </div>
