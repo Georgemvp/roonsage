@@ -1,6 +1,6 @@
 import { apiGet, apiPost } from './api.js';
 import { t, lang } from './i18n.js';
-import { $, esc, cover, toast, failed, openSheet, closeSheet } from './ui.js';
+import { $, esc, cover, toast, failed, isPhone, openSheet, closeSheet } from './ui.js';
 import { startLive, isLive } from './live.js';
 import { DEVICE, deviceZone, deviceTrack, deviceNextTrack, devicePlay, deviceControl, deviceSeek, deviceVolume, onDevice } from './device.js';
 
@@ -189,7 +189,7 @@ function draw() {
       ${np?.rating_key ? `<button class="icon-btn wide np-fav${favOn ? ' on' : ''}" data-fav aria-pressed="${favOn}" aria-label="${esc(t('common.favFor', { title: np.title }))}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS.heart}"/></svg></button>` : ''}
       <button class="icon-btn wide" data-do="previous" aria-label="${esc(t('roon.prev'))}">${icon('previous')}</button>
       <button class="icon-btn main" data-do="playpause" aria-label="${esc(on ? t('roon.pause') : t('roon.play'))}">${icon(on ? 'pause' : 'play')}</button>
-      <button class="icon-btn wide" data-do="next" aria-label="${esc(t('roon.next'))}">${icon('next')}</button>
+      <button class="icon-btn" data-do="next" aria-label="${esc(t('roon.next'))}">${icon('next')}</button>
       ${np?.rating_key ? `<button class="icon-btn wide" data-like-bar aria-label="${esc(t('roon.mixLike'))}" title="${esc(t('roon.mixLike'))}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS.spark}"/></svg></button>` : ''}
       <button class="icon-btn np-mob-zone" data-open aria-label="${esc(t('roon.zoneSheet'))}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS.zone}"/></svg></button>
     </div>
@@ -233,7 +233,7 @@ function wire(root) {
     else if (b.dataset.step) setVolume('relative', Number(b.dataset.step));
     else if ('useDevice' in b.dataset) chooseZone(DEVICE);
     else if ('npMain' in b.dataset) {
-      if (matchMedia('(max-width: 820px)').matches) location.hash = '#speelt';
+      if (isPhone()) location.hash = '#speelt';
       else sheet();
     } else if ('fav' in b.dataset) {
       const np = track();
@@ -260,6 +260,43 @@ function wire(root) {
     if (e.target.matches('select')) { choose(e.target.value); drawn = ''; draw(); if (root.matches('.sheet-body')) sheet(); }
     if (e.target.matches('input[type=range]')) { setVolume('absolute', Number(e.target.value)); }
   };
+}
+
+/// On a phone the song itself is a handle: sideways skips, up opens the listening room.
+function wireSwipes(bar) {
+  let song = null, x = 0, y = 0, dx = 0, dy = 0, swiped = false;
+  const end = (commit) => {
+    if (!song) return;
+    song.style.transform = '';
+    song.style.opacity = '';
+    song = null;
+    busyHands = false;
+    const sideways = Math.abs(dx) > Math.abs(dy);
+    if (commit && sideways && Math.abs(dx) > 55 && track()?.title) control(dx < 0 ? 'next' : 'previous');
+    else if (commit && !sideways && dy < -35) location.hash = '#speelt';
+    // After the click that follows, or a tap would lose the button it was on.
+    setTimeout(draw, 350);
+  };
+  bar.addEventListener('pointerdown', (e) => {
+    swiped = false;
+    song = e.pointerType !== 'mouse' && e.isPrimary && isPhone() ? e.target.closest('[data-np-main]') : null;
+    if (!song) return;
+    // The bar must not be written anew under the finger.
+    busyHands = true;
+    x = e.clientX; y = e.clientY; dx = 0; dy = 0;
+  });
+  bar.addEventListener('pointermove', (e) => {
+    if (!song || !e.isPrimary) return;
+    dx = e.clientX - x; dy = e.clientY - y;
+    if (Math.hypot(dx, dy) > 10) swiped = true;
+    if (Math.abs(dx) <= Math.abs(dy)) return;
+    song.style.transform = `translateX(${(dx * 0.5).toFixed(0)}px)`;
+    song.style.opacity = String(Math.max(0.35, 1 - Math.abs(dx) / 260));
+  });
+  bar.addEventListener('pointerup', () => end(true));
+  bar.addEventListener('pointercancel', () => end(false));
+  // The tap that ends a swipe is not a tap on the song.
+  bar.addEventListener('click', (e) => { if (swiped) { swiped = false; e.stopPropagation(); } }, true);
 }
 
 function sheet() {
@@ -315,6 +352,7 @@ export function initRoon(onLike) {
   bar.addEventListener('pointerdown', (e) => { busyHands = e.target.matches('input, select'); });
   bar.addEventListener('focusout', () => { busyHands = false; });
   bar.addEventListener('pointerup', (e) => { if (e.target.matches('input')) busyHands = false; });
+  wireSwipes(bar);
   refreshRoon();
   // The stream says when something changed. The queue follows a moment later, hence the second look.
   startLive(() => { news(); clearTimeout(second); second = setTimeout(refreshRoon, 2500); });

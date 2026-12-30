@@ -19,7 +19,7 @@
 .taste-period { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .excl-x:hover { color: var(--let); }
 
-@media (max-width: 820px) {
+@media (max-width: 820px), (max-height: 500px) and (hover: none) {
   .kpi .kpi-word { font-size: 18px; line-height: 1.2; }
   .taste-hero-copy { justify-items: center; }
   .taste-hero-copy .pill { justify-self: center !important; }

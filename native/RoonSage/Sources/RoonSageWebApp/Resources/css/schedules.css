@@ -8,7 +8,7 @@
 .plan.off .plan-cover, .plan.off .plan-main { opacity: .6; }
 .plan.offer { grid-template-columns: minmax(0, 1fr) auto; border-style: dashed; border-color: var(--acc-rand); background: color-mix(in oklab, var(--acc) 5%, var(--kaart)); align-items: center; }
 .plan-tracks { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); padding-top: 12px; border-top: 1px solid var(--lijn); }
-@media (max-width: 820px) {
+@media (max-width: 820px), (max-height: 500px) and (hover: none) {
   .plan.offer { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -26,7 +26,7 @@
 .wk-chip:hover { background: hsl(var(--h) 65% 60% / .45); }
 
 /* Scheduled Compact Desktop Plan & Mobile Day Agenda */
-@media (min-width: 821px) {
+@media (min-width: 821px) and (min-height: 501px), (min-width: 821px) and (hover: hover) {
   .plan-main { gap: 6px; }
   .plan-buttons { grid-column: 2 / -1; }
 }
@@ -47,7 +47,7 @@
   .wk-head { grid-template-columns: minmax(0, 1fr); }
 }
 
-@media (max-width: 820px) {
+@media (max-width: 820px), (max-height: 500px) and (hover: none) {
 
   /* ---- Scheduled ---- */
   .wk-day-pills { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }

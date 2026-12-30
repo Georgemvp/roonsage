@@ -125,7 +125,98 @@ test('the keyboard stays on the play button after pressing it', () => withPage(D
   assert.ok((await control('state')).posts.some(p => p.path === '/api/roon/control'));
 }));
 
-test('an unknown device gets the pairing screen and a code lets it in', () => withPage(PHONE, async (page) => {
+/// A finger that goes down on `spot`, moves by (dx, dy) and lets go.
+async function swipe(page, spot, dx, dy) {
+  const box = await page.locator(spot).boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  const client = await page.context().newCDPSession(page);
+  const touch = (type, points) => client.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+  await touch('touchStart', [{ x, y }]);
+  for (let i = 1; i <= 6; i += 1) await touch('touchMove', [{ x: x + dx * i / 6, y: y + dy * i / 6 }]);
+  await touch('touchEnd', []);
+  await client.detach();
+}
+const commands = async () => (await control('state')).posts.filter(p => p.path === '/api/roon/control').map(p => p.body.action);
+
+test('on a phone the player skips with its button and with a swipe, and opens with a swipe up', () => withPage(PHONE, async (page) => {
+  await page.goto(BASE);
+  const song = '#roon-bar [data-np-main]';
+  await page.locator(song).waitFor();
+  await page.locator('#roon-bar [data-do=next]').tap();
+  await until('the button skips', async () => (await commands()).join() === 'next');
+  await swipe(page, song, -110, 4);
+  await until('a swipe to the left skips', async () => (await commands()).join() === 'next,next');
+  await swipe(page, song, 110, 4);
+  await until('a swipe to the right goes back', async () => (await commands()).join() === 'next,next,previous');
+  await swipe(page, song, 20, 3);
+  await page.waitForTimeout(500);
+  assert.equal((await commands()).length, 3, 'a small move does nothing');
+  assert.equal(await page.locator('#stage[open]').count(), 0, 'a swipe is not a tap');
+  await swipe(page, song, 3, -80);
+  await page.locator('#stage[open]').waitFor();
+  await page.locator('#st-close').tap();
+  await page.locator('#stage[open]').waitFor({ state: 'detached' });
+  await page.locator(song).tap();
+  await page.locator('#stage[open]').waitFor();
+  assert.deepEqual(page.wrong, []);
+}));
+
+test('a phone keeps your place: per page, and behind the listening room', () => withPage(PHONE, async (page) => {
+  const at = () => page.evaluate(() => Math.round(scrollY));
+  const tab = (name) => page.locator(`.bottom-nav [data-tab=${name}]`);
+  await page.goto(`${BASE}/#smaak`);
+  await until('the page is long', () => page.evaluate(() => document.documentElement.scrollHeight > 2500));
+  await page.evaluate(() => scrollTo(0, 700));
+  await until('the top bar makes room', () => page.evaluate(() => document.querySelector('#topbar').getBoundingClientRect().bottom <= 0));
+  await page.evaluate(() => scrollTo(0, 650));
+  await until('the top bar is back', () => page.evaluate(() => document.querySelector('#topbar').getBoundingClientRect().top === 0));
+
+  await page.evaluate(() => { location.hash = '#speelt'; });
+  await page.locator('#stage[open]').waitFor();
+  await page.locator('#st-close').tap();
+  await page.locator('#stage[open]').waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => location.hash), '#smaak');
+  assert.equal(await at(), 650);
+
+  await tab('maken').tap();
+  await until('the other page starts at the top', async () => await page.locator('#tab-maken.active').count() === 1 && await at() === 0);
+  await tab('smaak').tap();
+  await until('the place is back', async () => await at() === 650);
+  await page.waitForTimeout(600);
+  assert.equal(await at(), 650, 'new answers do not move the page');
+  await tab('smaak').tap();
+  await until('a tap on the open tab goes to the top', async () => await at() === 0);
+}));
+
+test('the theme is in the menu More on a phone', () => withPage(PHONE, async (page) => {
+  await page.goto(BASE);
+  assert.equal(await page.locator('#theme-btn').isVisible(), false);
+  await page.locator('#mob-more-btn').tap();
+  await page.locator('#mob-theme-btn').tap();
+  await page.locator('#theme-menu [data-pick-theme]').first().waitFor();
+  assert.equal(await page.locator('#mob-more-menu').isVisible(), false);
+  await page.locator('#theme-menu [data-pick-theme=oled]').tap();
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.thema), 'oled');
+}));
+
+for (const [width, height] of [[844, 390], [667, 375]]) {
+  test(`a phone on its side (${width}×${height}) keeps the phone page`, () => withPage({ ...PHONE, viewport: { width, height } }, async (page) => {
+    await page.goto(BASE);
+    await page.locator('#roon-bar .np b').waitFor();
+    assert.equal(await page.locator('.sidebar').isVisible(), false);
+    const nav = await page.locator('.bottom-nav').boundingBox(), bar = await page.locator('#roon-bar').boundingBox();
+    assert.ok(bar.x >= nav.x + nav.width && bar.y >= nav.y - 1, 'tabs and player share one line');
+    await page.evaluate(() => { location.hash = '#speelt'; });
+    await page.locator('#stage[open]').waitFor();
+    await page.waitForTimeout(500);
+    const outside = await page.evaluate(() => [...document.querySelectorAll('.st-top :is(button, select), .st-foot button, .st-title')].filter(e => e.checkVisibility())
+      .filter(e => { const r = e.getBoundingClientRect(); return r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight; }).map(e => e.id || e.className));
+    assert.deepEqual(outside, [], 'everything is on the screen');
+    assert.deepEqual(page.wrong, []);
+  }));
+}
+
+test('an unknown device gets the pairing screen and a code lets it in',() => withPage(PHONE, async (page) => {
   await control('token?v=geheim');
   await page.goto(BASE);
   const dialog = page.locator('dialog.pair');

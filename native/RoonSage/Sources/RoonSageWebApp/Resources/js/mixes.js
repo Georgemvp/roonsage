@@ -494,7 +494,7 @@ export async function loadHistory() {
         <button type="button" class="album-play-btn" data-play-id="${esc(r.id)}" aria-label="${esc(t('mix.quickPlay'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z"/></svg></button>
       </div>
       <button class="open" data-open="${esc(r.id)}"><b>${esc(r.title)}</b>
-      <small>${esc(when(r.created_at))} · ${plural(r.track_count, t('mix.trackOne'), t('mix.trackMany'))}</small></button>
+      <small>${[esc(when(r.created_at)), plural(r.track_count, t('mix.trackOne'), t('mix.trackMany'))].filter(Boolean).join(' · ')}</small></button>
       <button class="corner" data-del="${esc(r.id)}" aria-label="${esc(t('common.removeTitle', { title: r.title }))}">×</button></article>`).join('') || empty(t('mix.noHistory'));
     el.onclick = async (e) => {
       const b = e.target.closest('button');

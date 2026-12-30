@@ -4,6 +4,9 @@ import { t, locale, lang } from './i18n.js';
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
+/// A phone, also when it lies on its side: the same question as the phone blocks in the stylesheets ask.
+export const isPhone = () => matchMedia('(max-width: 820px), (max-height: 500px) and (hover: none)').matches;
+
 export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -114,7 +117,7 @@ export function openSheet(html) {
     d.dataset.swipeWired = '1';
     let sy = null, dy = 0;
     d.addEventListener('pointerdown', (e) => {
-      if (!matchMedia('(max-width: 820px)').matches) return;
+      if (!isPhone()) return;
       if (d.scrollTop > 0 || e.target.closest('input, select, textarea, button, .slide-track')) return;
       sy = e.clientY; dy = 0;
     });

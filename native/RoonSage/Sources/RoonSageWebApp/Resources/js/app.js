@@ -1,9 +1,9 @@
 import { apiGet, apiPost } from './api.js';
 import { t, applyStatic } from './i18n.js';
 import { initTheme, applyTabVisibility } from './theme.js';
-import { initMotion, animatePanel, startViewTurn } from './motion.js';
+import { initMotion, animatePanel, startViewTurn, isLite } from './motion.js';
 import { initPalette } from './palette.js';
-import { $, $$, esc, num, toast, setTrackActions, setTrackPlay } from './ui.js';
+import { $, $$, esc, num, toast, isPhone, setTrackActions, setTrackPlay } from './ui.js';
 import { initRoon, play, canPlay, zoneName } from './roon.js';
 import { initMixes, startFrom, promptAndRun } from './mixes.js';
 import { initDiscover, loadDiscover } from './discover.js';
@@ -41,6 +41,9 @@ const TITLES = {
 const MORE_TABS = new Set(['automatisch', 'jaar', 'analyzer', 'instellingen']);
 const TAB_ORDER = Object.keys(pages);
 let currentTab = null;
+/// How far down each page was. On a phone a tap on its tab goes back there; any other way in starts at the top.
+const places = new Map();
+let byTab = false;
 
 function setMoreMenuOpen(open) {
   const menu = $('#mob-more-menu');
@@ -56,8 +59,13 @@ function goTo() {
   closeStage();
   const name = location.hash.slice(1) in pages ? location.hash.slice(1) : 'maken';
   const prevTab = currentTab;
-  currentTab = name;
   setMoreMenuOpen(false);
+  // Out of the listening room, back on the page that was underneath: leave it as it was.
+  if (prevTab === name) { if ($('#sheet')?.open) $('#sheet').close(); return; }
+  currentTab = name;
+  const place = byTab ? places.get(name) || 0 : 0;
+  byTab = false;
+  if (prevTab) places.set(prevTab, window.scrollY);
   if (name !== 'analyzer') stopAnalyzerPoll();
   const commit = () => {
     $$('.tab').forEach((a) => {
@@ -79,11 +87,11 @@ function goTo() {
     const topTitle = $('#top-title');
     if (topTitle) topTitle.textContent = t(TITLES[name]);
     if ($('#sheet')?.open) $('#sheet').close();
+    window.scrollTo(0, place);
     return activePanel;
   };
   let activePanel = null;
   const usedVT = startViewTurn(prevTab, name, TAB_ORDER, () => { activePanel = commit(); });
-  window.scrollTo(0, 0);
   if (!usedVT && activePanel) animatePanel(activePanel);
   pages[name]?.();
 }
@@ -174,6 +182,21 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') setMoreMenuOpen(false);
+});
+$('#mob-theme-btn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setMoreMenuOpen(false);
+  $('#theme-btn').click();
+});
+document.addEventListener('click', (e) => {
+  const tab = e.target.closest('a.tab');
+  if (!tab || !isPhone() || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  byTab = tab.dataset.tab !== currentTab;
+  if (byTab) return;
+  // The page is already open: its tab takes you to the top.
+  e.preventDefault();
+  setMoreMenuOpen(false);
+  window.scrollTo({ top: 0, behavior: isLite() ? 'auto' : 'smooth' });
 });
 initSearch();
 initTaste();

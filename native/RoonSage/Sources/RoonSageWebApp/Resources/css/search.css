@@ -46,7 +46,7 @@
   .gx-wheel-toggle { display: inline-flex; }
   .gx-wheel-card.mob-collapsed { display: none !important; }
 }
-@media (max-width: 820px) {
+@media (max-width: 820px), (max-height: 500px) and (hover: none) {
   .gx-tooltip { display: none !important; }
 }
 .gx-point-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
@@ -63,7 +63,7 @@
 }
 .smart-builder { display: grid; gap: 8px; }
 
-@media (max-width: 820px) {
+@media (max-width: 820px), (max-height: 500px) and (hover: none) {
   #z-mode { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   #z-mode button { padding-inline: 4px; }
 
