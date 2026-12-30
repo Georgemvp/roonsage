@@ -21,6 +21,10 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-30: analyzer 3.17.3 live op de mini — muziekbediening (`.st-buttons`) blijft nu altijd zichtbaar op het Now Playing-scherm (`#speelt`), ook in desktop-idle. Lokaal gecommit (`d1beeee`), niet gepusht.**
+- **Wijziging (`style.css`, `index.html`):** `.st-buttons` verwijderd uit de `.stage.idle`-regels zodat vorige / afspelen-pauzeren / volgende (net als scrubber en volume) nooit meer wegfaden op desktop, tablet of telefoon. Cache-buster `?v=3.17.3`.
+- **Bewijs:** commit `d1beeee`; `CSS_BAL: { bal: 0, min: 0 }`; `deploy-analyzer-local.sh 3.17.3` groen (`3.17.2 → 3.17.3`, backup `/Applications/RoonSage Analyzer.app.bak-3.17.2-20261230101903`); live `:5766/health` (`alerts: 0`), `:5767/health` (`status: ok`), `:5767/` serveert `style.css?v=3.17.3`, `/api/config` `version: 3.17.3`; WebKit `DESKTOP_IDLE` (`hasIdle: true`, `btnsOpacity: "1"`, `topOpacity: "0"`, `pausedBefore: false`, `pausedAfter: true`) en `IPHONE_IDLE` (`hasIdle: true`, `btnsOpacity: "1"`, `topOpacity: "1"`, `pausedBefore: false`, `pausedAfter: true`). Niet gepusht.
+
 **2026-12-30: analyzer 3.17.2 live op de mini — lokale iOS-bediening + doorspoelen gerepareerd en rustige editorial Luisterkamer-redesign. Lokaal gecommit (`11b1e8d`, `6c514de`, `b307f02`), niet gepusht.**
 - **Oorzaken opgelost (`device.js`, `roon.js`, `nowplaying.js`, `style.css`, `i18n.js`, `index.html`, `RoonClient+ServerControl.swift`, `Routes+RoonAndLibrary.swift`, `UnifiedAPITests.swift`):**
   1. Pauze, vorige en volgende nummer reageerden niet in `#stage`: `<dialog id="stage">` droeg zelf `data-mob-view`, waardoor `e.target.closest('[data-mob-view]')` elke klik onderschepte vóór `[data-do]` → tabknoppen hernoemd naar `data-mob-pick`.
@@ -449,6 +453,7 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
    vereiste naar uitbreiding).
 
 ## Constraints
+- "Ik wil de music control wel op de now playing screen houden" (user, 2026-12-30)
 - "Geen Apple TV / tvOS (scope is strikt macOS 14+ en iOS 17+)" (user, 2026-08-23)
 - "Alle UI-teksten/labels zijn in het Nederlands, code/symbolen/commentaren/APIs in het Engels" (user, 2026-08-23)
 - "Geen AppKit in gedeelde modules (RoonSageCore, RoonSageUI, AudioAnalysis, AnalyzerCore); houd RoonProtocol en RoonSageCore platform-onafhankelijk" (user, 2026-08-23)
