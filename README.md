@@ -2,233 +2,256 @@
 
 # 🎵 RoonSage
 
-**AI Music Curator & local CLAP neural audio engine for Roon — AI Studio, AI Discovery, autonomous scheduled playlists, Sonic AI search & 2D sound map, Taste Model v2, full web Library Analyzer, and a redesigned EN + NL webapp with 6 curated themes & `⌘K` command palette. Runs natively on macOS (Apple silicon) and in multi-arch Linux Docker (`amd64` / `arm64`).**
+**Mixes, discoveries and a listening room, made from the music you already own.**
+
+RoonSage analyses the sound of the songs on your disk, learns what you like to hear, and puts all of it on a web page in your home. It plays through Roon, or in the browser itself.
 
 [![Native Tests](https://github.com/Georgemvp/roonsage/actions/workflows/native-tests.yml/badge.svg?branch=main)](https://github.com/Georgemvp/roonsage/actions/workflows/native-tests.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Swift 5.9+](https://img.shields.io/badge/Swift-5.9+-F05138.svg)](https://swift.org)
+[![Release](https://img.shields.io/github/v/tag/Georgemvp/roonsage?filter=analyzer-v*&label=Release&color=e5a00d)](https://github.com/Georgemvp/roonsage/releases)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%2014%20%C2%B7%20Linux%20Docker-007AFF.svg)](#requirements)
-[![Analyzer](https://img.shields.io/github/v/tag/Georgemvp/roonsage?filter=analyzer-v*&label=Release&color=e5a00d)](https://github.com/Georgemvp/roonsage/releases)
-[![ListenBrainz](https://img.shields.io/badge/ListenBrainz-integrated-eb743b.svg)](https://listenbrainz.org)
-[![Last.fm](https://img.shields.io/badge/Last.fm-integrated-d51007.svg)](https://www.last.fm)
+[![Swift 5.9+](https://img.shields.io/badge/Swift-5.9+-F05138.svg)](https://swift.org)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-_Single shared Swift codebase for **Roon only** or **Plex + Roon** — native macOS app or headless Linux Docker container (`roonsage-server`). No Python backend, no Plex required._
-
-[Nederlands](README.nl.md) · [Setup Guide](SETUP.md) · [Docker Guide](docs/DOCKER.md) · [Overview](#what-is-roonsage) · [Requirements](#requirements) · [Screenshots](#screenshots) · [Features](#features) · [Architecture](#architecture) · [Build & run](#build--run) · [Claude Desktop](#claude-desktop-mcp) · [API](docs/API.md)
+[Nederlands](README.nl.md) · [Install](#install) · [What it does](#what-it-does) · [AI and cost](#ai-and-cost) · [Privacy](#privacy) · [Development](#development) · [API](docs/API.md)
 
 </div>
 
----
+![AI Studio: describe what you are in the mood for](docs/images/webapp/studio.jpg)
 
-**RoonSage v3.7** (`RoonSage Analyzer.app`, CLI & headless Linux Docker image `roonsage-server`) turns your local music library into an **AI-powered listening studio** for **Roon**. It pairs your own LLM (**Mistral**, **Anthropic**, **OpenAI**, **Google Gemini**, or free local **Ollama**) with local **512-dim CLAP audio embeddings** (Core ML on macOS, optional ONNX Runtime on Linux), **Taste Model v2**, a full **Library Analyzer** dashboard right inside the browser, and a sleek **6-theme EN + NL webapp** (`:5767`, optional `:5765` alias) featuring a frosted glass shell, glowing AI Studio composer, `⌘K` command palette, and real-time cost tracking.
+RoonSage is one program: a Mac app, or a Docker container on Linux. It runs on a computer that stays on, and you use it from any browser at home. The page is in English and Dutch.
 
-- **AI Studio & mix refinement:** Describe a mood, era, or listening moment — the AI writes custom liner notes, picks only real tracks from your library with per-track reasons, balances familiar favorites with fresh discoveries, and lets you refine mixes in plain language (*keep* / *exclude* / *tweak*).
-- **AI Music Discovery (`#ontdekken`):** Surfaces new artists you don't own yet and missing albums from artists you love — scored against your audio embeddings and listening habits, with 30-second audio previews and thumbs up/down feedback that steers future rounds.
-- **Autonomous AI Schedules & Taste Model v2:** *Daypart Mix*, *Discovery Mix*, and custom daily/weekly playlists rebuild on schedule while adapting to time of day and optional weather. The learned Taste v2 model tracks held-out accuracy (`AUC`) in a live ring gauge and exposes every signal driving your picks.
-- **Sonic AI & 2D Sound Map:** Free-text CLAP sound search (*"dreamy ambient piano"*, *"funk with brass horns"*), Vector Alchemy (add/subtract tracks), and Harmonic DJ transitions (BPM + Camelot).
-- **Your library as a sky:** Every song is a dot and what sounds alike sits close together. Zoom in, colour by genre, energy, year or plays, tap a song to play it, or circle an area to make a mix of it.
-- **Full-screen Now Playing:** Cover, turntable or retro display, lyrics that move along, and a DJ line about the song built from checked facts (optionally worded by your AI, read aloud on the device you are looking at).
-- **A week at a glance:** See when each playlist is refreshed, what was latest and what is next, and let a mix start by itself in a Roon zone.
-- **Roon only or Plex + Roon:** Choose your **Library mode** in Onboarding, macOS Settings, or Webapp Settings. **Roon only** needs no Plex at all — exporting playlists atomically as `.m3u8` files to your Roon watched folder with local artwork fallback. **Plex + Roon** adds full Plex sync, moods, and collages.
-- **Transparent AI spend & 6 curated themes:** Interactive 30-day **AI Usage & Costs** dashboard (`GET /api/usage`) breaks down estimated cost by day, feature, and model (free with Ollama). Switch anytime between **Midnight**, **Sunset Amber**, **Aurora**, **OLED Black**, **Daylight**, and **macOS Silver**.
-- **Fast, local & reliable:** Single-pass 48 kHz decode (Apple Accelerate on macOS; `ffmpeg`/`ffprobe` + pure-Swift DSP on Linux), WAL-backed SQLite `DatabasePool`, FSEvents / polling watcher, automatic **Diagnostics** (`GET /diagnostics`, `roonsage-analyzer diagnostics`), SHA-256-verified auto-updater, and live SSE (`/api/events`).
-- **WebApp Library Analyzer (`#analyzer`) & Linux Docker:** Monitor and control all 11 analysis stages, inspect problem files, approve/revoke paired devices, and run database backups, vacuum, and diagnostics directly in the browser. Run natively on macOS or deploy anywhere via multi-arch Docker (`linux/amd64` + `linux/arm64`) — see [`docs/DOCKER.md`](docs/DOCKER.md).
-
-See [`SECURITY.md`](SECURITY.md) for network access controls and privacy details, and [`docs/API.md`](docs/API.md) for the HTTP API reference (including integration endpoints for custom dashboards).
+**What works without AI:** the analysis, search by sound, the star map, sonic journeys, DJ sets, smart lists, lyrics, your listening numbers and Roon control. **What needs an AI provider:** mixes from a description, scheduled mixes, album suggestions and the DJ's own words. That provider can be free and local.
 
 ---
 
-## Requirements
+## Install
 
-- **macOS 14 (Sonoma) or later on Apple silicon (M1 or newer)** — native `RoonSage Analyzer.app` uses Core ML and Accelerate for fast local audio analysis.
-- **OR Linux Docker (`linux/amd64` / `linux/arm64`)** — headless `roonsage-server` container with `ffmpeg`/`ffprobe`, SQLite FTS5 + snapshots, and optional **ONNX Runtime** CLAP embeddings for NAS, Unraid, Proxmox, and Linux servers. See [`docs/DOCKER.md`](docs/DOCKER.md).
-- **Roon Core on the same network** — works with **any** Roon Core platform (**ROCK, Nucleus, Linux, Windows, or macOS**). RoonSage runs as a standard Roon Extension next to your Core.
-- **Local music folder (read-only)** — FLAC, ALAC, M4A, AAC, MP3, WAV, AIFF (optional if you only want Roon transport/scrobbling). Ogg, Opus, WMA, APE, and DSD files are skipped.
-- **Plex (optional)** — only needed if you choose **Plex + Roon** mode.
+### Requirements
 
-> Download `RoonSage-Analyzer-<version>.dmg` (plus `SHA256SUMS.txt` and `roonsage-analyzer-cli-<version>.zip`) from [Releases](https://github.com/Georgemvp/roonsage/releases). Drag to `/Applications`, launch, complete the 3-step wizard, then open `http://localhost:5767` and authorize the extension in **Roon → Settings → Extensions**.
+| | |
+|---|---|
+| **Mac** | macOS 14 or later, Apple silicon |
+| **or Linux** | Docker on `amd64` or `arm64` (beta) |
+| **Music** | A folder with FLAC, ALAC, M4A, AAC, MP3, WAV or AIFF. RoonSage reads these files and does not change them. Other formats are skipped |
+| **Roon** | A Roon Core on your network, for playing in Roon zones |
+| **Optional** | Plex, an AI provider, ListenBrainz, Last.fm |
+
+### On a Mac
+
+1. Download `RoonSage-Analyzer-<version>.dmg` from [Releases](https://github.com/Georgemvp/roonsage/releases), drag the app to Applications and open it.
+2. Follow the three steps of the wizard:
+   - your music folder, and **Roon only** or **Plex + Roon**
+   - the sound model, a download. You can skip it: tempo, key and loudness work without it, search by sound does not
+   - online lookups and access for devices on your network
+3. In Roon, go to **Settings → Extensions** and enable RoonSage.
+4. Open **`http://localhost:5767`**. For a phone, scan the QR code under **Devices** in the app.
+
+The first analysis decodes every song in full, so a large library takes a long time. You can use the page meanwhile.
+
+### On Linux or a NAS
+
+1. Get this repository and open `docker-compose.yml`.
+2. Replace `/path/to/your/music` and `/path/to/roon/playlists` with your own folders.
+3. Run `docker compose up -d`. This builds the image; to use the ready-made one, replace `build: .` with `image: ghcr.io/georgemvp/roonsage:latest`.
+4. Open `http://<address>:5767` and enable RoonSage in Roon under **Settings → Extensions**.
+
+Search by sound needs a model that you export once. That and all variables are in the [Docker guide](docs/DOCKER.md).
+
+### After that, in Settings
+
+- Choose an **AI provider** if you want mixes.
+- Set the **Roon playlist folder** if you want to save mixes to Roon. RoonSage writes `.m3u8` files there; the folder has to be one that Roon watches.
 
 ---
 
-## Screenshots
+## What it does
 
-### Webapp (`http://localhost:5767` — EN + NL, 6 Themes, `⌘K` Command Palette)
+### Mixes with a reason for every song
 
-| AI Studio & Mix Composer | AI Music Discovery (30s Previews) |
+Describe a mood, an era or a moment. The AI chooses from numbered songs out of your own library, so a song that you don't have can't end up in the mix. You see why each song is there, the energy curve and how well each song runs into the next. Then adjust it in your own words.
+
+If the AI comes back with less than half of the songs, you get an error instead of a mix. Smaller gaps are filled with songs that sound like the rest, and the page tells you how many.
+
+![A finished mix with story, energy curve and reasons](docs/images/webapp/mix.jpg)
+
+The studio does two more things: it finds **whole albums** in your library that fit a description, and it makes a **sonic journey**, a path of songs from one track to another.
+
+**Scheduled mixes** renew themselves daily, weekly or with each part of the day. They can take the season and the weather into account, and start in a Roon zone when nothing is playing there. Christmas music stays out of mixes from 7 January to 14 November, unless you ask for it or change the dates.
+
+Mixes are saved to Roon as `.m3u8`, to Plex, or both.
+
+![Scheduled mixes in a week view](docs/images/webapp/schedules.jpg)
+
+### The listening room
+
+Full screen, with lyrics that move along and a DJ who tells something about the song. There are six looks: cover, drift, record player, liquid glass, unit and retro display.
+
+| Cover | Record player |
 | :---: | :---: |
-| ![AI Studio](docs/images/webapp/mixes.png) | ![AI Discovery](docs/images/webapp/discover.png) |
-| **Autonomous Scheduled AI Mixes** | **Sonic AI & 2D Sound Map** |
-| ![Scheduled AI](docs/images/webapp/schedules.png) | ![Sonic AI](docs/images/webapp/search.png) |
+| ![Listening room with cover, DJ card and lyrics](docs/images/webapp/listening-room.jpg) | ![Listening room with a record player](docs/images/webapp/listening-room-vinyl.jpg) |
 
-| AI Taste Model v2 (`AUC` Accuracy Ring) |
-| :---: |
-| ![AI Taste](docs/images/webapp/taste.png) |
+- **Lyrics**: tap a line to jump to it, shift the timing, or have them translated by the AI.
+- **The DJ** can show plain facts without AI, or tell a short story in a warm, expert or late-night style. A story with a number that is not in the facts is thrown away. Other mistakes are possible. It can read aloud on the device you are looking at.
+- **Playing**: choose a Roon zone and use play, pause, previous, next, seek and volume. Or choose **This device**, and the browser plays your files itself, without Roon.
 
-*Captured from the bundled `RoonSageWebApp` (Midnight theme) using anonymized demo data in Roon-only mode.*
+### Search by sound
 
-### macOS App (`RoonSage Analyzer.app` — EN + NL)
+Type what you want to hear, such as *"dreamy ambient piano"*. RoonSage compares that with the sound of your songs, not with their titles.
 
-| Overview | Analysis Pipeline |
+![Sonic AI: search by describing a sound](docs/images/webapp/sonic-ai.jpg)
+
+- **Alchemy**: more like this song, less like that one.
+- **DJ set**: songs in an order that fits in tempo and key.
+- **Smart list**: your own rules for genre, year, tempo, key and songs you haven't played for a while.
+- **Lyric themes**: songs by what they are about.
+- **Map**: every dot is a song, and songs that sound alike sit close together. Colour it by genre, energy, year or plays, or circle an area to make a mix of it.
+
+![Star map of a music library, coloured by genre](docs/images/webapp/galaxy.jpg)
+
+### Discover
+
+New artists, and albums that are missing from artists you know, with a reason and a 30-second preview. Your thumbs up and down count in the next round. If you turn them on, there are also music news, concerts in your city and a SoulSync wishlist.
+
+![Discover: new artists and missing albums](docs/images/webapp/discover.jpg)
+
+### Your taste and your year
+
+RoonSage learns from what you play, what you skip and what gets a thumbs down, and shows how well it predicts what you play. It starts learning once you have played 150 different songs. You can keep artists and songs out of it. **Your Year** has your totals, top lists, a calendar and a card to download.
+
+| Taste | Your Year |
 | :---: | :---: |
-| ![Overview](docs/images/analyzer/overview.png) | ![Pipeline](docs/images/analyzer/pipeline.png) |
-| **Automatic Diagnostics** | **Devices & Network (QR Pairing)** |
-| ![Diagnostics](docs/images/analyzer/diagnostics.png) | ![Devices & Network](docs/images/analyzer/network.png) |
-| **Settings** | **Onboarding Wizard** |
-| ![Settings](docs/images/analyzer/settings.png) | ![Onboarding](docs/images/analyzer/onboarding.png) |
+| ![Taste: how well RoonSage predicts what you play](docs/images/webapp/taste.jpg) | ![Your Year with story, totals and listening calendar](docs/images/webapp/year.jpg) |
 
-*Rendered directly from the SwiftUI views using sanitized demo data.*
+What you play can be sent to ListenBrainz and Last.fm. Older listens come in from those two, or from an export of Spotify or YouTube Music (Google Takeout).
 
----
+### Your library in order
 
-## What is RoonSage?
+The analyzer goes through eleven steps, from tempo and key to lyrics and genres. You can follow and pause it in the browser or in the Mac app. It also lists damaged files, duplicates, and songs without a year or analysis.
 
-RoonSage is a **unified native Swift/SwiftUI music server, audio analyzer, and webapp** (`RoonSage Analyzer.app`) built for **macOS 14+ on Apple silicon**. It analyzes your local music files with Core ML CLAP embeddings, mirrors your **Roon** (and optional **Plex**) library into a local **GRDB** (SQLite) database, and delivers AI mix curation, Taste v2 analytics, scheduled playlists, harmonic DJ tools, and Roon playback control over HTTP.
+![Library Analyzer in the browser](docs/images/webapp/analyzer.jpg)
 
-Design principles:
+| Overview | Analysis |
+| :---: | :---: |
+| ![Mac app: overview](docs/images/analyzer/overview.png) | ![Mac app: analysis pipeline](docs/images/analyzer/pipeline.png) |
+| **Devices** | **Diagnostics** |
+| ![Mac app: devices and QR code](docs/images/analyzer/network.png) | ![Mac app: diagnostics](docs/images/analyzer/diagnostics.png) |
+| **Settings** | **First start** |
+| ![Mac app: settings](docs/images/analyzer/settings.png) | ![Mac app: setup wizard](docs/images/analyzer/onboarding.png) |
 
-- **Library-first** — every suggested track exists in your own library; nothing is hallucinated.
-- **Roon-first, Plex-optional** — switch explicitly between **Roon only** and **Plex + Roon** at any time in Onboarding, macOS Settings, or Webapp Settings.
-- **Local-first** — library metadata, listening history, Taste v2 model, and audio features live in local SQLite databases on your Mac.
-- **AI assists, you decide** — the LLM proposes with per-track reasons and surfaces errors honestly instead of silently filling gaps; playback always goes through your real Roon zones.
-- **English & Dutch localization** — both the macOS app and the bundled webapp ship with full EN + NL localization (auto-detecting system/browser language, overridable anytime).
+The Mac app backs up its analysis every week and checks each copy. It installs an update only when the checksum and the signature are right.
 
----
+### On your phone, in six themes
 
-## Features
+The page adapts to a phone and can be added to the Home Screen. The themes are Midnight, Sunset Amber, Aurora, OLED Black, Daylight and macOS Silver.
 
-### Bundled Webapp & Roon/Plex control
-- **Zero-build ES6 Webapp (`:5767` / `:5765`)** — 7 responsive tabs (*Studio / Mixes*, *Discover*, *Scheduled*, *Search / Sonic AI*, *Taste*, *Analyzer*, *Settings*) for desktop and phone, with PWA manifest/icons, album covers (Plex or local embedded/sidecar art), live search, mix adjustment, full analyzer/device/diagnostics controls, and a persistent Roon player bar.
-- **Roon transport & zone control** — zones, live now-playing position (`/api/roon/now` & SSE `/api/events`), play/pause, next/previous, volume, shuffle/repeat, zone transfer, and grouping via a single Roon Extension.
-- **M3U8 playlist export for Roon** — saves mixes and scheduled playlists atomically to your Roon watched folder (`_Playlists`) with relative POSIX paths.
-- **Optional Plex integration** — when set to **Plex + Roon**, syncs your Plex music library (auto-selecting the largest music section), proxies artwork, fetches moods, creates/updates Plex playlists with 4-album cover collages, and syncs ratings.
+<p align="center">
+  <img src="docs/images/webapp/phone-studio.jpg" width="30%" alt="AI Studio on a phone">
+  <img src="docs/images/webapp/phone-listening-room.jpg" width="30%" alt="Listening room on a phone">
+  <img src="docs/images/webapp/phone-year.jpg" width="30%" alt="Your Year on a phone">
+</p>
 
-### AI curation, scheduled mixes & taste
-- **Smart Mix Generator (SSE)** — describe a mood/genre/era; the LLM picks real tracks from your library with per-track reasons, artist diversity caps, whole-word live filtering, and demo/studio-take filtering. Explicit errors replace silent fallbacks.
-- **Scheduled mixes & moments** — *Daypart Mix* (*Dagdeelmix*), *Discovery Mix* (*Ontdekkingsmix*), and custom daily/weekly schedules with season & optional weather context (disabled by default until you enter coordinates; uses your local timezone).
-- **Taste v2 & Insights** — learned affinity & balance model combining Roon play/skip events, ListenBrainz listening history, and optional Plex moods/votes, with held-out AUC tracking and mix run insights.
-- **Journey SLERP & Album Recommender** — smooth embedding journeys between tracks/moods and grounded album suggestions.
-- **Usage & cost tracking** — `GET /api/usage` logs tokens, cached input, and estimated USD cost per day, model, and purpose (prompts and answers are never stored).
-- LLM providers: **Ollama** (local, free), **Mistral**, **Anthropic**, **OpenAI**, **Google Gemini**, and any **OpenAI-compatible** custom endpoint.
+![Sonic AI in the Daylight theme](docs/images/webapp/themes-light.jpg)
 
-### Sonic intelligence (CLAP embeddings)
-The sonic features run over **CLAP sonic embeddings** (512-dim vectors extracted per track via Core ML), with a rule-based BPM/Camelot/energy/tag fallback before analysis completes.
-- **Sonic Search** — free-text query ("dreamy ambient piano", "energetic funk with horns") → CLAP text encoder → cosine match against your library.
-- **Music Map** — 2D scatter of analyzed tracks laid out by sound (UMAP over CLAP embeddings), colored by genre, energy, year or plays; tap any dot to inspect or play, or circle an area to make a mix.
-- **Song Paths & Sonic Journey** — smooth nearest-neighbor bridges between two tracks through the embedding space.
-- **Song Alchemy** — add/subtract track vectors to blend or steer a selection.
-- **Discovery Corner** — surfaces new artists you don't own yet and missing albums from artists you play, with 30-second audio previews (`GET /discovery/fragment?id=`), honest factual reasons, and accept/reject feedback.
-
-### DJ tools
-- **DJ Set** — beatmatched, Camelot-compatible sets with a BPM curve, energy arc, and harmonic transitions.
-- **Live DJ** — for any seed track, suggests harmonically-compatible next tracks (Camelot + BPM).
-- **Export** sets as readable tracklists or **M3U8** (with BPM/Camelot).
-
-### Scrobbling & history
-- Per-zone listening monitor with a gated scrobble coordinator → **ListenBrainz** + **Last.fm** (now-playing + listen submission), local `listening_history`, and a 90-day ListenBrainz backfill path.
-- **Automatic Last.fm sync** — pulls new scrobbles every 15 minutes, capturing plays from Roon ARC and other sources.
+*All artists, albums, covers and numbers in these pictures are made up.*
 
 ---
 
-## Architecture
+## AI and cost
 
-```
-native/
-├── RoonProtocol/                 # Roon discovery + transport, pure Swift
-│   └── Sources/RoonProtocol/     #   SOOD (UDP discovery), MOO frame codec, RoonServices
-├── RoonSage/                     # Unified SPM package (macOS 14 / iOS 17)
-│   └── Sources/
-│       ├── RoonSageCore/         #   RoonClient, optional Plex, GRDB (v52–v58), Taste v2, mixes,
-│       │                         #   LibraryMode, scheduler, LibraryShareServer + UnifiedAPIRouter (:5767 / :5765)
-│       ├── RoonSageUI/           #   Shared SwiftUI views, Theme, EN/NL localization
-│       ├── RoonSageWebApp/       #   Bundled zero-build EN/NL ES6 webapp (AnalyzerApp-only)
-│       ├── AudioAnalysis/        #   BPM, key→Camelot, FFT, metadata, fuzzy matching, Linux shims (no Core ML)
-│       ├── COnnxRuntime/         #   Optional ONNX Runtime C API bridge (Linux only)
-│       ├── CLAPEngine/           #   CLAP models (Core ML / ONNX Runtime) + single-pass decoder (Analyzer-only)
-│       ├── AnalyzerCore/         #   Library walk, WAL FeatureStore, HTTP v2 (:5766), diagnostics, calibration
-│       ├── RoonSageAnalyzer/     #   roonsage-analyzer CLI (analyze / serve / stats / diagnostics / ...)
-│       ├── RoonSageAnalyzerApp/  #   Single macOS daemon app (Analyzer + Unified Server + Webapp)
-│       ├── RoonSageServer/       #   roonsage-server headless Linux/Docker binary (SwiftNIO + Webapp)
-│       └── RoonSageMCP/          #   roonsage-mcp — MCP server for Claude Desktop (stdio)
-└── iosapp/                       # Legacy standalone iOS client (xcodegen)
-```
+| Provider | Where it runs | Cost |
+|---|---|---|
+| **Ollama** (default) | Your own computer; you install it yourself | Free |
+| **Apple Intelligence** | Your Mac, macOS 26 or later | Free |
+| **Anthropic, OpenAI, Google Gemini, Mistral** | Online, with your own key | Paid to the provider |
+| **Custom** | Any OpenAI-compatible address | Depends |
 
-`RoonSageAnalyzerApp` hosts both HTTP servers in one macOS process (see [`docs/UNIFIED_ARCHITECTURE.md`](docs/UNIFIED_ARCHITECTURE.md)):
-
-- **Analyzer HTTP API (`:5766`)** — `AnalyzerCore`: `/features`, `/embeddings`, `/text-embed`, `/audio-embed`, `/audio`, `/artwork`, `/lyrics`, `/genres`, `/diagnostics`, and `/health`.
-- **Unified Server & Webapp (`:5767`, optional `:5765` alias)** — `LibraryShareServer` + `UnifiedAPIRouter`: serves the bundled ES6 webapp at `/`, unified `/api/*` + SSE routes (`/api/events`) for mixes, schedules, Taste v2, discovery, Roon control, Sonic Lab, DJ tools, audio Range streaming, and Analyzer diagnostics. Open to any local client or custom home-server dashboard.
-
-> **Retired & legacy clients:** The standalone macOS desktop client `RoonSage.app` was retired after `v1.10.301` and removed in v3.4.0. The standalone iOS project in [`native/iosapp`](native/iosapp) (`ios-v*`, latest `ios-v1.8.0`) remains as a legacy option; the responsive webapp at `:5767` works on iPhone and iPad directly (and can be added to the Home Screen as a PWA).
+Mixes, the DJ, understanding your prompt, albums, discovery and chat each have their own switch, provider and model. A feature that is off makes no AI calls. The page shows an estimate of the cost per day, feature and model, based on list prices.
 
 ---
 
-## Build & run
+## Privacy
 
-Requires Xcode 15+ (macOS 14 SDK) and Swift 5.9+.
+Your music, the analysis, your history and what RoonSage learned about you are stored on your own machine. These things do go out:
+
+- **To an online AI, for a mix:** your request, the list of songs it can choose from, and a short summary of your taste, such as artists you play a lot or skip. Season and weather are added when they are used. With Ollama or Apple Intelligence on your own machine, this stays there.
+- **To MusicBrainz and Deezer:** artist, title and album of your songs, for genres and popularity. The wizard has a switch for this; it is on by default.
+- **To other sources of facts:** names of artists, albums and songs. Wikipedia, MusicBrainz, Deezer and TheAudioDB are on and are asked when you need them; Discogs, Last.fm and Genius join once you enter a key. You can turn off each source, or all of them, under **Settings → Enrichment**.
+- **For Discover:** names of artists you play, to services such as Deezer, MusicBrainz, ListenBrainz and Last.fm. The AI gets them too, unless you turn discovery off there.
+- **To ListenBrainz and Last.fm:** what you play, if you connect them.
+- **To LRCLIB:** artist and title, for lyrics.
+- **To Open-Meteo:** your location, only if you enter one for the weather.
+- **To GitHub:** a daily check for updates by the Mac app.
+
+On a new installation, every device needs your approval before it gets in. You can also choose to trust your whole home network. The page uses plain HTTP, so don't open its ports to the internet. More in [SECURITY.md](SECURITY.md).
+
+---
+
+## Claude Desktop
+
+`roonsage-mcp` lets Claude search your library, put together and play a list, control Roon zones, save playlists and read your listening history. Build it on the Mac that runs RoonSage:
 
 ```bash
-# Build & run Linux Docker image (see docs/DOCKER.md for Compose & optional ONNX CLAP setup)
-docker compose up -d
-# Optional: export ONNX CLAP models for Sonic AI on Linux
-python3 native/scripts/convert_clap_to_onnx.py --out ./data/clap
-
-# Analyzer / Unified Server app DMG (signs/notarizes when signing env is set — see native/SIGNING.md)
-cd native && ./scripts/build-analyzer-release.sh 3.7.0
-
-# Run the Swift test suites
-cd native/RoonProtocol && swift test
-cd native/RoonSage     && ROONSAGE_CLAP_CPU_ONLY=1 swift test
-
-# Verify localization keys & full local CI suite
-./native/scripts/check-localization.sh --strict
-./native/scripts/check-local.sh HEAD --no-report
-
-# Always build release before tagging (release strict-concurrency catches more than debug)
-cd native/RoonSage && swift build -c release -Xswiftc -strict-concurrency=complete
+cd native/RoonSage && swift build -c release --product roonsage-mcp
 ```
 
-Build/signing details: [`native/SIGNING.md`](native/SIGNING.md) · Unified architecture: [`docs/UNIFIED_ARCHITECTURE.md`](docs/UNIFIED_ARCHITECTURE.md) · API reference: [`docs/API.md`](docs/API.md) · Roadmap: [`native/ROADMAP.md`](native/ROADMAP.md).
+Then add it to `~/Library/Application Support/Claude/claude_desktop_config.json`, with the full path to your copy:
+
+```json
+{
+  "mcpServers": {
+    "roonsage": { "command": "/full/path/to/native/RoonSage/.build/release/roonsage-mcp" }
+  }
+}
+```
+
+It connects to Roon by itself, so it appears as a separate extension that you enable once.
 
 ---
 
-## Claude Desktop (MCP)
+## How it is built
 
-The `roonsage-mcp` executable is a small **MCP server** (stdio JSON-RPC) that lets Claude Desktop control RoonSage:
+One Swift codebase and one process with two ports: **5767** for the page, the `/api/*` addresses and audio, and **5766** for the analyzer. The page is plain JavaScript without a build step. Data is stored in SQLite.
 
-`roon_zones` · `roon_play_pause` · `roon_next` / `roon_previous` · `roon_set_volume` · `roon_adjust_volume` · `roon_mute` · `roon_set_shuffle` · `roon_set_repeat` · `roon_transfer_zone` · `roon_search_library` · `get_library_stats` · `get_albums` · `filter_tracks` → `curate_and_play` · `validate_playlist` · `play_album` · `save_playlist` / `list_playlists` / `play_playlist` / `delete_playlist` · `get_listening_history` · `get_top_artists` · `get_taste_profile` · `sync_library`
+| Folder in `native/` | What |
+|---|---|
+| `RoonProtocol` | Finds and talks to a Roon Core |
+| `RoonSage/Sources/RoonSageCore` | Library, mixes, taste, schedules, Plex and the API |
+| `RoonSage/Sources/AnalyzerCore`, `AudioAnalysis` | Reads and measures the music |
+| `RoonSage/Sources/CLAPEngine` | The sound model: Core ML on a Mac, ONNX Runtime on Linux |
+| `RoonSage/Sources/RoonSageWebApp` | The web page |
+| `RoonSage/Sources/RoonSageAnalyzerApp`, `RoonSageServer` | The Mac app and the Linux server |
+| `RoonSage/Sources/RoonSageAnalyzer`, `RoonSageMCP` | The command line tool and the Claude Desktop server |
+| `webtests` | Browser tests, and the pictures on this page |
+| `iosapp` | An older iOS app. The web page is newer and does more |
 
-Build it with `swift build -c release --product roonsage-mcp` and point your `claude_desktop_config.json` at the binary.
-
----
-
-## Audio Analyzer & CLI
-
-`roonsage-analyzer` shares the same Core ML + SQLite engine as the macOS app and provides:
-
-`analyze` · `tag` · `enrich` · `import-dataset` · `serve` · `stats` · `diagnostics [--url u] [--db path] [--export f] [--tail N]` · `unreadable [--clear]` · `backup <dest>` · `vacuum` · `matchcheck` · `validate` · `key`
-
-See [`docs/API.md`](docs/API.md) for all `:5766` and `:5767` endpoints.
-
----
-
-## Repository layout
-
-| Path | What |
-|------|------|
-| [`native/`](native/) | **Primary product** — unified Swift server, Audio Analyzer, bundled ES6 webapp, shared packages, scripts, and docs |
-| [`docs/`](docs/) | Architecture (`UNIFIED_ARCHITECTURE.md`), API reference (`API.md`), audit (`NATIVE_APP_AUDIT.md`), and screenshots |
-
-CI: `.github/workflows/native-tests.yml` (primary) runs the Swift suites; `release-analyzer.yml` builds, signs, notarizes, and publishes `RoonSage-Analyzer-<version>.dmg` + CLI zip on `analyzer-v*` tags.
+The command line tool `roonsage-analyzer` runs the analysis without the app; start it without arguments to see its commands. All addresses are in the [API reference](docs/API.md).
 
 ---
 
-## License & credits
+## Development
 
-MIT — see [LICENSE](LICENSE). Licences of included software: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+You need Xcode, and Node for the browser tests. Run each line from the root of the repository.
 
-- [Roon Labs](https://roon.app) for the Extension, Browse, and discovery (SOOD/MOO) APIs
-- [SUB/WAVE](https://github.com/perminder-klair/subwave) for the ideas behind the sky, the listening screen, the DJ line and the mix fit
-- [GRDB.swift](https://github.com/groue/GRDB.swift) for the local database
-- [ListenBrainz](https://listenbrainz.org) for open listening data
-- [Last.fm](https://www.last.fm) for music intelligence and community tags
-- [MusicBrainz](https://musicbrainz.org) for open music metadata
-- [Anthropic](https://www.anthropic.com), [OpenAI](https://openai.com), [Google Gemini](https://ai.google.dev), [Mistral](https://mistral.ai), and [Ollama](https://ollama.com) for the LLM backends
+```bash
+# Swift tests
+(cd native/RoonProtocol && swift test)
+(cd native/RoonSage && ROONSAGE_CLAP_CPU_ONLY=1 swift test)
+
+# Browser tests, with a made-up library
+(cd native/webtests && npm ci && npx playwright install chromium && npm test)
+
+# Every check, on a clean copy of the last commit
+native/scripts/check-local.sh HEAD --no-report
+```
+
+GitHub runs the tests, lint and a release build on every pull request. A tag `analyzer-vX.Y.Z` publishes the Mac app, the command line tool and the Docker image.
+
+More: [contributing](CONTRIBUTING.md) · [signing](native/SIGNING.md) · [changelog](CHANGELOG.md)
+
+---
+
+## License and credits
+
+[MIT](LICENSE). Licences of included software are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). RoonSage is not made or endorsed by Roon Labs.
+
+With thanks to [SUB/WAVE](https://github.com/perminder-klair/subwave) for the ideas behind the star map, the listening room and the DJ, [LAION CLAP](https://github.com/LAION-AI/CLAP) for the sound model, [GRDB.swift](https://github.com/groue/GRDB.swift) for the database, and [MusicBrainz](https://musicbrainz.org), [ListenBrainz](https://listenbrainz.org), [LRCLIB](https://lrclib.net), [Deezer](https://www.deezer.com), [Wikipedia](https://www.wikipedia.org), [TheAudioDB](https://www.theaudiodb.com), [Discogs](https://www.discogs.com), [Last.fm](https://www.last.fm) and [Genius](https://genius.com) for facts about music.

@@ -22,11 +22,16 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
-**2026-12-30: "Fix alles!" (Casper) — alles uit de audit van RoonSage in analyzer 3.19.1, op branch `feat/audit-upgrade-3.8` (PR #59, concept).**
+**2026-12-30: "Fix alles!" (Casper) — alles uit de audit van RoonSage in analyzer 3.19.1, samengevoegd met `main` als `1082d8a` (PR #59).**
 - Zes reparaties (`6e0cd77`): een nieuwere wachtrij stopt de oudere per zone, mislukt afspelen meldt een fout (`502`), DJ-feiten, controle op het verhaal van Jouw Jaar, cijfers in eigen tijd in plaats van UTC, rechten van gasten op het thuisnetwerk.
 - Webapp (`521922d`): live bijwerken via `/api/events?only=now` (`js/live.js`), koppelscherm (`js/pair.js`), servertekst in de taal van de pagina (`ServerText.swift`), rustiger spelerbalk, Klank-AI-beginscherm, snellere artiest- en jaarpagina's, sterrenkaart klaargezet bij de start.
 - `style.css` is gesplitst in `css/base.css` plus één bestand per scherm.
-- Live op de mini; branch en tag NIET gepusht: wacht op akkoord van Casper. PR #59 is nog een concept.
+- Live op de mini en openbaar uitgebracht als `analyzer-v3.19.1`.
+
+**2026-12-30: "Update de Readme helemaal, zet er ook nieuwe foto's bij" (Casper) — via een pull request van `docs/readme-3.19.1` naar `main`.**
+- Daarna helemaal opnieuw geschreven op basis van de code ("Schrijf hem helemaal opnieuw op basis van een audit van de code"): fout waren o.a. aanvullen van mixen, Roon-knoppen, albums, smaaksignalen, controle van de DJ, Docker-stappen en wat er naar buiten gaat.
+- `README.md` en `README.nl.md` nieuw, 15 foto's van de webpagina en 6 van de Mac-app, met verzonnen bibliotheek (`native/webtests/demo.mjs`).
+- Meegenomen: songtekst opent bij de gezongen regel (`loadLyrics` in `js/nowplaying.js`), nog niet uitgerold op de mini; echte tellingen en tijdstippen uit `fixtures.json` gehaald.
 
 ## Next
 **Navidrome-audit 2026-12-29:** kandidaten en afgewezen ideeën staan in `docs/NAVIDROME_AUDIT.md`; de eerste is een OpenSubsonic-API. Navidrome is GPL-3.0: geen code overnemen zolang RoonSage MIT is.
@@ -99,20 +104,24 @@ en een gebundelde EN+NL ES6-webapp.
 - test/build: `cd native/RoonSage && swift build && swift test`; release: `swift build -c release --product RoonSageAnalyzerApp`; lint: `swiftlint lint --config .swiftlint.yml`
 - `xcode-select` wijst naar de CLT: zet `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` voor `swift test` (anders "unable to resolve module dependency: 'XCTest'") en voor swiftlint (anders mist `sourcekitdInProc`). `swift test` schrijft in het echte `~/Library/Application Support/RoonSage/logs/roonsage.log`.
 - iOS: `cd native/iosapp && xcodegen generate`, dan `xcodebuild -project RoonSageiOS.xcodeproj -scheme RoonSageiOS -sdk iphonesimulator -derivedDataPath build/dd build`
-- Tag-namespaces: app `vX.Y.Z` · iOS `ios-vX.Y.Z` · analyzer `analyzer-vX.Y.Z`. Laatst getagd: v1.10.301 / ios-v1.7.266 / analyzer-v3.19.0 (ook op GitHub uitgebracht).
+- Tag-namespaces: app `vX.Y.Z` · iOS `ios-vX.Y.Z` · analyzer `analyzer-vX.Y.Z`. Laatst getagd: v1.10.301 / ios-v1.7.266 / analyzer-v3.19.1 (ook op GitHub uitgebracht).
 - Analyzer uitrollen op de mini: `native/scripts/deploy-analyzer-local.sh <versie>` (bouwt, tekent met Developer ID, zet de oude terug als de nieuwe niet antwoordt). Een tag levert een DMG, geen uitrol.
 - Alle controles in één keer: `native/scripts/check-local.sh HEAD --no-report` (schone kopie van een commit, ~3 min).
 - MusicBrainz antwoordt vaak 503 met `Retry-After: 1` als het druk is; dat is geen storing (`BusyRetry` in `AudioAnalysis/ProviderGate.swift`).
 - GUI-verificatie: `~/bin/rs-sim` (iOS-simulator) en `~/bin/macui` (analyzer-app). Volledige route in het archief onder ## Facts.
 - Metingen 2026-08-23: 85.948 regels eigen Swift / 454 bestanden · 82 views · 50 migraties · 17 externe API's · 1 dependency (GRDB) · 1074 tests.
 - Browsertests: `cd native/webtests && npm ci && npx playwright install chromium && npm test`; een al aanwezige browser met `CHROMIUM=<pad>`. `PROXY=http://127.0.0.1:5767 PORT=4174 node server.mjs` toont de lokale pagina met echte gegevens, alleen lezen. `fixtures.json` bevat verzonnen namen: nooit echte antwoorden vastleggen.
+- README-foto's: `native/scripts/readme-screenshots.sh <versie>` (met `CHROMIUM=<pad>` voor een browser die er al is); `DEMO=1 node server.mjs` toont de verzonnen bibliotheek.
 - CSS: een regel hoort in het bestand van zijn scherm; gebruiken meer schermen hem, dan in `css/base.css`. Dat wordt eerst geladen, `themes.css` als laatste.
 
 ## Done
+- Release `analyzer-v3.19.1` (2026-12-30) — RESULT: CI op PR #59 en `main` groen (ook de browsertests), controlegetallen van DMG en CLI kloppen, app getekend met Developer ID, Docker-image `3.19.1` en `latest` voor amd64 en arm64. De browsertests draaien op `ubuntu-24.04`: Playwright 1.59 kent Ubuntu 26.04 niet.
 - Audit in 3.19.1 uitgerold (2026-12-30) — RESULT: `check-local.sh` groen op `b7d67f4` (1480 tests, 10 overgeslagen, 0 fouten; 11 browsertests), CSS-splitsing gelijk op 350.430 elementen, live: sterrenkaart 0,11 s kort na herstart (was 3,9 s), Jouw Jaar 0,20 s en daarna 0,001 s, artiestpagina 0,28 s en daarna 0,002 s, sferen met 32 verschillende hoezen, diagnostiek `healthy`. Vorige app: `.bak-3.19.0-20261230161353`.
 - Geschiedenis van 3.6.0 t/m 3.19.0 — RESULT: staat volledig in `docs/STATE-archief-2026-12-30.md`.
 
 ## Open items
+- `SETUP.md` is verouderd (v3.4, oude Mac-app, Anthropic als standaard, ~30 MCP-tools met AI-generatie, `ROONSAGE_SERVER_URL` die `RoonSageMCP` niet leest); `native/ROADMAP.md` gaat over app v1.5.28. De README linkt er niet meer naar: herschrijven of weghalen (2026-12-30).
+- De openbare geschiedenis bevat in `1082d8a` nog de oude `fixtures.json` met echte tellingen (aantal nummers, keer gespeeld per dag, AI-kosten; geen namen of adressen). Alleen weg te halen door de geschiedenis te herschrijven; keuze aan Casper (2026-12-30).
 - 3.19.1 met de hand proberen: play/pauze/volgende in een echte Roon-zone (er speelde niets tijdens de controle) en het koppelscherm op een telefoon die niet vertrouwd is; beide zijn alleen met tests gecontroleerd (2026-12-30).
 - Klanksferen: de titels van Apple Intelligence zijn soms krom ("Zachte klanken zacht"); overweeg een controle op herhaalde woorden in `EditorialTranslator` (2026-12-30).
 - `css/base.css` is nog 1.985 regels en er staan ~45 regels met `!important` in de CSS; ze hangen af van de toestand van de pagina, dus alleen per stuk weghalen (2026-12-30).

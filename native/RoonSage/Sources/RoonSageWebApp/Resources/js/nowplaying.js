@@ -1127,9 +1127,12 @@ async function loadLyrics(mine) {
     }
   } catch (_) { /* no lyrics is no problem */ }
   if (mine !== turn || !el.open) return;
+  box.scrollTop = 0;
   if (d?.synced?.length) {
     lines = d.synced;
     box.classList.add('synced');
+    // Shown first: a hidden box cannot scroll to the line that is being sung.
+    el.classList.remove('no-lyrics');
     renderLyricsLines();
   } else if (d?.plain) {
     box.innerHTML = d.plain.split('\n').map(l => `<p>${esc(l) || '&nbsp;'}</p>`).join('');
@@ -1137,7 +1140,6 @@ async function loadLyrics(mine) {
   } else return;
   if (deskBtn) deskBtn.hidden = false;
   syncLyricToolsState();
-  box.scrollTop = 0;
   el.classList.remove('no-lyrics');
 }
 
