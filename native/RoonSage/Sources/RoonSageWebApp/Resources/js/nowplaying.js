@@ -27,7 +27,7 @@ const prefRaw = (key, fallback = '') => {
 };
 const keep = (key, v) => { try { localStorage.setItem(`roonsage_stage_${key}`, v); } catch (_) { /* session only */ } };
 
-let el, linerEl, stop, poll, frame, idle, lock;
+let el, linerEl, stop, frame, idle, lock;
 let look = pref('look', LOOKS), voice = pref('voice', ['auto', ...VOICES]), mobView = pref('mob_view', MOB_VIEWS), aloud = pref('aloud', ['no', 'yes']) === 'yes';
 let speechVoice = prefRaw('speech_voice', ''), speechRate = Math.max(0.85, Math.min(1.25, Number(prefRaw('speech_rate', '1')) || 1));
 let speechTiming = pref('speech_timing', ['auto', 'manual']), duckRoon = pref('duck_roon', ['no', 'yes']) === 'yes';
@@ -219,7 +219,6 @@ export function openStage() {
   stop = onRoon(update);
   update();
   refreshRoon();
-  poll = setInterval(() => { if (!document.hidden) refreshRoon(); }, 2000);
   frame = requestAnimationFrame(tick);
   wake();
   awake();
@@ -230,7 +229,6 @@ export function closeStage() {
   if (!el?.open) return;
   stop?.();
   stopHostCycle();
-  clearInterval(poll);
   clearTimeout(idle);
   cancelAnimationFrame(frame);
   destroyDriftGl();

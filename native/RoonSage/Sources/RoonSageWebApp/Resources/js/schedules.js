@@ -143,7 +143,7 @@ function week() {
       <span></span>${dayNames().map((n, d) => `<span class="wk-day ${d === today ? 'today' : ''}">${esc(n)}</span>`).join('')}
       ${PARTS.map(([from, name], p) => `<span class="wk-part">${esc(t(`week.${name}`))}<small>${String(from).padStart(2, '0')}–${String(from + 6).padStart(2, '0')}</small></span>${dayNames().map((_, d) => {
         const here = all.filter(m => m.s !== base && Math.floor(m.at / 1440) === d && Math.floor(((m.at / 60) % 24) / 6) === p);
-        return `<div class="wk-cell ${base ? 'filled' : ''} ${d === today && p === part ? 'current' : ''}" ${base ? `style="${tone(base)}"` : ''}>${here.map(chip).join('')}</div>`;
+        return `<div class="wk-cell ${base ? 'filled' : ''} ${d === today && p === part ? 'current' : ''}" ${base ? `style="${tone(base)}"` : ''}>${here.length || !base ? here.map(chip).join('') : `<small class="wk-fill">${esc(nameOf(base))}</small>`}</div>`;
       }).join('')}`).join('')}
     </div></div>
     <div class="wk-agenda">

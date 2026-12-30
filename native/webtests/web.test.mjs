@@ -1,0 +1,188 @@
+// The web page in a real browser, against made-up answers (server.mjs). Run: npm install && npx playwright install chromium && npm test
+import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { chromium } from 'playwright';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const PORT = 4183, BASE = `http://127.0.0.1:${PORT}`;
+const SCREENS = ['maken', 'ontdekken', 'automatisch', 'zoeken', 'smaak', 'jaar', 'analyzer', 'instellingen', 'speelt'];
+const DESKTOP = { viewport: { width: 1440, height: 900 } };
+const PHONE = { viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true };
+let server, browser;
+
+const control = async (what) => (await fetch(`${BASE}/__test/${what}`)).json();
+async function until(what, check, ms = 10_000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (await check()) return; await new Promise(r => setTimeout(r, 50)); }
+  assert.fail(`never happened: ${what}`);
+}
+async function withPage(options, run) {
+  const context = await browser.newContext({ locale: 'nl-NL', colorScheme: 'dark', reducedMotion: 'reduce', serviceWorkers: 'block', ...options });
+  try {
+    const page = await context.newPage();
+    page.wrong = [];
+    page.on('pageerror', e => page.wrong.push(e.message));
+    page.on('console', m => { if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) page.wrong.push(m.text()); });
+    await run(page);
+  } finally { await context.close(); }
+}
+const nowPlaying = (page) => page.locator('#roon-bar .np b').innerText();
+
+before(async () => {
+  server = spawn(process.execPath, [path.join(here, 'server.mjs')], { env: { ...process.env, PORT: String(PORT), PROXY: '' }, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((ok, no) => { server.stdout.once('data', ok); server.once('exit', () => no(new Error('the test server did not start'))); });
+  // CHROMIUM points at a browser that is already there, when it isn't the one this Playwright version looks for.
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
+});
+after(async () => { await browser?.close(); server?.kill(); });
+beforeEach(() => control('reset'));
+
+for (const [device, options] of [['desktop', DESKTOP], ['phone', PHONE]]) {
+  test(`every screen opens without errors on a ${device}`, () => withPage(options, async (page) => {
+    await page.goto(BASE);
+    await page.locator('#roon-bar .np b').waitFor();
+    for (const screen of SCREENS) {
+      await page.evaluate(h => { location.hash = h; }, screen);
+      let asked = -1;
+      await until('the screen has its answers', async () => {
+        const now = Object.values((await control('state')).gets).reduce((a, b) => a + b, 0), calm = now === asked;
+        asked = now;
+        await page.waitForTimeout(500);
+        return calm;
+      });
+      const found = await page.evaluate(() => {
+        const visible = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && e.checkVisibility({ visibilityProperty: true }); };
+        const name = e => (e.getAttribute('aria-label') || e.title || e.textContent.trim() || [...(e.labels || [])].map(l => l.innerText).join(' ')
+          || (e.getAttribute('aria-labelledby') || '').split(' ').map(i => document.getElementById(i)?.innerText || '').join(' ')).trim();
+        const raw = /(^|\s)(an|roon|set|mix|search|taste|year|stage|sched|disc|common|pair|device)\.[a-z][A-Za-z.]+(\s|$)/;
+        return {
+          wider: document.documentElement.scrollWidth - innerWidth,
+          unnamed: [...document.querySelectorAll('button,a[href],input:not([type=hidden]),select,textarea')].filter(visible)
+            .filter(e => !(e.tabIndex < 0 && e.closest('[aria-hidden=true]')) && !name(e)).map(e => e.outerHTML.slice(0, 120)),
+          rawKeys: [...document.body.innerText.matchAll(new RegExp(raw, 'gm'))].map(m => m[0].trim()),
+          text: document.body.innerText.length,
+        };
+      });
+      assert.ok(found.wider <= 0, `${screen} is ${found.wider}px wider than the screen`);
+      assert.deepEqual(found.unnamed, [], `${screen} has controls without a name`);
+      assert.deepEqual(found.rawKeys, [], `${screen} shows translation keys`);
+      assert.ok(found.text > 100, `${screen} is empty`);
+      assert.deepEqual(page.wrong, [], `${screen} reported errors`);
+    }
+    assert.deepEqual([...new Set((await control('state')).missing)], [], 'the page asks for something fixtures.json does not have');
+  }));
+}
+
+test('a change in Roon reaches the page over the open stream', () => withPage(DESKTOP, async (page) => {
+  await page.goto(BASE);
+  await until('the stream opens', async () => (await control('state')).streams === 1);
+  await control('track?title=Nieuw%20nummer');
+  await until('the new track shows', async () => await nowPlaying(page) === 'Nieuw nummer', 1500);
+}));
+
+test('a change that comes in while an older answer is on its way is not lost', () => withPage(DESKTOP, async (page) => {
+  await page.goto(BASE);
+  await until('the stream opens', async () => (await control('state')).streams === 1);
+  await page.waitForTimeout(3000);
+  let letGo;
+  const held = new Promise(r => { letGo = r; });
+  await page.route('**/api/roon/now', async (r) => { const old = await r.fetch(); await held; await r.fulfill({ response: old }); }, { times: 1 });
+  await page.evaluate(() => { import('/js/roon.js').then(m => m.refreshRoon()); });
+  await page.waitForTimeout(300);
+  await control('track?title=Net%20gewisseld');
+  await page.waitForTimeout(100);
+  letGo();
+  await until('the new track shows', async () => await nowPlaying(page) === 'Net gewisseld', 1000);
+}));
+
+test('two lost answers do not show Roon as gone, a third does', () => withPage(DESKTOP, async (page) => {
+  await page.goto(BASE);
+  await page.locator('#roon-bar .np b').waitFor();
+  const ask = () => page.evaluate(async () => (await import('/js/roon.js')).refreshRoon());
+  const gone = () => page.locator('#roon-bar.disconnected').count();
+  await control('down?n=1000');
+  await ask(); await ask();
+  assert.equal(await gone(), 0);
+  await ask();
+  assert.equal(await gone(), 1);
+  await control('down?n=0');
+  await ask();
+  assert.equal(await gone(), 0);
+}));
+
+test('the keyboard stays on the play button after pressing it', () => withPage(DESKTOP, async (page) => {
+  await page.goto(BASE);
+  const button = page.locator('#roon-bar [data-do=playpause]');
+  await button.waitFor();
+  const before = await button.getAttribute('aria-label');
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await until('the button changes', async () => await button.getAttribute('aria-label') !== before);
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset?.do), 'playpause');
+  assert.ok((await control('state')).posts.some(p => p.path === '/api/roon/control'));
+}));
+
+test('an unknown device gets the pairing screen and a code lets it in', () => withPage(PHONE, async (page) => {
+  await control('token?v=geheim');
+  await page.goto(BASE);
+  const dialog = page.locator('dialog.pair');
+  await dialog.waitFor();
+  await dialog.locator('summary').click();
+  await page.locator('#pair-code').fill('fout');
+  await dialog.locator('form button').click();
+  await dialog.locator('.pair-state.bad').waitFor();
+  await page.locator('#pair-code').fill('geheim');
+  await dialog.locator('form button').click();
+  await dialog.waitFor({ state: 'detached' });
+  await until('the music shows', async () => await page.locator('#roon-bar .np b').count() === 1);
+  assert.equal(await page.evaluate(() => localStorage.getItem('roonsage_token')), 'geheim');
+}));
+
+test('an unknown device can ask for access and waits for the owner', () => withPage(DESKTOP, async (page) => {
+  await control('token?v=geheim');
+  await page.goto(BASE);
+  await page.locator('dialog.pair [data-ask]').click();
+  await page.locator('dialog.pair .pair-state:not(.bad)').waitFor();
+  await page.locator('dialog.pair [data-later]').click();
+  await page.locator('dialog.pair').waitFor({ state: 'detached' });
+}));
+
+test('English and Dutch have the same texts, and the page follows the language', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await page.goto(BASE);
+  await page.locator('#roon-bar .np b').waitFor();
+  assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+  const { source } = await page.evaluate(async () => ({ source: await (await fetch('/js/i18n.js')).text() }));
+  const [en, nl] = source.split(/^const NL = \{$/m).map(part => new Set([...part.matchAll(/^ {2}'([^']+)':/gm)].map(m => m[1])));
+  assert.ok(en.size > 1000);
+  assert.deepEqual([...en].filter(k => !nl.has(k)), [], 'missing in Dutch');
+  assert.deepEqual([...nl].filter(k => !en.has(k)), [], 'missing in English');
+}));
+
+test('every tab of the analyzer and the settings shows something', () => withPage(PHONE, async (page) => {
+  await page.goto(BASE);
+  for (const screen of ['analyzer', 'instellingen']) {
+    await page.evaluate(h => { location.hash = h; }, screen);
+    const tabs = page.locator(`#tab-${screen} [role=tab]`);
+    await tabs.first().waitFor();
+    assert.ok(await tabs.count() >= 4);
+    for (const tab of await tabs.all()) {
+      await tab.click();
+      await until('the tab is chosen', async () => await tab.getAttribute('aria-selected') === 'true');
+      await page.waitForTimeout(300);
+      const text = await page.locator(`#tab-${screen}`).innerText();
+      assert.ok(text.length > 150 && !/undefined|NaN|\[object/.test(text), `${await tab.innerText()}: ${text.slice(0, 200)}`);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${await tab.innerText()} is too wide`);
+    }
+  }
+  assert.deepEqual(page.wrong, []);
+}));
+
+test('an analyzer tab that gets no answer says so', () => withPage(DESKTOP, async (page) => {
+  await page.route('**/api/analyzer/devices', r => r.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"kapot"}' }));
+  await page.goto(`${BASE}/#analyzer`);
+  await page.locator('#an-tab-devices').click();
+  await until('the reason shows', async () => (await page.locator('main').innerText()).includes('kapot'));
+}));

@@ -229,6 +229,68 @@ final class Audit3191Tests: XCTestCase {
         XCTAssertFalse(UnifiedAPIRouter.validTime(frequency: "hourly", hour: 1, weekday: 1))
     }
 
+    // MARK: - The web page
+
+    func testOnlyTheEmptyPageIsOpenToAnUnknownDevice() {
+        func denied(_ method: String, _ path: String) -> Bool {
+            LibraryShareServer.authorize(method: method, path: path, header: "\(method) \(path) HTTP/1.1\r\nHost: example.com\r\n",
+                                         loopback: false, peerIP: "203.0.113.77") != nil
+        }
+        for path in ["/", "/style.css", "/js/app.js", "/css/base.css", "/icons/icon-192.png", "/fonts/a.woff2"] {
+            XCTAssertFalse(denied("GET", path), path)
+            XCTAssertTrue(denied("POST", path), path)
+        }
+        for path in ["/api/config", "/api/events", "/settings", "/events", "/library", "/jsx", "/api/js/app.js"] {
+            XCTAssertTrue(denied("GET", path), path)
+        }
+    }
+
+    func testOnlyFontsAreKeptForGood() {
+        func cache(_ path: String, _ type: String, _ status: String = "200 OK") -> String {
+            LibraryShareServer.cacheControl(requestHeader: "GET \(path) HTTP/1.1\r\n", ctype: type, status: status)
+        }
+        XCTAssertTrue(cache("/fonts/a.woff2", "font/woff2").contains("immutable"))
+        XCTAssertEqual(cache("/js/app.js", "application/javascript"), "private, no-cache")
+        XCTAssertEqual(cache("/fonts/gone.woff2", "font/woff2", "404 Not Found"), "private, no-cache")
+        XCTAssertEqual(cache("/settings", "application/json"), "no-store")
+    }
+
+    func testAnswersAreInTheLanguageOfThePage() {
+        XCTAssertEqual(ServerText.language(of: "GET / HTTP/1.1\r\nX-RoonSage-Lang: en\r\n"), false)
+        XCTAssertNil(ServerText.language(of: "GET / HTTP/1.1\r\n"))
+        ServerText.$requestDutch.withValue(false) {
+            XCTAssertEqual(RoonControlError.notConnected.localizedDescription, "Not connected to Roon.")
+        }
+        ServerText.$requestDutch.withValue(true) {
+            XCTAssertEqual(RoonControlError.notConnected.localizedDescription, "Geen verbinding met Roon.")
+        }
+    }
+
+    /// The page only wants to hear that something changed; the full snapshot goes out every 1.5 seconds.
+    func testAPageGetsChangesWithoutTheSnapshots() async throws {
+        actor Frames {
+            private(set) var events: [String] = []
+            func add(_ data: Data) { events.append(String(bytes: data.prefix(20), encoding: .utf8) ?? "") }
+        }
+        let hub = PlaybackEventHub(), frames = Frames()
+        let id = await hub.subscribe(zone: nil, nowOnly: true) { data in Task { await frames.add(data) } }
+        try await Task.sleep(for: .seconds(2))
+        await hub.unsubscribe(id)
+        let events = await frames.events
+        XCTAssertTrue(events.contains { $0.hasPrefix("event: roon_now") }, "\(events)")
+        XCTAssertFalse(events.contains { $0.hasPrefix("event: playback") }, "\(events)")
+    }
+
+    // MARK: - Sound scenes
+
+    func testFilmMusicIsNotAGroovyClassicalScene() {
+        XCTAssertEqual(UnifiedAPIRouter.sceneGenre(["Classical", "Stage & Screen"]), "Stage & Screen")
+        XCTAssertEqual(UnifiedAPIRouter.sceneGenre(["Classical"]), "Classical")
+        XCTAssertNil(UnifiedAPIRouter.sceneGenre([]))
+        XCTAssertEqual(UnifiedAPIRouter.sceneMood(energy: 0.5, genre: "Classical"), "Flowing")
+        XCTAssertEqual(UnifiedAPIRouter.sceneMood(energy: 0.5, genre: "Electronic"), "Groove")
+    }
+
     func testNewsIsSortedByDate() {
         let rss = UnifiedAPIRouter.feedDate("Tue, 29 Dec 2026 10:00:00 +0000")
         XCTAssertGreaterThan(rss, UnifiedAPIRouter.feedDate("2026-12-28T10:00:00Z"))

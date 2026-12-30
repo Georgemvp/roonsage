@@ -847,10 +847,11 @@ public final class LibraryShareServer: @unchecked Sendable {
                 return .response(status: denial.0, contentType: denial.2, headers: Self.securityHeaders(forContentType: denial.2), body: denial.1, headOnly: headOnly)
             }
             let zone = Self.queryValue("zone", in: req.target)
+            let nowOnly = Self.queryValue("only", in: req.target) == "now"
             var sseHdrs = Self.securityHeaders(forContentType: "text/event-stream")
             sseHdrs["Cache-Control"] = "no-store"
             return .sseStream(headers: sseHdrs) { send, _ in
-                let subID = await PlaybackEventHub.shared.subscribe(zone: zone) { frame in
+                let subID = await PlaybackEventHub.shared.subscribe(zone: zone, nowOnly: nowOnly) { frame in
                     send(frame)
                 }
                 // `LinuxHTTPServer` cancels this task when the client goes away.
@@ -875,9 +876,12 @@ public final class LibraryShareServer: @unchecked Sendable {
             let router = self.unifiedRouter
             let path = req.path
             let body = req.body
+            let dutch = ServerText.language(of: req.rawHeader)
             return .sseStream(headers: ["Cache-Control": "no-cache"]) { send, finish in
                 // Own task: a mix that is being made is finished even if the page is closed, as on macOS.
-                await Task { _ = await router.streamPOST(path: path, body: body) { chunk in send(chunk) } }.value
+                await ServerText.$requestDutch.withValue(dutch) {
+                    await Task { _ = await router.streamPOST(path: path, body: body) { chunk in send(chunk) } }.value
+                }
                 finish()
             }
         }
@@ -939,16 +943,20 @@ public final class LibraryShareServer: @unchecked Sendable {
                 payload = Data()
             }
         }
-        if Self.mustNotStore(req.rawHeader) {
-            hdrs["Cache-Control"] = "no-store"
-        } else if ctype.hasPrefix("image/"), status.hasPrefix("200") || status.hasPrefix("304") {
-            hdrs["Cache-Control"] = "private, max-age=604800"
-        } else {
-            hdrs["Cache-Control"] = "private, no-cache"
-        }
+        hdrs["Cache-Control"] = Self.cacheControl(requestHeader: req.rawHeader, ctype: ctype, status: status)
         return .response(status: status, contentType: ctype, headers: hdrs, body: payload, headOnly: headOnly)
     }
     #endif
+
+    static func cacheControl(requestHeader: String, ctype: String, status: String) -> String {
+        if mustNotStore(requestHeader) { return "no-store" }
+        guard status.hasPrefix("200") || status.hasPrefix("304") else { return "private, no-cache" }
+        // The file name of a font holds its hash, so its content never changes.
+        if ctype.hasPrefix("font/") { return "public, max-age=31536000, immutable" }
+        // An album's cover hardly ever changes; asking again for each of them makes a page slow.
+        if ctype.hasPrefix("image/") { return "private, max-age=604800" }
+        return "private, no-cache"
+    }
 
     private static func mustNotStore(_ requestHeader: String) -> Bool {
         let requestLine = requestHeader.split(separator: "\r\n").first.map(String.init) ?? ""
@@ -1111,6 +1119,7 @@ public final class LibraryShareServer: @unchecked Sendable {
             return
         }
         let zone = Self.queryValue("zone", in: target)
+        let nowOnly = Self.queryValue("only", in: target) == "now"
 
         var head = "HTTP/1.1 200 OK\r\n"
         head += "Content-Type: text/event-stream\r\n"
@@ -1121,7 +1130,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
 
         Task {
-            let id = await PlaybackEventHub.shared.subscribe(zone: zone) { frame in
+            let id = await PlaybackEventHub.shared.subscribe(zone: zone, nowOnly: nowOnly) { frame in
                 conn.send(content: frame, completion: .contentProcessed { err in
                     if err != nil { conn.cancel() }
                 })
@@ -1163,8 +1172,10 @@ public final class LibraryShareServer: @unchecked Sendable {
         conn.send(content: Data(head.utf8), completion: .contentProcessed { [weak self] err in
             guard let self, err == nil else { conn.cancel(); return }
             Task {
-                _ = await self.unifiedRouter.streamPOST(path: path, body: body) { chunk in
-                    conn.send(content: chunk, completion: .contentProcessed { _ in })
+                _ = await ServerText.$requestDutch.withValue(ServerText.language(of: header)) {
+                    await self.unifiedRouter.streamPOST(path: path, body: body) { chunk in
+                        conn.send(content: chunk, completion: .contentProcessed { _ in })
+                    }
                 }
                 conn.send(content: nil, isComplete: true, completion: .contentProcessed { _ in conn.cancel() })
             }
@@ -1227,14 +1238,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         // is what makes the ETag above useful. `private` keeps both out of shared
         // caches. `nosniff` stops a JSON body being re-interpreted as something
         // executable if a browser ever points at this server.
-        if Self.mustNotStore(requestHeader) {
-            header += "Cache-Control: no-store\r\n"
-        } else if ctype.hasPrefix("image/"), status.hasPrefix("200") || status.hasPrefix("304") {
-            // An album's cover hardly ever changes; asking again for each of them makes a page slow.
-            header += "Cache-Control: private, max-age=604800\r\n"
-        } else {
-            header += "Cache-Control: private, no-cache\r\n"
-        }
+        header += "Cache-Control: \(Self.cacheControl(requestHeader: requestHeader, ctype: ctype, status: status))\r\n"
         header += Self.securityHeaderLines(forContentType: ctype)
         header += extraHeaders
 
@@ -1409,6 +1413,12 @@ public final class LibraryShareServer: @unchecked Sendable {
         return method == "DELETE" && path.hasPrefix("/api/")
     }
 
+    /// The bundled web page itself: the same public code for everybody, without a byte of the library.
+    static func isAppShell(_ path: String) -> Bool {
+        ["/", "/style.css", "/themes.css", "/favicon.ico"].contains(path)
+            || ["/js/", "/css/", "/icons/", "/fonts/"].contains { path.hasPrefix($0) }
+    }
+
     /// The token gate, shared by `route` and the `/events` stream (which cannot go
     /// through `route` — it never returns a single body). Returns the response to
     /// send when the request must be rejected, or nil when it may proceed.
@@ -1458,6 +1468,8 @@ public final class LibraryShareServer: @unchecked Sendable {
         // disk pressure and host addresses, so it must NOT inherit the open
         // discovery probe's exemption.
         guard path != "/health", path != "/api/livez" else { return nil }
+        // A device that isn't paired yet has to be able to load the page on which it asks for access.
+        if readOnly, isAppShell(path) { return nil }
         // Every exemption below holds only for a caller that used a local address (see HostHeader).
         let local = HostHeader.isLocal(host: headerValue("Host", in: header), origin: headerValue("Origin", in: header))
         if local, loopback, !sensitive { return nil }
@@ -1564,13 +1576,16 @@ public final class LibraryShareServer: @unchecked Sendable {
         }
 
         // Unified /api/* router (MediaSage + MacStatus + Sonic/DJ + Analyzer)
-        if let apiResp = await unifiedRouter.handle(method: method, path: path, target: target, body: body) {
+        let apiResp = await ServerText.$requestDutch.withValue(ServerText.language(of: header)) {
+            await unifiedRouter.handle(method: method, path: path, target: target, body: body)
+        }
+        if let apiResp {
             return apiResp
         }
 
         // Static bundled Webapp (/, /style.css, /themes.css, /js/*, /icons/*, /fonts/*) — HEAD supported (`send()` omits body).
         if method == "GET" || method == "HEAD", let webRoot = unifiedRouter.bridge.webAppRootURL,
-           path == "/" || path == "/style.css" || path == "/themes.css" || path.hasPrefix("/js/") || path.hasPrefix("/icons/") || path.hasPrefix("/fonts/") || path == "/favicon.ico" {
+           Self.isAppShell(path) {
             if let asset = StaticFileServer.serve(requestPath: path, rootURL: webRoot) {
                 return (asset.status, asset.data, asset.contentType)
             }

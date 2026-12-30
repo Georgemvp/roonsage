@@ -1,7 +1,7 @@
 import { apiGet, apiPost, apiDelete } from './api.js';
 import { t } from './i18n.js';
 import { play, playAlbum } from './roon.js';
-import { show } from './mixes.js';
+import { show, sceneRail } from './mixes.js';
 import { initGalaxy, loadGalaxy } from './galaxy.js';
 import { openArtistModal, looksLikeMusicURL, resolveAndShowLink } from './artist.js';
 import { $, $$, esc, toast, busy, loading, empty, problem, plural, cover, albumKey, trackList, trackPicker, segments } from './ui.js';
@@ -15,7 +15,7 @@ export function initSearch() {
       <div class="ai-hero-top">
         <div>
           <h1 class="ai-hero-title">${esc(t('search.heading'))}</h1>
-          <div class="ai-context-strip"><span class="pill accent">✦ CLAP 512-dim Neural Audio</span></div>
+          <div class="ai-context-strip"><span class="pill accent">✦ ${esc(t('search.badge'))}</span></div>
         </div>
         <div id="z-mode"></div>
       </div>
@@ -71,7 +71,7 @@ export function initSearch() {
               <span class="muted mono" id="sm-count" style="font-size:12px"></span>
             </div>
             <div class="row" style="gap:8px">
-              <input id="sm-name" type="text" placeholder="${esc(t('smart.namePlaceholder'))}" style="width:190px">
+              <input id="sm-name" type="text" aria-label="${esc(t('smart.namePlaceholder'))}" placeholder="${esc(t('smart.namePlaceholder'))}" style="width:190px">
               <button type="button" class="btn" id="sm-save">${esc(t('smart.save'))}</button>
             </div>
           </div>
@@ -88,6 +88,14 @@ export function initSearch() {
     </div>
 
     <div data-mode="map" class="card" id="z-galaxy" hidden></div>
+    <div id="z-home">
+      <div id="z-past" hidden></div>
+      <div id="z-scenes-wrap" hidden>
+        <div class="section-head"><h2>${esc(t('scenes.title'))}</h2><small class="muted">${esc(t('scenes.sub'))}</small></div>
+        <div id="z-scenes" class="scene-rail"></div>
+      </div>
+      <button type="button" class="card z-map-card" id="z-to-map"><span class="z-stars" aria-hidden="true"></span><span><b>${esc(t('search.mapCard'))}</b><small class="muted">${esc(t('search.mapDesc'))}</small></span></button>
+    </div>
     <div id="z-recent" hidden></div>
     <div id="z-status"></div>
     <ol id="z-list"></ol>`;
@@ -113,6 +121,8 @@ export function initSearch() {
     $('#z-mode button[aria-pressed="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
     $('#z-recent').hidden = m !== 'name' || $('#z-q').value.trim().length > 1;
     clear();
+    $('#z-home').hidden = m !== 'sound';
+    if (m === 'sound') loadHome();
     if (m === 'name') { byName(); loadTopThemes(); }
     if (m === 'smart') { loadSavedSmart(); previewSmart(); }
     if (m === 'map') loadGalaxy();
@@ -134,6 +144,7 @@ export function initSearch() {
     const query = $('#z-sound').value.trim();
     if (!query) return;
     if (looksLikeMusicURL(query)) { busy($('[data-mode=sound] button.primary'), () => resolveAndShowLink(query)); return; }
+    remember(query);
     find($('[data-mode=sound] button.primary'),
       () => apiPost('/api/sonic/search', { query, limit: 30 }).then(d => d.tracks),
       { title: query, story: t('search.soundStory', { q: query }) });
@@ -166,6 +177,40 @@ export function initSearch() {
       { title: t('search.djTitle', { title: start.tracks()[0]?.title || '' }), story: t('search.djStory') });
   };
   initGalaxy($('#z-galaxy'));
+  $('#z-to-map').onclick = () => setMode('map');
+  $('#z-past').onclick = (e) => {
+    const b = e.target.closest('[data-past]');
+    if (b) searchSound(past()[Number(b.dataset.past)]);
+    else if (e.target.closest('[data-past-clear]')) { try { localStorage.removeItem(PAST); } catch (_) { /* ignore */ } drawPast(); }
+  };
+}
+
+// MARK: before the first search
+
+const PAST = 'roonsage_sound_searches';
+let scenesLoaded = false;
+
+function past() {
+  try { const list = JSON.parse(localStorage.getItem(PAST) || '[]'); return Array.isArray(list) ? list.filter(x => typeof x === 'string') : []; } catch (_) { return []; }
+}
+
+function remember(query) {
+  const list = [query, ...past().filter(q => q.toLowerCase() !== query.toLowerCase())].slice(0, 8);
+  try { localStorage.setItem(PAST, JSON.stringify(list)); } catch (_) { /* this visit only */ }
+}
+
+function drawPast() {
+  const list = past(), box = $('#z-past');
+  box.hidden = !list.length;
+  box.innerHTML = list.length ? `<div class="section-head"><h2>${esc(t('search.pastHeading'))}</h2><button type="button" class="btn sm ghost" data-past-clear>${esc(t('search.pastClear'))}</button></div>
+    <div class="chips">${list.map((q, i) => `<button type="button" class="chip" data-past="${i}">${esc(q)}</button>`).join('')}</div>` : '';
+}
+
+function loadHome() {
+  drawPast();
+  if (scenesLoaded) return;
+  scenesLoaded = true;
+  sceneRail($('#z-scenes-wrap'), $('#z-scenes'));
 }
 
 function clear() { turn += 1; $('#z-status').innerHTML = ''; $('#z-list').innerHTML = ''; }
@@ -232,6 +277,7 @@ function results(tracks, meta = {}) {
 
 function find(button, work, meta = {}) {
   clear();
+  $('#z-home').hidden = true;
   const mine = turn;
   $('#z-status').innerHTML = loading(t('search.searching'));
   busy(button, async () => {
@@ -378,6 +424,7 @@ export function searchTheme(theme) {
 export const loadSearch = () => {
   if (!recentLoaded) loadRecent();
   loadTopThemes();
+  if (!$('#z-home').hidden) loadHome();
   if (!$('[data-mode=map]', root).hidden) loadGalaxy();
 };
 

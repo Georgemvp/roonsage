@@ -195,9 +195,12 @@ async function fetchAll() {
   if (ov && !ov.__error) overview = ov;
   if (dev && !dev.__error) devices = dev;
   if (dg && !dg.__error) diag = dg;
+  tabError.devices = dev?.__error;
+  tabError.diagnostics = dg?.__error;
   if (activeSubTab === 'problems') {
     const un = await get('/api/analyzer/unreadable');
     if (un && !un.__error) unreadable = un.files || [];
+    tabError.problems = un?.__error;
   }
   if (ov?.__error && !overview) {
     $('#an-panel-pipeline', root).innerHTML = problem(ov.__error);
@@ -207,21 +210,26 @@ async function fetchAll() {
   scheduleNextPoll();
 }
 
+/// Why a tab has nothing to show, per tab. What was loaded before stays.
+const tabError = {};
+const waiting = (sub) => (tabError[sub] ? problem(tabError[sub]) : loading());
+
 async function fetchSubTabData(sub) {
   if (sub === 'problems') {
     try {
       const res = await apiGet('/api/analyzer/unreadable');
       unreadable = res.files || [];
-    } catch (_) { /* keep cached */ }
+      tabError.problems = null;
+    } catch (e) { tabError.problems = e; }
     renderProblems();
   } else if (sub === 'health') {
-    try { healthInbox = await apiGet('/api/analyzer/health-inbox'); } catch (_) {}
+    try { healthInbox = await apiGet('/api/analyzer/health-inbox'); tabError.health = null; } catch (e) { tabError.health = e; }
     renderHealth();
   } else if (sub === 'devices') {
-    try { devices = await apiGet('/api/analyzer/devices'); } catch (_) {}
+    try { devices = await apiGet('/api/analyzer/devices'); tabError.devices = null; } catch (e) { tabError.devices = e; }
     renderDevices();
   } else if (sub === 'diagnostics') {
-    try { diag = await apiGet('/api/analyzer/diagnostics'); } catch (_) {}
+    try { diag = await apiGet('/api/analyzer/diagnostics'); tabError.diagnostics = null; } catch (e) { tabError.diagnostics = e; }
     renderDiagnostics();
   }
 }
@@ -258,7 +266,10 @@ function updateHeaderAndBadges() {
   btn.classList.toggle('primary', !running);
 
   const parts = [];
-  if (overview.status) parts.push(overview.status);
+  // The server's own line is in the language of the Mac, so the steps are named here; standing still says nothing.
+  const steps = (overview.stages || []).filter(st => st.active).map(st => t(`an.stage.${st.id}`));
+  if (steps.length) parts.push(...steps);
+  else if (running && overview.status) parts.push(overview.status);
   if (overview.maintenance_status) parts.push(overview.maintenance_status);
   statusLine.textContent = parts.join(' · ');
 
@@ -324,7 +335,7 @@ function renderPipeline() {
   const cfg = overview.settings || {};
   const total = s.total || 0;
   const embedded = s.embedded || 0;
-  const overallPct = Math.round(pct(clap.ready ? (s.clap_v3 || embedded) : s.loudness, total));
+  const overallPct = Math.round(pct(clap.ready ? embedded : s.loudness, total));
   const ringText = t('an.ringLabel', { pct: overallPct });
   const folderVal = pendingFolderEdit !== null ? pendingFolderEdit : (overview.music_path || '');
 
@@ -368,7 +379,7 @@ function renderPipeline() {
       ? st.detail
       : (st.id === 'lyrics'
         ? t('an.stageDesc.lyrics', { n: num(st.found || 0) })
-        : t(`an.stageDesc.${st.id}`));
+        : t(`an.stageDesc.${st.id}`) + (st.newest && st.newest < st.done ? ` ${t('an.newestModel', { n: num(st.newest) })}` : ''));
     const autoControl = st.auto_key
       ? `<label class="an-stage-auto"><input type="checkbox" data-setting="${esc(st.auto_key)}" ${st.auto_enabled ? 'checked' : ''}><span>${esc(t('an.auto'))}</span></label>`
       : '';
@@ -433,7 +444,7 @@ function renderPipeline() {
       </div>
       <div class="kpis an-kpis">
         <div class="kpi"><span class="kpi-label">${esc(t('an.kpiTotal'))}</span><span class="kpi-val">${esc(num(total))}</span><span class="kpi-sub">${esc(fmtBytes(s.database_size_bytes))}</span></div>
-        <div class="kpi ${clap.ready ? 'ok' : 'warn'}"><span class="kpi-label">${esc(t('an.kpiEmbeddings'))}</span><span class="kpi-val">${esc(num(s.clap_v3 || embedded))}</span><span class="kpi-sub">${esc(t('an.kpiOfTotal', { n: num(total) }))}</span></div>
+        <div class="kpi ${clap.ready ? 'ok' : 'warn'}"><span class="kpi-label">${esc(t('an.kpiEmbeddings'))}</span><span class="kpi-val">${esc(num(embedded))}</span><span class="kpi-sub">${esc(t('an.kpiOfTotal', { n: num(total) }))}${s.clap_v3 && s.clap_v3 < embedded ? ` · ${esc(t('an.newestModel', { n: num(s.clap_v3) }))}` : ''}</span></div>
         <div class="kpi"><span class="kpi-label">${esc(t('an.kpiTags'))}</span><span class="kpi-val">${esc(num(s.clap_tagged || s.tagged || 0))}</span><span class="kpi-sub">${esc(t('an.kpiLoudness', { n: num(s.loudness || 0) }))}</span></div>
         <div class="kpi ${(s.unreadable_count || 0) > 0 ? 'warn' : 'ok'}"><span class="kpi-label">${esc(t('an.kpiProblems'))}</span><span class="kpi-val">${esc(num(s.unreadable_count || 0))}</span><span class="kpi-sub">${esc(num(overview.memory_mb || 0))} MB RAM</span></div>
       </div>
@@ -639,6 +650,7 @@ function downloadReplacements() {
 
 function renderProblems() {
   const panel = $('#an-panel-problems', root);
+  if (!unreadable.length && tabError.problems) { panel.innerHTML = waiting('problems'); return; }
   const q = problemFilter.trim().toLowerCase();
   const list = q
     ? unreadable.filter(f => `${f.path || ''} ${reasonOf(f)}`.toLowerCase().includes(q))
@@ -722,7 +734,7 @@ function renderProblems() {
 function renderHealth() {
   const panel = $('#an-panel-health', root);
   if (!panel) return;
-  if (!healthInbox) { panel.innerHTML = loading(); return; }
+  if (!healthInbox) { panel.innerHTML = waiting('health'); return; }
   const score = Number(healthInbox.score ?? 100);
   const findings = healthInbox.findings || [];
   const safeActions = [...new Set(findings.filter(f => f.safe && f.fix_action).map(f => f.fix_action))];
@@ -774,7 +786,7 @@ function renderHealth() {
 
 function renderDevices() {
   const panel = $('#an-panel-devices', root);
-  if (!devices) { panel.innerHTML = loading(); return; }
+  if (!devices) { panel.innerHTML = waiting('devices'); return; }
   const addrs = devices.local_addresses?.length ? devices.local_addresses : [location.hostname || '127.0.0.1'];
   const fPort = devices.feature_port || 5766;
   const sPort = devices.share_port || 5767;
@@ -904,7 +916,8 @@ function renderDevices() {
 
 function renderDiagnostics() {
   const panel = $('#an-panel-diagnostics', root);
-  if (!diag || diag.status === 'unavailable') {
+  if (!diag) { panel.innerHTML = waiting('diagnostics'); return; }
+  if (diag.status === 'unavailable') {
     panel.innerHTML = `<div class="card"><p class="empty">${esc(t('an.unavailable'))}</p></div>`;
     return;
   }

@@ -12,13 +12,15 @@ public enum RoonControlError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .notConnected: "Geen verbinding met Roon."
-        case .unknownZone: "Deze Roon-zone is er niet (meer)."
-        case .noVolume: "Het volume van deze zone is niet te regelen."
-        case .unknownAction(let what): "Onbekende opdracht: \(what)."
-        case .unknownPlaylist(let name): "Roon kent de playlist '\(name)' nog niet. Een nieuwe playlist staat er na ongeveer een halve minuut."
-        case .notInLibrary(let what): "'\(what)' staat niet in je bibliotheek."
-        case .failed(let why): "Roon voerde de opdracht niet uit: \(why)"
+        case .notConnected: ServerText.say("Geen verbinding met Roon.", "Not connected to Roon.")
+        case .unknownZone: ServerText.say("Deze Roon-zone is er niet (meer).", "This Roon zone is not there (any more).")
+        case .noVolume: ServerText.say("Het volume van deze zone is niet te regelen.", "The volume of this zone can't be set.")
+        case .unknownAction(let what): ServerText.say("Onbekende opdracht: \(what).", "Unknown command: \(what).")
+        case .unknownPlaylist(let name):
+            ServerText.say("Roon kent de playlist '\(name)' nog niet. Een nieuwe playlist staat er na ongeveer een halve minuut.",
+                           "Roon does not know the playlist '\(name)' yet. A new playlist shows up after about half a minute.")
+        case .notInLibrary(let what): ServerText.say("'\(what)' staat niet in je bibliotheek.", "'\(what)' is not in your library.")
+        case .failed(let why): ServerText.say("Roon voerde de opdracht niet uit: \(why)", "Roon did not carry out the command: \(why)")
         }
     }
 }
@@ -105,7 +107,7 @@ extension RoonClient {
         let load = beginQueueLoad(zoneID: zoneID)
         let start = await startFirst(tracks, load: load, browse: browse)
         switch start {
-        case .none: throw RoonControlError.failed("'\(first.title)' is niet gevonden in Roon.")
+        case .none: throw RoonControlError.failed(ServerText.say("'\(first.title)' is niet gevonden in Roon.", "'\(first.title)' was not found in Roon."))
         case .superseded: return
         case .started(let rest, let failed): queueRest(rest, failed: failed, of: tracks.count, load: load, browse: browse)
         }

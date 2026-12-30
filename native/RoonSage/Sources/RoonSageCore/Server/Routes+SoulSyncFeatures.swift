@@ -34,6 +34,7 @@ extension UnifiedAPIRouter {
                 }
                 do {
                     let rec = try await database.addTasteExclusion(kind: kind, value: value, label: label)
+                    await forgetListens()
                     return Self.encodableResponse(rec, status: "201 Created")
                 } catch {
                     return Self.errorResponse("500 Internal Server Error", error.localizedDescription)
@@ -43,7 +44,10 @@ extension UnifiedAPIRouter {
         if method == "DELETE", path.hasPrefix("/api/taste/exclusions/") {
             let rawID = String(path.dropFirst("/api/taste/exclusions/".count))
             let id = rawID.removingPercentEncoding ?? rawID
-            return await Self.deleted(["id": id]) { try await database.deleteTasteExclusion(id: id) }
+            return await Self.deleted(["id": id]) {
+                try await database.deleteTasteExclusion(id: id)
+                await forgetListens()
+            }
         }
 
         // 2. Artist Personal Profile ("Jij & deze artiest") & AI Portrait
@@ -51,7 +55,7 @@ extension UnifiedAPIRouter {
             let name = (query["name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { return Self.errorResponse("400 Bad Request", "name required") }
             let dutch = Self.resolveDutch(query)
-            var profile = await database.artistPersonalProfile(name: name)
+            var profile = await artistProfile(name)
             if var enr = profile["enrichment"] as? [String: Any] {
                 if dutch, let country = enr["country"] as? String, !country.isEmpty {
                     enr["country"] = EnrichedFactBundle.translatePlace(country, dutch: true)
@@ -76,7 +80,7 @@ extension UnifiedAPIRouter {
             guard !name.isEmpty else { return Self.errorResponse("400 Bad Request", "name required") }
             let dutch = Self.resolveDutch(query)
             let refresh = query["refresh"] == "1" || query["refresh"] == "true"
-            let profile = await database.artistPersonalProfile(name: name)
+            let profile = await artistProfile(name)
             let enr = profile["enrichment"] as? [String: Any] ?? [:]
             let topTracks = (profile["top_tracks"] as? [[String: Any]] ?? []).compactMap { $0["title"] as? String }
             let themes = (profile["lyric_themes"] as? [[String: Any]] ?? []).compactMap { $0["theme"] as? String }
@@ -204,7 +208,10 @@ extension UnifiedAPIRouter {
         }
         if method == "GET", path == "/api/lyric-themes/top" {
             let limit = min(40, max(1, Int(query["limit"] ?? "18") ?? 18))
-            let top = await database.topLyricThemes(limit: limit)
+            let db = database
+            let top = await cache.value("lyric-themes", seconds: 900, stale: 86_400) {
+                await db.topLyricThemes(limit: 40).map { ThemeCount(theme: $0.theme, count: $0.count) }
+            }.prefix(limit)
             let counts = await database.lyricThemeCounts()
             return Self.jsonResponse([
                 "themes": top.map { ["theme": $0.theme, "count": $0.count] as [String: Any] },
@@ -256,14 +263,14 @@ extension UnifiedAPIRouter {
         if method == "GET", path == "/api/year-in-review" {
             let curYear = Calendar(identifier: .gregorian).component(.year, from: Date())
             let year = query["year"].flatMap(Int.init) ?? curYear
-            return Self.jsonResponse(await database.yearInReviewWeb(year: year))
+            return Self.jsonResponse(await yearReview(year))
         }
         if method == "GET", path == "/api/year-in-review/story" {
             let curYear = Calendar(identifier: .gregorian).component(.year, from: Date())
             let year = query["year"].flatMap(Int.init) ?? curYear
             let dutch = Self.resolveDutch(query)
             let refresh = query["refresh"] == "1" || query["refresh"] == "true"
-            let review = await database.yearInReviewWeb(year: year)
+            let review = await yearReview(year)
             let totalPlays = review["total_plays"] as? Int ?? 0
             guard totalPlays > 0 else { return Self.jsonResponse(["available": false]) }
             let biggestDay: (date: String, count: Int)? = (review["biggest_day"] as? [String: Any]).flatMap { d in
@@ -419,6 +426,7 @@ extension UnifiedAPIRouter {
             }
             do {
                 let inserted = try await database.importListens(source: source, includeInStats: includeInStats, plays: plays)
+                await forgetListens()
                 return Self.jsonResponse(["ok": true, "source": source, "received": plays.count, "inserted": inserted])
             } catch {
                 return Self.errorResponse("500 Internal Server Error", error.localizedDescription)
@@ -427,7 +435,9 @@ extension UnifiedAPIRouter {
         if method == "DELETE", path.hasPrefix("/api/history/import/") {
             let src = String(path.dropFirst("/api/history/import/".count))
             do {
-                return Self.jsonResponse(["deleted": try await database.deleteImportedListens(source: src), "source": src])
+                let deleted = try await database.deleteImportedListens(source: src)
+                await forgetListens()
+                return Self.jsonResponse(["deleted": deleted, "source": src])
             } catch { return Self.errorResponse("500 Internal Server Error", error.localizedDescription) }
         }
 
@@ -659,6 +669,21 @@ extension UnifiedAPIRouter {
 
     /// A mood and a genre with all its songs, one version of each. The card shows its best-known songs; every mix is
     /// drawn from the whole of it.
+    struct ThemeCount: Sendable { let theme: String; let count: Int }
+
+    /// Where a track with several genres belongs. Film music is also tagged Classical, but nobody looks for it there.
+    static func sceneGenre(_ genres: Set<String>) -> String? {
+        genres.contains("Stage & Screen") ? "Stage & Screen" : genres.sorted().first
+    }
+
+    /// Orchestral music has no groove; a title made from that word promises a dance.
+    static func sceneMood(energy: Double, genre: String) -> String {
+        let orchestral = ["Classical", "Stage & Screen", "New Age", "Avant-Garde"].contains(genre)
+        if energy < 0.38 { return orchestral ? "Quiet" : "Chill" }
+        if energy > 0.70 { return orchestral ? "Dramatic" : "High-Energy" }
+        return orchestral ? "Flowing" : "Groove"
+    }
+
     struct SonicScene: Sendable {
         let id: String
         let title: String
@@ -672,7 +697,7 @@ extension UnifiedAPIRouter {
 
     private func sonicScenes() async -> [SonicScene] {
         let db = database
-        return await cache.value("sonic_scenes_v3", seconds: 1800, stale: 86_400) { await Self.buildSonicScenes(database: db) }
+        return await cache.value("sonic_scenes_v4", seconds: 1800, stale: 86_400) { await Self.buildSonicScenes(database: db) }
     }
 
     static func buildSonicScenes(database: DatabaseManager) async -> [SonicScene] {
@@ -683,29 +708,34 @@ extension UnifiedAPIRouter {
         let skipHoliday = HolidayFilter.isEnabled && !HolidayFilter.isInSeason()
         var buckets: [String: [UnifiedTrackMeta]] = [:]
         for t in all {
-            let genres = genresByID[t.id]?.sorted() ?? []
-            guard let primary = genres.first, !primary.isEmpty else { continue }
-            if skipHoliday, HolidayFilter.looksLikeHoliday(title: t.title, album: t.album, genres: genres) { continue }
-            let e = t.energy ?? 0.5
-            let mood = e < 0.38 ? "Chill" : (e > 0.70 ? "High-Energy" : "Groove")
-            buckets["\(mood) \(primary)", default: []].append(t)
+            let genres = genresByID[t.id] ?? []
+            guard let primary = sceneGenre(genres), !primary.isEmpty else { continue }
+            if skipHoliday, HolidayFilter.looksLikeHoliday(title: t.title, album: t.album, genres: genres.sorted()) { continue }
+            buckets["\(sceneMood(energy: t.energy ?? 0.5, genre: primary)) \(primary)", default: []].append(t)
         }
         var noScores: [String: Double] = [:]
         let songs = buckets.mapValues { VarietyEngine.bestVersions(pool: $0, scores: &noScores).kept }
         let chosen = songs.filter { $0.value.count >= 12 }
             .sorted { ($0.value.count, $1.key) > ($1.value.count, $0.key) }.prefix(8)
+        var usedArt = Set<String>()
         return chosen.map { key, tracks in
             let sample = Array(tracks.sorted { ($0.popularity ?? 0) > ($1.popularity ?? 0) }.prefix(25))
-            let primary = genresByID[sample[0].id]?.sorted().first ?? "Music"
+            let primary = genresByID[sample[0].id].flatMap(sceneGenre) ?? "Music"
             let avgE = sample.compactMap(\.energy).reduce(0, +) / Double(sample.count)
             let avgB = sample.compactMap(\.bpm).reduce(0, +) / Double(sample.count)
             let moodLabel = avgE < 0.38 ? "Late-Night" : (avgE > 0.70 ? "Peak-Time" : "Warm")
             var artKeys: [String] = []
             var sampleArtists: [String] = []
             var seenArtists = Set<String>()
+            var artArtists = Set<String>()
             for t in sample {
-                if let ak = t.albumKey, !ak.isEmpty, !artKeys.contains(ak), artKeys.count < 4 { artKeys.append(ak) }
                 let artist = TrackIdentity.primaryArtist(t.artist)
+                // Four different artists, and no cover that another scene already shows.
+                if let ak = t.albumKey, !ak.isEmpty, artKeys.count < 4, !usedArt.contains(ak),
+                   artArtists.insert(artist.lowercased()).inserted {
+                    artKeys.append(ak)
+                    usedArt.insert(ak)
+                }
                 if !artist.isEmpty, seenArtists.insert(artist.lowercased()).inserted, sampleArtists.count < 6 {
                     sampleArtists.append(artist)
                 }

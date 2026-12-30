@@ -795,6 +795,11 @@ final class AnalyzerModel {
         if !isPausedAll { status = String(format: LS("analyzer.status.walkDone"), ok, failed, stats.total) }
     }
 
+    /// A finished step takes its own line away; without this "Computing CLAP tags…" stood there for days.
+    private func clearStatus(_ key: String.LocalizationValue) {
+        if status == LS(key) { status = "" }
+    }
+
     func startTag() {
         guard let store, !isTagging, stats.total > 0 else { return }
         Task { await runTagStage(store: store) }
@@ -820,6 +825,7 @@ final class AnalyzerModel {
         }.value
         tagger = nil
         isTagging = false
+        clearStatus("analyzer.status.tagging")
         refresh()
     }
 
@@ -850,6 +856,7 @@ final class AnalyzerModel {
         }.value
         loudnessBackfill = nil
         isLoudnessBackfilling = false
+        clearStatus("analyzer.status.loudness")
         refresh()
     }
 
@@ -867,6 +874,7 @@ final class AnalyzerModel {
         }.value
         keyBackfill = nil
         isKeyBackfilling = false
+        clearStatus("analyzer.status.keys")
         if attempted > 0 {
             Log.info("Key re-estimated for \(attempted) tracks (\(KeyAnalyzer.model)).", category: .audio)
             refresh()
@@ -894,6 +902,7 @@ final class AnalyzerModel {
         }.value
         identityBackfill = nil
         isIdentityBackfilling = false
+        clearStatus("analyzer.status.identity")
         refresh()
     }
 
@@ -918,6 +927,7 @@ final class AnalyzerModel {
         }.value
         lyricsBackfill = nil
         isLyricsBackfilling = false
+        clearStatus("analyzer.status.lyrics")
         refresh()
     }
 
@@ -940,6 +950,7 @@ final class AnalyzerModel {
             if missArousal > 0 { _ = await w.refreshAttributes(missingKey: "arousal") }
         }.value
         isBackfilling = false
+        clearStatus("analyzer.status.attributes")
         refresh()
     }
 
@@ -1856,7 +1867,8 @@ final class AnalyzerModel {
                 "failed": isAnalyzing ? (analyze?.failed ?? 0) : 0,
             ],
             [
-                "id": "embeddings", "done": stats.clapV3, "total": stats.total,
+                // Rows on the older model are files that are gone or have a twin, not work that is waiting.
+                "id": "embeddings", "done": stats.embedded, "newest": stats.clapV3, "total": stats.total,
                 "active": isAnalyzing && clapReady, "runnable": false, "disabled": !clapReady,
             ],
             [

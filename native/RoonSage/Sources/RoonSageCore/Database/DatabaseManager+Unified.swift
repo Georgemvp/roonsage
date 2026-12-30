@@ -195,10 +195,12 @@ extension DatabaseManager {
 
     public func albumTracks(artist: String, album: String) async -> [UnifiedTrackMeta] {
         (try? await pool.read { db in
-            try Row.fetchAll(db, sql: Self.trackMetaSelect + """
-                 WHERE LOWER(t.album) = LOWER(?) AND (LOWER(t.artist) = LOWER(?) OR ? = '')
+            // Only a plain comparison on the artist can use its index.
+            let byArtist = artist.isEmpty ? "" : " AND LOWER(t.artist) = LOWER(?)"
+            return try Row.fetchAll(db, sql: Self.trackMetaSelect + """
+                 WHERE LOWER(t.album) = LOWER(?)\(byArtist)
                 ORDER BY t.id LIKE 'plex::%' DESC, t.rowid
-                """, arguments: [album, artist, artist]).map(Self.trackMeta)
+                """, arguments: artist.isEmpty ? [album] : [album, artist]).map(Self.trackMeta)
         }) ?? []
     }
 

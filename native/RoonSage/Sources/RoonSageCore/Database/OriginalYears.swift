@@ -201,11 +201,19 @@ public enum ListeningRoomJobs {
 
     /// A job keeps the last interval it was given, so the long one has to be named again when the work is done.
     public static func register() {
+        // The database opens a while after the start; after that nobody has to wait for the star map.
+        Task(priority: .utility) {
+            for _ in 0..<15 {
+                try? await Task.sleep(for: .seconds(20))
+                if let (_, router) = await current() { await router.galaxyColumns(); return }
+            }
+        }
         Task {
             await TaskScheduler.shared.register(name: "sound-map", title: "Klankkaart bijwerken", interval: 6 * 3600, initialDelay: 600) {
                 guard let (db, router) = await current() else { return .skipped }
                 guard await router.soundMap.refreshIfStale(db) > 0 else { return .skipped }
                 await router.cache.forget("galaxy")
+                await router.galaxyColumns()
                 return .completed
             }
             await TaskScheduler.shared.register(name: "original-years", title: "Echte jaartallen zoeken", interval: 24 * 3600, initialDelay: 900) {

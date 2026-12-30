@@ -215,7 +215,7 @@ extension UnifiedAPIRouter {
         } else {
             tracks = await albumOrTrack(d)
         }
-        guard !tracks.isEmpty else { return Self.errorResponse("404 Not Found", "Kies wat er moet spelen.") }
+        guard !tracks.isEmpty else { return Self.errorResponse("404 Not Found", ServerText.say("Kies wat er moet spelen.", "Choose what to play.")) }
         let playable = tracks.filter { t in
             audioPath(track: t, rawID: t.id).map { FileManager.default.fileExists(atPath: $0) } ?? false
         }
@@ -295,7 +295,7 @@ extension UnifiedAPIRouter {
             if path == "/api/roon" {
                 return Self.jsonResponse([
                     "enabled": true, "status": connected ? "connected" : "disconnected",
-                    "error": NSNull(), "hint": connected ? NSNull() : "Geen verbinding met Roon." as Any,
+                    "error": NSNull(), "hint": connected ? NSNull() : ServerText.say("Geen verbinding met Roon.", "Not connected to Roon.") as Any,
                     "zones": zones.sorted { $0.displayName.lowercased() < $1.displayName.lowercased() }.map { z in
                         [
                             "id": z.id, "zone_id": z.id, "name": z.displayName, "display_name": z.displayName,
@@ -356,7 +356,7 @@ extension UnifiedAPIRouter {
         guard method == "POST" else { return nil }
         let d = Self.parseJSONBody(body)
         guard let zoneID = d["zone_id"] as? String, !zoneID.isEmpty else {
-            return Self.errorResponse("400 Bad Request", "Kies een Roon-zone.")
+            return Self.errorResponse("400 Bad Request", ServerText.say("Kies een Roon-zone.", "Choose a Roon zone."))
         }
         var log: [String: Any] = ["zone_id": zoneID, "command": String(path.dropFirst("/api/roon/".count))]
         do {
@@ -380,7 +380,7 @@ extension UnifiedAPIRouter {
                     if shuffle { tracks.shuffle() }
                     try await RoonClient.shared.playInZone(tracks.map(Self.roonRecord), zoneID: zoneID)
                 } else {
-                    guard !title.isEmpty else { return Self.errorResponse("400 Bad Request", "Kies wat er moet spelen.") }
+                    guard !title.isEmpty else { return Self.errorResponse("400 Bad Request", ServerText.say("Kies wat er moet spelen.", "Choose what to play.")) }
                     try await RoonClient.shared.playRoonPlaylist(title, zoneID: zoneID, shuffle: shuffle)
                 }
                 answer["playing"] = title
@@ -392,7 +392,7 @@ extension UnifiedAPIRouter {
             case "/api/roon/seek":
                 let how = d["how"] as? String ?? "absolute"
                 guard let rawSeconds = (d["seconds"] as? NSNumber)?.doubleValue, rawSeconds.isFinite else {
-                    return Self.errorResponse("400 Bad Request", "Ongeldige positie.")
+                    return Self.errorResponse("400 Bad Request", ServerText.say("Ongeldige positie.", "Not a valid position."))
                 }
                 log["how"] = how
                 log["seconds"] = rawSeconds

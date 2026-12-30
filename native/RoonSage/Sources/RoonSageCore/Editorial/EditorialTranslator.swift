@@ -285,7 +285,7 @@ public actor EditorialTranslator {
         await cachedCodable(
             CuratedSceneCopy.self,
             entityType: "ai_scene",
-            entityKey: "\(sceneID)|\(bpm)",
+            entityKey: "v2|\(sceneID)|\(bpm)",
             kind: dutch ? "nl" : "en",
             maxAgeDays: 30,
             database: database
@@ -313,7 +313,7 @@ public actor EditorialTranslator {
             await saveCodable(
                 generated,
                 entityType: "ai_scene",
-                entityKey: "\(input.id)|\(input.bpm)",
+                entityKey: "v2|\(input.id)|\(input.bpm)",
                 kind: lang,
                 source: generated.source,
                 database: database
@@ -456,11 +456,11 @@ public actor EditorialTranslator {
         if #available(macOS 26.0, iOS 26.0, *) {
             guard case .available = SystemLanguageModel.default.availability else { return nil }
             let instructions = dutch
-                ? "Je bent een Nederlandse muziekcurator. Bedenk een sfeervolle, korte playlisttitel (2–4 woorden, geen aanhalingstekens) en één prikkelende Nederlandse zin (max 15 woorden) die past bij het genre, tempo en de artiesten. Verzin geen feiten of jaartallen."
-                : "You are a music curator. Invent an evocative, concise playlist title (2–4 words, no quotes) and one crisp tagline sentence (max 15 words) matching the genre, tempo, and artists. Do not invent facts or years."
+                ? "Je bent een Nederlandse muziekcurator. Bedenk een sfeervolle, korte playlisttitel in het Nederlands (2–4 woorden, geen aanhalingstekens, geen Engels) en één gewone Nederlandse zin (max 15 woorden) die past bij het genre, tempo en de artiesten. Schrijf bij klassieke muziek en filmmuziek nooit over dansen, feesten of beats. Verzin geen feiten of jaartallen."
+                : "You are a music curator. Invent an evocative, concise playlist title (2–4 words, no quotes) and one crisp tagline sentence (max 15 words) matching the genre, tempo, and artists. For classical and film music never mention dancing, parties or beats. Do not invent facts or years."
             let prompt = """
                 Scene key: \(input.id)
-                Genre: \(input.primaryGenre)
+                Genre: \(input.primaryGenre == "Stage & Screen" ? "Film and TV scores, musicals" : input.primaryGenre)
                 Average BPM: \(input.bpm)
                 Energy (0-1): \(String(format: "%.2f", input.energy))
                 Track count: \(input.trackCount)

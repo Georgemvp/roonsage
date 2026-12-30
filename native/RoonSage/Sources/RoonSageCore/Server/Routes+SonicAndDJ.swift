@@ -44,7 +44,7 @@ extension UnifiedAPIRouter {
             }
             let idx = matrix.indexByKey()
             guard plusIDs.contains(where: { idx[$0] != nil }) else {
-                return Self.errorResponse("400 Bad Request", "Kies minstens één nummer dat al op klank is geanalyseerd.")
+                return Self.errorResponse("400 Bad Request", ServerText.say("Kies minstens één nummer dat al op klank is geanalyseerd.", "Choose at least one track that has been analysed."))
             }
             var acc = [Float](repeating: 0, count: matrix.dim)
             for id in plusIDs {
@@ -105,7 +105,7 @@ extension UnifiedAPIRouter {
             guard !rows.isEmpty else { return Self.jsonResponse(["tracks": []]) }
             let seed = seedID.flatMap { sid in known.first { $0.id == sid } }
             if seedID != nil, seed == nil {
-                return Self.errorResponse("400 Bad Request", "Van dit nummer zijn tempo en toonsoort nog niet bekend.")
+                return Self.errorResponse("400 Bad Request", ServerText.say("Van dit nummer zijn tempo en toonsoort nog niet bekend.", "The tempo and key of this track are not known yet."))
             }
             let start = seed ?? rows.randomElement()!
             // Mixing well is not enough: the next track also has to sound like it belongs, and be somebody else's.
@@ -157,7 +157,7 @@ extension UnifiedAPIRouter {
         // MediaSage fetched the analyses over HTTP; here they are in the same database.
         if method == "POST", path == "/api/audio/import" {
             await cache.forget()
-            return Self.jsonResponse(["started": false, "ok": true, "detail": "Analyses staan al in dezelfde bibliotheek."])
+            return Self.jsonResponse(["started": false, "ok": true, "detail": ServerText.say("Analyses staan al in dezelfde bibliotheek.", "The analyses are already in the same library.")])
         }
 
         // Analyzer status, diagnostics, progress, unreadable, pause/resume, calibration & Plex mood sync

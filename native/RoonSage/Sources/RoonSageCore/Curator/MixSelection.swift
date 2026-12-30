@@ -19,7 +19,7 @@ public enum MixError: LocalizedError, Equatable {
     case noPlaylistDestination
 
     public var errorDescription: String? {
-        let dutch = SmartMixGenerator.isDutch
+        let dutch = ServerText.dutch
         switch self {
         case .aiNotConfigured:
             return dutch

@@ -458,12 +458,12 @@ public final class UnifiedAPIRouter: Sendable {
                 sendChunk(Self.formatSSE(event: "error", data: ["message": "start_key and end_key are required"]))
                 return true
             }
-            sendChunk(Self.formatSSE(event: "progress", data: ["step": "fetching", "message": "Bibliotheek en klankvectoren laden..."]))
+            sendChunk(Self.formatSSE(event: "progress", data: ["step": "fetching", "message": ServerText.say("Bibliotheek laden…", "Loading your library…")]))
             let all = await database.unifiedTrackRows()
             let ends = all.filter { $0.id == startKey || $0.id == endKey }
             let pool = MixSelection.playable(all).filter { $0.id != startKey && $0.id != endKey } + ends
             guard let matrix = await database.embeddingsMatrix() else {
-                sendChunk(Self.formatSSE(event: "error", data: ["message": "Geen klankvectoren beschikbaar."]))
+                sendChunk(Self.formatSSE(event: "error", data: ["message": ServerText.say("Er zijn nog geen geanalyseerde nummers.", "There are no analysed tracks yet.")]))
                 return true
             }
             let (bonuses, _) = await tasteModel.bonuses(database: database)
@@ -473,9 +473,10 @@ public final class UnifiedAPIRouter: Sendable {
                     startID: startKey, endID: endKey, count: max(3, min(80, count)),
                     pool: pool, matrix: matrix, tasteBonus: bonuses, banned: banned
                 )
-                let isDutch = SmartMixGenerator.isDutch
+                let isDutch = ServerText.dutch
                 let reasons = JourneyEngine.stepReasons(tracks: pathTracks, dutch: isDutch)
-                let title = "Van \(pathTracks.first?.title ?? "") naar \(pathTracks.last?.title ?? "")"
+                let from = pathTracks.first?.title ?? "", to = pathTracks.last?.title ?? ""
+                let title = isDutch ? "Van \(from) naar \(to)" : "From \(from) to \(to)"
                 let narrative = isDutch
                     ? "Een muzikale reis door de klankruimte in \(pathTracks.count) stappen."
                     : "A musical journey through sound space in \(pathTracks.count) steps."

@@ -1,4 +1,4 @@
-import { t } from './i18n.js';
+import { t, lang } from './i18n.js';
 
 const TOKEN_KEY = 'roonsage_token';
 
@@ -17,18 +17,20 @@ function token() {
 }
 
 export function authHeaders(extra = {}) {
-  return token() ? { ...extra, 'X-RoonSage-Token': token() } : extra;
+  const headers = { ...extra, 'X-RoonSage-Lang': lang() };
+  return token() ? { ...headers, 'X-RoonSage-Token': token() } : headers;
 }
 
-let asked = null;
+let asked = null, declined = false;
 
-/// Several requests start at once; only one of them may ask.
-export function askForToken() {
-  asked ??= Promise.resolve().then(() => {
-    const typed = (window.prompt(t('api.tokenPrompt')) || '').trim();
-    if (typed) { try { localStorage.setItem(TOKEN_KEY, typed); } catch (_) { return false; } }
-    return Boolean(typed);
-  }).finally(() => setTimeout(() => { asked = null; }, 1500));
+/// Several requests start at once; only one of them may ask. After "not now" only something the listener does asks again.
+function askForAccess(byListener) {
+  if (declined && !byListener) return Promise.resolve(false);
+  asked ??= import('./pair.js').then(m => m.pairDevice()).then((key) => {
+    declined = !key;
+    if (key) { try { localStorage.setItem(TOKEN_KEY, key); } catch (_) { return false; } }
+    return Boolean(key);
+  }).finally(() => { asked = null; });
   return asked;
 }
 
@@ -49,7 +51,7 @@ export async function send(path, options) {
     throw new Error(t('api.unreachable'));
   });
   let res = await attempt();
-  if (res.status === 401 && await askForToken()) res = await attempt();
+  if (res.status === 401 && await askForAccess((options.method || 'GET') !== 'GET')) res = await attempt();
   if (!res.ok) throw new Error(await errorText(res));
   return res;
 }

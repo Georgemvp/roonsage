@@ -101,3 +101,6 @@ temp/
 data/.fuse_hidden*
 .archive/
 specs/
+
+# Browser tests of the web page
+native/webtests/node_modules/

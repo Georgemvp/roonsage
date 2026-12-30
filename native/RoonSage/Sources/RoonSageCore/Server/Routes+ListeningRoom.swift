@@ -76,8 +76,10 @@ extension UnifiedAPIRouter {
 
         if method == "GET", path == "/api/enrichment/status" {
             let snap = await LibraryEnricherStatus.shared.snapshot()
-            let overview = await database.enrichmentOverview()
-            let themeCounts = await database.lyricThemeCounts()
+            let db = database
+            // The settings page asks every five seconds; counting the whole library takes up to two.
+            let overview = await cache.value("enrichment-overview", seconds: 10, stale: 600) { await db.enrichmentOverview() }
+            let themeCounts = await db.lyricThemeCounts()
             let storage = database.enrichmentStorageInfo()
             let cfg = EnrichmentConfig.load()
             let task = await TaskScheduler.shared.info().first { $0.name == "library-enrichment" }
@@ -140,11 +142,9 @@ extension UnifiedAPIRouter {
 
         if method == "GET", path == "/api/sonic/galaxy" {
             // Making the map takes minutes on a large library, so the page gets what there is and asks again later.
-            let database = self.database, cache = self.cache
+            let cache = self.cache
             let building = await soundMap.startIfStale(database) { await cache.forget("galaxy") }
-            let data = await cache.value("galaxy", seconds: 900, stale: 86_400) {
-                (try? JSONSerialization.data(withJSONObject: await database.soundMapColumns())) ?? Data("{}".utf8)
-            }
+            let data = await galaxyColumns()
             // The columns are large and kept as text; only the state differs per request.
             guard data.count > 2, data.last == UInt8(ascii: "}") else { return Self.jsonResponse(["count": 0, "building": building]) }
             return ("200 OK", data.dropLast() + Data(",\"building\":\(building)}".utf8), "application/json")
@@ -163,5 +163,14 @@ extension UnifiedAPIRouter {
             }])
         }
         return nil
+    }
+
+    /// All stars as text; seconds of work on a large library, so it is also made ahead of the first visitor.
+    @discardableResult
+    func galaxyColumns() async -> Data {
+        let database = self.database
+        return await cache.value("galaxy", seconds: 900, stale: 86_400) {
+            (try? JSONSerialization.data(withJSONObject: await database.soundMapColumns())) ?? Data("{}".utf8)
+        }
     }
 }

@@ -490,7 +490,7 @@ export async function loadHistory() {
     if (results?.length && !mix) updateHeroGlow(results.slice(0, 4).map(r => ({ album_key: r.art_key })));
     el.innerHTML = (results || []).map(r => `<article class="album">
       <div class="album-art-wrap">
-        <button class="open" data-open="${esc(r.id)}">${cover(r.art_key, 'big', r.title)}</button>
+        <button class="open" data-open="${esc(r.id)}" tabindex="-1" aria-hidden="true">${cover(r.art_key, 'big', r.title)}</button>
         <button type="button" class="album-play-btn" data-play-id="${esc(r.id)}" aria-label="${esc(t('mix.quickPlay'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z"/></svg></button>
       </div>
       <button class="open" data-open="${esc(r.id)}"><b>${esc(r.title)}</b>
@@ -521,12 +521,13 @@ const sceneMix = (sc) => apiPost('/api/sonic/scenes/mix', { id: sc.id });
 /// The scene is handed over as it is while this device plays: Safari needs the player to start inside the tap.
 const playScene = (sc) => play({ title: sc.title, scene: sc.id });
 
-let sceneRetryTimer = null;
+const sceneRetry = new WeakMap();
 
-async function loadScenes(isRetry = false) {
-  const wrap = $('#m-scenes-wrap'), rail = $('#m-scenes');
+const loadScenes = () => sceneRail($('#m-scenes-wrap'), $('#m-scenes'));
+
+export async function sceneRail(wrap, rail, isRetry = false) {
   if (!wrap || !rail) return;
-  if (!isRetry && sceneRetryTimer) { clearTimeout(sceneRetryTimer); sceneRetryTimer = null; }
+  if (!isRetry) clearTimeout(sceneRetry.get(rail));
   try {
     const res = await apiGet(`/api/sonic/scenes?lang=${lang()}`);
     const scenes = res?.scenes || [];
@@ -537,8 +538,8 @@ async function loadScenes(isRetry = false) {
       ${mosaic((sc.art_keys || []).map(k => ({ album_key: k })), '')}
       <b>${esc(sc.title)}</b>
       ${sc.tagline ? `<p class="scene-tagline">${esc(sc.tagline)}</p>` : ''}
-      <small class="mono muted">${esc(sc.subtitle)}</small>
-      <div class="row" style="gap:6px"><button type="button" class="btn primary sm" data-sc-play="${i}">▶</button><button type="button" class="btn sm" data-sc-open="${i}">${esc(t('scenes.openMix'))}</button></div>
+      <small class="mono muted">${plural(sc.track_count, t('mix.trackOne'), t('mix.trackMany'))} · ${esc(sc.avg_bpm)} bpm</small>
+      <div class="row" style="gap:6px"><button type="button" class="btn primary sm" data-sc-play="${i}" aria-label="${esc(t('common.playFor', { title: sc.title }))}">▶</button><button type="button" class="btn sm" data-sc-open="${i}">${esc(t('scenes.openMix'))}</button></div>
     </article>`).join('');
     if (isRetry) rail.scrollLeft = prevScroll;
     rail.onclick = (e) => {
@@ -549,12 +550,13 @@ async function loadScenes(isRetry = false) {
         const sc = scenes[Number(o.dataset.scOpen)];
         if (sc) busy(o, async () => {
           const { tracks } = await sceneMix(sc);
+          location.hash = '#maken';
           show({ title: sc.title, story: sc.tagline || t('scenes.sub'), tracks: tracks || [] });
         });
       }
     };
     if (res?.ai_pending && !isRetry) {
-      sceneRetryTimer = setTimeout(() => loadScenes(true), 5500);
+      sceneRetry.set(rail, setTimeout(() => sceneRail(wrap, rail, true), 5500));
     }
   } catch (_) { if (!isRetry) wrap.hidden = true; }
 }

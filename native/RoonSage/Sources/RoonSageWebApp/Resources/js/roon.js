@@ -1,12 +1,16 @@
 import { apiGet, apiPost } from './api.js';
 import { t, lang } from './i18n.js';
 import { $, esc, cover, toast, failed, openSheet, closeSheet } from './ui.js';
+import { startLive, isLive } from './live.js';
 import { DEVICE, deviceZone, deviceTrack, deviceNextTrack, devicePlay, deviceControl, deviceSeek, deviceVolume, onDevice } from './device.js';
 
 const KEY = 'roonsage_zone';
 let zones = [], playing = new Map(), connected = false, zoneID = '', drawn = '', likeThis = () => {}, polledAt = 0;
 let favKey = '', favOn = false;
-let whisper = { trackKey: '', text: '', dismissedKey: '' };
+let whisper = { trackKey: '', text: '', openKey: '' };
+/// Someone is dragging the volume or has the list of zones open: leave the bar alone.
+let busyHands = false;
+let asking = null, misses = 0;
 let whisperTimer = null;
 const listeners = new Set();
 try { zoneID = localStorage.getItem(KEY) || ''; } catch (_) { /* session only */ }
@@ -15,6 +19,7 @@ const ICONS = {
   previous: 'M6 5h2v14H6zM20 5v14L9 12z', next: 'M16 5h2v14h-2zM4 5v14l11-7z',
   play: 'M7 4v16l13-8z', pause: 'M6 5h4v14H6zM14 5h4v14h-4z',
   heart: 'M12 20S4 15 4 9.3A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 8 2.3C20 15 12 20 12 20z',
+  note: 'M4 5h16v11H9.5L5 20v-4H4z',
   spark: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z',
   zone: 'M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7',
 };
@@ -102,15 +107,31 @@ function choose(id) {
   try { localStorage.setItem(KEY, id); } catch (_) { /* ignore */ }
 }
 
-export async function refreshRoon() {
+/// Calls that arrive while the answer is on its way wait for that one.
+export function refreshRoon() {
+  asking ??= ask().finally(() => { asking = null; });
+  return asking;
+}
+
+/// Something changed just now: an answer that was already on its way may be older than that, so ask once more after it.
+function news() {
+  if (asking) asking.then(refreshRoon); else refreshRoon();
+}
+
+async function ask() {
   try {
     const [all, now] = await Promise.all([apiGet('/api/roon'), apiGet('/api/roon/now')]);
     zones = all.zones || [];
     connected = all.status === 'connected';
     playing = new Map((now.zones || []).map(z => [z.zone_id, z]));
     polledAt = performance.now();
+    misses = 0;
     if (!zone() && zones.length) choose((zones.find(z => z.state === 'playing') || zones[0]).id);
-  } catch (_) { connected = false; }
+  } catch (_) {
+    // One lost answer on a phone's wifi is not a lost Roon.
+    misses += 1;
+    if (misses > 2) connected = false;
+  }
   draw();
 }
 
@@ -133,8 +154,8 @@ function draw() {
   const v = z?.volume;
   const isFav = Boolean(np?.rating_key && np.rating_key === favKey ? favOn : np?.favourite);
   if (np?.rating_key && np.rating_key !== favKey) { favKey = np.rating_key; favOn = Boolean(np?.favourite); }
-  const state = JSON.stringify([ready(), zoneID, np?.title, np?.artist, np?.rating_key, artKey, on, v?.value, isFav, whisper.trackKey, whisper.text, whisper.dismissedKey, whisperEnabled(), zoneList().map(x => x.name)]);
-  if (state === drawn || (bar.contains(document.activeElement) && document.activeElement.matches('input, select'))) {
+  const state = JSON.stringify([ready(), zoneID, np?.title, np?.artist, np?.rating_key, artKey, on, v?.value, isFav, whisper.trackKey, whisper.text, whisper.openKey, whisperEnabled(), zoneList().map(x => x.name)]);
+  if (state === drawn || busyHands) {
     syncProgress();
     return;
   }
@@ -149,7 +170,9 @@ function draw() {
     return;
   }
   const tKey = trackKeyOf(np);
-  const showWhisper = Boolean(whisperEnabled() && whisper.text && whisper.trackKey === tKey && whisper.dismissedKey !== tKey);
+  const hasWhisper = Boolean(whisperEnabled() && whisper.text && whisper.trackKey === tKey);
+  const showWhisper = hasWhisper && whisper.openKey === tKey;
+  const held = handleOf(bar);
   bar.classList.toggle('has-whisper', showWhisper);
   if (np?.title) scheduleWhisperFetch(np);
   const glowStyle = artKey ? `style="background-image:url('/api/art/${encodeURIComponent(artKey)}')"` : '';
@@ -170,12 +193,21 @@ function draw() {
       ${np?.rating_key ? `<button class="icon-btn wide" data-like-bar aria-label="${esc(t('roon.mixLike'))}" title="${esc(t('roon.mixLike'))}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS.spark}"/></svg></button>` : ''}
       <button class="icon-btn np-mob-zone" data-open aria-label="${esc(t('roon.zoneSheet'))}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS.zone}"/></svg></button>
     </div>
-    <div class="np-extra"><a class="icon-btn" href="#speelt" aria-label="${esc(t('stage.open'))}" title="${esc(t('stage.open'))}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></a>${volume(v)}
+    <div class="np-extra">${hasWhisper ? `<button class="icon-btn np-note" data-whisper-toggle aria-expanded="${showWhisper}" aria-controls="roon-whisper" aria-label="${esc(t('roon.djNote'))}" title="${esc(t('roon.djNote'))}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS.note}"/></svg></button>` : ''}<a class="icon-btn" href="#speelt" aria-label="${esc(t('stage.open'))}" title="${esc(t('stage.open'))}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></a>${volume(v)}
       <select aria-label="${esc(t('roon.zone'))}">${zoneList().map(x => `<option value="${esc(x.id)}" ${x.id === zoneID ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
     </div>
-    ${showWhisper ? `<div class="roon-whisper"><button type="button" class="roon-whisper-txt" data-whisper-open title="${esc(whisper.text)}"><span class="rw-spark" aria-hidden="true">✦</span><span>${esc(whisper.text)}</span></button><button type="button" class="roon-whisper-x" data-whisper-dismiss aria-label="${esc(t('common.close'))}">×</button></div>` : ''}`;
+    ${showWhisper ? `<div class="roon-whisper" id="roon-whisper"><button type="button" class="roon-whisper-txt" data-whisper-open><span class="rw-spark" aria-hidden="true">✦</span><span>${esc(whisper.text)}</span></button></div>` : ''}`;
   document.documentElement.style.setProperty('--player-h', `${Math.max(bar.offsetHeight || 72, 64)}px`);
+  if (held) bar.querySelector(held)?.focus({ preventScroll: true });
   syncProgress();
+}
+
+/// The bar is written anew when something changes; this finds the control again that the keyboard was on.
+function handleOf(bar) {
+  const el = document.activeElement;
+  if (!el || el === bar || !bar.contains(el)) return '';
+  const data = [...el.attributes].find(a => a.name.startsWith('data-'));
+  return data ? `[${data.name}="${CSS.escape(data.value)}"]` : el.localName;
 }
 
 function volume(v) {
@@ -183,7 +215,7 @@ function volume(v) {
   if (typeof v.value !== 'number') {
     return `<span class="steps"><button class="icon-btn" data-step="-1" aria-label="${esc(t('roon.quieter'))}">−</button><button class="icon-btn" data-step="1" aria-label="${esc(t('roon.louder'))}">+</button></span>`;
   }
-  return `<label class="volume"><span>${esc(t('roon.volume'))}</span><input type="range" min="${v.min}" max="${v.max}" step="${v.step || 1}" value="${v.value}"></label>`;
+  return `<label class="volume"><span>${esc(t('roon.volume'))}</span><input type="range" aria-label="${esc(t('roon.volume'))}" min="${v.min}" max="${v.max}" step="${v.step || 1}" value="${v.value}"></label>`;
 }
 
 async function command(path, body) {
@@ -215,16 +247,18 @@ function wire(root) {
       if (np?.rating_key) likeThis(np);
     } else if ('whisperOpen' in b.dataset) {
       location.hash = '#speelt';
-    } else if ('whisperDismiss' in b.dataset) {
-      whisper.dismissedKey = trackKeyOf(track());
+    } else if ('whisperToggle' in b.dataset) {
+      const key = trackKeyOf(track());
+      whisper.openKey = whisper.openKey === key ? '' : key;
       drawn = '';
       draw();
     } else if ('open' in b.dataset) sheet();
     else if ('like' in b.dataset) { closeSheet(); likeThis(track()); }
   };
   root.onchange = (e) => {
-    if (e.target.matches('select')) { choose(e.target.value); e.target.blur(); drawn = ''; draw(); if (root.matches('.sheet-body')) sheet(); }
-    if (e.target.matches('input[type=range]')) { setVolume('absolute', Number(e.target.value)); e.target.blur(); }
+    busyHands = false;
+    if (e.target.matches('select')) { choose(e.target.value); drawn = ''; draw(); if (root.matches('.sheet-body')) sheet(); }
+    if (e.target.matches('input[type=range]')) { setVolume('absolute', Number(e.target.value)); }
   };
 }
 
@@ -265,12 +299,26 @@ export async function playAlbum(artist, album) {
   setTimeout(refreshRoon, 1200);
 }
 
+let second = null;
+/// How old the answer may be: the stream covers changes, but not where somebody jumped to within a song.
+const maxAge = () => {
+  const stage = Boolean($('#stage')?.open);
+  if (isLive()) return stage ? 9000 : 29_000;
+  return stage ? 1900 : 4900;
+};
+
 export function initRoon(onLike) {
   likeThis = onLike;
   onDevice(() => { if (here()) draw(); });
-  wire($('#roon-bar'));
+  const bar = $('#roon-bar');
+  wire(bar);
+  bar.addEventListener('pointerdown', (e) => { busyHands = e.target.matches('input, select'); });
+  bar.addEventListener('focusout', () => { busyHands = false; });
+  bar.addEventListener('pointerup', (e) => { if (e.target.matches('input')) busyHands = false; });
   refreshRoon();
-  setInterval(() => { if (!document.hidden) refreshRoon(); }, 5000);
+  // The stream says when something changed. The queue follows a moment later, hence the second look.
+  startLive(() => { news(); clearTimeout(second); second = setTimeout(refreshRoon, 2500); });
+  setInterval(() => { if (!document.hidden && performance.now() - polledAt > maxAge()) refreshRoon(); }, 2000);
   setInterval(() => { if (!document.hidden && zone()?.state === 'playing') syncProgress(); }, 1000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshRoon(); });
 }
