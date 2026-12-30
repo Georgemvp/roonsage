@@ -52,7 +52,8 @@ jobs:
   # The web page in a real browser, against made-up answers. Needs no Mac.
   web:
     name: web page in the browser
-    runs-on: ubuntu-latest
+    # Playwright 1.59 has no browser for Ubuntu 26.04, which ubuntu-latest is now.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
       run:
