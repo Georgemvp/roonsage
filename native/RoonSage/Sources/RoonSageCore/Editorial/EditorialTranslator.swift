@@ -38,6 +38,44 @@ public actor EditorialTranslator {
         return nil
     }
 
+    /// Structured on-device lyric theme extraction using Swift `@Generable` (macOS 26+ / iOS 26+),
+    /// serialized on `EditorialTranslator` so live interactive requests always keep priority.
+    public func analyzeLyricThemeOnDevice(title: String, artist: String, lyrics: String) async -> LyricThemeAnalyzer.ParsedTheme? {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, iOS 26.0, *) {
+            guard case .available = SystemLanguageModel.default.availability else { return nil }
+            let instructions = """
+                You are a Dutch music editor summarizing song lyrics objectively in the third person.
+                Write crisp, natural Dutch (never literal word-for-word lyric translations, never first-person 'ik' or 'mijn').
+                Pick specific themes that genuinely match the song; avoid generic filler words.
+                """
+            let session = LanguageModelSession(instructions: instructions)
+            do {
+                let prompt = "Song: \(title) by \(artist)\nLyrics excerpt:\n\(String(lyrics.prefix(1400)))"
+                let response = try await session.respond(to: prompt, generating: OnDeviceLyricAnalysis.self)
+                let out = response.content
+                var seen = Set<String>()
+                let themes = out.themes
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                    .filter { $0.count >= 2 && $0.count <= 32 && seen.insert($0).inserted }
+                guard !themes.isEmpty else { return nil }
+                let mood = out.mood.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let sumNL = out.summaryNL.trimmingCharacters(in: .whitespacesAndNewlines)
+                let sumEN = out.summaryEN.trimmingCharacters(in: .whitespacesAndNewlines)
+                return LyricThemeAnalyzer.ParsedTheme(
+                    themes: Array(themes.prefix(4)),
+                    mood: mood.isEmpty ? nil : mood,
+                    summaryNL: sumNL.isEmpty ? nil : DJHost.trimExtract(sumNL, maxChars: 220),
+                    summaryEN: sumEN.isEmpty ? nil : DJHost.trimExtract(sumEN, maxChars: 220)
+                )
+            } catch {
+                return nil
+            }
+        }
+        #endif
+        return nil
+    }
+
     private static let instructions = """
         You are a precise music-editorial translator. Translate the given English music trivia into natural, idiomatic Dutch.
         Keep artist names, band names, song titles, album titles, studio names, record labels, and years exact.
@@ -232,3 +270,18 @@ public actor EditorialTranslator {
         return s
     }
 }
+
+#if canImport(FoundationModels)
+@available(macOS 26.0, iOS 26.0, *)
+@Generable
+private struct OnDeviceLyricAnalysis {
+    @Guide(description: "2 to 4 distinct lowercase Dutch thematic keywords describing the song's topic (single noun each, specific to this song)")
+    var themes: [String]
+    @Guide(description: "One lowercase Dutch mood adjective describing the emotional tone of the lyrics")
+    var mood: String
+    @Guide(description: "One natural Dutch sentence in third-person starting with 'Gaat over' or 'Beschrijft' summarizing what the lyrics are about; never translate lyric lines literally or use first-person 'ik'")
+    var summaryNL: String
+    @Guide(description: "One natural English sentence in third-person summarizing what the lyrics are about")
+    var summaryEN: String
+}
+#endif

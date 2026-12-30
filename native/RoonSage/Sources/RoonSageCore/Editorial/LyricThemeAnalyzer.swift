@@ -139,15 +139,6 @@ public enum LyricThemeAnalyzer {
         public let summaryEN: String?
     }
 
-    private static let instructions = """
-        Analyze the given song lyrics and return ONLY a single compact JSON object with keys:
-        {"themes":["word1","word2","word3"],"mood":"one Dutch mood word","summary_nl":"one short natural Dutch sentence about what the lyrics express","summary_en":"one short natural English sentence about what the lyrics express"}
-        Rules:
-        - themes: 2 to 4 lowercase Dutch single words or short phrases (e.g. nostalgie, onderweg, liefdesverdriet, hoop, nacht, vrijheid, verlangen, vriendschap, feest, protest).
-        - Stay strictly grounded in the lyrics; never invent biographical facts, years, or studio details.
-        - Output ONLY raw JSON without markdown fences or commentary.
-        """
-
     public static func parseThemeJSON(_ raw: String) -> ParsedTheme? {
         var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if cleaned.hasPrefix("```") {
@@ -200,10 +191,11 @@ public enum LyricThemeAnalyzer {
         for item in targets {
             if Task.isCancelled { break }
             if await EditorialTranslator.shared.shouldYieldBackground() { break }
-            let excerpt = String(item.lyrics.prefix(1600))
-            let prompt = "Song: \(item.title) — \(item.artist)\nLyrics:\n\(excerpt)"
-            if let raw = await EditorialTranslator.shared.completeOnDevice(system: Self.instructions, user: prompt),
-               let parsed = Self.parseThemeJSON(raw) {
+            if let parsed = await EditorialTranslator.shared.analyzeLyricThemeOnDevice(
+                title: item.title,
+                artist: item.artist,
+                lyrics: item.lyrics
+            ) {
                 await database.upsertTrackLyricTheme(TrackLyricTheme(
                     matchKey: item.matchKey,
                     themes: parsed.themes,
@@ -214,7 +206,7 @@ public enum LyricThemeAnalyzer {
                 ))
                 analyzed += 1
             } else {
-                // Record empty marker so safety-refused or unparseable lyrics don't loop forever.
+                // Record empty marker so safety-refused lyrics don't loop forever.
                 await database.upsertTrackLyricTheme(TrackLyricTheme(
                     matchKey: item.matchKey,
                     themes: [],

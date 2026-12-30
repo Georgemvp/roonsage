@@ -1107,6 +1107,17 @@ final class ListeningRoomTests: XCTestCase {
         let packagingOnly = "Barcode: 123456. Printed in the U.S.A. Manufactured by Example Records. Jewel case."
         XCTAssertNil(DiscogsClient.cleanNotes(packagingOnly))
 
+        let stickerCorp = "Sony Music Entertainment International Services GmbH. Sticker reads: Features the #1 singles Under Control and Blame."
+        XCTAssertNil(DiscogsClient.cleanNotes(stickerCorp))
+
+        let coldplayNote = "Thanks to everyone who has helped and supported us. This album is for Sara Champion. Durations do not appear on the release. Track B6 is hidden (not mentioned anywhere in the release). Issued with picture inner bag. Matte cover."
+        let cleanedColdplay = DiscogsClient.cleanNotes(coldplayNote)
+        XCTAssertNotNil(cleanedColdplay)
+        XCTAssertTrue(cleanedColdplay?.contains("Sara Champion") ?? false)
+        XCTAssertTrue(cleanedColdplay?.contains("Track B6 is hidden") ?? false)
+        XCTAssertFalse(cleanedColdplay?.contains("Matte cover") ?? true)
+        XCTAssertFalse(cleanedColdplay?.contains("Durations do not appear") ?? true)
+
         let realPressing = "Original UK pressing recorded at Britannia Row Studios in London during spring 1976."
         XCTAssertEqual(DiscogsClient.cleanNotes(realPressing), realPressing)
 

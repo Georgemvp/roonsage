@@ -178,12 +178,18 @@ public actor DiscogsClient {
             "made in ", "printed in ", "manufactured by", "distributed by", "marketed by",
             "phonographic copyright", "all rights reserved", "trademarks and logos",
             "cat#", "catalog number", "catalogue number", "jewel case", "digipak", "digisleeve",
-            "gatefold", "inner sleeve", "box set (of", "sticker (about", "spine and center",
-            "duration a side", "duration b side", "rear sleeve", "back cover", "hype sticker",
-            "obi strip", "180g", "180 gram", "colored vinyl", "coloured vinyl"
+            "gatefold", "inner sleeve", "box set (of", "sticker (about", "sticker reads",
+            "sticker says", "front sticker", "spine and center", "duration a side", "duration b side",
+            "durations do not appear", "issued with picture inner", "matte cover",
+            "labels of this release", "rear sleeve", "back cover", "hype sticker", "obi strip",
+            "180g", "180 gram", "colored vinyl", "coloured vinyl", "international services gmbh",
+        ]
+        let legalOrCorp = [
+            "sony music entertainment", "universal music", "warner music", "emi records ltd",
+            "polygram", "bmg rights", "gmbh",
         ]
         let copyrightPrefixes = ["℗", "©", "(p)", "(c)"]
-        let copyrightKeepers = ["recorded", "mixed", "mastered", "produced", "sample", "studio", "written"]
+        let copyrightKeepers = ["recorded", "mixed", "mastered", "produced", "sample", "studio", "written", "dedicated"]
 
         var kept: [String] = []
         for rawLine in raw.components(separatedBy: .newlines) {
@@ -196,7 +202,8 @@ public actor DiscogsClient {
                 guard !seg.isEmpty else { continue }
                 let lower = seg.lowercased()
                 if boilerplate.contains(where: { lower.contains($0) }) { continue }
-                if copyrightPrefixes.contains(where: { lower.hasPrefix($0) })
+                if (copyrightPrefixes.contains(where: { lower.hasPrefix($0) })
+                    || legalOrCorp.contains(where: { lower.contains($0) }))
                     && !copyrightKeepers.contains(where: { lower.contains($0) }) {
                     continue
                 }
