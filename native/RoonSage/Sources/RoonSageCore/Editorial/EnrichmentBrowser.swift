@@ -88,8 +88,11 @@ extension DatabaseManager {
             items[key] = item
         }
         if kind == .song, let lyrics = kind.sources.firstIndex(of: "lyrics") {
-            for row in await storedLyricStates() {
-                items[row.key]?.record(lyrics, row.state, at: row.fetchedAt)
+            let themes = Dictionary(await storedLyricStates().map { ($0.key, $0) }, uniquingKeysWith: { $1 })
+            for (key, item) in items {
+                let cut = TrackIdentity.primaryArtist(item.artist) == item.artist
+                    ? key : TrackIdentity.matchKey(artist: item.artist, album: nil, title: item.title).replacingOccurrences(of: "\u{1f}", with: "|")
+                if let row = themes[cut] { items[key]?.record(lyrics, row.state, at: row.fetchedAt) }
             }
         }
         return items.values.sorted { $0.key < $1.key }
@@ -107,7 +110,7 @@ extension DatabaseManager {
             var out: [String: EnrichmentItem] = [:]
             let rows = try Row.fetchCursor(db, sql: sql)
             while let r = try rows.next() {
-                let artist = TrackIdentity.primaryArtist(r["artist"])
+                let artist = TrackIdentity.actName(r["artist"])
                 guard !artist.isEmpty, artist.lowercased() != "various artists" else { continue }
                 let title: String = kind == .artist ? artist : TrackIdentity.cleanTitle(r["title"]).trimmingCharacters(in: .whitespaces)
                 guard !title.isEmpty else { continue }
@@ -120,10 +123,11 @@ extension DatabaseManager {
         }) ?? [:]
     }
 
-    /// The key the enrichment tables use. A song's `match_key` is the same thing with another separator, and is already made.
+    /// The key the enrichment tables use. A song's `match_key` is the same thing with another separator, and is already made,
+    /// except for acts it cuts short ("AC/DC").
     static func enrichmentKey(_ kind: EnrichmentKind, artist: String, title: String, matchKey: String? = nil) -> String {
-        if let matchKey, matchKey.contains("\u{1f}") { return matchKey.replacingOccurrences(of: "\u{1f}", with: "|") }
-        let artistKey = TrackIdentity.normalisedPrimaryArtist(artist)
+        if let matchKey, matchKey.contains("\u{1f}"), TrackIdentity.primaryArtist(artist) == artist { return matchKey.replacingOccurrences(of: "\u{1f}", with: "|") }
+        let artistKey = TrackIdentity.normalise(TrackIdentity.actName(artist))
         return kind == .artist ? artistKey : "\(artistKey)|\(TrackIdentity.normalise(TrackIdentity.cleanTitle(title)))"
     }
 
@@ -251,7 +255,7 @@ struct EnrichmentSourceDetail: Sendable {
 extension DatabaseManager {
     /// Everything kept for one artist, album or song, per source.
     func enrichmentDetail(_ kind: EnrichmentKind, artist: String, title: String, wikiKey: String?, dutch: Bool) async -> [EnrichmentSourceDetail] {
-        let primary = TrackIdentity.primaryArtist(artist)
+        let primary = TrackIdentity.actName(artist)
         let clean = TrackIdentity.cleanTitle(title).trimmingCharacters(in: .whitespaces)
         let key = Self.enrichmentKey(kind, artist: primary, title: clean)
         let ownWikiKey = kind == .artist ? primary.lowercased() : "\(primary.lowercased())|\(clean.lowercased())"

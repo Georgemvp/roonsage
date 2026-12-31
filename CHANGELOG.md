@@ -20,6 +20,7 @@ history.
 ### Unreleased
 
 - **New page: Enrichment.** Look up an artist, album or song and see what each source found, what it knew nothing about and what was not fetched yet, with the full texts, dates and links. Fetch what is missing with one button. Also in the menu of a song, on the artist page and in Settings.
+- **Fixed:** bands with a `,`, `/` or `&` in their name (AC/DC, Simon & Garfunkel, Earth, Wind & Fire) are looked up by their whole name. Before, they got the facts of someone else.
 - **The page on a phone is better.** The player has a next button; swipe the song left or right to skip, up to open the listening room. Each page remembers how far down you were, and closing the listening room brings you back to where you came from, also on a computer. The top bar makes room while you read, and the theme moved to the menu More.
 - **A phone on its side** gets the phone page, with the tabs and the player on one line, and a listening room that fits.
 - Bigger buttons in the listening room, shorter track lists in a mix, and Discover shows its suggestions sooner.

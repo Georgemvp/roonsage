@@ -51,6 +51,7 @@ public enum TrackIdentity {
     /// Note: aggressive on purpose ("AC/DC" → "AC", "Simon & Garfunkel" → "Simon")
     /// — harmless because it's applied identically on both sides; the only cost
     /// is a rare collision between two distinct artists sharing a first token.
+    /// Never show the result or look it up anywhere: that is what `actName` is for.
     public static func primaryArtist(_ artist: String?) -> String {
         guard var s = artist, !s.isEmpty else { return "" }
         if let r = s.range(of: #"\s+(feat\.?|ft\.?|featuring)\s+.*$"#,
@@ -62,6 +63,46 @@ public enum TrackIdentity {
         }
         return s.trimmingCharacters(in: .whitespaces)
     }
+
+    /// The first credited act by its real name: "AC/DC" and "Simon & Garfunkel" stay whole, "Jay-Z & Kanye West" is still
+    /// "Jay-Z". For showing a name and for looking it up; stored match keys keep using `primaryArtist`.
+    public static func actName(_ artist: String?) -> String {
+        let cut = primaryArtist(artist)
+        guard let artist, cut != artist else { return cut }
+        let whole = artist.replacingOccurrences(of: #"\s+(feat\.?|ft\.?|featuring)\s+.*$"#, with: "",
+                                                options: [.regularExpression, .caseInsensitive])
+        // The longest name first: "Crosby, Stills, Nash & Young" also starts with another band.
+        var end = whole.endIndex
+        while true {
+            let name = whole[..<end].trimmingCharacters(in: .whitespaces)
+            if name.count <= cut.count { return cut }
+            if actsWithSeparator.contains(normalise(name.replacingOccurrences(of: "&", with: " and "))) { return name }
+            guard let next = whole[..<end].lastIndex(where: { ",;/&".contains($0) }) else { return cut }
+            end = next
+        }
+    }
+
+    /// Acts whose own name has a `,`, `/` or `&` in it, and that are someone else once the name is cut. Normalised, with
+    /// "&" as "and". A backing band is left out when its leader is known alone ("Tom Petty & The Heartbreakers").
+    private static let actsWithSeparator: Set<String> = [
+        "ac dc", "above and beyond", "adam and the ants", "angus and julia stone", "ashford and simpson",
+        "au ra", "axwell ingrosso", "belle and sebastian", "blood sweat and tears", "brooks and dunn", "camo and krooked",
+        "captain and tennille", "chaka demus and pliers", "chas and dave", "chase and status", "city and colour",
+        "coheed and cambria", "crosby stills and nash", "crosby stills nash and young", "cuby and the blizzards",
+        "dan and shay", "daryl hall and john oates", "dense and pika", "derek and the dominos", "diva and maestro",
+        "dole and kom", "earth and fire", "earth wind and fire", "echo and the bunnymen", "eli and fur",
+        "elijah and the ebonites", "emerson lake and palmer", "florence and the machine", "front and siluet",
+        "gerry and the pacemakers", "gg 06", "hall and oates", "hootie and the blowfish", "huey lewis and the news",
+        "ike and tina turner", "iron and wine", "jan and dean", "katrina and the waves", "kool and the gang",
+        "kraak and smaak", "kruder and dorfmeister", "loggins and messina", "lipps inc", "macklemore and ryan lewis",
+        "marina and the diamonds", "martha and the vandellas", "martha reeves and the vandellas", "medeski martin and wood",
+        "mike and the mechanics", "mumford and sons", "nico and vinz", "of monsters and men", "peaches and herb",
+        "peter paul and mary", "peter bjorn and john", "phats and small", "polo and pan", "royal and the serpent",
+        "sam and dave", "seals and crofts", "she and him", "simon and garfunkel", "sly and robbie",
+        "sly and the family stone", "sonny and cher", "st paul and the broken bones", "suzan and freek",
+        "the mamas and the papas", "tyler the creator", "veldhuis and kemper", "years and years", "yusuf cat stevens",
+        "zager and evans",
+    ]
 
     /// Strip "(feat. …)" / "[ft. …]" / "(featuring …)" credits, which Roon hides
     /// but file tags keep. Deliberately keeps version parens like (Live)/(Remix)/

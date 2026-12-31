@@ -115,7 +115,7 @@ extension UnifiedAPIRouter {
             $0.state == .missing && $0.id != "lyrics" && Self.enrichmentBlock($0.id, config) == nil
         }
         return [
-            "kind": wanted.kind.rawValue, "artist": TrackIdentity.primaryArtist(wanted.artist), "title": wanted.title,
+            "kind": wanted.kind.rawValue, "artist": TrackIdentity.actName(wanted.artist), "title": wanted.title,
             "can_fetch": canFetch, "sources": sources,
         ]
     }

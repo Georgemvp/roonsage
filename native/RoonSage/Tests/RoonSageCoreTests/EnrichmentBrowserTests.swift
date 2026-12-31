@@ -130,6 +130,25 @@ final class EnrichmentBrowserTests: XCTestCase {
         XCTAssertEqual(try source("genres", item)["state"] as? String, "found")
     }
 
+    func testBandWithASlashKeepsItsNameAndItsThemes() async throws {
+        try await add(1, "AC/DC", "High Voltage", "Jailbreak")
+        await db.upsertSongEnrichment(SongEnrichment(
+            songKey: "ac dc|jailbreak", artistName: "AC/DC", songTitle: "Jailbreak", geniusSongID: 7, geniusDescription: nil,
+            geniusReleaseDate: nil, geniusRecordingLocation: nil, geniusProducers: [], geniusWriters: [], geniusRelations: [], geniusFetchedAt: at))
+        await db.upsertTrackLyricTheme(TrackLyricTheme(
+            matchKey: TrackIdentity.matchKey(artist: "AC/DC", album: nil, title: "Jailbreak"), themes: ["escape"], mood: "wild", summaryNL: nil, summaryEN: nil))
+
+        let artists = try await titles(["kind": "artist"])
+        XCTAssertEqual(artists, ["AC/DC"])
+        let list = try await ask("GET", "/api/enrichment/items", ["kind": "song"]).1
+        let songs = try XCTUnwrap(list["items"] as? [[String: Any]])
+        XCTAssertEqual(songs.count, 1)
+        XCTAssertEqual(songs.first?["sources"] as? [String: String], ["genius": "found", "wikipedia": "missing", "lyrics": "found"])
+        let (_, item) = try await ask("GET", "/api/enrichment/item", ["kind": "song", "artist": "AC/DC", "title": "Jailbreak"])
+        XCTAssertEqual(try source("genius", item)["state"] as? String, "found")
+        XCTAssertEqual(try source("lyrics", item)["state"] as? String, "found")
+    }
+
     func testCompilationIsNotOfferedForFetching() async throws {
         let (_, item) = try await ask("GET", "/api/enrichment/item", ["kind": "album", "artist": "Zoé Lindqvist", "title": "Greatest Hits"])
         XCTAssertEqual(item["can_fetch"] as? Bool, false)

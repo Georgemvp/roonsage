@@ -275,7 +275,7 @@ public actor MusicBrainzDiscoveryClient {
         let cleanedArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
         let targetNorm = TrackIdentity.normalise(cleanedTitle)
         let artistNorm = TrackIdentity.normalise(cleanedArtist)
-        let primaryNorm = TrackIdentity.normalise(TrackIdentity.primaryArtist(cleanedArtist))
+        let primaryNorm = TrackIdentity.normalise(TrackIdentity.actName(cleanedArtist))
         guard !cleanedTitle.isEmpty, !cleanedArtist.isEmpty, !targetNorm.isEmpty, !artistNorm.isEmpty else { return nil }
         guard let url = url("/release-group", query: [
             "query": "releasegroup:\(lucene(cleanedTitle)) AND artist:\(lucene(cleanedArtist))",

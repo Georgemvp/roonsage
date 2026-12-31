@@ -261,6 +261,7 @@ extension DatabaseManager {
     public func artistPersonalProfile(name rawName: String) async -> [String: Any] {
         let wanted = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         let normWanted = TrackIdentity.normalisedPrimaryArtist(wanted)
+        let act = TrackIdentity.actName(wanted), actKey = TrackIdentity.normalise(act)
         let allPlays = await readAllPlayRecords(includeExcludedStats: true)
 
         var countsByArtist: [String: Int] = [:]
@@ -306,7 +307,7 @@ extension DatabaseManager {
             var enr: [String: Any] = [:]
             if let er = try Row.fetchOne(db, sql: """
                 SELECT * FROM artist_enrichment WHERE artist_key = ? OR LOWER(artist_name) = LOWER(?) LIMIT 1
-                """, arguments: [normWanted, wanted]) {
+                """, arguments: [actKey, wanted]) {
                 enr["country"] = er["country"] as String? ?? NSNull()
                 enr["area"] = er["area"] as String? ?? NSNull()
                 enr["begin_year"] = er["begin_year"] as Int? ?? NSNull()
@@ -367,7 +368,7 @@ extension DatabaseManager {
             for wikiKind in ["nl", "en"] {
                 if case let .fresh(editorial) = await cachedEnrichmentEditorial(
                     entityType: "dj_artist",
-                    entityKey: normWanted,
+                    entityKey: act.lowercased(),
                     kind: wikiKind,
                     maxAgeDays: 0
                 ), let body = editorial?.body, body.count > 20 {
