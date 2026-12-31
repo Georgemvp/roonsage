@@ -130,6 +130,11 @@ final class EnrichmentBrowserTests: XCTestCase {
         XCTAssertEqual(try source("genres", item)["state"] as? String, "found")
     }
 
+    func testSlashStaysInsideTheWikipediaTitle() {
+        XCTAssertEqual(WikipediaClient.encodedTitle("AC/DC"), "AC%2FDC")
+        XCTAssertEqual(WikipediaClient.encodedTitle("Simon & Garfunkel"), "Simon_&_Garfunkel")
+    }
+
     func testBandWithASlashKeepsItsNameAndItsThemes() async throws {
         try await add(1, "AC/DC", "High Voltage", "Jailbreak")
         await db.upsertSongEnrichment(SongEnrichment(
