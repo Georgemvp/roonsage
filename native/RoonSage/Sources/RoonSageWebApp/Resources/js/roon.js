@@ -293,6 +293,8 @@ function wireSwipes(bar) {
     song.style.transform = `translateX(${(dx * 0.5).toFixed(0)}px)`;
     song.style.opacity = String(Math.max(0.35, 1 - Math.abs(dx) / 260));
   });
+  // Or the browser takes the swipe for scrolling that rolls on, and swallows the next tap to stop it.
+  bar.addEventListener('touchmove', (e) => { if (song && e.cancelable) e.preventDefault(); }, { passive: false });
   bar.addEventListener('pointerup', () => end(true));
   bar.addEventListener('pointercancel', () => end(false));
   // The tap that ends a swipe is not a tap on the song.
