@@ -3,7 +3,7 @@ import { t, applyStatic } from './i18n.js';
 import { initTheme, applyTabVisibility } from './theme.js';
 import { initMotion, animatePanel, startViewTurn, isLite } from './motion.js';
 import { initPalette } from './palette.js';
-import { $, $$, esc, num, toast, isPhone, setTrackActions, setTrackPlay } from './ui.js';
+import { $, $$, esc, num, toast, isPhone, albumKey, setTrackActions, setTrackPlay } from './ui.js';
 import { initRoon, play, canPlay, zoneName } from './roon.js';
 import { initMixes, startFrom, promptAndRun } from './mixes.js';
 import { initDiscover, loadDiscover } from './discover.js';
@@ -11,6 +11,7 @@ import { initSchedules, loadSchedules } from './schedules.js';
 import { initSearch, loadSearch, withTrack, albumOf, searchSound } from './search.js';
 import { initTaste, loadTaste } from './taste.js';
 import { initYear, loadYear } from './year.js';
+import { initEnrichment, loadEnrichment, openEnrichment } from './enrichment.js';
 import { initAnalyzer, loadAnalyzer, stopAnalyzerPoll } from './analyzer.js';
 import { initSettings, loadSettings } from './settings.js';
 import { openArtistModal, initActivityDrawer } from './artist.js';
@@ -23,6 +24,7 @@ const pages = {
   zoeken: loadSearch,
   smaak: loadTaste,
   jaar: loadYear,
+  verrijking: loadEnrichment,
   analyzer: loadAnalyzer,
   instellingen: loadSettings,
 };
@@ -34,11 +36,12 @@ const TITLES = {
   zoeken: 'nav.search',
   smaak: 'nav.taste',
   jaar: 'nav.year',
+  verrijking: 'nav.enrich',
   analyzer: 'nav.analyzer',
   instellingen: 'nav.settings',
 };
 
-const MORE_TABS = new Set(['automatisch', 'jaar', 'analyzer', 'instellingen']);
+const MORE_TABS = new Set(['automatisch', 'jaar', 'verrijking', 'analyzer', 'instellingen']);
 const TAB_ORDER = Object.keys(pages);
 let currentTab = null;
 /// How far down each page was. On a phone a tap on its tab goes back there; any other way in starts at the top.
@@ -141,6 +144,7 @@ setTrackActions(tr => [
   { label: t('track.soundLike'), run: () => withTrack('mix', tr) },
   { label: t('track.whatNext'), run: () => withTrack('dj', tr) },
   ...(tr.artist ? [{ label: t('artist.profileBtn', { name: tr.artist }), run: () => openArtistModal(tr.artist) }] : []),
+  ...(tr.artist && tr.title ? [{ label: t('enr.trackMenu'), run: () => openEnrichment({ kind: 'song', artist: tr.artist, title: tr.title, album: tr.album, art_key: albumKey(tr) }) }] : []),
   ...(tr.rating_key ? [{ label: t('track.excludeTaste'), run: () => apiPost('/api/taste/exclusions', { kind: 'track', value: tr.rating_key, label: `${tr.artist} — ${tr.title}` }).then(() => toast(t('artist.excludedToast', { name: tr.title }))) }] : []),
 ]);
 
@@ -201,6 +205,7 @@ document.addEventListener('click', (e) => {
 initSearch();
 initTaste();
 initYear();
+initEnrichment();
 initAnalyzer();
 initSettings({ onConfigChanged: refreshChromeStatus });
 initRoon(mixLike);

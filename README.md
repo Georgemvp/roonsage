@@ -179,7 +179,7 @@ Your music, the analysis, your history and what RoonSage learned about you are s
 
 - **To an online AI, for a mix:** your request, the list of songs it can choose from, and a short summary of your taste, such as artists you play a lot or skip. Season and weather are added when they are used. With Ollama or Apple Intelligence on your own machine, this stays there.
 - **To MusicBrainz and Deezer:** artist, title and album of your songs, for genres and popularity. The wizard has a switch for this; it is on by default.
-- **To other sources of facts:** names of artists, albums and songs. Wikipedia, MusicBrainz, Deezer and TheAudioDB are on and are asked when you need them; Discogs, Last.fm and Genius join once you enter a key. You can turn off each source, or all of them, under **Settings → Enrichment**.
+- **To other sources of facts:** names of artists, albums and songs. Wikipedia, MusicBrainz, Deezer and TheAudioDB are on and are asked when you need them; Discogs, Last.fm and Genius join once you enter a key. You can turn off each source, or all of them, under **Settings → Enrichment**. The page **Enrichment** shows what was fetched for each artist, album and song.
 - **For Discover:** names of artists you play, to services such as Deezer, MusicBrainz, ListenBrainz and Last.fm. The AI gets them too, unless you turn discovery off there.
 - **To ListenBrainz and Last.fm:** what you play, if you connect them.
 - **To LRCLIB:** artist, title and album of songs that have no lyrics in their file. This runs in the background for your whole library.

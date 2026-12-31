@@ -354,6 +354,7 @@ public final class UnifiedAPIRouter: Sendable {
         if let res = await handleRoonAndLibraryRoutes(method: method, path: path, query: query, body: body) { return res }
         if let res = await handleAnalyzerRoutes(method: method, path: path, query: query, body: body) { return res }
         if let res = await handleListeningRoomRoutes(method: method, path: path, query: query, body: body) { return res }
+        if let res = await handleEnrichmentRoutes(method: method, path: path, query: query, body: body) { return res }
         if let res = await handleSoulSyncFeatureRoutes(method: method, path: path, query: query, body: body) { return res }
         if let res = await handleSonicAndDJRoutes(method: method, path: path, query: query, body: body) { return res }
 

@@ -22,10 +22,14 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
-**2026-12-31: "Maak de mobiele webversie beter" (Casper) — als 3.20.0 live op de mini, vanaf branch `feat/mobile-web`; nog niet gepusht. Vegen is alleen met nagebootste aanrakingen getest, nog niet op een echte telefoon.**
+**2026-12-31: "ik wil graag een view zien waarbij ik per artiest, nummer of album kan inzien wat er binnen is gehaald qua verrijking" (Casper) — pagina Verrijking (`#verrijking`) op branch `feat/enrichment-view`, bedoeld als 3.21.0.**
+- Server: `Editorial/EnrichmentBrowser.swift` (lijst en details) en `Server/Routes+Enrichment.swift` (`/api/enrichment/items`, `GET`/`POST /api/enrichment/item`). Pagina: `js/enrichment.js`, `css/enrichment.css`. Ook te openen vanuit het nummermenu, de artiestpagina en Instellingen.
+- Per bron: gevonden, niets gevonden (wel gevraagd) of nog niet opgehaald. De lijst van de hele bibliotheek blijft 2 minuten in het geheugen.
+
+**2026-12-31: "Maak de mobiele webversie beter" (Casper) — als 3.20.0 live op de mini; gepusht als PR #62, samenvoegen met `main` mag zodra de controles groen zijn ("Ja", Casper). Vegen is alleen met nagebootste aanrakingen getest, nog niet op een echte telefoon.**
 - Spelerbalk met volgende-knop en vegen (`wireSwipes` in `js/roon.js`), plek per pagina onthouden (`places` in `js/app.js`), sluiten van de luisterkamer gaat terug naar de pagina eronder (`leave` in `js/nowplaying.js`), bovenbalk schuift weg (`tucked`), thema in het menu Meer.
 - Liggende telefoon krijgt de telefoonpagina: elke telefoonregel heeft nu `(max-width: 820px), (max-height: 500px) and (hover: none)`; in JS is dat `isPhone()` uit `js/ui.js`. Nieuwe telefoonregels moeten dezelfde vraag stellen.
-- Vijf nieuwe browsertests; `check-local.sh` groen op `abcfa1d`. Daarna: pushen en samenvoegen met `main` (wacht op Casper).
+- Vijf nieuwe browsertests; `check-local.sh` groen op `abcfa1d`.
 
 **2026-12-30: "Fix alles!" (Casper) — alles uit de audit van RoonSage in analyzer 3.19.1, samengevoegd met `main` als `1082d8a` (PR #59).**
 - Zes reparaties (`6e0cd77`): een nieuwere wachtrij stopt de oudere per zone, mislukt afspelen meldt een fout (`502`), DJ-feiten, controle op het verhaal van Jouw Jaar, cijfers in eigen tijd in plaats van UTC, rechten van gasten op het thuisnetwerk.

@@ -139,4 +139,9 @@ Served by `LibraryShareServer` + `UnifiedAPIRouter` inside `RoonSage Analyzer.ap
 | `GET` | `/api/dj/host?key=&title=&artist=&album=&previous=&previous_title=&previous_artist=&previous_album=&next=&next_title=&next_artist=&next_album=&zone=&refresh=&style=&lang=` | Categorized DJ Host story and Liner Notes cards (`text`, `ai`, `resolved_style`, `transition`, `cards[{tag, kind, source, text, full_text, url, artists, ai}]`). `style`: `facts` (no AI), `auto` (adaptive), `warm`, `expert`, `night`. `refresh=1` asks for a fresh angle; `zone` tracks session anti-repetition memory. Localized counts and derived decades pass the grounding check while invented numbers or ungrounded names are dropped |
 | `GET`/`POST` | `/api/config` | Includes `dj_host_persona` (optional 240-char tone/focus instruction for AI DJ Host; clears host cache on save) |
 | `GET` | `/api/lyrics?title=&artist=&album=&duration=` | Lyrics of a song, with times when known |
+| `GET` | `/api/enrichment/status` | How far the enrichment is, totals per source and where it is stored |
+| `POST` | `/api/enrichment/run` | Fetches the next batch now |
+| `GET` | `/api/enrichment/items?kind=artist\|album\|song&q=&state=found\|empty\|missing&source=&sort=recent\|name&offset=&limit=` | The library with, per source, `found`, `empty` (asked, knew nothing) or `missing` (never asked), plus counts for the filters |
+| `GET` | `/api/enrichment/item?kind=&artist=&title=&lang=` | Everything stored for one artist, album or song, per source, with the date and Dutch translations. `title` is not needed for an artist |
+| `POST` | `/api/enrichment/item` `{kind, artist, title}` | Asks the sources that were not asked yet and returns the same answer; `409` when enrichment is off |
 | `GET`/`POST` | `/api/analyzer/status`, `/api/analyzer/diagnostics`, `/api/analyzer/calibrate`, `/api/moods/sync` | In-process Analyzer status, diagnostics, calibration & Plex mood sync |

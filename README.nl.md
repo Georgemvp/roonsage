@@ -179,7 +179,7 @@ Je muziek, de analyse, je geschiedenis en wat RoonSage over je heeft geleerd sta
 
 - **Naar een online AI, voor een mix:** je beschrijving, de lijst nummers waaruit hij kan kiezen, en een korte samenvatting van je smaak, zoals artiesten die je veel draait of overslaat. Seizoen en weer gaan mee als die worden gebruikt. Met Ollama of Apple Intelligence op je eigen machine blijft dit daar.
 - **Naar MusicBrainz en Deezer:** artiest, titel en album van je nummers, voor genres en populariteit. De wizard heeft hiervoor een schakelaar; die staat standaard aan.
-- **Naar andere bronnen voor feiten:** namen van artiesten, albums en nummers. Wikipedia, MusicBrainz, Deezer en TheAudioDB staan aan en worden gevraagd als het nodig is; Discogs, Last.fm en Genius doen mee zodra je een sleutel invult. Je zet elke bron, of alles, uit bij **Instellingen → Verrijking**.
+- **Naar andere bronnen voor feiten:** namen van artiesten, albums en nummers. Wikipedia, MusicBrainz, Deezer en TheAudioDB staan aan en worden gevraagd als het nodig is; Discogs, Last.fm en Genius doen mee zodra je een sleutel invult. Je zet elke bron, of alles, uit bij **Instellingen → Verrijking**. De pagina **Verrijking** laat per artiest, album en nummer zien wat er is opgehaald.
 - **Voor Ontdekken:** namen van artiesten die je draait, naar diensten als Deezer, MusicBrainz, ListenBrainz en Last.fm. De AI krijgt ze ook, tenzij je ontdekken daar uitzet.
 - **Naar ListenBrainz en Last.fm:** wat je draait, als je ze koppelt.
 - **Naar LRCLIB:** artiest, titel en album van nummers zonder songtekst in het bestand. Dit loopt op de achtergrond voor je hele bibliotheek.

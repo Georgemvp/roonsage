@@ -136,6 +136,10 @@ export function demoFixtures(fixtures) {
   f['POST /api/sonic/tracks'] = { tracks: [track(0)] };
   Object.assign(f['/api/analyzer/overview'], { music_path: '/Volumes/Music', status: 'Ready' });
   f['/api/artist/story'] = { available: false };
+  const facts = f['/api/enrichment/items'];
+  facts.items = ALBUMS.slice(0, 10).map((a, n) => ({ ...facts.items[n % 2], title: a[0], artist: a[0], art_key: key(n), wiki_key: null, fetched_at: at(30, `${20 - n}:15`) }));
+  Object.assign(facts, { total: 612, counts: { all: 612, found: 548, empty: 41, missing: 23 }, sources: facts.sources.map((x, i) => ({ ...x, found: [520, 401, 498, 377, 0][i] })) });
+  Object.assign(f['/api/enrichment/item'], { artist: ALBUMS[0][0], title: ALBUMS[0][0] });
   return f;
 }
 

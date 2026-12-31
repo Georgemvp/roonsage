@@ -660,7 +660,7 @@ extension UnifiedAPIRouter {
         return ("200 OK", data, "application/json")
     }
 
-    private static func resolveDutch(_ query: [String: String]) -> Bool {
+    static func resolveDutch(_ query: [String: String]) -> Bool {
         if let rawLang = query["lang"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !rawLang.isEmpty {
             return rawLang == "nl"
         }
