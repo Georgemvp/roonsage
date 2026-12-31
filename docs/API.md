@@ -116,7 +116,7 @@ Served by `LibraryShareServer` + `UnifiedAPIRouter` inside `RoonSage Analyzer.ap
 | `POST` | `/api/playlist`, `/api/playlist/update` | Save/update Plex playlist + optional Roon M3U8 export |
 | `GET`/`POST`/`PATCH`/`DELETE` | `/api/schedules`, `/api/schedules/{id}`, `/api/schedules/{id}/run` | Scheduled mixes CRUD & manual trigger |
 | `POST` | `/api/schedules/{id}/cover` | Rebuild and upload a scheduled playlist's 4-album cover art |
-| `GET`/`POST` | `/api/dayparts`, `/api/dayparts/playlist`, `/api/discovery`, `/api/discovery/playlist`, `/api/seasons/now` | Dagdeelmix, Ontdekkingsmix, Dutch seasons & weather |
+| `GET`/`POST` | `/api/dayparts`, `/api/dayparts/playlist`, `/api/discovery`, `/api/discovery/playlist`, `/api/today/playlist`, `/api/seasons/now` | Dagdeelmix, Ontdekkingsmix, Smart-AI Mixes (`POST` with `hour` and `track_count`), Dutch seasons & weather |
 | `POST` | `/api/discovery/accept`, `/api/discovery/reject`, `/api/discovery/run` | Judge discoveries or start a discovery round from a local dashboard |
 | `GET` | `/discovery/recommendations?kind=&limit=` | The tips of the latest round. `section` is `new` (artists you don't have, with an album to start with) or `missing` (albums by artists you play) |
 | `GET` | `/discovery/fragment?id=` | `{url, title, album}`: a 30-second fragment of a tip. The address works for about 15 minutes; 404 when there is none |

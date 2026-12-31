@@ -1605,7 +1605,7 @@ extension DatabaseManager {
         producers: [String],
         credits: [String]
     ) async -> [LibraryCrossConnection] {
-        let selfPrimary = TrackIdentity.normalise(TrackIdentity.primaryArtist(artist))
+        let selfPrimary = TrackIdentity.normalise(TrackIdentity.actName(artist))
         guard !selfPrimary.isEmpty else { return [] }
 
         var rawCandidates: [(kind: String, name: String, artists: [String])] = []
@@ -1627,7 +1627,7 @@ extension DatabaseManager {
                         LIMIT 20
                         """, arguments: [pattern])
                 } ?? []
-                let other = peers.filter { TrackIdentity.normalise(TrackIdentity.primaryArtist($0)) != selfPrimary }
+                let other = peers.filter { TrackIdentity.normalise(TrackIdentity.actName($0)) != selfPrimary }
                 if !other.isEmpty {
                     let owned = await matchingArtistsInLibrary(other)
                     if !owned.isEmpty {
@@ -1674,7 +1674,7 @@ extension DatabaseManager {
                     """, arguments: [pattern])
                 return fromSongs + fromAlbums
             } ?? []
-            let other = peers.filter { TrackIdentity.normalise(TrackIdentity.primaryArtist($0)) != selfPrimary }
+            let other = peers.filter { TrackIdentity.normalise(TrackIdentity.actName($0)) != selfPrimary }
             if !other.isEmpty {
                 let owned = await matchingArtistsInLibrary(other)
                 if !owned.isEmpty {
@@ -1911,7 +1911,7 @@ extension DatabaseManager {
             while let r = try cursor.next() {
                 guard let artist = r["artist"] as String?, let album = r["album"] as String? else { continue }
                 if OriginalYears.isCollection(album) { continue }
-                let primary = TrackIdentity.primaryArtist(artist).trimmingCharacters(in: .whitespacesAndNewlines)
+                let primary = TrackIdentity.actName(artist).trimmingCharacters(in: .whitespacesAndNewlines)
                 let cleanAlbum = TrackIdentity.cleanTitle(album).trimmingCharacters(in: .whitespacesAndNewlines)
                 let aKey = TrackIdentity.normalise(primary)
                 let bKey = "\(aKey)|\(TrackIdentity.normalise(cleanAlbum))"
@@ -1985,7 +1985,7 @@ extension DatabaseManager {
                 let trimmedArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
                 let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmedArtist.isEmpty, trimmedArtist.lowercased() != "various artists", !trimmedTitle.isEmpty else { continue }
-                let primary = TrackIdentity.primaryArtist(trimmedArtist).trimmingCharacters(in: .whitespacesAndNewlines)
+                let primary = TrackIdentity.actName(trimmedArtist).trimmingCharacters(in: .whitespacesAndNewlines)
                 let cleanSong = TrackIdentity.cleanTitle(trimmedTitle).trimmingCharacters(in: .whitespacesAndNewlines)
                 let aKey = TrackIdentity.normalise(primary)
                 let sKey = "\(aKey)|\(TrackIdentity.normalise(cleanSong))"
@@ -2025,7 +2025,7 @@ public enum LibraryEnricher {
         config: EnrichmentConfig = .load(),
         interactive: Bool = true
     ) async -> (bundle: EnrichedFactBundle, sources: [String]) {
-        let primary = TrackIdentity.primaryArtist(track.artist).trimmingCharacters(in: .whitespacesAndNewlines)
+        let primary = TrackIdentity.actName(track.artist).trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanAlbum = TrackIdentity.cleanTitle(track.album).trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanSong = TrackIdentity.cleanTitle(track.title).trimmingCharacters(in: .whitespacesAndNewlines)
         let isCollection = OriginalYears.isCollection(track.album)

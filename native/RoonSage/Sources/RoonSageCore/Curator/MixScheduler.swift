@@ -312,6 +312,7 @@ public actor MixScheduler {
     public static func isOntdekkingsmix(_ s: ScheduledMixRecord) -> Bool {
         s.id == "ontdekkingsmix" || request(of: s)?.discovery == true
     }
+    static func isDayMix(_ s: ScheduledMixRecord) -> Bool { request(of: s)?.dayMix == true }
 
     /// The existing schedule of this kind with the new settings, or a new one. Asking twice must not leave two
     /// playlists that both refresh (and both cost money).
@@ -364,6 +365,20 @@ public actor MixScheduler {
             request: .init(prompt: "Verrassende nummers uit een onderbelichte hoek van je muziekbibliotheek.",
                            trackCount: trackCount, seasonal: "off", useWeather: false, energyArc: "steady", discovery: true),
             database: database
+        )
+    }
+
+    /// Every morning a playlist about today: see `DayMix`.
+    static func createDayMix(
+        database: DatabaseManager, hour: Int = 6, trackCount: Int = 25, timezone: String = "Europe/Amsterdam"
+    ) async throws -> ScheduledMixRecord {
+        var request = SmartMixGenerator.GenerateRequest(
+            prompt: "Muziek die iets met vandaag te maken heeft.", trackCount: trackCount, seasonal: "subtle", useWeather: true, energyArc: "steady")
+        request.dayMix = true
+        return try await upsert(
+            existing: await database.listScheduledMixes().first(where: isDayMix), id: "dagmix",
+            title: nil, defaultTitle: DayMix.defaultTitle, frequency: "daily", hour: hour, weekday: 0, timezone: timezone,
+            request: request, database: database
         )
     }
 

@@ -214,7 +214,7 @@ public actor DJHost {
     static let liveContext: FetchContext = { track, style, dutch, database in
         let cfg = EnrichmentConfig.load()
         let meta = await database.trackHostMeta(track)
-        let artist = TrackIdentity.primaryArtist(track.artist).trimmingCharacters(in: .whitespacesAndNewlines)
+        let artist = TrackIdentity.actName(track.artist).trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanSong = TrackIdentity.cleanTitle(track.title).trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanAlbum = TrackIdentity.cleanTitle(track.album).trimmingCharacters(in: .whitespacesAndNewlines)
         let kind = dutch ? "nl" : "en"
@@ -289,7 +289,7 @@ public actor DJHost {
 
     /// Pre-warms Wikipedia artist and album summaries into the same `editorial_cache` keys used by `DJHost`.
     static func warmWikipedia(artist: String, album: String, dutch: Bool, database: DatabaseManager, maxAgeDays: Int) async -> Bool {
-        let primary = TrackIdentity.primaryArtist(artist).trimmingCharacters(in: .whitespacesAndNewlines)
+        let primary = TrackIdentity.actName(artist).trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanAlbum = TrackIdentity.cleanTitle(album).trimmingCharacters(in: .whitespacesAndNewlines)
         let kind = dutch ? "nl" : "en"
         guard !primary.isEmpty else { return false }
@@ -323,7 +323,7 @@ public actor DJHost {
 
     /// Pre-warms Wikipedia song summary into the same `editorial_cache` key used by `DJHost`.
     static func warmSongWikipedia(artist: String, title: String, dutch: Bool, database: DatabaseManager, maxAgeDays: Int) async -> Bool {
-        let primary = TrackIdentity.primaryArtist(artist).trimmingCharacters(in: .whitespacesAndNewlines)
+        let primary = TrackIdentity.actName(artist).trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanSong = TrackIdentity.cleanTitle(title).trimmingCharacters(in: .whitespacesAndNewlines)
         let kind = dutch ? "nl" : "en"
         guard !primary.isEmpty, !cleanSong.isEmpty else { return false }
@@ -528,7 +528,7 @@ public actor DJHost {
             if let running = asking[key] { return await running.value }
         }
         let recent = Array((sessionMemory[zoneID] ?? []).suffix(4))
-        let artistKey = TrackIdentity.primaryArtist(track.artist).lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let artistKey = TrackIdentity.actName(track.artist).lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let albumKey = TrackIdentity.cleanTitle(track.album).lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let repeatedArtist = !artistKey.isEmpty && recent.contains { $0.artistKey == artistKey && $0.toldArtist && $0.trackID != track.id }
         let repeatedAlbum = !albumKey.isEmpty && !OriginalYears.isCollection(track.album) && recent.contains { $0.albumKey == albumKey && $0.toldAlbum && $0.trackID != track.id }
@@ -711,7 +711,7 @@ public actor DJHost {
                 ai: false,
                 kind: "up_next",
                 fullText: upText,
-                artists: next.artist.isEmpty ? [] : [TrackIdentity.primaryArtist(next.artist)]
+                artists: next.artist.isEmpty ? [] : [TrackIdentity.actName(next.artist)]
             ))
         }
 
@@ -1017,12 +1017,12 @@ public actor DJHost {
             plain.append(nl ? "In je bibliotheek staan \(ownedByArtist) nummers van \(t.artist)." : "Your library holds \(ownedByArtist) songs by \(t.artist).")
         }
         if let previous, previous.id != t.id {
-            let sameArtist = !t.artist.isEmpty && TrackIdentity.primaryArtist(t.artist).lowercased() == TrackIdentity.primaryArtist(previous.artist).lowercased()
+            let sameArtist = !t.artist.isEmpty && TrackIdentity.actName(t.artist).lowercased() == TrackIdentity.actName(previous.artist).lowercased()
             let sameAlbum = sameArtist && !t.album.isEmpty && TrackIdentity.cleanTitle(t.album).lowercased() == TrackIdentity.cleanTitle(previous.album).lowercased()
             if sameAlbum, !OriginalYears.isCollection(t.album) {
                 plain.append(nl ? "Verder op hetzelfde album, \(t.album)." : "Staying on the same album, \(t.album).")
             } else if sameArtist {
-                plain.append(nl ? "Twee nummers op rij van \(TrackIdentity.primaryArtist(t.artist))." : "Two songs in a row by \(TrackIdentity.primaryArtist(t.artist)).")
+                plain.append(nl ? "Twee nummers op rij van \(TrackIdentity.actName(t.artist))." : "Two songs in a row by \(TrackIdentity.actName(t.artist)).")
             }
             if let py = previous.year, let ty = t.year,
                !OriginalYears.isCollection(previous.album), !OriginalYears.isCollection(t.album),
@@ -1239,7 +1239,7 @@ extension DatabaseManager {
 
     /// Counts distinct tracks by this artist, including collaborations where the primary artist matches.
     func trackCount(artist: String) async -> Int {
-        let primary = TrackIdentity.primaryArtist(artist).trimmingCharacters(in: .whitespacesAndNewlines)
+        let primary = TrackIdentity.actName(artist).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !primary.isEmpty else { return 0 }
         return (try? await pool.read { db in
             let escaped = primary

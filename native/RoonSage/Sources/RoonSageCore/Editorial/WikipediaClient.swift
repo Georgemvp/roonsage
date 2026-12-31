@@ -31,10 +31,14 @@ public actor WikipediaClient {
         return nil
     }
 
+    /// Wikipedia expects spaces as underscores. A slash belongs to the title ("AC/DC") and must not split the path.
+    static func encodedTitle(_ title: String) -> String? {
+        title.replacingOccurrences(of: " ", with: "_")
+            .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/")))
+    }
+
     private func fetch(title: String, lang: String, timeout: TimeInterval) async -> Summary? {
-        // Wikipedia expects spaces as underscores; percent-encode the rest of the path.
-        let path = title.replacingOccurrences(of: " ", with: "_")
-        guard let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+        guard let encoded = Self.encodedTitle(title),
               let url = URL(string: "https://\(lang).wikipedia.org/api/rest_v1/page/summary/\(encoded)")
         else { return nil }
         var req = URLRequest(url: url, timeoutInterval: timeout)

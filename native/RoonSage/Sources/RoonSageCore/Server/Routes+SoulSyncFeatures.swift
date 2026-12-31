@@ -729,7 +729,7 @@ extension UnifiedAPIRouter {
             var seenArtists = Set<String>()
             var artArtists = Set<String>()
             for t in sample {
-                let artist = TrackIdentity.primaryArtist(t.artist)
+                let artist = TrackIdentity.actName(t.artist)
                 // Four different artists, and no cover that another scene already shows.
                 if let ak = t.albumKey, !ak.isEmpty, artKeys.count < 4, !usedArt.contains(ak),
                    artArtists.insert(artist.lowercased()).inserted {

@@ -85,6 +85,7 @@ function draw(sched) {
   const offers = [
     has(s => s.frequency === 'dayparts') ? '' : offer('dayparts', t('sched.daypartTitle'), t('sched.daypartDesc')),
     has(s => s.request?.discovery) ? '' : offer('discovery', t('sched.discoveryTitle'), t('sched.discoveryDesc')),
+    has(s => s.request?.day_mix) ? '' : offer('today', t('sched.todayTitle'), t('sched.todayDesc')),
   ].join('');
   $('#a-list').innerHTML = list.map(card).join('') + offers || empty(t('sched.empty'));
   const on = list.filter(s => s.enabled).length;
@@ -211,7 +212,7 @@ function click(e) {
   if (b.dataset.week) { more(list.find(x => x.id === b.dataset.week)); return; }
   if (b.dataset.make) {
     busy(b, async () => {
-      await apiPost(b.dataset.make === 'dayparts' ? '/api/dayparts/playlist' : '/api/discovery/playlist', {
+      await apiPost(`/api/${b.dataset.make}/playlist`, {
         track_count: 25, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       });
       toast(t('sched.makingToast'));

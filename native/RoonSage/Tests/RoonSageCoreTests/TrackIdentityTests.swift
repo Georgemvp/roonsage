@@ -30,6 +30,32 @@ final class TrackIdentityTests: XCTestCase {
         XCTAssertEqual(TrackIdentity.primaryArtist(""), "")
     }
 
+    // MARK: actName
+
+    func testActNameKeepsBandsWhole() {
+        for band in ["AC/DC", "Simon & Garfunkel", "Earth, Wind & Fire", "Crosby, Stills & Nash", "Crosby, Stills, Nash & Young",
+                     "Yusuf / Cat Stevens", "Yusuf/Cat Stevens", "Tyler, The Creator", "The Mamas & the Papas"] {
+            XCTAssertEqual(TrackIdentity.actName(band), band)
+        }
+        XCTAssertEqual(TrackIdentity.actName("Simon & Garfunkel feat. Dido"), "Simon & Garfunkel")
+        XCTAssertEqual(TrackIdentity.actName("Earth, Wind & Fire;Ramsey Lewis"), "Earth, Wind & Fire")
+        XCTAssertEqual(TrackIdentity.actName("AC/DC, Dido & Elton John"), "AC/DC")
+    }
+
+    func testActNameStillCutsCollaborations() {
+        for joined in ["Jay-Z & Kanye West", "Daft Punk, Pharrell Williams", "A; B; C", "Swedish House Mafia & The Weeknd",
+                       "Hans Zimmer & John Powell", "Eminem ft. Dido", "Radiohead", "Dido, Simon & Garfunkel", ""] {
+            XCTAssertEqual(TrackIdentity.actName(joined), TrackIdentity.primaryArtist(joined))
+        }
+        XCTAssertEqual(TrackIdentity.actName(nil), "")
+    }
+
+    /// Stored in every database: a changed key loses the analysis.
+    func testMatchKeyKeepsTheOldCut() {
+        XCTAssertEqual(TrackIdentity.matchKey(artist: "AC/DC", album: nil, title: "Thunderstruck"), "ac\u{1f}thunderstruck")
+        XCTAssertEqual(TrackIdentity.matchKey(artist: "Simon & Garfunkel", album: nil, title: "America"), "simon\u{1f}america")
+    }
+
     // MARK: matchKey — the property that matters: app side == analyzer side
 
     /// Roon hides the featured artist on the artist AND in the title; the file
