@@ -19,6 +19,9 @@ history.
 
 ### Unreleased
 
+- **The page on a phone is better.** The player has a next button; swipe the song left or right to skip, up to open the listening room. Each page remembers how far down you were, and closing the listening room brings you back to where you came from, also on a computer. The top bar makes room while you read, and the theme moved to the menu More.
+- **A phone on its side** gets the phone page, with the tabs and the player on one line, and a listening room that fits.
+- Bigger buttons in the listening room, shorter track lists in a mix, and Discover shows its suggestions sooner.
 - **Fixed:** the listening room opens at the line that is being sung. Before, the lyrics stood at the top until the next line came.
 - **Docs:** the setup guide is new and written from the code; the old roadmap is gone.
 - **Docs:** new README in English and Dutch with new pictures. `native/scripts/readme-screenshots.sh <version>` makes them again from made-up data.

@@ -24,7 +24,7 @@
 .vote-btn.down:hover { color: var(--stuk); border-color: color-mix(in oklab, var(--stuk) 40%, transparent); background: color-mix(in oklab, var(--stuk) 12%, transparent); }
 .discover-card.accepted { border-color: color-mix(in oklab, var(--ok) 48%, transparent); }
 .discover-card.rejected { opacity: .45; }
-@media (max-width: 820px) {
+@media (max-width: 820px), (max-height: 500px) and (hover: none) {
   .vote-btn { min-height: 42px; padding: 0 14px; }
 }
 
@@ -45,16 +45,18 @@
 .preview-bar-prog { position: absolute; left: 0; right: 0; bottom: 0; height: 2.5px; background: var(--kaart-4); }
 .concert-list, .news-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 
-@media (max-width: 820px) {
+@media (max-width: 820px), (max-height: 500px) and (hover: none) {
   .panel-group .fold-more { margin-top: 0; }
 
   /* ---- Discover ---- */
   .discover-toolbar { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .discover-toolbar > .chips { flex-wrap: nowrap; overflow-x: auto; }
   .discover-toolbar > .chips .chip { flex: none; }
-  .discover-toolbar > .row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px !important; }
+  #tab-ontdekken .ai-hero > p.muted { display: none; }
+  .discover-toolbar > .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px !important; }
+  .discover-toolbar .adventure-row { grid-column: auto; }
   #d-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; }
-  .discover-toolbar select { width: 100%; min-height: 44px; padding-left: 14px; border-radius: 13px; }
+  .discover-toolbar select { width: auto; min-height: 44px; padding-left: 14px; border-radius: 13px; }
   .discover-art .cover.monogram::before { place-self: start; margin: 9px 11px; font-size: 24px; }
   .discover-genres { flex-wrap: nowrap; overflow: hidden; }
   .discover-genres .pill { overflow: hidden; text-overflow: ellipsis; display: block; }
@@ -65,4 +67,8 @@
   .news-list li { display: grid; gap: 4px; padding: 12px 0; border: 0; border-bottom: 1px solid var(--lijn); border-radius: 0; background: none; }
   .news-list { gap: 0; }
   .news-list a { color: var(--tekst); font-size: 15px; font-weight: 500; line-height: 1.35; text-decoration: none; }
+}
+@media (max-width: 520px) {
+  /* Next to each other the slider would have no room left to slide. */
+  .discover-toolbar > .row { grid-template-columns: minmax(0, 1fr); gap: 6px !important; }
 }

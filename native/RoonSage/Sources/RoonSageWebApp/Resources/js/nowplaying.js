@@ -239,7 +239,8 @@ export function closeStage() {
   el.close();
 }
 
-const leave = () => { location.hash = '#maken'; };
+/// Back to the page underneath; there is none when the address opened straight into this room.
+const leave = () => { location.hash = `#${$('.panel.active')?.id.slice('tab-'.length) || 'maken'}`; };
 
 async function awake() {
   try { lock = await navigator.wakeLock?.request('screen'); } catch (_) { lock = null; }

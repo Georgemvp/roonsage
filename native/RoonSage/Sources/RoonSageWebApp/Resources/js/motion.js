@@ -205,7 +205,15 @@ export function initStudioClock() {
 export function initMotion() {
   const topbar = document.getElementById('topbar');
   if (topbar) {
-    const onScroll = () => topbar.classList.toggle('compact', window.scrollY > 28);
+    let last = 0;
+    const onScroll = () => {
+      const y = Math.max(0, window.scrollY);
+      topbar.classList.toggle('compact', y > 28);
+      // `tucked` only means something on a phone: out of the way while reading on, back at the first move up.
+      if (Math.abs(y - last) < 8 && y > 90) return;
+      topbar.classList.toggle('tucked', y > 90 && y > last);
+      last = y;
+    };
     window.addEventListener('scroll', onScroll, { passive: true });
     onScroll();
   }

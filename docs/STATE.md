@@ -22,6 +22,11 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-31: "Maak de mobiele webversie beter" (Casper) — als 3.20.0 live op de mini, vanaf branch `feat/mobile-web`; nog niet gepusht. Vegen is alleen met nagebootste aanrakingen getest, nog niet op een echte telefoon.**
+- Spelerbalk met volgende-knop en vegen (`wireSwipes` in `js/roon.js`), plek per pagina onthouden (`places` in `js/app.js`), sluiten van de luisterkamer gaat terug naar de pagina eronder (`leave` in `js/nowplaying.js`), bovenbalk schuift weg (`tucked`), thema in het menu Meer.
+- Liggende telefoon krijgt de telefoonpagina: elke telefoonregel heeft nu `(max-width: 820px), (max-height: 500px) and (hover: none)`; in JS is dat `isPhone()` uit `js/ui.js`. Nieuwe telefoonregels moeten dezelfde vraag stellen.
+- Vijf nieuwe browsertests; `check-local.sh` groen op `abcfa1d`. Daarna: pushen en samenvoegen met `main` (wacht op Casper).
+
 **2026-12-30: "Fix alles!" (Casper) — alles uit de audit van RoonSage in analyzer 3.19.1, samengevoegd met `main` als `1082d8a` (PR #59).**
 - Zes reparaties (`6e0cd77`): een nieuwere wachtrij stopt de oudere per zone, mislukt afspelen meldt een fout (`502`), DJ-feiten, controle op het verhaal van Jouw Jaar, cijfers in eigen tijd in plaats van UTC, rechten van gasten op het thuisnetwerk.
 - Webapp (`521922d`): live bijwerken via `/api/events?only=now` (`js/live.js`), koppelscherm (`js/pair.js`), servertekst in de taal van de pagina (`ServerText.swift`), rustiger spelerbalk, Klank-AI-beginscherm, snellere artiest- en jaarpagina's, sterrenkaart klaargezet bij de start.
