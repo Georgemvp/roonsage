@@ -22,7 +22,7 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
-**2026-12-31: "ik wil graag een view zien waarbij ik per artiest, nummer of album kan inzien wat er binnen is gehaald qua verrijking" (Casper) — pagina Verrijking (`#verrijking`) op branch `feat/enrichment-view`, als 3.21.1 op de mini; nog niet gepusht. `check-local.sh` groen op `ab5c86d`.**
+**2026-12-31: "ik wil graag een view zien waarbij ik per artiest, nummer of album kan inzien wat er binnen is gehaald qua verrijking" (Casper) — pagina Verrijking (`#verrijking`) op branch `feat/enrichment-view`, als 3.21.2 op de mini; nog niet gepusht. `check-local.sh` groen op `f735138`.**
 - Server: `Editorial/EnrichmentBrowser.swift` (lijst en details) en `Server/Routes+Enrichment.swift` (`/api/enrichment/items`, `GET`/`POST /api/enrichment/item`). Pagina: `js/enrichment.js`, `css/enrichment.css`. Ook te openen vanuit het nummermenu, de artiestpagina en Instellingen.
 - Per bron: gevonden, niets gevonden (wel gevraagd) of nog niet opgehaald. De lijst van de hele bibliotheek blijft 2 minuten in het geheugen.
 
