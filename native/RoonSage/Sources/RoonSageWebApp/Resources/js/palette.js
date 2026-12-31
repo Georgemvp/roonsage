@@ -84,6 +84,7 @@ function baseItems() {
     { group: t('cmd.groupNav'), icon: '≈', label: t('nav.search'), sub: '#zoeken', run: () => handlers.onNavigate('zoeken') },
     { group: t('cmd.groupNav'), icon: '♥', label: t('nav.taste'), sub: '#smaak', run: () => handlers.onNavigate('smaak') },
     { group: t('cmd.groupNav'), icon: '◫', label: t('nav.year'), sub: '#jaar', run: () => handlers.onNavigate('jaar') },
+    { group: t('cmd.groupNav'), icon: '≡', label: t('nav.enrich'), sub: '#verrijking', run: () => handlers.onNavigate('verrijking') },
     { group: t('cmd.groupNav'), icon: '∿', label: t('nav.analyzer'), sub: '#analyzer', run: () => handlers.onNavigate('analyzer') },
     { group: t('cmd.groupNav'), icon: '⚙', label: t('nav.settings'), sub: '#instellingen', run: () => handlers.onNavigate('instellingen') },
     { group: t('nav.analyzer'), icon: '▶', label: t('an.startPipeline'), sub: 'Analyzer', run: () => apiPost('/api/analyzer/action', { action: 'start_pipeline' }).then(() => handlers.onNavigate('analyzer')).catch(failed) },

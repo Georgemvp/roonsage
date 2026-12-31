@@ -1212,7 +1212,7 @@ extension DatabaseManager {
         return (configured, resolved, EnrichmentStore.fileSizeBytes(for: resolved))
     }
 
-    private func readEnrichment<T: Sendable>(_ block: @Sendable @escaping (Database) throws -> T) async -> T? {
+    func readEnrichment<T: Sendable>(_ block: @Sendable @escaping (Database) throws -> T) async -> T? {
         if let q = await activeEnrichmentQueue() {
             return try? await q.read(block)
         }

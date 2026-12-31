@@ -52,6 +52,7 @@ export function initSettings(opts = {}) {
         <section class="card">
           <div class="row between"><h2>${esc(t('set.enrichTitle'))}</h2><button type="button" class="btn sm primary" id="i-enrich-run">${esc(t('set.enrichRun'))}</button></div>
           <div class="muted" id="i-enrich-status"></div>
+          <a class="btn sm" href="#verrijking" style="justify-self:start">${esc(t('enr.browse'))}</a>
         </section>
       </div>
       <div role="tabpanel" id="set-panel-system" class="an-tabpanel"${activeSetTab === 'system' ? '' : ' hidden'}>
@@ -565,6 +566,7 @@ const TAB_LABELS = {
   zoeken: 'nav.search',
   smaak: 'nav.taste',
   jaar: 'nav.year',
+  verrijking: 'nav.enrich',
   analyzer: 'nav.analyzer',
 };
 

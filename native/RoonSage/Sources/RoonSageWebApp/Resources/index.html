@@ -16,17 +16,18 @@
   <link rel="apple-touch-icon" href="/icons/icon-180.png">
   <link rel="preload" href="/fonts/InstrumentSans-11aa49.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/Jost-80724b.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/css/base.css?v=3.20.0">
-  <link rel="stylesheet" href="/css/studio.css?v=3.20.0">
-  <link rel="stylesheet" href="/css/discover.css?v=3.20.0">
-  <link rel="stylesheet" href="/css/schedules.css?v=3.20.0">
-  <link rel="stylesheet" href="/css/search.css?v=3.20.0">
-  <link rel="stylesheet" href="/css/taste.css?v=3.20.0">
-  <link rel="stylesheet" href="/css/year.css?v=3.20.0">
-  <link rel="stylesheet" href="/css/analyzer.css?v=3.20.0">
-  <link rel="stylesheet" href="/css/settings.css?v=3.20.0">
-  <link rel="stylesheet" href="/css/stage.css?v=3.20.0">
-  <link rel="stylesheet" href="/themes.css?v=3.20.0">
+  <link rel="stylesheet" href="/css/base.css?v=3.21.0">
+  <link rel="stylesheet" href="/css/studio.css?v=3.21.0">
+  <link rel="stylesheet" href="/css/discover.css?v=3.21.0">
+  <link rel="stylesheet" href="/css/schedules.css?v=3.21.0">
+  <link rel="stylesheet" href="/css/search.css?v=3.21.0">
+  <link rel="stylesheet" href="/css/taste.css?v=3.21.0">
+  <link rel="stylesheet" href="/css/year.css?v=3.21.0">
+  <link rel="stylesheet" href="/css/enrichment.css?v=3.21.0">
+  <link rel="stylesheet" href="/css/analyzer.css?v=3.21.0">
+  <link rel="stylesheet" href="/css/settings.css?v=3.21.0">
+  <link rel="stylesheet" href="/css/stage.css?v=3.21.0">
+  <link rel="stylesheet" href="/themes.css?v=3.21.0">
 </head>
 <body>
   <a class="skip" href="#main" data-i18n="chrome.skip">Skip to content</a>
@@ -70,6 +71,10 @@
         <a class="sidebar-item tab" href="#jaar" data-tab="jaar">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
           <span data-i18n="nav.year">Your Year</span>
+        </a>
+        <a class="sidebar-item tab" href="#verrijking" data-tab="verrijking">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M8.5 10h7M8.5 13.5h7M8.5 17h4"/></svg>
+          <span data-i18n="nav.enrich">Enrichment</span>
         </a>
         <a class="sidebar-item tab" href="#analyzer" data-tab="analyzer">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h3l2.5-7 4 14 3-9 2 2H21"/></svg>
@@ -125,6 +130,7 @@
         <section id="tab-zoeken" class="panel"></section>
         <section id="tab-smaak" class="panel"></section>
         <section id="tab-jaar" class="panel"></section>
+        <section id="tab-verrijking" class="panel"></section>
         <section id="tab-analyzer" class="panel"></section>
         <section id="tab-instellingen" class="panel"></section>
       </main>
@@ -145,6 +151,7 @@
   <div id="mob-more-menu" class="mob-more-menu" role="menu" data-i18n-aria="nav.mob.more" aria-label="More" hidden>
     <a role="menuitem" class="mob-more-item tab" href="#automatisch" data-tab="automatisch"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4l3 2"/><path d="M3.1 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span data-i18n="nav.auto">Scheduled</span></a>
     <a role="menuitem" class="mob-more-item tab" href="#jaar" data-tab="jaar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span data-i18n="nav.year">Your Year</span></a>
+    <a role="menuitem" class="mob-more-item tab" href="#verrijking" data-tab="verrijking"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M8.5 10h7M8.5 13.5h7M8.5 17h4"/></svg><span data-i18n="nav.enrich">Enrichment</span></a>
     <a role="menuitem" class="mob-more-item tab" href="#analyzer" data-tab="analyzer"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h3l2.5-7 4 14 3-9 2 2H21"/></svg><span data-i18n="nav.analyzer">Analyzer</span></a>
     <a role="menuitem" class="mob-more-item tab" href="#instellingen" data-tab="instellingen"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9m4 0h3M14 4v4M4 12h3m4 0h9M8 10v4M4 18h11m4 0h1M16 16v4"/></svg><span data-i18n="nav.settings">Settings</span></a>
     <button type="button" role="menuitem" id="mob-theme-btn" class="mob-more-item"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg><span data-i18n="theme.choose">Choose theme</span></button>

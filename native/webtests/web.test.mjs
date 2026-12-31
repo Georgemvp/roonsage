@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = 4183, BASE = `http://127.0.0.1:${PORT}`;
-const SCREENS = ['maken', 'ontdekken', 'automatisch', 'zoeken', 'smaak', 'jaar', 'analyzer', 'instellingen', 'speelt'];
+const SCREENS = ['maken', 'ontdekken', 'automatisch', 'zoeken', 'smaak', 'jaar', 'verrijking', 'analyzer', 'instellingen', 'speelt'];
 const DESKTOP = { viewport: { width: 1440, height: 900 } };
 const PHONE = { viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true };
 let server, browser;
@@ -57,7 +57,7 @@ for (const [device, options] of [['desktop', DESKTOP], ['phone', PHONE]]) {
         const visible = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && e.checkVisibility({ visibilityProperty: true }); };
         const name = e => (e.getAttribute('aria-label') || e.title || e.textContent.trim() || [...(e.labels || [])].map(l => l.innerText).join(' ')
           || (e.getAttribute('aria-labelledby') || '').split(' ').map(i => document.getElementById(i)?.innerText || '').join(' ')).trim();
-        const raw = /(^|\s)(an|roon|set|mix|search|taste|year|stage|sched|disc|common|pair|device)\.[a-z][A-Za-z.]+(\s|$)/;
+        const raw = /(^|\s)(an|roon|set|mix|search|taste|year|stage|sched|disc|common|pair|device|enr)\.[a-z][A-Za-z.]+(\s|$)/;
         return {
           wider: document.documentElement.scrollWidth - innerWidth,
           unnamed: [...document.querySelectorAll('button,a[href],input:not([type=hidden]),select,textarea')].filter(visible)
@@ -212,6 +212,43 @@ for (const [width, height] of [[844, 390], [667, 375]]) {
     const outside = await page.evaluate(() => [...document.querySelectorAll('.st-top :is(button, select), .st-foot button, .st-title')].filter(e => e.checkVisibility())
       .filter(e => { const r = e.getBoundingClientRect(); return r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight; }).map(e => e.id || e.className));
     assert.deepEqual(outside, [], 'everything is on the screen');
+    assert.deepEqual(page.wrong, []);
+  }));
+}
+
+for (const [device, options] of [['desktop', DESKTOP], ['phone', PHONE]]) {
+  test(`enrichment shows what each source found, and fetches the rest, on a ${device}`, () => withPage(options, async (page) => {
+    const asked = [];
+    page.on('request', r => { if (r.url().includes('/api/enrichment/items')) asked.push(new URL(r.url()).searchParams); });
+    await page.goto(`${BASE}/#verrijking`);
+    const rows = page.locator('.enr-row');
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 4);
+    assert.match(await rows.nth(0).innerText(), /MusicBrainz[\s\S]*Wikipedia[\s\S]*TheAudioDB/);
+    assert.doesNotMatch(await rows.nth(0).innerText(), /Last\.fm/, 'what was not asked is not listed');
+    assert.match(await rows.nth(3).innerText(), /Nog niet opgehaald/);
+
+    await page.locator('#en-kind [data-v=song]').click();
+    await page.locator('#en-states [data-state=empty]').click();
+    await page.locator('#en-q').fill('nacht');
+    await until('the filters reach the server', () => { const p = asked.at(-1); return p.get('kind') === 'song' && p.get('state') === 'empty' && p.get('q') === 'nacht'; });
+    await page.locator('#en-kind [data-v=artist]').click();
+    await until('the list is of artists again', () => asked.at(-1).get('kind') === 'artist');
+
+    await rows.first().click();
+    const sheet = page.locator('#sheet[open]');
+    await sheet.locator('.enr-source').first().waitFor();
+    const tops = await sheet.locator('.enr-source').evaluateAll(all => all.map(e => e.getBoundingClientRect()).map(r => [r.top, r.bottom]));
+    assert.equal(tops.length, 5);
+    assert.ok(tops.every(([top], i) => !i || top >= tops[i - 1][1]), 'the sources stand below each other');
+    const text = await sheet.innerText();
+    for (const words of ['Groep', '1998', 'Anna Voorbeeld', 'verzonnen stad', 'weet hier niets over', 'sleutel nodig']) assert.ok(text.includes(words), words);
+    assert.ok(!/undefined|\[object|enr\./.test(text), text);
+    assert.ok(await page.evaluate(() => document.querySelector('#sheet').scrollWidth <= document.querySelector('#sheet').clientWidth), 'the window fits');
+    await sheet.locator('[data-fetch]').click();
+    await until('the new answer shows', async () => (await sheet.innerText()).includes('12.345'));
+    assert.equal(await sheet.locator('[data-fetch]').count(), 0);
+    assert.equal((await control('state')).posts.find(p => p.path === '/api/enrichment/item').body.artist, 'De Nachtwacht Band');
     assert.deepEqual(page.wrong, []);
   }));
 }

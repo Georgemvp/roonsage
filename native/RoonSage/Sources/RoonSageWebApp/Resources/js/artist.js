@@ -3,6 +3,7 @@ import { t, lang } from './i18n.js';
 import { play, playAlbum, canPlay } from './roon.js';
 import { promptAndRun } from './mixes.js';
 import { searchSound, searchTheme } from './search.js';
+import { openEnrichment } from './enrichment.js';
 import { $, esc, num, toast, failed, busy, loading, cover, openSheet, closeSheet, when } from './ui.js';
 
 // MARK: Rich Artist Modal ("Jij & deze artiest")
@@ -43,6 +44,7 @@ export async function openArtistModal(name) {
           <div class="row" style="gap:8px;margin-top:4px">
             <button type="button" class="btn primary sm" data-am="mix">✦ ${esc(t('artist.mixBtn', { name: p.name }))}</button>
             <button type="button" class="btn sm${excluded ? ' danger' : ''}" data-am="excl" aria-pressed="${excluded}">${excluded ? '✓ ' : '⊘ '}${esc(t('artist.excludeTaste'))}</button>
+            <button type="button" class="btn sm" data-am="facts">${esc(t('enr.browse'))}</button>
           </div>
         </div>
       </div>
@@ -146,6 +148,8 @@ export async function openArtistModal(name) {
         closeSheet();
         location.hash = '#maken';
         promptAndRun(`A rich mix centered around ${p.name}`);
+      } else if (act === 'facts') {
+        openEnrichment({ kind: 'artist', artist: p.name, art_key: p.art_key });
       } else if (act === 'excl') {
         const btn = e.target.closest('[data-am]');
         busy(btn, async () => {

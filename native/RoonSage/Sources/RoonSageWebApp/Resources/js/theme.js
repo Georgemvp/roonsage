@@ -5,7 +5,7 @@ const THEME_KEY = 'roonsage_theme';
 const LITE_KEY = 'roonsage_lite';
 const ACCENT_KEY = 'roonsage_custom_accent';
 const HIDDEN_TABS_KEY = 'roonsage_hidden_tabs';
-export const OPTIONAL_TABS = ['ontdekken', 'automatisch', 'zoeken', 'smaak', 'jaar', 'analyzer'];
+export const OPTIONAL_TABS = ['ontdekken', 'automatisch', 'zoeken', 'smaak', 'jaar', 'verrijking', 'analyzer'];
 
 export function getCustomAccent() {
   try { return localStorage.getItem(ACCENT_KEY) || ''; } catch (_) { return ''; }
