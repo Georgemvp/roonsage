@@ -82,10 +82,10 @@ struct MixKnowledge: Sendable {
         let year = #/\b(?:1[89]|20)\d\d\b/#
         let known = Set(given.matches(of: year).map { String($0.output) })
         guard text.matches(of: year).contains(where: { !known.contains(String($0.output)) }) else { return text }
-        var kept: [String] = []
-        text.enumerateSubstrings(in: text.startIndex..., options: .bySentences) { sentence, _, _, _ in
-            guard let sentence, sentence.matches(of: year).allSatisfy({ known.contains(String($0.output)) }) else { return }
-            kept.append(sentence)
+        // Foundation cannot walk through sentences on Linux.
+        let sentence = #/.+?(?:[.!?]+['"”’)]*(?:\s+|$)|$)/#.dotMatchesNewlines()
+        let kept = text.matches(of: sentence).map { String($0.output) }.filter {
+            $0.matches(of: year).allSatisfy { known.contains(String($0.output)) }
         }
         return kept.joined().trimmingCharacters(in: .whitespacesAndNewlines)
     }
