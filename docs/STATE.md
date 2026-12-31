@@ -26,7 +26,7 @@ en een gebundelde EN+NL ES6-webapp.
 - Server: `Editorial/EnrichmentBrowser.swift` (lijst en details) en `Server/Routes+Enrichment.swift` (`/api/enrichment/items`, `GET`/`POST /api/enrichment/item`). Pagina: `js/enrichment.js`, `css/enrichment.css`. Ook te openen vanuit het nummermenu, de artiestpagina en Instellingen.
 - Per bron: gevonden, niets gevonden (wel gevraagd) of nog niet opgehaald. De lijst van de hele bibliotheek blijft 2 minuten in het geheugen.
 
-**2026-12-31: "Maak de mobiele webversie beter" (Casper) — als 3.20.0 live op de mini; gepusht als PR #62, samenvoegen met `main` mag zodra de controles groen zijn ("Ja", Casper). Vegen is alleen met nagebootste aanrakingen getest, nog niet op een echte telefoon.**
+**2026-12-31: "Maak de mobiele webversie beter" (Casper) — als 3.20.0 live op de mini; samengevoegd met `main` (PR #62). Na een snelle veeg slikte de browser de volgende tik in; opgelost met `touchmove` in `wireSwipes`. Vegen is alleen met nagebootste aanrakingen getest, nog niet op een echte telefoon.**
 - Spelerbalk met volgende-knop en vegen (`wireSwipes` in `js/roon.js`), plek per pagina onthouden (`places` in `js/app.js`), sluiten van de luisterkamer gaat terug naar de pagina eronder (`leave` in `js/nowplaying.js`), bovenbalk schuift weg (`tucked`), thema in het menu Meer.
 - Liggende telefoon krijgt de telefoonpagina: elke telefoonregel heeft nu `(max-width: 820px), (max-height: 500px) and (hover: none)`; in JS is dat `isPhone()` uit `js/ui.js`. Nieuwe telefoonregels moeten dezelfde vraag stellen.
 - Vijf nieuwe browsertests; `check-local.sh` groen op `abcfa1d`.
