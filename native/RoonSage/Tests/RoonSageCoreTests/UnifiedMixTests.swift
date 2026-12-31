@@ -171,6 +171,50 @@ final class UnifiedMixTests: XCTestCase {
         XCTAssertTrue(box.get().contains("Band "))
     }
 
+    func testMixOfTheDayTakesOnlyWhatBelongsToToday() async throws {
+        try await seed()
+        // Tomorrow is still this week; the first of January never counts as a day.
+        var day = DutchSeasons.DayDate(from: Date(), timeZone: .current).addingDays(1)
+        if (day.month, day.day) == (1, 1) { day = day.addingDays(1) }
+        for i in 1...30 {
+            await db.upsertAlbumEnrichment(AlbumEnrichment(
+                albumKey: "band \(i)|album \(i)", artistName: "Band \(i)", albumTitle: "Album \(i)",
+                firstReleaseDate: String(format: "1985-%02d-%02d", day.month, day.day), mbFetchedAt: "2026-01-01T00:00:00Z"))
+        }
+        let schedule = try await MixScheduler.createDayMix(database: db)
+        let again = try await MixScheduler.createDayMix(database: db)
+        XCTAssertEqual(schedule.id, again.id, "asking twice leaves one playlist")
+        var req = try JSONDecoder().decode(SmartMixGenerator.GenerateRequest.self, from: Data(schedule.requestJSON.utf8))
+        XCTAssertEqual(req.dayMix, true)
+        req.trackCount = 10
+        req.useWeather = false
+        nonisolated(unsafe) var asked = ""
+        let out = try await generate(req, ask: ai { asked = $0 })
+        XCTAssertEqual(out.tracks.count, 10)
+        XCTAssertTrue(out.tracks.allSatisfy { Int($0.title.dropFirst(5)) ?? 99 <= 30 })
+        XCTAssertNotNil(out.momentLabel)
+        XCTAssertTrue(asked.contains("This is the mix of the day"))
+        XCTAssertTrue(asked.contains("album out \(day.day) "))
+    }
+
+    func testMixWithNothingForTodayIsStillMade() async throws {
+        try await seed()
+        var req = request()
+        req.dayMix = true
+        let out = try await generate(req, ask: ai())
+        XCTAssertEqual(out.tracks.count, 10)
+        XCTAssertNil(out.momentLabel)
+    }
+
+    func testTheAIReadsWhatASongIsAbout() async throws {
+        try await seed()
+        await db.upsertTrackLyricTheme(TrackLyricTheme(matchKey: "band 7|song 7", themes: ["vrijheid"], mood: nil, summaryNL: nil, summaryEN: nil))
+        nonisolated(unsafe) var asked = ""
+        _ = try await generate(request(), ask: ai { asked = $0 })
+        let line = asked.components(separatedBy: "\n").first { $0.contains("Band 7 - Song 7") }
+        XCTAssertTrue(try XCTUnwrap(line).contains("about vrijheid"))
+    }
+
     func testAIFailureIsAnErrorAndIsLogged() async throws {
         try await seed()
         struct Down: LocalizedError { var errorDescription: String? { "Mistral antwoordt niet." } }

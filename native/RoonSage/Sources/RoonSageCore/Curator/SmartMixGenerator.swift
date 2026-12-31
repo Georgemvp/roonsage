@@ -43,6 +43,8 @@ public enum SmartMixGenerator {
         public var scheduleID: String?
         public var scheduleName: String?
         public var saveToHistory: Bool?
+        /// Everything in the mix has to do with today (see `DayMix`).
+        public var dayMix: Bool?
         /// A trial run: nothing is saved and later mixes don't steer around its tracks.
         public var test: Bool?
 
@@ -97,6 +99,7 @@ public enum SmartMixGenerator {
             case scheduleID = "schedule_id"
             case scheduleName = "schedule_name"
             case saveToHistory = "save_to_history"
+            case dayMix = "day_mix"
             case test
         }
 
@@ -125,6 +128,7 @@ public enum SmartMixGenerator {
                 scheduleID: get(String.self, .scheduleID), scheduleName: get(String.self, .scheduleName),
                 saveToHistory: get(Bool.self, .saveToHistory)
             )
+            dayMix = get(Bool.self, .dayMix)
             test = get(Bool.self, .test)
         }
     }
@@ -331,7 +335,7 @@ public enum SmartMixGenerator {
         } else {
             resolvedMoment = (request.momentWeekday, request.momentDaypart)
         }
-        let momentLabel: String? = {
+        var momentLabel: String? = {
             if let wd = resolvedMoment.weekday, let dp = resolvedMoment.daypart {
                 return isDutch ? Dayparts.labelNL(weekday: wd, daypart: dp) : Dayparts.labelEN(weekday: wd, daypart: dp)
             }
@@ -343,6 +347,7 @@ public enum SmartMixGenerator {
         let seasonText = DutchSeasons.context(for: targetDay, mode: seasonalMode)
         let daypartText = Dayparts.context(weekday: resolvedMoment.weekday, daypart: resolvedMoment.daypart)
         var weatherText = ""
+        var rainy = false
         if request.useWeather ?? true, WeatherService.isEnabled {
             if let dp = resolvedMoment.daypart, let def = Dayparts.definitions[dp] {
                 weatherText = await WeatherService.shared.forMoment(
@@ -350,7 +355,9 @@ public enum SmartMixGenerator {
                     label: momentLabel ?? dp
                 ).promptLine
             } else {
-                weatherText = await WeatherService.shared.forNow().promptLine
+                let now = await WeatherService.shared.forNow()
+                weatherText = now.promptLine
+                rainy = (now.summary?.rainMm ?? 0) >= 1
             }
         }
         let arc = Self.resolveArc(request.energyArc, daypart: resolvedMoment.daypart)
@@ -359,22 +366,24 @@ public enum SmartMixGenerator {
         // 2. What does the request ask for? One short question; without an answer the plain text still steers.
         let context = [prompt, daypartText, weatherText, seasonText].filter { !$0.isEmpty }.joined(separator: "\n")
         var brief = MixBrief()
+        let know = await database.mixKnowledge()
+        let themeNames = know.themeNames
         if request.discovery != true, !context.isEmpty {
             emit("progress", ["step": "fetching", "message": isDutch ? "Je wens begrijpen..." : "Understanding your request..."])
             let plexMoodNames = await database.allMoodNames().map(\.mood)
             let moodNames = plexMoodNames.isEmpty ? Self.clapMoodNames : plexMoodNames
             let genreNames = await database.topGenres(limit: 80).map(\.genre)
             do {
-                let reply = try await askAI(MixBrief.systemPrompt(moods: moodNames, genres: genreNames), "Request: \(context)", 1500)
+                let reply = try await askAI(MixBrief.systemPrompt(moods: moodNames, genres: genreNames, themes: themeNames), "Request: \(context)", 1500)
                 trace.spent(reply, config: llmConfig)
-                brief = MixBrief.parse(reply.text, moods: moodNames, genres: genreNames)
+                brief = MixBrief.parse(reply.text, moods: moodNames, genres: genreNames, themes: themeNames)
             } catch {
                 trace.stage("brief", ["error": error.localizedDescription])
             }
         }
         let matrix = await database.embeddingsMatrix()
         trace.stage("brief", ["sound": brief.sound, "moods": brief.moods,
-                              "artists_named": brief.artists.count, "genres": brief.genres])
+                              "artists_named": brief.artists.count, "genres": brief.genres, "themes": brief.themes])
 
         // 3. Discovery corner, or everything that fits the chosen filters
         let keepSongs = Set(library.lazy.filter { keepSet.contains($0.id) || $0.id == seedID }.map {
@@ -432,6 +441,14 @@ public enum SmartMixGenerator {
             }
         }
 
+        let albumByID = know.albums(of: pool)
+        var dayHook: DayMix.Hook?
+        if request.dayMix == true {
+            dayHook = DayMix.hook(day: targetDay, pool: pool, know: know, albums: albumByID, rainy: rainy, count: wantCount, dutch: isDutch)
+            if let dayHook { (pool, momentLabel) = (dayHook.tracks, dayHook.label) }
+            trace.stage("day", ["hook": dayHook?.label ?? "", "tracks": pool.count])
+        }
+
         // 4. Score: fit with the request first, then taste, recommendations and variety
         let listens = await database.combinedListenHistory()
         let hist = ListenerBalance.historySummary(listens: listens, now: started.timeIntervalSince1970)
@@ -479,12 +496,26 @@ public enum SmartMixGenerator {
         let moodCal = Self.buildMoodCalibration(from: library)
         let clapTargets = Self.clapMoodTargets(for: wantedMoods)
 
+        // Artists that sound like the one the request names. The answer to the brief has to name it too, or "yes" and "air" count.
+        let requestWords = " \(TrackIdentity.normalise(prompt)) "
+        var examples = Set(brief.artists.map(MixKnowledge.artistKey)).filter { $0.count >= 3 && requestWords.contains(" \($0) ") }
+        if let seed = seedID.flatMap({ id in library.first { $0.id == id } }) { examples.insert(MixKnowledge.artistKey(seed.artist)) }
+        let soundalikes = Set(examples.flatMap { know.similar[$0] ?? [] })
+        let briefThemes = Set(brief.themes)
+        func hasStyle(_ t: UnifiedTrackMeta, _ wanted: Set<String>) -> Bool {
+            albumByID[t.id].map { !$0.styles.isDisjoint(with: wanted) } ?? false
+        }
+
         var scores: [String: Double] = [:]
         for t in pool {
             var s = sound[t.id] ?? 0
+            if !soundalikes.isEmpty, soundalikes.contains(MixKnowledge.artistKey(t.artist)) { s += 1.2 }
+            if !briefThemes.isEmpty, let own = t.matchKey.flatMap({ know.themes[$0] }) {
+                s += min(2, Double(own.intersection(briefThemes).count)) * 0.7
+            }
             if fittingArtists.contains(TrackIdentity.normalisedPrimaryArtist(t.artist)) { s += 2.0 }
-            if !wantedGenres.isEmpty, !genresAreFilter, hasGenre(t, wantedGenres) { s += 2.0 }
-            if !briefGenres.isEmpty, hasGenre(t, briefGenres) { s += 1.0 }
+            if !wantedGenres.isEmpty, !genresAreFilter, hasGenre(t, wantedGenres) || hasStyle(t, wantedGenres) { s += 2.0 }
+            if !briefGenres.isEmpty, hasGenre(t, briefGenres) || hasStyle(t, briefGenres) { s += 1.0 }
             if let ms = moodsByID[t.id], !ms.isEmpty {
                 if !wantedMoods.isEmpty {
                     s += min(3, Double(ms.intersection(wantedMoods).count)) * 0.6
@@ -525,7 +556,7 @@ public enum SmartMixGenerator {
         if !artistsAreFilter {
             // The full number of candidates stays: a long list is what keeps the mixes varied. A discovery corner is
             // small, so there the artists come first.
-            let small = request.discovery == true
+            let small = request.discovery == true || dayHook != nil
             deduped = MixSelection.spread(deduped, perArtist: small ? 3 : 5, needed: small ? wantCount * 4 : maxAI, except: namedInPrompt)
         }
         func group(_ t: UnifiedTrackMeta) -> String {
@@ -589,6 +620,9 @@ public enum SmartMixGenerator {
             parts.append("This is a discovery mix: every candidate comes from one corner of the library (\(dc)) the listener "
                 + "rarely plays. Pick the most rewarding tracks, with a few accessible ones as a way in.")
         }
+        if let dayHook {
+            parts.append("This is the mix of the day: \(dayHook.about). Where it fits, let the reason say what the track has to do with today.")
+        }
         if artistsAreFilter { parts.append("Only tracks by: \((request.artists ?? []).joined(separator: ", ")).") }
         for text in [daypartText, seasonText, weatherText, ListenerBalance.profilePromptText(profile)] where !text.isEmpty {
             parts.append(text)
@@ -606,7 +640,12 @@ public enum SmartMixGenerator {
             parts.append("The listener keeps these tracks. Do not pick them again; choose what sits well next to them:\n"
                 + pinnedTracks.map { "- \($0.artist) - \($0.title)" }.joined(separator: "\n"))
         }
-        parts.append("Candidates:\n" + candidateLines(candidates, moods: moodsByID, groups: groupByID, moodCalibration: moodCal))
+        let notes = Dictionary(candidates.compactMap { t -> (String, String)? in
+            if let note = dayHook?.notes[t.id] { return (t.id, note) }
+            guard let about = t.matchKey.flatMap({ know.themes[$0] }) else { return nil }
+            return (t.id, "about \(about.sorted().prefix(3).joined(separator: "/"))")
+        }, uniquingKeysWith: { a, _ in a })
+        parts.append("Candidates:\n" + candidateLines(candidates, moods: moodsByID, groups: groupByID, moodCalibration: moodCal, notes: notes))
         let system = curatorPrompt(picks: oversample, onePerArtist: !artistsAreFilter, dutch: isDutch)
         let user = parts.joined(separator: "\n\n")
 
@@ -693,13 +732,16 @@ public enum SmartMixGenerator {
         var baseTitle = ""
         var narrative = ""
         do {
-            let list = ordered.map { "\($0.artist) - '\($0.title)'" }.joined(separator: "\n")
-            let about = discoveryCornerLabel.map { "A discovery mix from a rarely visited corner: \($0)" } ?? context
+            let list = ordered.map { t in
+                "\(t.artist) - '\(t.title)'" + (know.fact(t, album: albumByID[t.id]).map { " (\($0))" } ?? "")
+            }.joined(separator: "\n")
+            let about = discoveryCornerLabel.map { "A discovery mix from a rarely visited corner: \($0)" } ?? ([dayHook.map { "The mix of the day: \($0.about)." }, context].compactMap { $0 }.joined(separator: "\n"))
             let reply = try await askAI(narrativePrompt(dutch: isDutch), "Request: \(about)\n\nTracks, in order:\n\(list)", 1500)
             trace.spent(reply, config: llmConfig)
             let obj = MixSelection.jsonObject(in: reply.text)
             baseTitle = (obj?["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            narrative = (obj?["narrative"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            narrative = MixKnowledge.withoutInventedYears(
+                (obj?["narrative"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines), given: "\(about)\n\(list)")
         } catch {
             // The mix itself is fine; only its text is missing.
             trace.stage("narrative", ["error": error.localizedDescription])
@@ -896,7 +938,7 @@ public enum SmartMixGenerator {
     /// for the interpolation in this module and the AI receives a debug dump instead of the songs.
     static func candidateLines(
         _ candidates: [UnifiedTrackMeta], moods: [String: Set<String>] = [:], groups: [String: String] = [:],
-        moodCalibration: MoodCalibration? = nil
+        moodCalibration: MoodCalibration? = nil, notes: [String: String] = [:]
     ) -> String {
         let lines: [String] = candidates.enumerated().map { idx, t -> String in
             var cues: [String] = []
@@ -922,6 +964,7 @@ public enum SmartMixGenerator {
                     if !cm.isEmpty { cues.append(cm.joined(separator: "/")) }
                 }
             }
+            if let note = notes[t.id] { cues.append(note) }
             if let g = groups[t.id] { cues.append(g) }
             let cueText = cues.isEmpty ? "" : " [\(cues.joined(separator: ", "))]"
             let year = t.year.map { " (\($0))" } ?? ""
@@ -941,7 +984,7 @@ public enum SmartMixGenerator {
         """
         You are a music curator making a playlist from a listener's own library.
         Select ONLY from the numbered candidate list: a track that is not on it is not in the library.
-        Notes in [brackets] are measured from the audio: tempo, energy (e0 calm - e10 intense), valence (v0 dark/melancholic - v10 bright/joyful), acoustic/electronic/instrumental character, moods, and whether \
+        Notes in [brackets] are measured from the audio: tempo, energy (e0 calm - e10 intense), valence (v0 dark/melancholic - v10 bright/joyful), acoustic/electronic/instrumental character, moods, what the lyrics are about (in Dutch) or when the album came out, and whether \
         the listener has heard the song before (heard), knows the artist but not the song (artist), or neither (new). \
         Trust them over what you assume from a title.
         The request comes first. Every pick has to fit it; leave out what doesn't, however well known.
@@ -958,6 +1001,8 @@ public enum SmartMixGenerator {
         You write the liner note for a playlist. Return strict JSON: {"title": "...", "narrative": "..."}.
         title: 2 to 5 evocative words, no date. narrative: 3 sentences, under 400 characters, about the mood, \
         naming 3 or 4 of the listed songs in single quotes. Only mention songs from the list.
+        What stands in (brackets) behind a song is checked. Work one or two of those facts in when they tell something; \
+        never add dates, names or other facts of your own.
         Write both in \(languageRule(dutch: dutch)).
         """
     }

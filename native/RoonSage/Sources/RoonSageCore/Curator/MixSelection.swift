@@ -121,23 +121,30 @@ public struct MixBrief: Sendable, Equatable {
     public var moods: [String] = []
     public var artists: [String] = []
     public var genres: [String] = []
+    /// What the lyrics should be about, in the words of the lyrics task.
+    public var themes: [String] = []
 
-    public var isEmpty: Bool { sound.isEmpty && moods.isEmpty && artists.isEmpty && genres.isEmpty }
+    public var isEmpty: Bool { sound.isEmpty && moods.isEmpty && artists.isEmpty && genres.isEmpty && themes.isEmpty }
 
-    static func systemPrompt(moods: [String], genres: [String]) -> String {
-        """
+    static func systemPrompt(moods: [String], genres: [String], themes: [String] = []) -> String {
+        let themeRule = themes.isEmpty ? "" : """
+
+            - themes: under the key "themes", up to 4 subjects the lyrics should be about, only when the request or the moment \
+            suggests them, exactly as written in: \(themes.joined(separator: ", "))
+            """
+        return """
         You translate a playlist request into search terms for a music library. Return strict JSON:
         {"sound": [...], "moods": [...], "artists": [...], "genres": [...]}
         - sound: 3 short English descriptions of how the tracks should sound (instruments, tempo, vocals, feel), \
         as if captioning a recording. No artist names.
         - moods: 4 to 8 tags that describe it best, exactly as written in: \(moods.joined(separator: ", "))
         - artists: up to 60 artists whose work fits, well-known and lesser-known.
-        - genres: only when the request clearly points at them, exactly as written in: \(genres.joined(separator: ", "))
+        - genres: only when the request clearly points at them, exactly as written in: \(genres.joined(separator: ", "))\(themeRule)
         Never pick tags that contradict the request.
         """
     }
 
-    static func parse(_ text: String, moods: [String], genres: [String]) -> MixBrief {
+    static func parse(_ text: String, moods: [String], genres: [String], themes: [String] = []) -> MixBrief {
         guard let obj = MixSelection.jsonObject(in: text) else { return MixBrief() }
         func strings(_ key: String) -> [String] {
             ((obj[key] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -152,7 +159,8 @@ public struct MixBrief: Sendable, Equatable {
             sound: Array(strings("sound").prefix(4)),
             moods: Array(known(strings("moods"), in: moods).prefix(8)),
             artists: Array(strings("artists").prefix(100)),
-            genres: Array(known(strings("genres"), in: genres).prefix(12))
+            genres: Array(known(strings("genres"), in: genres).prefix(12)),
+            themes: Array(known(strings("themes"), in: themes).prefix(4))
         )
     }
 }
