@@ -444,7 +444,10 @@ public enum SmartMixGenerator {
         let albumByID = know.albums(of: pool)
         var dayHook: DayMix.Hook?
         if request.dayMix == true {
-            dayHook = DayMix.hook(day: targetDay, pool: pool, know: know, albums: albumByID, rainy: rainy, count: wantCount, dutch: isDutch)
+            var recent: Set<String> = []
+            if let id = request.scheduleID { recent = Set(await database.scheduleRuns(scheduleID: id, limit: 5).compactMap(\.momentLabel)) }
+            dayHook = DayMix.hook(day: targetDay, pool: pool, know: know, albums: albumByID, rainy: rainy,
+                                  count: wantCount, dutch: isDutch, recent: recent)
             if let dayHook { (pool, momentLabel) = (dayHook.tracks, dayHook.label) }
             trace.stage("day", ["hook": dayHook?.label ?? "", "tracks": pool.count])
         }

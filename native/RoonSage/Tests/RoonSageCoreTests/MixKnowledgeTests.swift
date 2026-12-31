@@ -47,6 +47,18 @@ final class MixKnowledgeTests: XCTestCase {
         XCTAssertTrue(DayMix.themeSets(day: Day(year: 2026, month: 11, day: 4), rainy: true).contains(["troost", "thuis", "warmte"]))
     }
 
+    func testThemeOfTheLastDaysWaits() throws {
+        var know = MixKnowledge()
+        for i in 1...40 { know.themes["band \(i)\u{1f}song \(i)"] = i <= 20 ? ["vriendschap"] : ["droom"] }
+        let day = Day(year: 2026, month: 11, day: 4)
+        func label(_ recent: Set<String>) -> String? {
+            DayMix.hook(day: day, pool: pool(), know: know, albums: [:], rainy: false, count: 10, dutch: true, recent: recent)?.label
+        }
+        let first = try XCTUnwrap(label([])), second = try XCTUnwrap(label([first]))
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(label([first, second]), first, "with nothing else left it may come back")
+    }
+
     func testThemesNearlyEverySongHasSayNothing() {
         let raw = Dictionary(uniqueKeysWithValues: (1...60).map { ("a\($0)\u{1f}s", $0 <= 10 ? ["verlangen", "thuis"] : ["verlangen"] as Set) })
         let kept = MixKnowledge.telling(raw)

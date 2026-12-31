@@ -218,10 +218,11 @@ enum DayMix {
         DutchSeasons.DayDate(year: 2001, month: 1, day: 1).daysUntil(day)
     }
 
+    /// `recent` has the labels of the last days: a theme among them waits until nothing else is left.
     /// nil when nothing about today gives enough songs by enough artists; then it becomes an ordinary mix.
     static func hook(
         day: DutchSeasons.DayDate, pool: [UnifiedTrackMeta], know: MixKnowledge, albums: [String: MixKnowledge.Album],
-        rainy: Bool, count: Int, dutch: Bool
+        rainy: Bool, count: Int, dutch: Bool, recent: Set<String> = []
     ) -> Hook? {
         func enough(_ tracks: [UnifiedTrackMeta]) -> Bool {
             tracks.count >= count * 2 && Set(tracks.map { TrackIdentity.normalisedPrimaryArtist($0.artist) }).count >= count
@@ -241,7 +242,7 @@ enum DayMix {
             }
         }
         let byDate = { anniversary(day: day, pool: pool, albums: albums, dutch: dutch, enough: enough) }
-        let byTheme = { theme(day: day, pool: pool, know: know, rainy: rainy, dutch: dutch, enough: enough) }
+        let byTheme = { theme(day: day, pool: pool, know: know, rainy: rainy, dutch: dutch, recent: recent, enough: enough) }
         // They take turns, so two days in a row never feel the same.
         return dayNumber(day).isMultiple(of: 2) ? byDate() ?? byTheme() : byTheme() ?? byDate()
     }
@@ -273,15 +274,18 @@ enum DayMix {
     }
 
     private static func theme(
-        day: DutchSeasons.DayDate, pool: [UnifiedTrackMeta], know: MixKnowledge, rainy: Bool, dutch: Bool,
+        day: DutchSeasons.DayDate, pool: [UnifiedTrackMeta], know: MixKnowledge, rainy: Bool, dutch: Bool, recent: Set<String>,
         enough: ([UnifiedTrackMeta]) -> Bool
     ) -> Hook? {
-        for names in themeSets(day: day, rainy: rainy) {
+        func label(_ names: [String]) -> String {
+            (dutch ? "Over " : "About ") + names.prefix(2).map { dutch ? $0 : english[$0] ?? $0 }.joined(separator: dutch ? " en " : " and ")
+        }
+        let sets = themeSets(day: day, rainy: rainy)
+        for names in sets.filter({ !recent.contains(label($0)) }) + sets.filter({ recent.contains(label($0)) }) {
             let wanted = Set(names)
             let tracks = pool.filter { t in t.matchKey.flatMap { know.themes[$0] }.map { !$0.isDisjoint(with: wanted) } ?? false }
             guard enough(tracks) else { continue }
-            let shown = names.prefix(2).map { dutch ? $0 : english[$0] ?? $0 }
-            return Hook(label: (dutch ? "Over " : "About ") + shown.joined(separator: dutch ? " en " : " and "),
+            return Hook(label: label(names),
                         about: "every track is about " + names.map { english[$0] ?? $0 }.joined(separator: " or ") + ", which suits the day",
                         tracks: tracks)
         }
