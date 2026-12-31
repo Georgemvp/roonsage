@@ -23,7 +23,7 @@ en een gebundelde EN+NL ES6-webapp.
 
 ## Now
 **2026-12-31: "ga daarna na hoe met deze verrijking de ai mixes beter gemaakt kunnen worden? En er automatische slimme playlists gemaakt kunnen worden op basis van dag en context" (Casper) — op branch `fix/artist-names`, samen met de reparatie van de artiestnamen.**
-- Live op de mini als 3.22.1. De branch is nog niet gepusht: wacht op akkoord van Casper.
+- Live op de mini als 3.22.1; Smart-AI Mixes staat aan (dagelijks 6 uur, schema `dagmix`). Naar `main` via een pull request van `fix/artist-names` (akkoord Casper: "Ja doe alles en zet aan").
 - 35 afgeknipte namen ("ac", "simon", …) zijn uit de verrijking gehaald; de achtergrondtaak haalt ze opnieuw op. Back-up: `~/Library/Application Support/RoonSage/backups/library-voor-artiestnamen-20261231.db`.
 - `Curator/MixKnowledge.swift`: mixen wegen songtekstthema's, verwante artiesten en albumstijl mee; het verhaal krijgt gecontroleerde feiten. Thema's die in meer dan 30% van de teksten staan tellen niet mee.
 - Smart-AI Mixes (`DayMix`, veld `day_mix`, `POST /api/today/playlist`): elke dag een aanleiding uit de bibliotheek. Op de echte bibliotheek had elke dag van 2027 er een.
