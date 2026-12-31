@@ -11,7 +11,7 @@ const STATES = ['all', 'found', 'empty', 'missing'];
 const YEARS = new Set(['begin_year', 'end_year', 'original_year']);
 const PAGE = 60;
 
-let root, timer, turn = 0, items = [], total = 0;
+let root, timer, turn = 0, items = [], order = [], total = 0;
 const wanted = { kind: 'artist', state: 'all', source: '', sort: 'recent', q: '' };
 
 export function initEnrichment() {
@@ -72,6 +72,7 @@ async function load(offset = 0) {
     const page = await apiGet(`/api/enrichment/items?${new URLSearchParams({ ...wanted, offset, limit: PAGE })}`);
     if (mine !== turn) return;
     total = page.total;
+    order = page.sources.map(s => s.id);
     items = offset ? [...items, ...page.items] : page.items;
     drawFilters(page);
     const rows = page.items.map((item, i) => row(item, offset + i)).join('');
@@ -92,7 +93,7 @@ function drawFilters(page) {
 }
 
 /// Only the sources that were asked; a list of what was not says nothing.
-const badges = (sources) => Object.entries(sources).filter(([, state]) => state !== 'missing')
+const badges = (sources) => order.map(id => [id, sources[id]]).filter(([, state]) => state !== 'missing')
   .map(([id, state]) => `<span class="enr-badge is-${state}"><i aria-hidden="true">${state === 'found' ? '✓' : '–'}</i>${esc(sourceName(id))}<span class="sr"> ${esc(t(`enr.state.${state}`))}</span></span>`).join('')
   || `<span class="enr-badge">${esc(t('enr.state.missing'))}</span>`;
 
@@ -166,8 +167,8 @@ function section(source) {
 }
 
 function field(f) {
+  if (f.type === 'story') return story(f);
   const name = t(`enr.f.${f.id}`);
-  if (f.type === 'story') return `<div class="enr-story"><h4>${esc(name)}</h4>${story(f)}</div>`;
   let value;
   if (f.type === 'list') value = `<span class="chips">${f.value.map(v => `<span class="chip still">${esc(v)}</span>`).join('')}</span>`;
   else if (f.type === 'number') value = esc(YEARS.has(f.id) ? f.value : num(f.value));
@@ -177,16 +178,17 @@ function field(f) {
 
 const kindOfArtist = (v) => (['Person', 'Group', 'Orchestra', 'Choir'].includes(v) ? t(`enr.type.${v}`) : v);
 
-/// "1985-05-17" in words; anything else stays as it is.
+/// "1985-05-17" and Genius' "May 17, 1985" in the language of the page; anything else stays as it is.
 function day(v) {
-  if (!/^\d{4}-\d\d-\d\d$/.test(v)) return v;
-  const d = new Date(`${v}T12:00:00`);
+  if (!/^(\d{4}-\d\d-\d\d|[A-Z][a-z]+ \d{1,2}, \d{4})$/.test(v)) return v;
+  const d = new Date(v.includes(',') ? v : `${v}T12:00:00`);
   return Number.isNaN(d.getTime()) ? v : d.toLocaleDateString(locale(), { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
 function story(f) {
   const translated = lang() === 'nl' && f.dutch;
-  return `${folded(translated ? f.dutch : f.value)}${translated ? `<details><summary>${esc(t('enr.original'))}</summary><p>${esc(f.value)}</p></details>` : ''}`;
+  const name = translated ? `${t(`enr.f.${f.id === 'bio_en' ? 'bio' : f.id}`)} · ${t('enr.translated')}` : t(`enr.f.${f.id}`);
+  return `<div class="enr-story"><h4>${esc(name)}</h4>${folded(translated ? f.dutch : f.value)}${translated ? `<details><summary>${esc(t('enr.original'))}</summary><p>${esc(f.value)}</p></details>` : ''}</div>`;
 }
 
 const folded = (text) => (text.length > 600

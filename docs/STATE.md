@@ -22,7 +22,7 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
-**2026-12-31: "ik wil graag een view zien waarbij ik per artiest, nummer of album kan inzien wat er binnen is gehaald qua verrijking" (Casper) — pagina Verrijking (`#verrijking`) op branch `feat/enrichment-view`, bedoeld als 3.21.0.**
+**2026-12-31: "ik wil graag een view zien waarbij ik per artiest, nummer of album kan inzien wat er binnen is gehaald qua verrijking" (Casper) — pagina Verrijking (`#verrijking`) op branch `feat/enrichment-view`, als 3.21.1 op de mini; nog niet gepusht. `check-local.sh` groen op `ab5c86d`.**
 - Server: `Editorial/EnrichmentBrowser.swift` (lijst en details) en `Server/Routes+Enrichment.swift` (`/api/enrichment/items`, `GET`/`POST /api/enrichment/item`). Pagina: `js/enrichment.js`, `css/enrichment.css`. Ook te openen vanuit het nummermenu, de artiestpagina en Instellingen.
 - Per bron: gevonden, niets gevonden (wel gevraagd) of nog niet opgehaald. De lijst van de hele bibliotheek blijft 2 minuten in het geheugen.
 
@@ -131,6 +131,7 @@ en een gebundelde EN+NL ES6-webapp.
 - Geschiedenis van 3.6.0 t/m 3.19.0 — RESULT: staat volledig in `docs/STATE-archief-2026-12-30.md`.
 
 ## Open items
+- `TrackIdentity.primaryArtist` knipt een naam af bij `,` `;` `/` en `&`: "AC/DC" wordt "AC" en "Simon & Garfunkel" wordt "Simon". De verrijking zoekt dan de verkeerde artiest op (gezien op de pagina Verrijking). Repareren vraagt een lijst of controle van echte bandnamen, want dezelfde functie maakt ook `match_key` (2026-12-31).
 - De openbare geschiedenis bevat in `1082d8a` nog de oude `fixtures.json` met echte tellingen (aantal nummers, keer gespeeld per dag, AI-kosten; geen namen of adressen). Alleen weg te halen door de geschiedenis te herschrijven; keuze aan Casper (2026-12-30).
 - 3.19.1 met de hand proberen: play/pauze/volgende in een echte Roon-zone (er speelde niets tijdens de controle) en het koppelscherm op een telefoon die niet vertrouwd is; beide zijn alleen met tests gecontroleerd (2026-12-30).
 - Klanksferen: de titels van Apple Intelligence zijn soms krom ("Zachte klanken zacht"); overweeg een controle op herhaalde woorden in `EditorialTranslator` (2026-12-30).
