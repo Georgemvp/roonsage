@@ -83,7 +83,7 @@ extension UnifiedAPIRouter {
             guard let sched = try? await MixScheduler.createDayMix(
                 database: database, hour: hour, trackCount: d["track_count"] as? Int ?? 25, timezone: Self.timezone(d) ?? "Europe/Amsterdam"
             ) else {
-                return Self.errorResponse("500 Internal Server Error", "Failed to create the mix of the day")
+                return Self.errorResponse("500 Internal Server Error", "Failed to create Smart-AI Mixes")
             }
             startRun(sched.id)
             return Self.jsonResponse(["accepted": true, "schedule": await scheduleDict(sched)], status: "202 Accepted")

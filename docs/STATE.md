@@ -22,6 +22,10 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2026-12-31: "ga daarna na hoe met deze verrijking de ai mixes beter gemaakt kunnen worden? En er automatische slimme playlists gemaakt kunnen worden op basis van dag en context" (Casper) — op branch `fix/artist-names`, samen met de reparatie van de artiestnamen.**
+- `Curator/MixKnowledge.swift`: mixen wegen songtekstthema's, verwante artiesten en albumstijl mee; het verhaal krijgt gecontroleerde feiten. Thema's die in meer dan 30% van de teksten staan tellen niet mee.
+- Smart-AI Mixes (`DayMix`, veld `day_mix`, `POST /api/today/playlist`): elke dag een aanleiding uit de bibliotheek. Op de echte bibliotheek had elke dag van 2027 er een.
+
 **2026-12-31: "ik wil graag een view zien waarbij ik per artiest, nummer of album kan inzien wat er binnen is gehaald qua verrijking" (Casper) — pagina Verrijking (`#verrijking`) op branch `feat/enrichment-view`, als 3.21.2 op de mini; nog niet gepusht. `check-local.sh` groen op `f735138`.**
 - Server: `Editorial/EnrichmentBrowser.swift` (lijst en details) en `Server/Routes+Enrichment.swift` (`/api/enrichment/items`, `GET`/`POST /api/enrichment/item`). Pagina: `js/enrichment.js`, `css/enrichment.css`. Ook te openen vanuit het nummermenu, de artiestpagina en Instellingen.
 - Per bron: gevonden, niets gevonden (wel gevraagd) of nog niet opgehaald. De lijst van de hele bibliotheek blijft 2 minuten in het geheugen.
@@ -93,6 +97,8 @@ en een gebundelde EN+NL ES6-webapp.
 - CLAPEngine mag NOOIT een dependency van RoonSageCore/RoonSageUI worden: dat blaast elke client weer op met ~746 MB
 
 ## Decisions
+- DECISION: de dagelijkse playlist met een aanleiding van vandaag heet "Smart-AI Mixes", in beide talen (user: "Deze laatste functie wil ik smart-ai mixes noemen", 2026-12-31).
+- DECISION: `TrackIdentity.actName` (vaste lijst van bandnamen) is voor opzoeken en tonen, `primaryArtist` blijft voor `match_key` — een andere `match_key` verliest de koppeling met de analyse (2026-12-31).
 - DECISION: 3 extra optionele verrijkingsbronnen toegevoegd — Deezer (gratis, geen API-sleutel; vervangt Last.fm Pro voor fans & verwante artiesten), TheAudioDB (gratis met publieke sleutel `"123"` of eigen sleutel voor NL/EN-bio, albumbeschrijving, stijl/sfeer/label) en Genius (optionele gratis token voor nummer-verhalen, schrijvers/producers en samples), allemaal per bron schakelbaar (user: "Ja", 2026-12-29).
 - DECISION: elke AI-functie (`mix`, `host`, `prompt`, `album`, `discovery`, `chat`) heeft een eigen aan/uit-schakelaar (harde kostenblokkade in `LLMClient`) plus optionele provider- en modeloverride met uitleg in Instellingen (user: "Voor alles ja en ik wil ook ergens toggles zodat je optioneel de functies aan en uit kan zetten en niet onbewust api kostern krijgt", 2026-12-29).
 - DECISION: alle verrijking (MusicBrainz, Discogs, Last.fm, Wikipedia `dj_%`) mag desgewenst naar een eigen `enrichment.db`-locatie in Instellingen met automatische, verliesvrije heen-en-terug migratie (user: "ja beide", 2026-12-29).
@@ -131,7 +137,6 @@ en een gebundelde EN+NL ES6-webapp.
 - Geschiedenis van 3.6.0 t/m 3.19.0 — RESULT: staat volledig in `docs/STATE-archief-2026-12-30.md`.
 
 ## Open items
-- `TrackIdentity.primaryArtist` knipt een naam af bij `,` `;` `/` en `&`: "AC/DC" wordt "AC" en "Simon & Garfunkel" wordt "Simon". De verrijking zoekt dan de verkeerde artiest op (gezien op de pagina Verrijking). Repareren vraagt een lijst of controle van echte bandnamen, want dezelfde functie maakt ook `match_key` (2026-12-31).
 - De openbare geschiedenis bevat in `1082d8a` nog de oude `fixtures.json` met echte tellingen (aantal nummers, keer gespeeld per dag, AI-kosten; geen namen of adressen). Alleen weg te halen door de geschiedenis te herschrijven; keuze aan Casper (2026-12-30).
 - 3.19.1 met de hand proberen: play/pauze/volgende in een echte Roon-zone (er speelde niets tijdens de controle) en het koppelscherm op een telefoon die niet vertrouwd is; beide zijn alleen met tests gecontroleerd (2026-12-30).
 - Klanksferen: de titels van Apple Intelligence zijn soms krom ("Zachte klanken zacht"); overweeg een controle op herhaalde woorden in `EditorialTranslator` (2026-12-30).

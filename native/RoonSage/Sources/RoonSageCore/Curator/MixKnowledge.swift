@@ -153,12 +153,12 @@ extension DatabaseManager {
     }
 }
 
-// MARK: - The mix of the day
+// MARK: - Smart-AI Mixes
 
-/// Finds something in the library that belongs to today: albums that came out in this week, the music of a country that
+/// The daily playlist "Smart-AI Mixes". Finds something in the library that belongs to today: albums that came out in this week, the music of a country that
 /// celebrates, or songs about what fits the day and the weather.
 enum DayMix {
-    static let defaultTitle = "Mix van de dag"
+    static let defaultTitle = "Smart-AI Mixes"
 
     struct Hook: Sendable {
         /// Shown to the listener.

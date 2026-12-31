@@ -19,7 +19,7 @@ history.
 
 ### Unreleased
 
-- **New: Mix of the Day.** Every morning a playlist about today, from your own library: albums that came out in this week, music from a country that celebrates its national day, or lyrics that suit the day and the weather. Turn it on under Scheduled. Each day costs one AI mix.
+- **New: Smart-AI Mixes.** Every morning a playlist about today, from your own library: albums that came out in this week, music from a country that celebrates its national day, or lyrics that suit the day and the weather. Turn it on under Scheduled. Each day costs one AI mix.
 - **Mixes use the enrichment.** A song counts for more when its lyrics are about what you ask for, when its artist sounds like the one you name, or when the album's style fits. The story with a mix may use checked facts, such as the day an album came out; a sentence with a year that was not given is left out.
 - **New page: Enrichment.** Look up an artist, album or song and see what each source found, what it knew nothing about and what was not fetched yet, with the full texts, dates and links. Fetch what is missing with one button. Also in the menu of a song, on the artist page and in Settings.
 - **Fixed:** bands with a `,`, `/` or `&` in their name (AC/DC, Simon & Garfunkel, Earth, Wind & Fire) are looked up by their whole name. Before, they got the facts of someone else.
