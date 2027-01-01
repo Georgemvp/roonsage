@@ -17,6 +17,7 @@ struct RoonSageiOSApp: App {
     @State private var bgTaskID: UIBackgroundTaskIdentifier = .invalid
     @State private var lastSavedNowPlaying: SharedNowPlaying?
     @AppStorage("roonsage_ui_mode") private var uiMode = "native"
+    @AppStorage("roonsage_ui_choice_seen") private var uiChoiceSeen = false
     @Environment(\.scenePhase) private var scenePhase
     private let liveActivity = NowPlayingActivityController()
     private let nowPlayingCenter = NowPlayingCenter()
@@ -63,6 +64,10 @@ struct RoonSageiOSApp: App {
     private var mainScene: some View {
         ContentView()
             .tint(.roonGold)
+            // First run: a visible choice between the app and the web version. The app stays the default.
+            .sheet(isPresented: Binding(get: { !uiChoiceSeen }, set: { _ in })) {
+                UIModeChoiceView()
+            }
             .withHandoff()
             .environment(client)
             .onAppear {

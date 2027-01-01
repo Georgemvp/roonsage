@@ -1,5 +1,7 @@
 package com.roonsage.android
 
+import android.os.Handler
+import android.os.Looper
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -9,117 +11,129 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
- * Media3 MediaSessionService surfacing RoonSage transport controls to the Lock Screen,
- * Bluetooth headsets, and Android Auto by relaying commands to `/api/roon/control`.
+ * Media3 MediaSessionService that puts RoonSage's transport controls on the lock screen, in the
+ * notification and on Bluetooth headsets. Nothing plays on this phone: the player below only
+ * mirrors the song the web page reported, and every press is sent to the server by [RoonControl].
+ *
+ * The service is started when [MainActivity] connects a MediaController after the first
+ * now-playing report. The page reports again on each change, which calls [updateNowPlaying].
  */
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private var remote: RemotePlayer? = null
 
     override fun onCreate() {
         super.onCreate()
-        val store = SecureStore(this)
-        val remotePlayer = object : SimpleBasePlayer(mainLooper) {
-            override fun getState(): State = State.Builder()
-                .setAvailableCommands(
-                    Player.Commands.Builder()
-                        .add(Player.COMMAND_PLAY_PAUSE)
-                        .add(Player.COMMAND_SEEK_TO_NEXT)
-                        .add(Player.COMMAND_SEEK_TO_PREVIOUS)
-                        .build()
-                )
-                .setPlayWhenReady(currentIsPlaying, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
-                .setPlaybackState(if (currentTitle.isEmpty()) Player.STATE_IDLE else Player.STATE_READY)
-                .setPlaylist(
-                    if (currentTitle.isEmpty()) emptyList() else listOf(
-                        MediaItemData.Builder("now")
-                            .setMediaItem(
-                                MediaItem.Builder()
-                                    .setMediaId("now")
-                                    .setMediaMetadata(
-                                        MediaMetadata.Builder()
-                                            .setTitle(currentTitle)
-                                            .setArtist(currentArtist)
-                                            .setStation(currentZone)
-                                            .build()
-                                    )
-                                    .build()
-                            )
-                            .build()
-                    )
-                )
-                .build()
-
-            override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
-                currentIsPlaying = playWhenReady
-                sendControl(store, "playpause")
-                return Futures.immediateVoidFuture()
-            }
-
-            override fun handleSeek(
-                mediaItemIndex: Int,
-                positionMs: Long,
-                seekCommand: Int
-            ): ListenableFuture<*> {
-                when (seekCommand) {
-                    Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> sendControl(store, "next")
-                    Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> sendControl(store, "previous")
-                }
-                return Futures.immediateVoidFuture()
-            }
-        }
-        mediaSession = MediaSession.Builder(this, ForwardingPlayer(remotePlayer)).build()
+        val player = RemotePlayer(applicationContext, mainLooper)
+        remote = player
+        mediaSession = MediaSession.Builder(this, SkipPlayer(player)).build()
+        instance = this
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         mediaSession?.run {
             player.release()
             release()
         }
         mediaSession = null
+        remote = null
         super.onDestroy()
     }
 
-    private fun sendControl(store: SecureStore, action: String) {
-        val origin = ServerUrlResolver.normalizeOrigin(store.primaryOrigin) ?: return
-        val token = store.deviceToken
-        scope.launch {
-            runCatching {
-                val conn = (URL("$origin/api/roon/control").openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 5000
-                    readTimeout = 5000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json")
-                    if (token.isNotEmpty()) setRequestProperty("X-RoonSage-Token", token)
-                }
-                conn.outputStream.use { it.write("""{"action":"$action"}""".toByteArray()) }
-                conn.responseCode
-                conn.disconnect()
+    private fun refresh() {
+        remote?.refresh()
+    }
+
+    /** The song as the session shows it. State changes are read on the main thread. */
+    private class RemotePlayer(
+        private val context: android.content.Context,
+        looper: Looper
+    ) : SimpleBasePlayer(looper) {
+
+        override fun getState(): SimpleBasePlayer.State {
+            val snap = current
+            val builder = SimpleBasePlayer.State.Builder().setAvailableCommands(COMMANDS)
+            if (snap == null) return builder.setPlaybackState(Player.STATE_IDLE).build()
+            val item = SimpleBasePlayer.MediaItemData.Builder("now-${snap.ratingKey.ifEmpty { snap.title }}")
+                .setMediaItem(
+                    MediaItem.Builder()
+                        .setMediaId("now")
+                        .setMediaMetadata(
+                            MediaMetadata.Builder()
+                                .setTitle(snap.title)
+                                .setArtist(snap.artist)
+                                .setStation(snap.zoneName)
+                                .build()
+                        )
+                        .build()
+                )
+                .build()
+            return builder
+                .setPlayWhenReady(snap.isPlaying, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                .setPlaybackState(Player.STATE_READY)
+                .setPlaylist(listOf(item))
+                .build()
+        }
+
+        fun refresh() {
+            invalidateState()
+        }
+
+        fun command(action: String) {
+            RoonControl.sendInBackground(context, action)
+        }
+
+        override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+            // Show the new state at once; the page's next report confirms or corrects it.
+            current = current?.copy(isPlaying = playWhenReady)
+            command(if (playWhenReady) "play" else "pause")
+            return Futures.immediateVoidFuture()
+        }
+
+        override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+            when (seekCommand) {
+                Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> command("next")
+                Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> command("previous")
             }
+            return Futures.immediateVoidFuture()
         }
     }
 
-    companion object {
-        @Volatile var currentTitle: String = ""
-        @Volatile var currentArtist: String = ""
-        @Volatile var currentZone: String = ""
-        @Volatile var currentIsPlaying: Boolean = false
+    /**
+     * With one song in the list the base player thinks there is no next or previous song and would
+     * ignore the buttons, so next and previous go straight to the server.
+     */
+    private class SkipPlayer(private val remote: RemotePlayer) : ForwardingPlayer(remote) {
+        override fun seekToNext() = remote.command("next")
+        override fun seekToNextMediaItem() = remote.command("next")
+        override fun seekToPrevious() = remote.command("previous")
+        override fun seekToPreviousMediaItem() = remote.command("previous")
+    }
 
-        fun updateNowPlaying(title: String, artist: String, zone: String, isPlaying: Boolean) {
-            currentTitle = title
-            currentArtist = artist
-            currentZone = zone
-            currentIsPlaying = isPlaying
+    companion object {
+        // The metadata commands are what lets the notification and lock screen read the title and artist.
+        private val COMMANDS: Player.Commands = Player.Commands.Builder()
+            .add(Player.COMMAND_PLAY_PAUSE)
+            .add(Player.COMMAND_SEEK_TO_NEXT)
+            .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+            .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
+            .add(Player.COMMAND_GET_TIMELINE)
+            .add(Player.COMMAND_GET_METADATA)
+            .build()
+
+        @Volatile private var current: NowPlayingSnapshot? = null
+        @Volatile private var instance: PlaybackService? = null
+        private val mainHandler = Handler(Looper.getMainLooper())
+
+        /** Called from any thread; the session's state is refreshed on the main thread. */
+        fun updateNowPlaying(snapshot: NowPlayingSnapshot) {
+            current = snapshot
+            mainHandler.post { instance?.refresh() }
         }
     }
 }

@@ -31,9 +31,9 @@
 		<string>_roonsage._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>RoonSage verbindt met je Roon Core op het lokale netwerk om je muziek te bedienen.</string>
+	<string>RoonSage connects to your RoonSage server on the local network to show and control your music.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>RoonSage luistert 15 seconden mee om in je bibliotheek te zoeken wat erop lijkt (Luister mee).</string>
+	<string>RoonSage listens for 15 seconds to find similar music in your library (Listen along).</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>

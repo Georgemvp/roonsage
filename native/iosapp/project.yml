@@ -22,6 +22,7 @@ targets:
       - path: Shared          # ActivityAttributes shared with the widget extension
       - path: Resources       # Localized strings (EN + NL)
       - path: Assets.xcassets
+    # Sources/PrivacyInfo.xcprivacy (privacy manifest) is picked up with Sources.
     entitlements:
       path: RoonSageiOS.entitlements
       properties:
@@ -33,10 +34,10 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDisplayName: RoonSage
-        # iOS requires a local-network usage string to reach the Roon Core
-        # (direct TCP to the saved host, incl. over ZeroTier).
-        NSMicrophoneUsageDescription: "RoonSage luistert 15 seconden mee om in je bibliotheek te zoeken wat erop lijkt (Luister mee)."
-        NSLocalNetworkUsageDescription: "RoonSage verbindt met je Roon Core op het lokale netwerk om je muziek te bedienen."
+        # iOS requires a local-network usage string to reach the RoonSage server.
+        # English here; Resources/*.lproj/InfoPlist.strings has the English and Dutch texts.
+        NSMicrophoneUsageDescription: "RoonSage listens for 15 seconds to find similar music in your library (Listen along)."
+        NSLocalNetworkUsageDescription: "RoonSage connects to your RoonSage server on the local network to show and control your music."
         # Bonjour: lets the app auto-discover the RoonSage server on the LAN so a
         # changed DHCP address of the serving Mac no longer breaks the connection.
         NSBonjourServices:
@@ -103,6 +104,7 @@ targets:
       - path: Widgets
       - path: Shared
       - path: Resources       # Localized widget & intent strings (EN + NL)
+      # Widgets/PrivacyInfo.xcprivacy (privacy manifest) is picked up with Widgets.
     entitlements:
       path: Widgets/RoonSageWidgets.entitlements
       properties:

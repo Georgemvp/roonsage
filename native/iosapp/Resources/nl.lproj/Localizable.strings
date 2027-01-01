@@ -21,3 +21,13 @@
 "shell.connect" = "Verbinden";
 "shell.useNative" = "Schakel naar native app-UI";
 "shell.switchServer" = "Server";
+"shell.retry" = "Opnieuw proberen";
+"shell.changeServer" = "Andere server";
+"shell.error.title" = "Je RoonSage-server is niet bereikbaar";
+"shell.error.body" = "Controleer of de server draait en of dit apparaat op hetzelfde wifi of op Tailscale zit.";
+"shell.error.plainHttp" = "Gewoon http werkt alleen voor adressen op je thuisnetwerk, Tailscale of .local-namen. Gebruik https voor andere servers.";
+"choice.title" = "Hoe wil je RoonSage gebruiken?";
+"choice.subtitle" = "Beide praten met je eigen RoonSage-server.";
+"choice.native" = "Gebruik de app";
+"choice.web" = "Gebruik de webversie";
+"choice.footer" = "De app wordt aangeraden. De webversie toont dezelfde pagina als je browser en heeft een knop om terug te schakelen.";

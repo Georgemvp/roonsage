@@ -7,4 +7,11 @@
     <string name="picker_fallback_hint">Optionele Tailscale / HTTPS fallback-URL</string>
     <string name="picker_connect">Verbinden</string>
     <string name="widget_empty">Open RoonSage om te verbinden</string>
+    <string name="picker_error_cleartext">Gewoon http werkt alleen voor adressen op je thuisnetwerk, Tailscale of .local-namen. Gebruik https voor andere servers.</string>
+    <string name="picker_cancel">Annuleren</string>
+    <string name="error_title">Je RoonSage-server is niet bereikbaar</string>
+    <string name="error_body">Controleer of de server draait en of deze telefoon op hetzelfde wifi of op Tailscale zit.</string>
+    <string name="error_retry">Opnieuw proberen</string>
+    <string name="error_change_server">Andere server</string>
+    <string name="control_failed">RoonSage kon de server niet bereiken</string>
 </resources>

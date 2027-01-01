@@ -1,0 +1,3 @@
+/* Toestemmingsteksten (Nederlands). */
+"NSMicrophoneUsageDescription" = "RoonSage luistert 15 seconden mee om in je bibliotheek te zoeken wat erop lijkt (Luister mee).";
+"NSLocalNetworkUsageDescription" = "RoonSage verbindt met je RoonSage-server op het lokale netwerk om je muziek te tonen en te bedienen.";
