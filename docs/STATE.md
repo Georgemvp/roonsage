@@ -22,7 +22,7 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
-**2027-01-01: tweede volledige audit op branch `feat/audit-3` in de worktree `~/roonsage-audit3` (lokaal gecommit, niet gepusht). "Nee merg die vorige en doe dit nu weer" (Casper): PR #65 is samengevoegd; PR #66 (`feat/audit-2`) is van de Gemini-sessie in `~/roonsage` en zit ook in deze branch.**
+**2027-01-01: tweede volledige audit op branch `feat/audit-3` in de worktree `~/roonsage-audit3` (gepusht, concept-PR). "Nee merg die vorige en doe dit nu weer" (Casper): PR #65 is samengevoegd; PR #66 (`feat/audit-2`) is van de Gemini-sessie in `~/roonsage` en zit ook in deze branch.**
 - Beveiliging: `ClientOrigin` (wie zit er achter een proxy), oplopende wachttijd bij foute toegangscodes, Linux-limieten gelijk aan de Mac, `ROONSAGE_SHARE_TOKEN` minstens 16 tekens, koppellink in het Docker-log (`FirstRunPairing`).
 - Mixen zonder AI komen uit de bibliotheek met `ai: false` en `note`; maandlimiet via `/api/ai/budget` en Instellingen.
 - Mobiel: Android- en iOS-schil met origin-beleid en bediening in de juiste zone; winkelstappen in `docs/MOBILE_RELEASE.md`.
@@ -63,7 +63,7 @@ en een gebundelde EN+NL ES6-webapp.
 **2026-12-30: "Fix alles" (Casper) — `SETUP.md` opnieuw geschreven op basis van de code, `native/ROADMAP.md` weg (staat in git), `CONTRIBUTING.md`, `SECURITY.md` en `docs/DOCKER.md` bijgewerkt via `docs/setup-guide`. Daarna 3.19.2 op de mini voor de songtekstreparatie, zonder openbare release.**
 
 ## Next
-0. `feat/audit-3` pushen en een concept-PR openen (wacht op akkoord van Casper), daarna de Docker-, Android- en iOS-controles in CI nalopen. De Docker-rooktest faalde op #66 omdat ffmpeg als uid 10001 niet in de tijdelijke map mocht schrijven; `native/scripts/smoke-docker.sh` gebruikt nu de eigen uid.
+0. De Docker-, Android- en iOS-controles van de concept-PR van `feat/audit-3` nalopen. De Docker-rooktest faalde op #66 omdat ffmpeg als uid 10001 niet in de tijdelijke map mocht schrijven; `native/scripts/smoke-docker.sh` gebruikt nu de eigen uid.
 **Navidrome-audit 2026-12-29:** kandidaten en afgewezen ideeën staan in `docs/NAVIDROME_AUDIT.md`; de eerste is een OpenSubsonic-API. Navidrome is GPL-3.0: geen code overnemen zolang RoonSage MIT is.
 
 **Audit 2026-12-29, wat nog open staat:**
@@ -112,6 +112,7 @@ en een gebundelde EN+NL ES6-webapp.
 - CLAPEngine mag NOOIT een dependency van RoonSageCore/RoonSageUI worden: dat blaast elke client weer op met ~746 MB
 
 ## Decisions
+- DECISION: `UpdateInstaller.swift` (ongebruikt) en het oude `bug_report.md` verwijderd; `feat/audit-3` gepusht met een concept-PR (user: "Ja doe alles", 2027-01-01).
 - DECISION: de dagelijkse playlist met een aanleiding van vandaag heet "Smart-AI Mixes", in beide talen (user: "Deze laatste functie wil ik smart-ai mixes noemen", 2026-12-31).
 - DECISION: `TrackIdentity.actName` (vaste lijst van bandnamen) is voor opzoeken en tonen, `primaryArtist` blijft voor `match_key` — een andere `match_key` verliest de koppeling met de analyse (2026-12-31).
 - DECISION: 3 extra optionele verrijkingsbronnen toegevoegd — Deezer (gratis, geen API-sleutel; vervangt Last.fm Pro voor fans & verwante artiesten), TheAudioDB (gratis met publieke sleutel `"123"` of eigen sleutel voor NL/EN-bio, albumbeschrijving, stijl/sfeer/label) en Genius (optionele gratis token voor nummer-verhalen, schrijvers/producers en samples), allemaal per bron schakelbaar (user: "Ja", 2026-12-29).
@@ -154,7 +155,6 @@ en een gebundelde EN+NL ES6-webapp.
 - Geschiedenis van 3.6.0 t/m 3.19.0 — RESULT: staat volledig in `docs/STATE-archief-2026-12-30.md`.
 
 ## Open items
-- Wacht op akkoord van Casper om te verwijderen: `native/RoonSage/Sources/RoonSageCore/UpdateInstaller.swift` (wordt nergens gebruikt) en `.github/ISSUE_TEMPLATE/bug_report.md` (vervangen door `bug_report.yml`) (2027-01-01).
 - `AlbumRecommender.swift:91` heeft nog geen terugval zonder AI, `RoonSageAnalyzer/main.swift:85` controleert de lengte van `ROONSAGE_SHARE_TOKEN` niet, en er is geen Gradle-wrapper (2027-01-01).
 - Tailscale Serve is alleen met nagebootste headers getest: controleer na uitrol of de webpagina via `:5765` nog zonder code opent (2027-01-01).
 - De openbare geschiedenis bevat in `1082d8a` nog de oude `fixtures.json` met echte tellingen (aantal nummers, keer gespeeld per dag, AI-kosten; geen namen of adressen). Alleen weg te halen door de geschiedenis te herschrijven; keuze aan Casper (2026-12-30).
