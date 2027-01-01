@@ -141,6 +141,14 @@ extension UnifiedAPIRouter {
             } catch { return Self.errorResponse("502 Bad Gateway", error.localizedDescription) }
         }
 
+        // Not under /api/generate: that prefix has the tight budget of starting a mix.
+        if method == "GET", path == "/api/mix/status" {
+            guard let key = MixProgress.validKey(query["run"]) else {
+                return Self.errorResponse("400 Bad Request", "run is required")
+            }
+            return Self.jsonResponse(MixProgress.shared.status(key))
+        }
+
         // Results
         if method == "GET", path == "/api/results" {
             let limit = Int(query["limit"] ?? "40") ?? 40

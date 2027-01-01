@@ -54,6 +54,55 @@ final class UnifiedAPITests: XCTestCase {
         }
     }
 
+    private func mixStatus(_ query: [String: String]) async throws -> (String, [String: Any]) {
+        let answer = await router.handleMixRoutes(method: "GET", path: "/api/mix/status", query: query, body: Data())
+        let (status, data, _) = try XCTUnwrap(answer)
+        return (status, try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any]))
+    }
+
+    /// A page that lost its connection can still ask how its mix ended.
+    func testMixStatusFollowsTheEventsOfARun() async throws {
+        let key = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        var (status, run) = try await mixStatus(["run": key])
+        XCTAssertEqual(run["state"] as? String, "unknown")
+        MixProgress.shared.start(key)
+        MixProgress.shared.record(key, event: "progress", payload: ["step": "ai_working", "message": "x"])
+        (_, run) = try await mixStatus(["run": key])
+        XCTAssertEqual(run["state"] as? String, "running")
+        XCTAssertEqual(run["step"] as? String, "ai_working")
+        MixProgress.shared.record(key, event: "complete", payload: ["result_id": "r1"])
+        (_, run) = try await mixStatus(["run": key])
+        XCTAssertEqual(run["state"] as? String, "done")
+        XCTAssertEqual(run["result_id"] as? String, "r1")
+        (status, _) = try await mixStatus(["run": "../short"])
+        XCTAssertEqual(status, "400 Bad Request")
+        XCTAssertEqual(RequestLimiter.bucketClass(forPath: "/api/mix/status"), "default")
+    }
+
+    /// A discovery mix without a library fails before any AI is asked; the page must be able to read why.
+    func testAFailedStreamIsRememberedForItsRunKey() async throws {
+        let key = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let body = try JSONSerialization.data(withJSONObject: ["discovery": true, "use_weather": false, "run_key": key])
+        let handled = await router.streamPOST(path: "/api/generate/stream", body: body) { _ in }
+        XCTAssertTrue(handled)
+        let (_, run) = try await mixStatus(["run": key])
+        XCTAssertEqual(run["state"] as? String, "failed")
+        XCTAssertFalse((run["message"] as? String ?? "").isEmpty)
+    }
+
+    func testUsualMixTimeComesFromRunsOfTheSameKind() throws {
+        func run(_ seconds: Double, ai: Bool? = nil, outcome: String = "ok") -> [String: Any] {
+            var r: [String: Any] = ["outcome": outcome, "duration_s": seconds]
+            if let ai { r["ai"] = ai }
+            return r
+        }
+        XCTAssertNil(MixProgress.usualSeconds([run(90), run(100)]), "two runs say too little")
+        let usual = try XCTUnwrap(MixProgress.usualSeconds(
+            [run(120, ai: true), run(5, ai: false), run(300, outcome: "error"), run(80), run(100), run(240)]))
+        XCTAssertEqual(usual.low, 100)
+        XCTAssertEqual(usual.high, 240)
+    }
+
     /// "This device": only tracks with a file go to the browser, in the order that was asked for.
     func testPlayerQueueAndListen() async throws {
         try await seedSampleLibrary()

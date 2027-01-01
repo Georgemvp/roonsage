@@ -413,6 +413,7 @@ public enum SmartMixGenerator {
                               "artists_named": brief.artists.count, "genres": brief.genres, "themes": brief.themes])
 
         // 3. Discovery corner, or everything that fits the chosen filters
+        emit("progress", ["step": "searching", "message": isDutch ? "Passende nummers zoeken..." : "Searching your library..."])
         var pool = MixPool.withoutAvoided(library, avoid: avoid, keepSet: keepSet, seedID: seedID)
         let namedArtists = Set((request.artists ?? []).map { TrackIdentity.normalisedPrimaryArtist($0) })
         let artistsAreFilter = !namedArtists.isEmpty

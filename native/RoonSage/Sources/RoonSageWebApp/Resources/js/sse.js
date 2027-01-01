@@ -2,6 +2,7 @@ import { send } from './api.js';
 import { t } from './i18n.js';
 
 /// Reads a stream of events until it ends. An `error` event, or an end without `complete`, is thrown.
+/// `lost` on the error: the connection went away, the server may still be at work.
 export async function streamSSE(path, body, handlers) {
   const res = await send(path, {
     method: 'POST',
@@ -13,7 +14,7 @@ export async function streamSSE(path, body, handlers) {
   let buffer = '';
   let complete = false;
   while (true) {
-    const { value, done } = await reader.read().catch(() => { throw new Error(t('sse.lost')); });
+    const { value, done } = await reader.read().catch(() => { throw Object.assign(new Error(t('sse.lost')), { lost: true }); });
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
     let end;
@@ -29,5 +30,5 @@ export async function streamSSE(path, body, handlers) {
       handlers[event]?.(data);
     }
   }
-  if (!complete) throw new Error(t('sse.stopped'));
+  if (!complete) throw Object.assign(new Error(t('sse.stopped')), { lost: true });
 }

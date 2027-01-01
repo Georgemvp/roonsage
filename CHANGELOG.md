@@ -28,18 +28,19 @@ history.
 - Setup is easier: the guide checks everything itself and tells you what is still missing, step by step.
 - Mixes now also work without an AI: RoonSage then picks songs from your library by taste and sound, and says so.
 - Set a monthly limit for AI costs in Settings; when it is reached, mixes are made without AI.
-- The page looks calmer and moves more smoothly, and says clearly when the server cannot be reached.
+- While a mix is being made you see each step and how long it takes, and it is kept when your phone loses the connection.
+- The page is calmer and smoother, and says clearly when the server cannot be reached.
 - Safer: guessing an access code gets slower each time, and access through the internet always asks for approval.
 - Docker: the log shows a link to pair your first device.
 - Reporting a bug is a simple form, and personal details are removed before you share it.
 - Android: the lock screen, headset and home-screen widget now play, pause and skip in the right room.
-- Android and iPhone: links to other websites open in your browser, and a server that is away gives a clear screen with Retry.
-- iPhone: a first-run choice between the app and the web version, and permission texts in English and Dutch.
+- Android and iPhone: links to other websites open in your browser, and iPhone lets you choose the app or the web version.
 
 #### For maintainers
 
 - Security: `ClientOrigin.classify` decides who is behind a proxy for both servers (`ROONSAGE_BEHIND_PROXY`, `ROONSAGE_TRUSTED_PROXIES`), `AuthThrottler` backs off up to 15 minutes, `ServerLimits` gives Linux the macOS limits (413, 431, deadline, 256 connections), `LLMRedirectGuard` keeps AI keys on one host. **`ROONSAGE_SHARE_TOKEN` must now be at least 16 characters; a shorter one is refused and a generated token is used.**
 - Mixes: library mix with `ai: false` and `note` when the AI is off, fails or is over budget; `GET`/`POST /api/ai/budget`; `/api/roon/now` has `after_next`, which the page sends to `/api/dj/host` so the next story is prepared in time; `MixPool` gives the counter and the mix the same filters.
+- Mix progress: `MixProgress` remembers each run by the client's `run_key`; `GET /api/mix/status` lets `js/mixes.js` fetch a mix whose stream was lost, also after a reload. The stream sends `estimate` and a new step `searching`.
 - Mobile audit: origin policy for both shells (`OriginGate`, `WebShellPolicy`), Android `zone_id` and token on `/api/roon/control`, `PlaybackService` started through a `MediaController`, one-at-a-time NSD resolving, cleartext rule in code, no backup of the token, privacy manifests, Bonjour resolved through a probe connection.
 - Releases: `native/scripts/check-release-notes.sh` runs on every pull request and first in each release workflow; `native/scripts/check-docs.sh` checks the paths and tests named in the AI docs; release actions are pinned to commit SHAs; the Android release is signed and published on GitHub.
 - Bugs: `.github/ISSUE_TEMPLATE/bug_report.yml` is an issue form and a workflow adds an `area:` label.

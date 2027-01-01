@@ -615,6 +615,15 @@ public final class UnifiedAPIRouter: Sendable {
         if path == "/api/generate/stream" {
             let req = (try? JSONDecoder().decode(SmartMixGenerator.GenerateRequest.self, from: body))
                 ?? SmartMixGenerator.GenerateRequest(prompt: Self.parseJSONBody(body)["prompt"] as? String)
+            let key = MixProgress.validKey(Self.parseJSONBody(body)["run_key"])
+            if let key { MixProgress.shared.start(key) }
+            let emit: @Sendable (String, [String: Any]) -> Void = { event, payload in
+                if let key { MixProgress.shared.record(key, event: event, payload: payload) }
+                sendChunk(Self.formatSSE(event: event, data: payload))
+            }
+            if let usual = MixProgress.usualSeconds(runLog.read(kind: "runs", limit: 20)) {
+                emit("estimate", ["low_s": usual.low, "high_s": usual.high])
+            }
             do {
                 _ = try await SmartMixGenerator.generate(
                     request: req,
@@ -623,10 +632,10 @@ public final class UnifiedAPIRouter: Sendable {
                     discoveryEngine: discoveryEngine,
                     runLog: runLog,
                     textEmbed: bridge.textEmbed,
-                    emit: { event, payload in sendChunk(Self.formatSSE(event: event, data: payload)) }
+                    emit: emit
                 )
             } catch {
-                sendChunk(Self.formatSSE(event: "error", data: ["message": error.localizedDescription]))
+                emit("error", ["message": error.localizedDescription])
             }
             return true
         }

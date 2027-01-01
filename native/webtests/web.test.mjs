@@ -587,6 +587,72 @@ test('a mix without an AI comes from the library, says so and offers the setup',
   await page.locator('#onboarding-dialog[open] [data-onb-ai-save]').waitFor();
 }));
 
+const sse = (name, data) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+const savedMix = {
+  id: 'r9', title: 'Rain After Midnight', subtitle: '', prompt: 'rain', request_json: '{}',
+  snapshot_json: JSON.stringify([{ rating_key: 'plex::1', title: 'Lantern Street', artist: 'Noorderzon', album: 'Night Maps' }]),
+};
+async function makeMix(page) {
+  await page.addInitScript(() => localStorage.setItem('roonsage_onboarding_done', '1'));
+  await page.goto(BASE);
+  await page.locator('#m-prompt').fill('rain');
+  await page.locator('#m-wish .primary').first().click();
+}
+
+test('a mix that is being made stands above the scenes, explains its steps and how long it takes', () => withPage({ ...PHONE, locale: 'en-US' }, async (page) => {
+  let asked = null;
+  await page.route('**/api/mix/status**', r => r.fulfill({ json: { state: 'running', step: 'ai_working' } }));
+  await page.route('**/api/generate/stream', (r) => {
+    asked = r.request().postDataJSON();
+    return r.fulfill({ contentType: 'text/event-stream', body: sse('estimate', { low_s: 92, high_s: 170 }) + sse('progress', { step: 'searching', message: 'x' }) });
+  });
+  await makeMix(page);
+  const card = page.locator('#m-busy');
+  await card.locator('[data-step="ai_working"].now').waitFor();
+  assert.match(asked.run_key, /^[0-9a-f]{24}$/);
+  const text = await card.innerText();
+  assert.ok(text.includes('1.5 to 3 minutes') && text.includes('You can lock your phone'), text);
+  assert.equal(await card.locator('.mix-steps li').count(), 5);
+  assert.equal(await card.locator('.mix-steps li.done').count(), 2);
+  for (const about of await card.locator('.mix-steps li span').allInnerTexts()) assert.ok(about.length > 20 && !about.startsWith('mix.'), about);
+  const order = await page.evaluate(() => [...document.querySelectorAll('#m-hero, #m-busy, #m-result, #m-scenes-wrap, #m-history')].map(e => e.id));
+  assert.deepEqual(order, ['m-hero', 'm-busy', 'm-result', 'm-scenes-wrap', 'm-history']);
+}));
+
+test('a mix is still shown when the connection is lost on the way', () => withPage({ ...PHONE, locale: 'en-US' }, async (page) => {
+  let polls = 0;
+  await page.route('**/api/mix/status**', r => r.fulfill({ json: ++polls < 2 ? { state: 'running', step: 'ai_working' } : { state: 'done', step: 'narrative', result_id: 'r9' } }));
+  await page.route('**/api/results/r9', r => r.fulfill({ json: savedMix }));
+  await page.route('**/api/generate/stream', r => r.fulfill({ contentType: 'text/event-stream', body: sse('progress', { step: 'fetching', message: 'x' }) }));
+  await makeMix(page);
+  await until('the mix is shown', async () => await page.locator('#m-result #r-title').count() === 1 && await page.locator('#r-title').inputValue() === savedMix.title);
+  assert.equal(await page.locator('#m-busy').isVisible(), false);
+  assert.equal(await page.evaluate(() => localStorage.getItem('roonsage_mix_run')), null);
+}));
+
+test('a mix that was being made is found back after the page was closed', () => withPage({ ...PHONE, locale: 'en-US' }, async (page) => {
+  let ready = false;
+  await page.route('**/api/mix/status**', r => r.fulfill({ json: ready ? { state: 'done', result_id: 'r9' } : { state: 'running', step: 'ai_working' } }));
+  await page.route('**/api/results/r9', r => r.fulfill({ json: savedMix }));
+  await page.route('**/api/generate/stream', r => r.fulfill({ contentType: 'text/event-stream', body: sse('progress', { step: 'fetching', message: 'x' }) }));
+  await makeMix(page);
+  await page.locator('#m-busy [data-step="ai_working"].now').waitFor();
+  ready = true;
+  await page.reload();
+  await until('the mix is shown', async () => await page.locator('#m-result #r-title').count() === 1 && await page.locator('#r-title').inputValue() === savedMix.title);
+}));
+
+test('a mix that the server no longer knows says why and can be tried again', () => withPage({ ...PHONE, locale: 'en-US' }, async (page) => {
+  let tries = 0;
+  await page.route('**/api/mix/status**', r => r.fulfill({ json: { state: 'unknown' } }));
+  await page.route('**/api/generate/stream', (r) => { tries += 1; return r.fulfill({ contentType: 'text/event-stream', body: sse('progress', { step: 'fetching', message: 'x' }) }); });
+  await makeMix(page);
+  await page.locator('#m-busy [role=alert]').waitFor();
+  assert.ok((await page.locator('#m-busy').innerText()).includes('restarted'));
+  await page.locator('#m-busy [data-again]').click();
+  await until('it is tried again', async () => tries === 2);
+}));
+
 test('the AI budget can be set and says what is used', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
   let sent = null;
   await page.route('**/api/ai/budget', (r) => {

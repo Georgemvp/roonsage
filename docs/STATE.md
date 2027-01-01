@@ -27,6 +27,7 @@ en een gebundelde EN+NL ES6-webapp.
 - Mixen zonder AI komen uit de bibliotheek met `ai: false` en `note`; maandlimiet via `/api/ai/budget` en Instellingen.
 - Mobiel: Android- en iOS-schil met origin-beleid en bediening in de juiste zone; winkelstappen in `docs/MOBILE_RELEASE.md`.
 - Onderhoud: `docs/COMMANDS.md` is de enige lijst met controles; bugformulier `.github/ISSUE_TEMPLATE/bug_report.yml`.
+- Voortgang van een mix (2027-01-01, Casper: "dit moet verder omhoog staan … meer uitleg wat hij precies doet en hoelang het ongeveer gaat duren"): kaart direct onder de wens, vijf uitgelegde stappen, tijd uit `runs.jsonl`. `MixProgress.swift` en `GET /api/mix/status` halen een mix terug als de telefoon de verbinding verliest. Nog niet op de mini uitgerold.
 - UNVERIFIED: Android-code en Linux-code zijn hier niet gebouwd (alleen in CI te controleren).
 
 **2027-01-01: Volledige audit + Wave 1, Wave 2 en Wave 3 afgerond op branch `feat/audit-wave1` (lokaal gecommit, niet gepusht).**
