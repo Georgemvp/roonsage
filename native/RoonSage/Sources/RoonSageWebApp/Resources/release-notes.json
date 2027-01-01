@@ -2,6 +2,23 @@
   "releases_url": "https://github.com/Georgemvp/roonsage/releases",
   "entries": [
     {
+      "version": "3.24.0",
+      "title": "Mixes you can follow, easier setup and safer access",
+      "date": "2027-01-01",
+      "highlights": [
+        "Setup is easier: the guide checks everything itself and tells you what is still missing, step by step.",
+        "Mixes now also work without an AI: RoonSage then picks songs from your library by taste and sound, and says so.",
+        "Set a monthly limit for AI costs in Settings; when it is reached, mixes are made without AI.",
+        "While a mix is being made you see each step and how long it takes, and it is kept when your phone loses the connection.",
+        "The page is calmer and smoother, and says clearly when the server cannot be reached.",
+        "Safer: guessing an access code gets slower each time, and access through the internet always asks for approval.",
+        "Docker: the log shows a link to pair your first device.",
+        "Reporting a bug is a simple form, and personal details are removed before you share it.",
+        "Android: the lock screen, headset and home-screen widget now play, pause and skip in the right room.",
+        "Android and iPhone: links to other websites open in your browser, and iPhone lets you choose the app or the web version."
+      ]
+    },
+    {
       "version": "3.23.0",
       "title": "Full Audit, Speed, Security, Onboarding & Mobile",
       "date": "2027-01-01",
@@ -122,23 +139,6 @@
         "Prices: the prices of Mistral were out of date. Mistral Medium costs $1.50 in and $7.50 out per million tokens; it was counted at $0.40 and $2.00, so mixes were shown almost four times too cheap. Repeated input is counted at its lower price.",
         "More models: Mistral 5 Nano, GLM 5.3 Flash and DeepSeek V4.1 Flash are in the list, all through Mistral. Mistral Large 4 works: it spent all its room on thinking, and that was reported as a wrong model.",
         "Mistral Medium is going away: Mistral has replaced it with Large 4 and switches it off on 30 April 2027. It is marked as old in the list of models."
-      ]
-    },
-    {
-      "version": "3.1.0",
-      "title": "discoveries that are new, and that you can hear",
-      "date": "2026-12-26",
-      "highlights": [
-        "Two groups: *new for you* holds artists you don't have yet, each with an album to start with; *missing from your collection* holds albums by artists you already play. One tip per artist, two at most that hang on the same artist of yours, 40 in all.",
-        "Nothing you own: another edition of an album (remaster, deluxe, \"The\" or not, a subtitle) counts as owned. A tip that you have seen stays away for three weeks.",
-        "More sources take part: the AI's tips were lost when its reply was cut off, the ListenBrainz sources only worked with a token, and the artists you like were always asked in alphabetical order, so every round started from the same few. Each source now gets a fair share.",
-        "Sound: the 30-second fragment of a tip is compared with your taste for 90 candidates, and weighs by rank.",
-        "Thumbs count: accepting or rejecting a tip steers the next round: which artists it starts from, which genres and which sources it trusts.",
-        "An honest reason: the reason says where a tip comes from (\"related to Dire Straits, which you played 25 times this month\"). It is put together from facts; the sentences that the AI wrote for this are gone.",
-        "Listen: GET /discovery/fragment?id= gives a 30-second fragment of a tip.",
-        "Busy MusicBrainz: a round waits when MusicBrainz pauses and asks again for the names that got no answer. Before, those candidates disappeared in silence.",
-        "Run status: GET /discovery/run-status says running during a round. Before, it reported the previous round as complete, so apps stopped waiting at once.",
-        "ListenBrainz recommendations: one failed request emptied them and blocked a new try for a day. They now stay, and the next try is an hour later."
       ]
     }
   ]

@@ -21,7 +21,7 @@ these parts stay valid. RoonSage began as a Docker web app; that
 source and its changelog were removed on 2026-12-25 and are still in the git
 history.
 
-### Unreleased
+### Analyzer v3.24.0 — Mixes you can follow, easier setup and safer access (2027-01-01)
 
 #### For users
 

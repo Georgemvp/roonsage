@@ -89,7 +89,7 @@ public final class UnifiedAPIRouter: Sendable {
     /// The most that `POST /api/diagnostics/redact` takes.
     static let maxRedactBodyBytes = 64 * 1024
 
-    public static let fallbackVersion = "3.23.0"
+    public static let fallbackVersion = "3.24.0"
 
     static var appVersion: String {
         if let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, !v.isEmpty {
