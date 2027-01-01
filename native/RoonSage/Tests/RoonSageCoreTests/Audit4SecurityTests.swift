@@ -282,8 +282,8 @@ final class Audit4SecurityTests: XCTestCase {
 
     func testRedactorCoversPersonalData() {
         let cases: [(raw: String, hidden: [String])] = [
-            ("mail owner@example.com about it", ["owner@example.com", "casper@"]),
-            ("cannot open /home/owner/Music/a.flac", ["casper"]),
+            ("mail owner@example.com about it", ["owner@example.com", "owner@"]),
+            ("cannot open /home/owner/Music/a.flac", ["owner"]),
             ("cannot open /Users/casper/Music/a.flac", ["casper"]),
             ("cannot open C:\\Users\\casper\\Music\\a.flac", ["casper"]),
             ("mount /mnt/nas-casper/flac failed", ["nas-casper", "flac"]),

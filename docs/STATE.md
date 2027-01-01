@@ -154,6 +154,7 @@ en een gebundelde EN+NL ES6-webapp.
 - Geschiedenis van 3.6.0 t/m 3.19.0 — RESULT: staat volledig in `docs/STATE-archief-2026-12-30.md`.
 
 ## Open items
+- Wacht op akkoord van Casper om te verwijderen: `native/RoonSage/Sources/RoonSageCore/UpdateInstaller.swift` (wordt nergens gebruikt) en `.github/ISSUE_TEMPLATE/bug_report.md` (vervangen door `bug_report.yml`) (2027-01-01).
 - `AlbumRecommender.swift:91` heeft nog geen terugval zonder AI, `RoonSageAnalyzer/main.swift:85` controleert de lengte van `ROONSAGE_SHARE_TOKEN` niet, en er is geen Gradle-wrapper (2027-01-01).
 - Tailscale Serve is alleen met nagebootste headers getest: controleer na uitrol of de webpagina via `:5765` nog zonder code opent (2027-01-01).
 - De openbare geschiedenis bevat in `1082d8a` nog de oude `fixtures.json` met echte tellingen (aantal nummers, keer gespeeld per dag, AI-kosten; geen namen of adressen). Alleen weg te halen door de geschiedenis te herschrijven; keuze aan Casper (2026-12-30).
