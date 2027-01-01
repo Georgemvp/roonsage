@@ -10,9 +10,9 @@
 .enr-row {
   display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 10px;
   border: 1px solid transparent; border-radius: var(--r-m); background: none; color: var(--tekst); text-align: left;
-  content-visibility: auto; contain-intrinsic-size: auto 78px;
   transition: background var(--d-fast) var(--ease), border-color var(--d-fast) var(--ease);
 }
+.enr-row:nth-child(n+20) { content-visibility: auto; contain-intrinsic-size: auto 78px; }
 .enr-row:hover { background: var(--kaart-2); border-color: var(--lijn); }
 .enr-main { flex: 1; min-width: 0; display: grid; gap: 3px; }
 .enr-main b { font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; }
