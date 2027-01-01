@@ -70,7 +70,7 @@ en een gebundelde EN+NL ES6-webapp.
 **2026-12-30: analyzer 3.17.4 live op de mini en gepusht naar `origin/feat/audit-upgrade-3.8` — server-hang ("hij lijkt offline") opgelost met non-blocking `kqueue`/`DispatchSource` `LoopbackPortAlias`, eigen server-queues en directe SSE-teardown.**
 - **Oorzaak (`sample 79900 1`):** `LoopbackPortAlias` blokkeerde met `Darwin.accept()` (1 thread) + 2× `Darwin.read()` per TCP-verbinding op `DispatchQueue.global(qos: .userInitiated)` (63/64 threads vast in `LoopbackPortAlias.relay`, 1/64 in `LoopbackPortAlias.start`, **559 open TCP-FD's**). Zodra Tailscale Serve (`:5765`) ~31 gelijktijdige keep-alive/SSE-verbindingen openhield, blokkeerden `:5765`, `:5766`, `:5767` en de Roon-WebSocket (`:9330`) volledig.
 - **Oplossing (`LibraryShareServer.swift`, `HTTPServer.swift`, `UnifiedAPITests.swift`):**
-  1. `LoopbackPortAlias` herschreven naar één seriële `DispatchQueue` met non-blocking `O_NONBLOCK` sockets + `DispatchSource` (`kqueue`), 256 KB backpressure high-water mark, en `FDCloser`-sluiting (0 geblokkeerde threads, werkt naast Tailscale Serve op `100.96.122.10:5765`).
+  1. `LoopbackPortAlias` herschreven naar één seriële `DispatchQueue` met non-blocking `O_NONBLOCK` sockets + `DispatchSource` (`kqueue`), 256 KB backpressure high-water mark, en `FDCloser`-sluiting (0 geblokkeerde threads, werkt naast Tailscale Serve op `<tailscale-ip>:5765`).
   2. Eigen `serverQueue` op `LibraryShareServer` (`nl.roonsage.share-server`) en `HTTPServer` (`nl.roonsage.http-server`) i.p.v. `.global()`.
   3. `startEventStream` annuleert bij schrijf-fout en zet een passieve `conn.receive` aan zodat een weggevallen SSE-client direct unsubscribet.
   4. Regressietest `testWebAliasHandles80ConcurrentKeepAliveConnectionsWithoutStarvation` toegevoegd (80 open keep-alive sockets op `webPort`).
@@ -572,5 +572,5 @@ cadans is gewist en de analyzer herstart, dus die zou moeten lopen — controlee
 - Tweede analyzer-autostart bestaat nog maar is onschadelijk; bron niet vastgesteld (2026-08-22)
 
 ## Failed attempts
-- ATTEMPT 1 [L1] (2026-12-30, `:5765` hang): `LoopbackPortAlias` vervangen door `NWListener` met `requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: 5765)` → faalde live met `POSIXErrorCode(rawValue: 48): Address already in use` omdat Tailscale Serve `100.96.122.10:5765` vasthoudt (opgelost met non-blocking `kqueue`/`DispatchSource` `LoopbackPortAlias`).
+- ATTEMPT 1 [L1] (2026-12-30, `:5765` hang): `LoopbackPortAlias` vervangen door `NWListener` met `requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: 5765)` → faalde live met `POSIXErrorCode(rawValue: 48): Address already in use` omdat Tailscale Serve `<tailscale-ip>:5765` vasthoudt (opgelost met non-blocking `kqueue`/`DispatchSource` `LoopbackPortAlias`).
 - ATTEMPT 1 [L1] (2026-08-23, jaartallen): `COALESCE(excluded.year, year)` op de ON CONFLICT-tak van `replaceAlbumTracks` → loste het niet op; details in het archief.

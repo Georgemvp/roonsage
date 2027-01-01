@@ -1467,7 +1467,8 @@ public final class LibraryShareServer: @unchecked Sendable {
             return
         }
         let client = Self.headerValue(Self.tokenHeader, in: header).map(SecretsEnvelope.tokenHash) ?? peerIP
-        Task {
+        Task { [weak self] in
+            guard let self else { conn.cancel(); return }
             if let wait = await Self.requestLimiter.consume(client: client, path: path) {
                 self.send(conn, status: "429 Too Many Requests",
                           body: Data("{\"error\":\"rate limited\",\"retryAfter\":\(Int(wait))}".utf8),

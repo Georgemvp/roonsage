@@ -333,7 +333,7 @@ test("What's New modal renders release notes without errors", () => withPage(DES
   await page.locator('[data-sf-whatsnew]').click();
   const dialog = page.locator('#whatsnew-dialog[open]');
   await dialog.waitFor();
-  await until('release notes load', async () => (await dialog.innerText()).includes('3.22.1'));
+  await until('release notes load', async () => (await dialog.innerText()).includes('3.23.0'));
   await dialog.locator('[data-wn-close]').first().click();
   await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(page.wrong, []);
@@ -354,7 +354,7 @@ test('Report a Bug modal renders redacted diagnostic bundle', () => withPage(DES
 }));
 
 test('Onboarding Setup Assistant appears when AI is unconfigured and Roon awaits approval', () => withPage(PHONE, async (page) => {
-  await page.route('**/api/config', r => r.fulfill({ json: { llm_configured: false, llm_provider: 'Google', llm_providers: ['Google', 'Ollama', 'Apple Intelligence'], apple_intelligence_available: true, version: '3.22.1' } }));
+  await page.route('**/api/config', r => r.fulfill({ json: { llm_configured: false, llm_provider: 'Google', llm_providers: ['Google', 'Ollama', 'Apple Intelligence'], apple_intelligence_available: true, version: '3.23.0' } }));
   await page.route('**/api/roon', r => r.fulfill({ json: { enabled: true, status: 'disconnected', connection_state: 'awaiting_authorization', hint: 'Open Roon → Settings → Extensions', zones: [] } }));
   await page.goto(BASE);
   const card = page.locator('#m-onboarding:not([hidden])');

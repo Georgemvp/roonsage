@@ -165,5 +165,5 @@ en een gebundelde EN+NL ES6-webapp.
 - Tweede analyzer-autostart bestaat nog maar is onschadelijk; bron niet vastgesteld (2026-08-22)
 
 ## Failed attempts
-- ATTEMPT 1 [L1] (2026-12-30, `:5765` hang): `LoopbackPortAlias` vervangen door `NWListener` met `requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: 5765)` → faalde live met `POSIXErrorCode(rawValue: 48): Address already in use` omdat Tailscale Serve `100.96.122.10:5765` vasthoudt (opgelost met non-blocking `kqueue`/`DispatchSource` `LoopbackPortAlias`).
+- ATTEMPT 1 [L1] (2026-12-30, `:5765` hang): `LoopbackPortAlias` vervangen door `NWListener` met `requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: 5765)` → faalde live met `POSIXErrorCode(rawValue: 48): Address already in use` omdat Tailscale Serve `<tailscale-ip>:5765` vasthoudt (opgelost met non-blocking `kqueue`/`DispatchSource` `LoopbackPortAlias`).
 - ATTEMPT 1 [L1] (2026-08-23, jaartallen): `COALESCE(excluded.year, year)` op de ON CONFLICT-tak van `replaceAlbumTracks` → loste het niet op; details in het archief.

@@ -8,8 +8,9 @@ RoonSage is now a unified native Swift/SwiftUI product. Per-release notes are pu
 on **[GitHub Releases](https://github.com/Georgemvp/roonsage/releases)** (the
 in-app updater consumes the same feed):
 
-- **Analyzer (Unified Server + Webapp + Linux Docker)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.19.1`)
-- **iOS (legacy standalone)** — `ios-vX.Y.Z` (latest: `ios-v1.8.0`; the responsive webapp works on iPhone/iPad as a PWA)
+- **Analyzer (Unified Server + Webapp + Linux Docker)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.23.0`)
+- **iOS (hybrid WKWebView shell + native SwiftUI/audio)** — `ios-vX.Y.Z` (current: `ios-v1.9.0`)
+- **Android (Kotlin/Media3/NSD shell)** — `android-vX.Y.Z` (current: `android-v1.0.0`)
 - **macOS desktop client** — `vX.Y.Z` (retired after `v1.10.301` and removed in v3.4.0)
 
 The per-tag notes on GitHub are authoritative; the themed highlights below
@@ -17,7 +18,7 @@ summarise the major native milestones. RoonSage began as a Docker web app; that
 source and its changelog were removed on 2026-12-25 and are still in the git
 history.
 
-### Unreleased
+### Analyzer v3.23.0 — Full Audit, Speed, Security, Onboarding & Mobile (2027-01-01)
 
 - **Wave 3 — Native Mobile Bridge, iOS Hybrid Shell & Android App:** Added shared `js/native-bridge.js` (`window.RoonSageNative`), `#pair=` one-time QR ticket redemption, and automatic LAN ↔ Tailscale fallback in `js/api.js`. Added `WebAppBridgeView.swift` (opt-in `webapp` mode alongside the native Plex-first UI in `native/iosapp/` with Bonjour discovery, Keychain token storage, haptics, and App Group widget sync) plus EN/NL localization for all iOS widgets and Live Activity intents. Added a full Kotlin/Gradle Android shell in `native/android/` (NSD discovery, `EncryptedSharedPreferences`, Media3 `MediaSessionService`, Home-screen widget, EN/NL strings, unit tests) and `.github/workflows/release-android.yml`.
 - **Wave 2 — Deep Security, DB/Memory Speed, Smarter AI & Beginner Setup:** Added `URLSafety` (SSRF + directory containment checks) wired into `NotificationService`, `LLMClient`, and `POST /api/config`; added `ROONSAGE_TRUSTED_PROXIES`, opt-in `ROONSAGE_REQUIRE_LOOPBACK_TOKEN`, single-use pairing tickets (`POST /api/auth/pair-ticket`, `POST /api/auth/redeem`), M3U8 newline sanitization, HTTPS + optional SHA-256 verification in `UpdateInstaller`, secret-ready `APPLE_TEAM_ID` in `release-ios.yml`, and expanded `THIRD_PARTY_NOTICES.md`. Added `v65_performance_indexes`, SQL-level `/api/filter/preview` and `/api/dj/live`, FTS5 album/artist search, 0-MB `DiscoveryCornerEngine` cached fast path via `embeddingsForTracks()`, zero-copy sonic ranking, single-query `FeatureStore` genre queues with partial indexes, dedicated I/O queue in `FilePrefetch`, Linux gzip, macOS `HTTPServer` keep-alive, and idle CLAP unload under critical memory pressure. Upgraded AI speed and intelligence with parallel `SmartMixGenerator` loads, tighter 320-candidate shortlist, cached `MixKnowledge`, Anthropic prompt caching, 0 ms `DJHost.prefetch`, multi-prototype `RadioEngine` taste islands, and `TasteModelV2` daypart affinity. Expanded Mac `OnboardingWizardView` to 5 steps (with Roon + AI Test), added one-time login QR in `DevicesNetworkView`, added `GET /api/geocode` city search in Settings, lazy-loaded secondary WebApp tabs, and generated safe maskable PWA icons.

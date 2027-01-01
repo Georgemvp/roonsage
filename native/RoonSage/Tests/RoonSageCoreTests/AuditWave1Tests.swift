@@ -138,7 +138,7 @@ final class AuditWave1Tests: XCTestCase {
     // MARK: - Diagnostics Redaction
 
     func testRedactForSharingMasksPathsSecretsAndPrivateIPs() {
-        let raw = "failed reading /Users/alice/Music/a.flac on /Volumes/DriveX/m.flac?token=abc123&X-Plex-Token=plex999 Bearer supersecret sk-1234567890abcdef at 100.96.122.10 and 192.168.1.50"
+        let raw = "failed reading /Users/alice/Music/a.flac on /Volumes/DriveX/m.flac?token=abc123&X-Plex-Token=plex999 Bearer supersecret sk-1234567890abcdef at 100.64.0.42 and 192.168.1.50"
         let clean = AnalyzerDiagnostics.redactForSharing(raw)
         XCTAssertFalse(clean.contains("alice"))
         XCTAssertFalse(clean.contains("DriveX"))
@@ -146,7 +146,7 @@ final class AuditWave1Tests: XCTestCase {
         XCTAssertFalse(clean.contains("plex999"))
         XCTAssertFalse(clean.contains("supersecret"))
         XCTAssertFalse(clean.contains("1234567890abcdef"))
-        XCTAssertFalse(clean.contains("100.96.122.10"))
+        XCTAssertFalse(clean.contains("100.64.0.42"))
         XCTAssertFalse(clean.contains("192.168.1.50"))
         XCTAssertEqual(UnifiedAPIRouter.redactForSharing(raw), clean)
     }

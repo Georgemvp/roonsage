@@ -9,13 +9,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && rm -rf /var/lib/apt/lists/*
 
 # Install official Microsoft ONNX Runtime C API headers + shared library matching TARGETARCH
+ARG ORT_X64_SHA256=67db4dc1561f1e3fd42e619575c82c601ef89849afc7ea85a003abbac1a1a105
+ARG ORT_ARM64_SHA256=ae4fedbdc8c18d688c01306b4b50c63de3445cdf2dbd720e01a2fa3810b8106a
 RUN set -eux; \
     case "${TARGETARCH}" in \
-      amd64) ORT_ARCH="x64" ;; \
-      arm64) ORT_ARCH="aarch64" ;; \
+      amd64) ORT_ARCH="x64"; ORT_SHA256="${ORT_X64_SHA256}" ;; \
+      arm64) ORT_ARCH="aarch64"; ORT_SHA256="${ORT_ARM64_SHA256}" ;; \
       *) echo "Unsupported TARGETARCH: ${TARGETARCH}"; exit 1 ;; \
     esac; \
     curl -fsSL "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-${ORT_ARCH}-${ORT_VERSION}.tgz" -o /tmp/ort.tgz; \
+    echo "${ORT_SHA256}  /tmp/ort.tgz" | sha256sum -c -; \
     mkdir -p /tmp/ort; \
     tar -xzf /tmp/ort.tgz -C /tmp/ort --strip-components=1; \
     cp -a /tmp/ort/include/. /usr/local/include/; \
@@ -26,10 +29,12 @@ RUN set -eux; \
 # Build SQLite with FTS5 + SNAPSHOT enabled (Ubuntu noble's libsqlite3 omits sqlite3_snapshot_* needed by GRDB)
 ARG SQLITE_VERSION=3480000
 ARG SQLITE_YEAR=2025
+ARG SQLITE_SHA256=d9a15a42db7c78f88fe3d3c5945acce2f4bfe9e4da9f685cd19f6ea1d40aa884
 RUN set -eux; \
     apt-get update && apt-get install -y --no-install-recommends gcc unzip; \
     rm -rf /var/lib/apt/lists/*; \
     curl -fsSL "https://www.sqlite.org/${SQLITE_YEAR}/sqlite-amalgamation-${SQLITE_VERSION}.zip" -o /tmp/sqlite.zip; \
+    echo "${SQLITE_SHA256}  /tmp/sqlite.zip" | sha256sum -c -; \
     unzip -q /tmp/sqlite.zip -d /tmp; \
     mkdir -p /opt/roonsage-sqlite/lib; \
     gcc -O2 -fPIC -shared -Wl,-soname,libsqlite3.so.0 \

@@ -97,7 +97,7 @@ public final class UnifiedAPIRouter: Sendable {
         return s
     }
 
-    public static let fallbackVersion = "3.22.1"
+    public static let fallbackVersion = "3.23.0"
 
     static var appVersion: String {
         if let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, !v.isEmpty {
