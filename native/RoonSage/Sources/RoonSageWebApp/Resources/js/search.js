@@ -225,19 +225,28 @@ function loadHome() {
 async function checkSoundModel() {
   const box = $('#z-clap');
   if (!box) return;
-  let manual = false;
+  let manual = false, model = null;
   const ready = async () => {
     const h = await apiGet('/api/health').catch(() => null);
     manual = h?.analyzer?.clap_downloadable === false;
     // Only a clear "not ready" counts; an unknown answer leaves the search alone.
-    return !(h?.analyzer && h.analyzer.clap_ready === false);
+    const ok = !(h?.analyzer && h.analyzer.clap_ready === false);
+    model = ok || manual ? null : (await apiGet('/api/analyzer/overview').catch(() => null))?.clap;
+    return ok;
   };
   if (await ready()) return;
+  const key = (downloading) => JSON.stringify([downloading, manual, model?.state === 'failed' && model.error, downloading && model?.download_progress]);
+  const busyNow = () => ['downloading', 'loading'].includes(model?.state);
+  let shown = '';
   const draw = (downloading) => {
     box.hidden = false;
     box.classList.add('card', 'z-clap');
-    box.innerHTML = `<b>${esc(t('search.clapTitle'))}</b><p class="muted">${esc(t(downloading ? 'search.clapBusy' : manual ? 'an.clapManual' : 'search.clapBody'))}</p>
-      ${downloading || manual ? '' : `<div class="row"><button type="button" class="btn primary sm" data-clap-go>${esc(t('search.clapBtn'))}</button></div>`}`;
+    const p = Math.round((model?.download_progress || 0) * 100);
+    const text = downloading ? t('sound.busy') : manual ? t('an.clapManual') : (model?.state === 'failed' && model.error) || t('search.clapBody');
+    box.innerHTML = `<b>${esc(t('search.clapTitle'))}</b><p class="muted">${esc(text)}</p>
+      ${downloading ? `<progress class="an-bar" value="${p}" max="100" aria-label="${esc(t('sound.busyTitle', { pct: p }))}"></progress>` : ''}
+      ${downloading || manual ? '' : `<div class="row"><button type="button" class="btn primary sm" data-clap-go>${esc(t('sound.button'))}</button></div>`}`;
+    shown = key(downloading);
     $('[data-clap-go]', box)?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
       await apiPost('/api/analyzer/action', { action: 'download_clap' });
       draw(true);
@@ -248,14 +257,18 @@ async function checkSoundModel() {
     clearInterval(timer2);
     timer2 = setInterval(async () => {
       if (!box.isConnected) { clearInterval(timer2); return; }
-      if (document.hidden || !(await ready())) return;
+      if (document.hidden) return;
+      if (!(await ready())) {
+        if (model && box.isConnected && key(busyNow()) !== shown) draw(busyNow());
+        return;
+      }
       clearInterval(timer2);
       box.hidden = true;
       box.classList.remove('card', 'z-clap');
       box.innerHTML = '';
     }, 4000);
   };
-  draw(false);
+  draw(busyNow());
   watch();
 }
 let timer2 = 0;

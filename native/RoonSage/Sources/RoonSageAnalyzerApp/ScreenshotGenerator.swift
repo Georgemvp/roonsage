@@ -29,7 +29,7 @@ enum ScreenshotGenerator {
             ("settings.png", .settings, CGSize(width: 1080, height: 790), AnyView(AnalyzerSettingsView())),
         ]
 
-        for shot in shots {
+        func render(_ shot: (name: String, section: AnalyzerRootView.Section, size: CGSize, view: AnyView)) {
             fputs("Rendering \(shot.name)...\n", stderr)
             let framed = showcaseShell(selected: shot.section, model: model, size: shot.size, detail: shot.view)
                 .environment(model)
@@ -40,6 +40,9 @@ enum ScreenshotGenerator {
                 .environment(\.controlActiveState, .active)
             renderPNG(framed, size: shot.size, to: outDir.appendingPathComponent(shot.name))
         }
+        shots.forEach(render)
+        model.showDemoCLAP(.missing)
+        render(("sound-model.png", .overview, CGSize(width: 1080, height: 720), AnyView(DashboardView())))
 
         for (step, name) in ["onboarding.png", "onboarding-roon.png", "onboarding-ai.png", "onboarding-ready.png"].enumerated() {
             fputs("Rendering \(name)...\n", stderr)
@@ -52,7 +55,7 @@ enum ScreenshotGenerator {
                 .background(Color(red: 0.145, green: 0.145, blue: 0.155))
             renderPNG(onboarding, size: CGSize(width: 560, height: 580), to: outDir.appendingPathComponent(name))
         }
-        print("Rendered 9 screenshots to \(outDir.path)")
+        print("Rendered 10 screenshots to \(outDir.path)")
     }
 
     private static func showcaseShell(selected: AnalyzerRootView.Section, model: AnalyzerModel, size: CGSize, detail: AnyView) -> some View {

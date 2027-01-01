@@ -26,6 +26,7 @@ en een gebundelde EN+NL ES6-webapp.
 - Server: `bodyGate` beslist vóór het lezen van een verzoek, koppelcode, `CallerStanding`, `openOrRecover`, `listenProblem`, standaardmap voor playlists.
 - Snelheid: migratie `v66_covering_indexes`, `TrackFacts`, AI-vraag start samen met het laden.
 - Webpagina: teksten in `js/lang/en.js` en `js/lang/nl.js`, `css/flow.css`, nieuwe beginnersgids. Mac-gids: vier stappen, haalt het geluidsmodel zelf op.
+- Geluidsmodel en analysetijd (Casper: "volgens mij kost dat eerder een aantal dagen … ergens duidelijk staan met een duidelijke download knop en automatische import"): los te downloaden (720 MB), knop bovenaan het Overzicht van de Mac-app, in de webgids, bij Zoeken en op de Analyzer-pagina; komt het model halverwege een ronde, dan begint die ronde opnieuw mét model (`restartWalkWithCLAP`). De resterende tijd telt nu de hele muziekmap (`LibraryWalker.remaining`). Gemeten op de mini: 1.500-2.000 nummers per uur op zijn best, beste dag 15.895, dus ongeveer een dag per 10.000.
 - Tests en de plaatjesmaker gebruiken een tijdelijke gegevensmap (`PlatformPaths.testRoot`). Vóór die reparatie heeft een test `v66` op de echte bibliotheek gezet: alleen drie extra indexen en een smallere FTS-trigger; 3.24.0 draait er gewoon mee.
 - UNVERIFIED: Linux-server, Docker-image en Android zijn hier niet te bouwen; alleen CI kan dat nagaan.
 
@@ -165,6 +166,7 @@ en een gebundelde EN+NL ES6-webapp.
 - Geschiedenis van 3.6.0 t/m 3.19.0 — RESULT: staat volledig in `docs/STATE-archief-2026-12-30.md`.
 
 ## Open items
+- UNVERIFIED: het herstarten van een lopende ronde zodra het geluidsmodel binnen is (`AnalyzerModel.restartWalkWithCLAP`) is gebouwd maar niet met een echte download doorlopen; er is geen test voor het app-doel (2027-01-01).
 - Uit audit 4 niet gedaan: mDNS-aankondiging op Linux, iPhone-widget in de juiste zone bij de webversie, Android targetSdk 36, weigeren van een database die nieuwer is dan het programma (S17), adrescontrole op het moment van verbinden (S11), "Geavanceerd" op het AI-tabblad van Instellingen (2027-01-01).
 - Keuzes voor Casper: sneller AI-model (`mistral-small-latest`, kost een paar cent om te vergelijken), GitHub-instellingen (branch protection, secret scanning), winkelaccounts en Android-sleutels (2027-01-01).
 - `AlbumRecommender.swift:91` heeft nog geen terugval zonder AI, `RoonSageAnalyzer/main.swift:85` controleert de lengte van `ROONSAGE_SHARE_TOKEN` niet, en er is geen Gradle-wrapper (2027-01-01).

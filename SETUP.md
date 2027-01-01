@@ -26,9 +26,14 @@ You need macOS 14 or later on Apple silicon. Choose a Mac that stays on.
 
 | Step | What you choose |
 |---|---|
-| 1 | Your music folder, and **Roon only** or **Plex + Roon** |
-| 2 | The sound model. It is optional; without it there is no search by sound, map or journey |
-| 3 | Online lookups of genres and popularity (on), and whether you trust your home network (off) |
+| 1 | Your music folder |
+| 2 | Roon: enable RoonSage in Roon |
+| 3 | An AI service, or none |
+| 4 | Ready: a code for your phone, online lookups of genres and popularity, and the sound model |
+
+The sound model is not part of the app. It is a one-time download of about 720 MB that starts at step 4 and installs itself; without it there is no search by sound, map or journey. If you stopped it, the button is at the top of the **Overview**.
+
+The analysis takes about a day for every 10,000 songs, so several days for a large library. RoonSage works meanwhile, and after a restart it continues where it was.
 
 3. Open the page with **Open Webapp**, or go to `http://localhost:5767`.
 

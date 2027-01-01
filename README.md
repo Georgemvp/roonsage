@@ -39,14 +39,11 @@ RoonSage is one program: a Mac app, or a Docker container on Linux. It runs on a
 ### On a Mac
 
 1. Download `RoonSage-Analyzer-<version>.dmg` from [Releases](https://github.com/Georgemvp/roonsage/releases), drag the app to Applications and open it.
-2. Follow the three steps of the wizard:
-   - your music folder, and **Roon only** or **Plex + Roon**
-   - the sound model, a download. You can skip it: tempo, key and loudness work without it, search by sound does not
-   - online lookups and access for devices on your network
+2. Follow the four steps of the wizard: your music folder, Roon, an AI or none, and ready. The last step downloads the **sound model**, which is not part of the app: about 720 MB, one time. It installs itself. Without it tempo, key and loudness work, but search by sound does not; the button to download it later is at the top of the **Overview**.
 3. In Roon, go to **Settings → Extensions** and enable RoonSage.
 4. Open **`http://localhost:5767`**. For a phone, scan the QR code under **Devices** in the app.
 
-The first analysis decodes every song in full, so a large library takes a long time. You can use the page meanwhile.
+The first analysis decodes every song in full, so count on about a day for every 10,000 songs: several days for a large library. You can use the page meanwhile, and after a restart the analysis continues where it was.
 
 ### On Linux or a NAS
 

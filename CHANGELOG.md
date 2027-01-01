@@ -26,20 +26,21 @@ history.
 #### For users
 
 - The first start guides you step by step: connect Roon, see your music, choose an AI or none, and make your first mix with one tap.
-- The setup of the Mac app is shorter: it suggests your music folder, gets the sound model itself and shows a code for your phone.
-- Mixes start sooner, songs you skipped lately stay away, and a heart or dislike counts within minutes.
+- The setup of the Mac app is shorter: it suggests your music folder and shows a code for your phone.
+- The sound model is a separate download of about 720 MB: one clear button, and the rest happens by itself.
+- The time an analysis still needs is now right: about a day for every 10,000 songs, so days for a large library.
+- Mixes start sooner, and songs you skipped lately stay away.
 - Playlists get their own folder next to your music by themselves, so they appear in Roon without any setting.
 - A new device shows a code that you compare in your device list, so you always approve the right phone.
-- Safer: websites you visit cannot make RoonSage do anything, and guests no longer see your location or folder names.
-- The monthly limit for AI costs now covers everything that uses AI, and only you can change it.
+- Safer: websites you visit cannot make RoonSage do anything, and only you can change the monthly limit for AI costs.
 - Screens no longer jump while they load, movements are smoother, and a light phone gets a light page.
-- Error messages are short and plain, and RoonSage says so when the server cannot start or a disk is full.
-- Discover marks albums that are not in your library.
+- Error messages are short and plain, and Discover marks albums that are not in your library.
 
 #### For maintainers
 
 - Security: cross-site writes are refused, the body of a request is only read after its credentials are checked (`LibraryShareServer.bodyGate`, `HTTPServer.bodyGate`), pairing requests are limited per address and expire, `CallerStanding` hides owner settings from guests, paid `GET` routes fall under `RequestLimiter.aiBudget`, `LLMFeature` calls all count for the budget. The data folders on the Mac are only open to their owner.
 - Server: a listener that fails is tried again and shown (`LibraryShareServer.listenProblem`, a banner in the Mac app); `FeatureStore.openOrRecover` restores a damaged analysis database from its backup and keeps the damaged file; a library backup is skipped when the disk has no room for it.
+- Analyzer: `LibraryWalker` counts the files beside the walk, so `total` and `etaSeconds` cover the whole round (they only covered the files found so far); a sound model that arrives halfway restarts the round with it; the download checks the free disk space first.
 - Speed: migration `v66_covering_indexes` (about 40 MB for 100,000 songs, a narrower FTS trigger), `TrackFacts` keeps the text facts per track, the listen log is cached, the AI call no longer waits for the library.
 - Web: the strings moved from `js/i18n.js` to `js/lang/en.js` and `js/lang/nl.js` and only one is loaded; new `css/flow.css`; heavy screens load on demand; `apiGet` shares requests that are already under way.
 - Docker: `docker-entrypoint.sh` explains a folder that cannot be written; the page no longer offers a sound model download that Linux does not have.

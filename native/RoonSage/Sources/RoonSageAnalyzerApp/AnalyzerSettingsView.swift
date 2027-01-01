@@ -192,8 +192,15 @@ struct AnalyzerSettingsView: View {
             }
 
             HStack(spacing: 10) {
-                Button(LS("analyzer.clap.downloadButton")) { model.downloadCLAPModel() }
-                    .buttonStyle(.borderedProminent)
+                switch model.clapLoadState {
+                case .missing, .failed:
+                    Button(LS("analyzer.clap.downloadButton")) { model.downloadCLAPModel() }
+                        .buttonStyle(.borderedProminent)
+                case .downloading:
+                    Button(LS("analyzer.onboarding.soundCancel")) { model.cancelCLAPDownload() }
+                case .idle, .loading, .ready:
+                    EmptyView()
+                }
                 Button(LS("analyzer.clap.chooseFolder")) { showCLAPPicker = true }
                 Button(LS("analyzer.clap.reload")) { model.loadCLAPIfNeeded(forceReload: true) }
             }

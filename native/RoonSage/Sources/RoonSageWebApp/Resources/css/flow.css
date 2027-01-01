@@ -18,6 +18,9 @@ dialog.pair h2 { font-size: clamp(20px, 6vw, 24px); }
 .onb-one { font-size: 15px; line-height: 1.45; }
 .onb-folder { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
 .onb-folder .field { margin: 0; }
+.onb-sound { display: grid; gap: 8px; padding: 14px; border-radius: var(--r-s); background: var(--kaart-2); border: 1px solid var(--accent); }
+.onb-sound p { margin: 0; }
+.onb-sound progress { width: 100%; }
 .onb-adv { border: 1px solid var(--lijn); border-radius: var(--r-s); padding: 8px 12px; background: var(--kaart-2); }
 .onb-adv summary { cursor: pointer; font-size: 13.5px; color: var(--tekst-2); min-height: 32px; display: flex; align-items: center; }
 .onb-adv[open] summary { margin-bottom: 8px; }

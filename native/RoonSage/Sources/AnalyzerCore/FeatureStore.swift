@@ -745,6 +745,19 @@ public final class FeatureStore {
 
     // MARK: - Known twin paths (avoids re-reading tags of duplicate files)
 
+    /// Files that the walk does not have to analyse again: songs that are up to date, their duplicates and the files
+    /// that cannot be read. An estimate for the remaining time, not a decision about one file.
+    func settledFileCount(currentModel: String?) -> Int {
+        (try? dbWriter.read { db in
+            try Int.fetchOne(db, sql: """
+                SELECT (SELECT COUNT(*) FROM track_features
+                         WHERE file_mtime >= 0 AND file_path NOT LIKE ? AND (? IS NULL OR embedding_model = ?))
+                     + (SELECT COUNT(*) FROM known_twins)
+                     + (SELECT COUNT(*) FROM unreadable_files WHERE attempts >= ?)
+                """, arguments: [Self.previewPathPrefix + "%", currentModel, currentModel, Self.unreadableAttempts])
+        }) ?? nil ?? 0
+    }
+
     /// True when `path` at `mtime` is a remembered duplicate whose owning row
     /// is already up to date (so the walk can skip reading its tags from disk).
     public func isKnownTwin(path: String, mtime: Double, currentModel: String?) -> Bool {

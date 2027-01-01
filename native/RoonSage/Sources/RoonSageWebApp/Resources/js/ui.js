@@ -266,6 +266,12 @@ export function howOften(s) {
 }
 
 export const num = (n) => Number(n || 0).toLocaleString(locale());
+/// Time that is left, in the unit that fits: an analysis can take days.
+export const timeLeft = (seconds) => {
+  const min = Math.max(1, Math.round(seconds / 60));
+  if (min < 90) return t('time.min', { n: num(min) });
+  return min < 48 * 60 ? t('time.hours', { n: num(Math.round(min / 60)) }) : t('time.days', { n: num(Math.round(min / 1440)) });
+};
 export const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
 export const money = (v) => {
   const x = Number(v || 0);

@@ -39,14 +39,11 @@ RoonSage is één programma: een Mac-app, of een Docker-container op Linux. Het 
 ### Op een Mac
 
 1. Download `RoonSage-Analyzer-<versie>.dmg` bij [Releases](https://github.com/Georgemvp/roonsage/releases), sleep de app naar Apps en open hem.
-2. Volg de drie stappen van de wizard:
-   - je muziekmap, en **Alleen Roon** of **Plex + Roon**
-   - het klankmodel, een download. Je kunt dit overslaan: tempo, toonsoort en luidheid werken ook zonder, zoeken op klank niet
-   - online opzoeken en toegang voor apparaten in je netwerk
+2. Volg de vier stappen van de wizard: je muziekmap, Roon, een AI of geen, en klaar. De laatste stap downloadt het **geluidsmodel**, dat niet in de app zit: ongeveer 720 MB, eenmalig. Het installeert zichzelf. Zonder het model werken tempo, toonsoort en luidheid wel, maar zoeken op geluid niet; de knop om het later te downloaden staat bovenaan het **Overzicht**.
 3. Ga in Roon naar **Instellingen → Extensies** en zet RoonSage aan.
 4. Open **`http://localhost:5767`**. Voor een telefoon scan je de QR-code bij **Apparaten** in de app.
 
-De eerste analyse leest elk nummer helemaal, dus bij een grote bibliotheek duurt dat lang. Ondertussen kun je de pagina gewoon gebruiken.
+De eerste analyse leest elk nummer helemaal, dus reken op ongeveer een dag per 10.000 nummers: meerdere dagen bij een grote bibliotheek. Ondertussen kun je de pagina gewoon gebruiken, en na een herstart gaat de analyse verder waar ze was.
 
 ### Op Linux of een NAS
 

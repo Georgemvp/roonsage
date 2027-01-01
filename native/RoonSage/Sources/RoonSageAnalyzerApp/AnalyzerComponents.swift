@@ -262,6 +262,9 @@ enum AnalyzerFormatters {
         if mins < 60 { return "\(max(1, mins)) min" }
         let h = mins / 60
         let m = mins % 60
+        // Minutes say nothing about work that takes days.
+        if h >= 48 { return String(format: LS("analyzer.eta.days"), Int((Double(mins) / 1440).rounded())) }
+        if h >= 10 { return String(format: LS("analyzer.eta.hours"), Int((Double(mins) / 60).rounded())) }
         return "\(h)h \(m)m"
     }
 }

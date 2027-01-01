@@ -1,6 +1,6 @@
 import { apiGet, apiPost } from './api.js';
 import { t } from './i18n.js';
-import { $, esc, toast, busy, num, wireDialogDismiss, closeDialog } from './ui.js';
+import { $, esc, toast, busy, num, timeLeft, wireDialogDismiss, closeDialog } from './ui.js';
 
 const LEGACY_DONE_KEY = 'roonsage_onboarding_done';
 const HIDE_KEY = 'roonsage_onboarding_hidden';
@@ -53,11 +53,15 @@ function summarize(state) {
   const rb = roonBadge(roon, reachable);
   const tracks = health?.library_tracks || 0;
   const stats = overview?.stats || {};
-  const total = Number(stats.total || health?.analyzer?.total || 0);
+  const audio = (overview?.stages || []).find(x => x.id === 'audio' && x.active);
   const done = Number(stats.embedded ?? health?.analyzer?.embedded ?? 0);
+  // The totals only know songs that were analysed; during a round the songs that are left count as well.
+  const total = Math.max(Number(stats.total || health?.analyzer?.total || 0), audio ? done + Math.max(0, audio.total - audio.done) : 0);
   const aiOk = Boolean(cfg?.llm_configured);
   return {
     rb, tracks, total, done, cfg,
+    sound: overview?.clap || null,
+    eta: Number(audio?.eta_seconds || 0),
     analysed: total > 0 && done >= total,
     aiOk,
     // Working without AI is a choice that counts as done.
@@ -106,13 +110,29 @@ function roonStep(s, state, stepNames) {
     </div>`;
 }
 
+/// The sound model is a separate download. On Docker it is added by hand, so there is no button there.
+function soundModel({ sound }) {
+  if (!sound || sound.downloadable === false) return '';
+  if (sound.state === 'downloading') {
+    const p = Math.round((sound.download_progress || 0) * 100);
+    return `<div class="card flat onb-sound"><b>${esc(t('sound.busyTitle', { pct: p }))}</b>
+        <progress class="an-bar" value="${p}" max="100" aria-label="${esc(t('sound.busyTitle', { pct: p }))}"></progress>
+        <p class="muted">${esc(t('sound.busy'))}</p></div>`;
+  }
+  if (sound.state !== 'missing' && sound.state !== 'failed') return '';
+  return `<div class="card flat onb-sound"><b>${esc(t('sound.title'))}</b>
+      <p class="muted">${esc(sound.error || t('sound.body'))}</p>
+      <div class="row"><button type="button" class="btn primary sm" data-onb-sound>${esc(t('sound.button'))}</button></div></div>`;
+}
+
 function musicStep(s, stepNames) {
   const { tracks } = s;
   return `<div class="onb-step">
       <div class="onb-status ${tracks > 0 ? 'ok' : 'warn'}" role="status">${dot(tracks > 0 ? 'ok' : 'warn')}
         <b>${tracks > 0 ? esc(t('onb.libFound', { n: num(tracks) })) : esc(t('onb.libNone'))}</b></div>
       <p class="muted">${esc(t(tracks > 0 ? 'onb.libFrom' : 'onb.libEmpty'))}</p>
-      ${tracks > 0 && s.total > 0 ? `<p class="${s.analysed ? 'onb-next' : 'muted'}">${esc(s.analysed ? t('onb.soundReady') : t('onb.soundBusy', { done: num(s.done), total: num(s.total) }))}</p>` : ''}
+      ${tracks > 0 && s.total > 0 ? `<p class="${s.analysed ? 'onb-next' : 'muted'}">${esc(s.analysed ? t('onb.soundReady') : t('onb.soundBusy', { done: num(s.done), total: num(s.total) }))}${!s.analysed && s.eta ? ` ${esc(t('onb.soundLeft', { time: timeLeft(s.eta) }))}` : ''}</p>` : ''}
+      ${soundModel(s)}
       ${s.folder === null ? '' : `<details class="onb-adv"><summary>${esc(t('onb.soundFolder'))}</summary>
         <p class="muted">${esc(t('onb.soundFolderBody'))}</p>
         <form class="onb-folder" data-onb-folder>
@@ -240,7 +260,7 @@ async function fetchState() {
 /// The part of the answers that changes what is on screen; a refresh only redraws when it differs.
 const signature = (state) => {
   const s = summarize(state);
-  return JSON.stringify([s.rb.text, s.rb.st, s.tracks, s.total, s.done, s.aiOk, s.apple, s.folder, state.cfg?.llm_provider, state.cfg?.llm_model, state.reachable]);
+  return JSON.stringify([s.rb.text, s.rb.st, s.tracks, s.total, s.done, s.aiOk, s.apple, s.folder, s.sound?.state, Math.round((s.sound?.download_progress || 0) * 100), state.cfg?.llm_provider, state.cfg?.llm_model, state.reachable]);
 };
 
 function stopPolling() { clearInterval(poller); poller = 0; }
@@ -331,6 +351,12 @@ function wire(el, state, { inDialog = false, dialog = null, rerender }) {
       await refresh();
     });
   };
+
+  const sound = $('[data-onb-sound]', el);
+  if (sound) sound.onclick = () => busy(sound, async () => {
+    await apiPost('/api/analyzer/action', { action: 'download_clap' });
+    await refresh();
+  });
 
   const folder = $('[data-onb-folder]', el);
   if (folder) folder.onsubmit = (e) => {

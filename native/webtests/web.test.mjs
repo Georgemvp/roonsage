@@ -779,6 +779,43 @@ test('Sound AI says it needs a one-time download instead of failing with a devel
   await page.locator('#z-clap').waitFor({ state: 'hidden', timeout: 15_000 });
 }));
 
+test('The sound model has one clear download button in the guide and on the analyzer page, and the time left is honest', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  let clap = { state: 'missing', ready: false, can_embed_text: false };
+  const asked = [];
+  await page.route('**/api/analyzer/overview', async (r) => {
+    const body = await (await r.fetch()).json();
+    const stages = body.stages.map(s => (s.id === 'audio' ? { ...s, active: true, done: 300, total: 90_300, rate: 0.5, eta_seconds: 180_000 } : s));
+    await r.fulfill({ json: { ...body, clap, stages, is_any_worker_active: true, stats: { ...body.stats, total: 300, embedded: 300 } } });
+  });
+  await page.route('**/api/config', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    await r.fulfill({ json: { ...(await (await r.fetch()).json()), llm_configured: false } });
+  });
+  await page.route('**/api/analyzer/action', (r) => {
+    asked.push(r.request().postDataJSON());
+    clap = { state: 'downloading', ready: false, can_embed_text: false, download_progress: 0.42 };
+    r.fulfill({ json: { ok: true } });
+  });
+  await page.goto(BASE + '/#maken');
+  const card = page.locator('#m-onboarding:not([hidden])');
+  await card.locator('.onb-tab[data-onb-step="1"]').click();
+  await card.locator('[data-onb-sound]').waitFor();
+  const text = await card.innerText();
+  assert.ok(text.includes('720 MB') && text.includes('not included') && !/CLAP/.test(text), text);
+  assert.ok(text.includes('300 of 90,300') && text.includes('About 2 days left'), text);
+  await card.locator('[data-onb-sound]').click();
+  await until('the guide shows the progress', async () => (await card.innerText()).includes('42%'));
+  assert.deepEqual(asked.map(x => x.action), ['download_clap']);
+
+  clap = { state: 'failed', ready: false, can_embed_text: false, error: 'The download did not succeed.' };
+  await page.goto(BASE + '/#analyzer');
+  const button = page.locator('[data-action="download_clap"]');
+  await button.waitFor();
+  assert.equal(await button.count(), 1);
+  assert.ok((await page.locator('#an-live > section').first().innerText()).includes('The download did not succeed.'), 'the sound model is not at the top');
+  assert.ok((await page.locator('.an-speed-pill').innerText()).includes('30/min') && (await page.locator('.an-speed-pill').innerText()).includes('2 days'));
+}));
+
 /// The layout shift of one screen whose answers arrive late (500 ms), on a phone with a slow processor.
 async function shiftOf(page, hash, delay = 500) {
   await page.route('**/api/**', async (r) => { await new Promise(ok => setTimeout(ok, delay)); await r.fallback(); });

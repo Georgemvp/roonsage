@@ -12,6 +12,38 @@ final class LibraryWalkerDecisionTests: XCTestCase {
     private typealias Row = (model: String?, filePath: String?, fileMtime: Double)
     private let model = "clap-v3"
 
+    /// The walk finds files as it goes. The time that is left used to come from the files found so far, which said
+    /// "a few seconds" during a round of several days.
+    func testRemainingCountsTheSongsTheWalkHasNotReachedYet() {
+        XCTAssertEqual(LibraryWalker.remaining(files: 50_000, scanned: 103, known: 0, processed: 100, discovered: 103), 49_900)
+        XCTAssertEqual(LibraryWalker.remaining(files: 50_000, scanned: 40_010, known: 40_000, processed: 7, discovered: 10), 9_993)
+        XCTAssertEqual(LibraryWalker.remaining(files: 50_000, scanned: 50_000, known: 0, processed: 100, discovered: 103), 3,
+                       "at the end only the songs in progress are left")
+        XCTAssertEqual(LibraryWalker.remaining(files: 10, scanned: 5, known: 400, processed: 1, discovered: 3), 2,
+                       "rows of files that are gone must not make it negative")
+        XCTAssertEqual(LibraryWalker.etaSeconds(left: 49_900, processed: 100, rate: 0.5), 99_800)
+        XCTAssertEqual(LibraryWalker.etaSeconds(left: 49_900, processed: 3, rate: 0.5), 0, "too early to say")
+        XCTAssertEqual(LibraryWalker.etaSeconds(left: nil, processed: 100, rate: 0.5), 0, "not counted yet")
+    }
+
+    func testCountsTheFilesAWalkHasToDo() throws {
+        let dir = NSTemporaryDirectory() + "count-" + UUID().uuidString
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try FileManager.default.createDirectory(atPath: dir + "/album/folder.flac", withIntermediateDirectories: true)
+        for name in ["a.flac", "b.mp3", "cover.jpg", ".hidden.flac"] {
+            try Data("x".utf8).write(to: URL(fileURLWithPath: dir + "/album/" + name))
+        }
+        XCTAssertEqual(LibraryWalker.countAudioFiles(in: dir) { false }, 2)
+        XCTAssertNil(LibraryWalker.countAudioFiles(in: dir) { true })
+
+        let store = try FeatureStore(path: dir + "/analyzer.db")
+        XCTAssertEqual(store.settledFileCount(currentModel: model), 0)
+        for _ in 0..<2 { try store.markUnreadable(path: "/m/broken.flac", mtime: 1, at: "2027-01-01T00:00:00Z") }
+        try store.markKnownTwin(path: "/m/twin.flac", mtime: 1, matchKey: "k")
+        XCTAssertEqual(store.settledFileCount(currentModel: model), 2)
+        XCTAssertEqual(store.settledFileCount(currentModel: nil), 2)
+    }
+
     func testUnknownTrackIsAnalysedInFull() {
         XCTAssertEqual(LibraryWalker.decide(row: nil, path: "/m/new.flac", mtime: 100, currentModel: model),
                        .analyze(.full))

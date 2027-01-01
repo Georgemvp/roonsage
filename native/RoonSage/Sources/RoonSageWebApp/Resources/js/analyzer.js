@@ -1,6 +1,6 @@
 import { apiGet, apiPost } from './api.js';
 import { t, locale } from './i18n.js';
-import { $, $$, esc, num, toast, failed, busy, ask, loading, problem, when, foldClass, foldMore } from './ui.js';
+import { $, $$, esc, num, timeLeft, toast, failed, busy, ask, loading, problem, when, foldClass, foldMore } from './ui.js';
 
 let root;
 let activeSubTab = 'pipeline';
@@ -333,8 +333,10 @@ function renderPipeline() {
   const s = overview.stats || {};
   const clap = overview.clap || {};
   const cfg = overview.settings || {};
-  const total = s.total || 0;
   const embedded = s.embedded || 0;
+  const round = (overview.stages || []).find(st => st.id === 'audio' && st.active);
+  // The totals only know songs that were analysed; during a round the songs that are left count as well.
+  const total = Math.max(s.total || 0, round ? embedded + Math.max(0, round.total - round.done) : 0);
   const overallPct = Math.round(pct(clap.ready ? embedded : s.loudness, total));
   const ringText = t('an.ringLabel', { pct: overallPct });
   const folderVal = pendingFolderEdit !== null ? pendingFolderEdit : (overview.music_path || '');
@@ -358,18 +360,30 @@ function renderPipeline() {
       const p = Math.round((clap.download_progress || 0) * 100);
       return `
         <label class="muted" for="an-clap-dl" style="font-size:13px">${esc(t('an.clapDlProgress', { pct: p }))}</label>
-        <progress id="an-clap-dl" class="an-bar" value="${p}" max="100"></progress>`;
+        <progress id="an-clap-dl" class="an-bar" value="${p}" max="100"></progress>
+        <p class="muted" style="font-size:13px">${esc(t('sound.busy'))}</p>`;
     }
     if (clap.state === 'loading') {
       return `<p class="muted"><span class="spin"></span>${esc(t('an.clapLoading'))}</p>`;
     }
     return `
-      <p class="muted" style="font-size:13px">${esc(clap.error || t(clap.downloadable === false ? 'an.clapManual' : 'an.clapMissingDesc'))}</p>
+      <p class="muted" style="font-size:13px">${esc(clap.error || t(clap.downloadable === false ? 'an.clapManual' : 'sound.body'))}</p>
       <div class="row">
-        ${clap.downloadable === false ? '' : `<button type="button" class="btn primary sm" data-action="download_clap">${esc(t('an.clapDownload'))}</button>`}
+        ${clap.downloadable === false ? '' : `<button type="button" class="btn primary sm" data-action="download_clap">${esc(t('sound.button'))}</button>`}
         <button type="button" class="btn sm" data-action="reload_clap">${esc(t('an.clapReload'))}</button>
       </div>`;
   })();
+
+  const clapCard = `
+      <section class="card">
+        <div class="row between">
+          <h2>${esc(t('an.clapTitle'))}</h2>
+          ${clapBadge}
+        </div>
+        ${clapBody}
+      </section>`;
+  // A model that has to be downloaded is the first thing to do, so then its card stands at the top.
+  const clapFirst = clap.downloadable !== false && ['missing', 'failed', 'downloading'].includes(clap.state);
 
   const allStages = overview.stages || [];
   const renderStageCard = (st) => {
@@ -419,18 +433,21 @@ function renderPipeline() {
   const curDone = Number(s.clap_v3 || embedded || s.loudness || 0);
   const nowMs = Date.now();
   let speedPill = '';
-  if (overview.is_any_worker_active && !overview.is_paused && total > curDone) {
+  if (round?.rate > 0) {
+    prevSpeedSample = null;
+    speedPill = `<span class="pill accent an-speed-pill">${esc(t('an.speedTracksMin', { n: Math.round(round.rate * 60) }))}${round.eta_seconds > 0 ? ` · ${esc(t('an.etaLeft', { time: timeLeft(round.eta_seconds) }))}` : ''}</span>`;
+  } else if (overview.is_any_worker_active && !overview.is_paused && total > curDone) {
     if (prevSpeedSample && nowMs - prevSpeedSample.at > 1500 && curDone > prevSpeedSample.done) {
       const rate = ((curDone - prevSpeedSample.done) / (nowMs - prevSpeedSample.at)) * 60000;
       const eta = rate > 0.5 ? Math.max(1, Math.round((total - curDone) / rate)) : null;
-      speedPill = `<span class="pill accent an-speed-pill">${esc(t('an.speedTracksMin', { n: Math.round(rate) }))}${eta ? ` · ${esc(t('an.etaMin', { m: eta }))}` : ''}</span>`;
+      speedPill = `<span class="pill accent an-speed-pill">${esc(t('an.speedTracksMin', { n: Math.round(rate) }))}${eta ? ` · ${esc(t('an.etaLeft', { time: timeLeft(eta * 60) }))}` : ''}</span>`;
     }
     if (!prevSpeedSample || nowMs - prevSpeedSample.at > 10000) prevSpeedSample = { done: curDone, at: nowMs };
   } else {
     prevSpeedSample = null;
   }
 
-  const liveHtml = `
+  const liveHtml = `${clapFirst ? clapCard : ''}
     <section class="card an-summary-card">
       <div style="display:grid;justify-items:center">
         <div class="progress-ring-wrapper">
@@ -450,7 +467,7 @@ function renderPipeline() {
       </div>
     </section>
 
-    <div class="an-grid-2">
+    <div class="${clapFirst ? '' : 'an-grid-2'}">
       <section class="card">
         <div class="row between">
           <h2>${esc(t('an.folderTitle'))}</h2>
@@ -473,13 +490,7 @@ function renderPipeline() {
         </div>
       </section>
 
-      <section class="card">
-        <div class="row between">
-          <h2>${esc(t('an.clapTitle'))}</h2>
-          ${clapBadge}
-        </div>
-        ${clapBody}
-      </section>
+      ${clapFirst ? '' : clapCard}
     </div>
 
     <section class="card">
