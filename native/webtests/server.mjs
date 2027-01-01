@@ -58,6 +58,15 @@ http.createServer(async (req, res) => {
     if (p === '/api/auth/logout' && req.method === 'POST') {
       return json(res, { ok: true }, 200);
     }
+    if (p === '/api/auth/redeem' && req.method === 'POST') {
+      const b = await bodyOf(req);
+      const ok = b.ticket === 'good-ticket';
+      return json(res, ok ? { ok: true, token: 'minted-device-tok' } : { error: 'invalid' }, ok ? 200 : 401);
+    }
+    if (p === '/api/geocode' && req.method === 'GET') {
+      const q = (url.searchParams.get('q') || '').trim();
+      return json(res, { results: q ? [{ name: 'Amsterdam', admin1: 'North Holland', country: 'Netherlands', lat: 52.3676, lon: 4.9041 }] : [] });
+    }
     if (req.method !== 'GET') {
       state.posts.push({ method: req.method, path: p, body: await bodyOf(req) });
       if (p === '/api/roon/control' && state.zones) {

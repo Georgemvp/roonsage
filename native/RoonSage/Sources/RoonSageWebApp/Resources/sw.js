@@ -1,7 +1,7 @@
 // Lightweight RoonSage App-Shell Service Worker.
 // Caches fonts (cache-first), versioned CSS/JS/icons (stale-while-revalidate),
 // and serves cached HTML if offline. NEVER caches /api/* or /settings.
-const CACHE_NAME = 'roonsage-shell-v1';
+const CACHE_NAME = 'roonsage-shell-v2';
 const SHELL_URLS = [
   '/',
   '/themes.css',

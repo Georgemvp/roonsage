@@ -3,6 +3,7 @@ import { recordApiError } from './errors.js';
 
 const TOKEN_KEY = 'roonsage_token';
 const ORIGIN_KEY = 'roonsage_server_origin';
+const FALLBACK_KEY = 'roonsage_fallback_origin';
 
 /// Base server origin for API/media calls. Defaults to '' (same-origin) in web browsers;
 /// native iOS/Android shells (Capacitor/WebView) can configure `window.ROONSAGE_SERVER_ORIGIN`
@@ -10,6 +11,13 @@ const ORIGIN_KEY = 'roonsage_server_origin';
 export function getServerOrigin() {
   try {
     const raw = (window.ROONSAGE_SERVER_ORIGIN || localStorage.getItem(ORIGIN_KEY) || '').trim();
+    return raw ? raw.replace(/\/+$/, '') : '';
+  } catch (_) { return ''; }
+}
+
+export function getFallbackOrigin() {
+  try {
+    const raw = (window.ROONSAGE_FALLBACK_ORIGIN || localStorage.getItem(FALLBACK_KEY) || '').trim();
     return raw ? raw.replace(/\/+$/, '') : '';
   } catch (_) { return ''; }
 }
@@ -25,6 +33,7 @@ export function mediaUrl(path) {
 }
 
 let sessionSynced = false;
+let fallbackTried = false;
 
 /// Exchanges a valid token header for a signed HttpOnly SameSite=Strict session cookie so
 /// <img> (/api/art/*) and <audio> (/api/audio/*) authenticate seamlessly on paired browsers.
@@ -42,8 +51,36 @@ export async function syncSessionCookie() {
   } catch (_) { /* ignore when mock server lacks cookie endpoint */ }
 }
 
-(function captureTokenFromHash() {
+async function redeemPairTicket(ticket) {
+  if (!ticket) return false;
+  try {
+    const deviceName = (navigator.userAgent || 'Browser').includes('iPhone') ? 'iPhone Web'
+      : (navigator.userAgent || '').includes('Android') ? 'Android Web' : 'Web Browser';
+    const res = await fetch(apiUrl('/api/auth/redeem'), {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-RoonSage-Lang': lang() },
+      body: JSON.stringify({ ticket, device_name: deviceName }),
+    });
+    if (!res.ok) return false;
+    const data = await res.json().catch(() => null);
+    if (data?.token) {
+      localStorage.setItem(TOKEN_KEY, data.token);
+      sessionSynced = true;
+      return true;
+    }
+    return false;
+  } catch (_) { return false; }
+}
+
+(function captureAuthFromHash() {
   const h = window.location.hash;
+  if (h.startsWith('#pair=')) {
+    const ticket = decodeURIComponent(h.slice(6).split('&')[0]);
+    try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (_) { /* ignore */ }
+    if (ticket) { void redeemPairTicket(ticket); }
+    return;
+  }
   if (!h.startsWith('#token=')) return;
   const raw = decodeURIComponent(h.slice(7).split('&')[0]);
   try {
@@ -56,6 +93,30 @@ export async function syncSessionCookie() {
     history.replaceState(null, '', window.location.pathname + window.location.search);
   } catch (_) { /* private browsing: the token then only has to be typed in again */ }
 })();
+
+async function trySwitchToFallback() {
+  if (fallbackTried) return false;
+  const primary = getServerOrigin();
+  const fallback = getFallbackOrigin();
+  if (!fallback || fallback === primary) return false;
+  fallbackTried = true;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 2500);
+  try {
+    const res = await fetch(`${fallback}/api/livez`, { signal: ctrl.signal });
+    if (res.ok) {
+      localStorage.setItem(ORIGIN_KEY, fallback);
+      if (primary) localStorage.setItem(FALLBACK_KEY, primary);
+      window.ROONSAGE_SERVER_ORIGIN = fallback;
+      sessionSynced = false;
+      fallbackTried = false;
+      return true;
+    }
+  } catch (_) { /* fallback unreachable */ } finally {
+    clearTimeout(timer);
+  }
+  return false;
+}
 
 function token() {
   try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (_) { return ''; }
@@ -99,12 +160,20 @@ export async function errorText(res) {
 
 export async function send(path, options = {}) {
   const method = options.method || 'GET';
-  const url = apiUrl(path);
-  const attempt = () => fetch(url, { ...options, credentials: 'include', headers: authHeaders(options.headers) }).catch(() => {
-    throw new Error(t('api.unreachable'));
-  });
-  let res = await attempt();
-  if (res.status === 401 && await askForAccess(method !== 'GET')) res = await attempt();
+  const attempt = () => fetch(apiUrl(path), { ...options, credentials: 'include', headers: authHeaders(options.headers) });
+  let res;
+  try {
+    res = await attempt();
+  } catch (_) {
+    if (await trySwitchToFallback()) {
+      res = await attempt().catch(() => { throw new Error(t('api.unreachable')); });
+    } else {
+      throw new Error(t('api.unreachable'));
+    }
+  }
+  if (res.status === 401 && await askForAccess(method !== 'GET')) {
+    res = await attempt().catch(() => { throw new Error(t('api.unreachable')); });
+  }
   if (!res.ok) {
     const msg = await errorText(res);
     if (res.status !== 401) recordApiError(method, path, res.status, msg);

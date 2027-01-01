@@ -136,6 +136,8 @@ public enum RadioEngine {
         public var knownArtists: Set<String> = []
         /// Long-run personal taste vector, blended into the query.
         public var tasteVector: [Float]?
+        /// Optional multi-prototype taste islands for eclectic listeners (prevents muddy centroid pull).
+        public var tastePrototypes: [[Float]] = []
         /// Genres of the seeds, for the genre-coherence nudge.
         public var seedGenres: Set<String> = []
         /// Genres per track id, so candidates can be compared to `seedGenres`.
@@ -160,6 +162,7 @@ public enum RadioEngine {
                     likedKeys: Set<String> = [],
                     knownArtists: Set<String> = [],
                     tasteVector: [Float]? = nil,
+                    tastePrototypes: [[Float]] = [],
                     seedGenres: Set<String> = [],
                     genresById: [String: Set<String>] = [:],
                     seedWeights: [Double]? = nil,
@@ -171,6 +174,7 @@ public enum RadioEngine {
             self.likedKeys = likedKeys
             self.knownArtists = knownArtists
             self.tasteVector = tasteVector
+            self.tastePrototypes = tastePrototypes
             self.seedGenres = seedGenres
             self.genresById = genresById
             self.seedWeights = seedWeights
@@ -195,6 +199,7 @@ public enum RadioEngine {
         let likedKeys = context.likedKeys
         let knownArtists = context.knownArtists
         let tasteVector = context.tasteVector
+        let tastePrototypes = context.tastePrototypes.map(VectorIndex.normalized)
         let seedGenres = context.seedGenres
         let genresById = context.genresById
         let seedWeights = context.seedWeights
@@ -349,9 +354,19 @@ public enum RadioEngine {
             let scalarBonus = scalarWeight == 0 ? 0
                 : scalarWeight * (SonicSimilarity.similarity(
                     seedPrep, SonicSimilarity.Prepared(SonicSimilarity.Feature(h.track))) - 0.5)
+            // Multi-prototype taste-island boost: reward closeness to ANY of the listener's taste pockets.
+            var protoBonus = 0.0
+            if !tastePrototypes.isEmpty {
+                var bestProto = -1.0
+                for proto in tastePrototypes where proto.count == emb.count {
+                    let s = dot(emb, proto)
+                    if s > bestProto { bestProto = s }
+                }
+                if bestProto > 0 { protoBonus = 0.12 * bestProto }
+            }
 
             let score = relevance + familiarBonus + discoveryBonus + relatedBonus
-                + popularityBonus + scalarBonus + jitter
+                + popularityBonus + scalarBonus + protoBonus + jitter
             scored.append(Scored(track: h.track, emb: emb, score: score,
                                   nearestAnchor: bestAnchor, anchorSim: relAnchor))
         }

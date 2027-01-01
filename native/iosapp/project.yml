@@ -20,6 +20,7 @@ targets:
     sources:
       - path: Sources
       - path: Shared          # ActivityAttributes shared with the widget extension
+      - path: Resources       # Localized strings (EN + NL)
       - path: Assets.xcassets
     entitlements:
       path: RoonSageiOS.entitlements
@@ -101,6 +102,7 @@ targets:
     sources:
       - path: Widgets
       - path: Shared
+      - path: Resources       # Localized widget & intent strings (EN + NL)
     entitlements:
       path: Widgets/RoonSageWidgets.entitlements
       properties:

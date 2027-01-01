@@ -1192,6 +1192,14 @@ enum Schema {
             }
         }
 
+        // Performance indexes for SQL-level /api/filter/preview, /api/dj/live, album/artist lookups, and genre filters.
+        migrator.registerMigration("v65_performance_indexes") { db in
+            try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_taf_camelot_bpm ON track_audio_features(camelot, bpm)")
+            try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_tracks_album_artist_year ON tracks(album_key, artist, year)")
+            try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_tracks_artist_album ON tracks(artist, album_key)")
+            try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_track_genres_genre_track ON track_genres(genre, track_id)")
+        }
+
         try migrator.migrate(db)
     }
 }

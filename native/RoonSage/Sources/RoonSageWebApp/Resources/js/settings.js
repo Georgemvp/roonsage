@@ -158,9 +158,6 @@ export async function loadSettings() {
   status();
   loadImports();
   renderSidebarToggles();
-  $('#i-open-onboarding', root)?.addEventListener('click', () => { void openOnboardingModal({ onConfigured: () => { onConfigChanged(); loadSettings(); } }); });
-  $('#i-whatsnew-btn', root)?.addEventListener('click', () => { void openWhatsNew(); });
-  $('#i-bugreport-btn', root)?.addEventListener('click', () => { void openBugReport(); });
   try {
     const [cfg, modelRes, usage] = await Promise.all([
       apiGet('/api/config'),
@@ -368,6 +365,13 @@ function form() {
     <label class="field">${esc(t('set.lbUser'))}<input name="listenbrainz_user" value="${esc(c.listenbrainz_user)}" autocapitalize="off" autocomplete="off"></label>
     <label class="field wide">${esc(t('set.roonDir'))}<input name="roon_playlist_dir" value="${esc(c.roon_playlist_dir)}" placeholder="${esc(t('set.roonDirHint'))}" autocapitalize="off"></label></div>
     <h2>${esc(t('set.sectionWeather'))}</h2><div class="fields"><label class="check wide"><input type="checkbox" name="weather_enabled" ${c.weather_enabled ? 'checked' : ''}> ${esc(t('set.weatherOn'))}</label>
+    <div class="field wide"><label class="field-lbl" for="i-city-query">${esc(t('set.citySearch'))}</label>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <input id="i-city-query" type="search" aria-label="${esc(t('set.citySearch'))}" placeholder="${esc(t('set.cityPlaceholder'))}" style="flex:1;min-width:160px">
+        <button type="button" class="btn sm" id="i-city-btn">${esc(t('set.citySearchBtn'))}</button>
+      </div>
+      <div id="i-city-results" class="chips" style="margin-top:6px" hidden></div>
+    </div>
     <label class="field">${esc(t('set.lat'))}<input name="weather_lat" inputmode="decimal" placeholder="52.37" value="${zeroCoords ? '' : coord(c.weather_lat)}"></label>
     <label class="field">${esc(t('set.lon'))}<input name="weather_lon" inputmode="decimal" placeholder="4.90" value="${zeroCoords ? '' : coord(c.weather_lon)}"></label></div>
     <h2>${esc(t('set.holidayTitle'))}</h2><div class="fields">
@@ -442,6 +446,43 @@ function form() {
     };
   }
   $('#i-ui-lang', root).onchange = (e) => { setLang(e.target.value); location.reload(); };
+  const cityBtn = $('#i-city-btn', root);
+  const cityInput = $('#i-city-query', root);
+  const cityBox = $('#i-city-results', root);
+  const runCitySearch = async () => {
+    const q = (cityInput?.value || '').trim();
+    if (q.length < 2 || !cityBox) return;
+    cityBox.hidden = false;
+    cityBox.innerHTML = `<span class="muted">${esc(t('common.loading'))}</span>`;
+    try {
+      const res = await apiGet(`/api/geocode?q=${encodeURIComponent(q)}`);
+      const items = res?.results || [];
+      if (!items.length) { cityBox.innerHTML = `<span class="muted">${esc(t('set.cityNone'))}</span>`; return; }
+      cityBox.innerHTML = items.map((it, idx) => {
+        const label = [it.name, it.admin1, it.country].filter(Boolean).join(', ');
+        return `<button type="button" class="chip" data-city-idx="${idx}">${esc(label)}</button>`;
+      }).join('');
+      cityBox.onclick = (ev) => {
+        const b = ev.target.closest('[data-city-idx]');
+        if (!b) return;
+        const picked = items[Number(b.dataset.cityIdx)];
+        if (!picked) return;
+        const latEl = $('[name=weather_lat]', root);
+        const lonEl = $('[name=weather_lon]', root);
+        if (latEl) latEl.value = coord(Number(picked.lat));
+        if (lonEl) lonEl.value = coord(Number(picked.lon));
+        const label = [picked.name, picked.country].filter(Boolean).join(', ');
+        cityBox.hidden = true;
+        formDirty = true;
+        $('#i-save-bar').hidden = false;
+        toast(t('set.cityPicked', { name: label }));
+      };
+    } catch (_) {
+      cityBox.innerHTML = `<span class="muted">${esc(t('set.cityNone'))}</span>`;
+    }
+  };
+  if (cityBtn) cityBtn.onclick = () => busy(cityBtn, runCitySearch);
+  if (cityInput) cityInput.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); runCitySearch(); } };
   const provider = $('[name=llm_provider]', root);
   const catalogKey = (provName) => {
     const p = provName || provider.value;

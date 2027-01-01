@@ -139,16 +139,30 @@ private final class NIOBridgeHandler: ChannelInboundHandler, @unchecked Sendable
                 switch action {
                 case .response(let status, let ctype, let extraHeaders, let respBody, let headOnly):
                     var respHeaders = HTTPHeaders()
+                    let lowerCT = ctype.lowercased()
+                    let compressible = lowerCT.hasPrefix("application/json")
+                        || lowerCT.hasPrefix("text/")
+                        || lowerCT.hasPrefix("application/javascript")
+                        || lowerCT.hasPrefix("image/svg+xml")
+                    let acceptsGzip = head.headers.first(name: "Accept-Encoding")?.lowercased().contains("gzip") == true
+                    var outBody = respBody
+                    if !headOnly, acceptsGzip, compressible, respBody.count >= 1024,
+                       extraHeaders["Content-Encoding"] == nil,
+                       let gz = HTTPPayload.gzip(respBody), gz.count < respBody.count {
+                        outBody = gz
+                        respHeaders.replaceOrAdd(name: "Content-Encoding", value: "gzip")
+                        respHeaders.replaceOrAdd(name: "Vary", value: "Accept-Encoding")
+                    }
                     respHeaders.replaceOrAdd(name: "Content-Type", value: ctype)
-                    respHeaders.replaceOrAdd(name: "Content-Length", value: String(respBody.count))
+                    respHeaders.replaceOrAdd(name: "Content-Length", value: String(outBody.count))
                     respHeaders.replaceOrAdd(name: "Connection", value: keepAlive ? "keep-alive" : "close")
                     for (k, v) in extraHeaders { respHeaders.replaceOrAdd(name: k, value: v) }
                     let respHead = HTTPResponseHead(version: .http1_1, status: LinuxHTTPServer.statusFromString(status), headers: respHeaders)
                     channel.eventLoop.execute {
                         channel.write(HTTPServerResponsePart.head(respHead), promise: nil)
-                        if !headOnly && !respBody.isEmpty {
-                            var buf = channel.allocator.buffer(capacity: respBody.count)
-                            buf.writeBytes(respBody)
+                        if !headOnly && !outBody.isEmpty {
+                            var buf = channel.allocator.buffer(capacity: outBody.count)
+                            buf.writeBytes(outBody)
                             channel.write(HTTPServerResponsePart.body(.byteBuffer(buf)), promise: nil)
                         }
                         let endPromise = channel.eventLoop.makePromise(of: Void.self)

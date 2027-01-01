@@ -1223,6 +1223,11 @@ const EN = {
   'bug.copiedGitHub': 'Report copied — paste it into the GitHub issue.',
   'bug.copiedAI': 'AI debugging prompt copied.',
   'bug.copyFailed': 'Could not copy to clipboard.',
+  'set.citySearch': 'Search city',
+  'set.citySearchBtn': 'Find',
+  'set.cityPlaceholder': 'Amsterdam, London, Berlin…',
+  'set.cityNone': 'No matching cities found.',
+  'set.cityPicked': 'Coordinates set for {name}.',
 };
 
 const NL = {
@@ -2430,6 +2435,11 @@ const NL = {
   'bug.copiedGitHub': 'Rapport gekopieerd — plak het in het GitHub issue.',
   'bug.copiedAI': 'AI-debugprompt gekopieerd.',
   'bug.copyFailed': 'Kopiëren mislukt.',
+  'set.citySearch': 'Stad zoeken',
+  'set.citySearchBtn': 'Zoek',
+  'set.cityPlaceholder': 'Amsterdam, Utrecht, Gent…',
+  'set.cityNone': 'Geen plaatsen gevonden.',
+  'set.cityPicked': 'Coördinaten ingesteld voor {name}.',
 };
 
 const DICTS = { en: EN, nl: NL };

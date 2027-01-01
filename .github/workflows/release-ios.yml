@@ -124,10 +124,13 @@ jobs:
 
       - name: Export & Upload to TestFlight
         if: github.event_name != 'workflow_dispatch' || inputs.upload
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          TEAM_ID="${APPLE_TEAM_ID:-5W3QDZ94FH}"
           # destination=upload tells xcodebuild to push directly to App Store
           # Connect after export — no separate iTMSTransporter step needed.
-          cat > /tmp/ExportOptions.plist << 'EOF'
+          cat > /tmp/ExportOptions.plist << EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -137,7 +140,7 @@ jobs:
             <key>destination</key>
             <string>upload</string>
             <key>teamID</key>
-            <string>5W3QDZ94FH</string>
+            <string>${TEAM_ID}</string>
             <key>uploadSymbols</key>
             <true/>
             <key>signingStyle</key>

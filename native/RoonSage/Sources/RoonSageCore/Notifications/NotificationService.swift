@@ -1,5 +1,7 @@
+import AudioAnalysis
 import Foundation
 #if canImport(FoundationNetworking)
+import AudioAnalysis
 import FoundationNetworking
 #endif
 /// Outbound notifications.
@@ -66,10 +68,9 @@ public struct NotificationDestination: Codable, Sendable, Identifiable, Equatabl
         self.events = events
     }
 
-    /// Only a web address with a host; anything else (file:, a bare word) can never be delivered.
+    /// Only a web address with a valid host; blocks unsafe schemes and cloud metadata/link-local addresses.
     public var hasValidURL: Bool {
-        guard let parts = URLComponents(string: url), let host = parts.host, !host.isEmpty else { return false }
-        return ["http", "https"].contains(parts.scheme?.lowercased() ?? "")
+        URLSafety.validateOutboundURL(url, allowPrivateLAN: true) != nil
     }
 
     /// Whether this destination should receive `event`.
@@ -108,10 +109,30 @@ public protocol NotificationTransport: Sendable {
 }
 
 public struct URLSessionNotificationTransport: NotificationTransport {
+    private final class SafeRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        let originalHost: String?
+        init(originalHost: String?) { self.originalHost = originalHost?.lowercased() }
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            guard let target = request.url,
+                  URLSafety.validateOutboundURL(target.absoluteString, allowPrivateLAN: true) != nil,
+                  target.host?.lowercased() == originalHost else {
+                completionHandler(nil)
+                return
+            }
+            completionHandler(request)
+        }
+    }
+
     public init() {}
 
     public func send(_ payload: NotificationPayload, to destination: NotificationDestination) async -> Bool {
-        guard let url = URL(string: destination.url) else { return false }
+        guard let url = URLSafety.validateOutboundURL(destination.url, allowPrivateLAN: true) else { return false }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = 15
@@ -128,7 +149,10 @@ public struct URLSessionNotificationTransport: NotificationTransport {
             req.httpBody = Data(payload.message.utf8)
         }
 
-        guard let (_, resp) = try? await URLSession.shared.data(for: req),
+        let delegate = SafeRedirectDelegate(originalHost: url.host)
+        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (_, resp) = try? await session.data(for: req),
               let code = (resp as? HTTPURLResponse)?.statusCode else { return false }
         return (200..<300).contains(code)
     }

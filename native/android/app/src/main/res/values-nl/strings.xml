@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">RoonSage</string>
+    <string name="picker_title">Verbind met RoonSage</string>
+    <string name="picker_subtitle">Kies een RoonSage-server op je wifi of vul het LAN- / Tailscale-adres in.</string>
+    <string name="picker_scanning">Zoeken op lokaal netwerk…</string>
+    <string name="picker_primary_hint">http://192.168.1.10:5767</string>
+    <string name="picker_fallback_hint">Optionele Tailscale / HTTPS fallback-URL</string>
+    <string name="picker_connect">Verbinden</string>
+    <string name="widget_empty">Open RoonSage om te verbinden</string>
+</resources>

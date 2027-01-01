@@ -190,6 +190,14 @@ public actor DJHost {
         sessionMemory.removeAll()
     }
 
+    /// Quietly warms the cache for the next track in the queue so transitions feel instant (0 ms).
+    public func prefetch(for track: UnifiedTrackMeta, after previous: UnifiedTrackMeta? = nil,
+                         before next: UnifiedTrackMeta? = nil, style: Style = .facts, dutch: Bool = false,
+                         database: DatabaseManager, zoneID: String = "default", now: Date = Date()) async {
+        _ = await line(for: track, after: previous, before: next, style: style, dutch: dutch,
+                       database: database, zoneID: zoneID, refresh: false, now: now)
+    }
+
     init(ask: @escaping Ask = DJHost.askLLM, fetchContext: @escaping FetchContext = DJHost.noContext) {
         self.ask = ask
         self.fetchContext = fetchContext

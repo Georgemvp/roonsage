@@ -1773,6 +1773,13 @@ final class AnalyzerModel {
             server?.clearCaches()
             URLCache.shared.removeAllCachedResponses()
             Task { await RoonClient.shared.clearSonicCache() }
+            if !isAnalyzing && !isTagging && clap != nil {
+                server?.attachCLAP(nil)
+                setSharedCLAP(nil)
+                clap = nil
+                clapLoadState = .idle
+                Log.info("memory guard: unloaded idle CLAP model at \(mem) MB", category: .audio)
+            }
             _ = malloc_zone_pressure_relief(nil, 0)
             if !isPausedAll {
                 pauseAll()

@@ -342,6 +342,112 @@ extension DatabaseManager {
         }
     }
 
+    /// Loads CLAP embeddings ONLY for the requested track IDs (~1–3 MB instead of the full 330 MB matrix).
+    public func embeddingsForTracks(ids: [String]) async -> (dim: Int, vectors: [String: [Float]])? {
+        guard !ids.isEmpty else { return nil }
+        return try? await pool.read { db in
+            var dim = 0
+            var out: [String: [Float]] = [:]
+            let unique = Array(Set(ids))
+            for start in stride(from: 0, to: unique.count, by: 400) {
+                let chunk = Array(unique[start..<min(start + 400, unique.count)])
+                let ph = chunk.map { _ in "?" }.joined(separator: ",")
+                let rows = try Row.fetchAll(db, sql: """
+                    SELECT t.id, af.embedding
+                    FROM tracks t
+                    JOIN track_audio_features af ON af.match_key = t.match_key
+                    WHERE af.embedding IS NOT NULL AND t.id IN (\(ph))
+                    GROUP BY t.id
+                """, arguments: StatementArguments(chunk))
+                for r in rows {
+                    guard let tid = r["id"] as String?,
+                          let data = r["embedding"] as Data?,
+                          data.count >= 16, data.count % 4 == 0 else { continue }
+                    let rowDim = data.count / 4
+                    if dim == 0 { dim = rowDim }
+                    guard rowDim == dim else { continue }
+                    var vec = [Float](repeating: 0, count: dim)
+                    _ = vec.withUnsafeMutableBytes { dst in
+                        data.copyBytes(to: dst)
+                    }
+                    out[tid] = vec
+                }
+            }
+            guard dim > 0, !out.isEmpty else { return nil }
+            return (dim, out)
+        }
+    }
+
+    /// SQL-level playable track count for `/api/filter/preview` without loading all 80k rows into Swift memory.
+    public func filterPreviewCounts(
+        excludeLive: Bool,
+        decades: [Int]?,
+        includeUntagged: Bool,
+        genres: [String]?
+    ) async -> (count: Int, total: Int) {
+        (try? await pool.read { db in
+            let hasPlex = (try Int.fetchOne(db, sql: "SELECT 1 FROM tracks WHERE id LIKE 'plex::%' LIMIT 1")) != nil
+            let baseWhere = hasPlex ? "t.id LIKE 'plex::%'" : "1=1"
+            let total = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tracks t WHERE \(baseWhere)") ?? 0
+
+            var conds: [String] = [baseWhere]
+            var args: [DatabaseValueConvertible] = []
+            if excludeLive {
+                conds.append("COALESCE(t.is_live, 0) = 0")
+            }
+            if let decs = decades, !decs.isEmpty {
+                let ph = decs.map { _ in "?" }.joined(separator: ",")
+                let yearClause = "(t.year IS NOT NULL AND ((t.year / 10) * 10) IN (\(ph)))"
+                if includeUntagged {
+                    conds.append("(\(yearClause) OR t.year IS NULL)")
+                } else {
+                    conds.append(yearClause)
+                }
+                args.append(contentsOf: decs)
+            }
+            if let gs = genres, !gs.isEmpty {
+                let lowered = gs.map { $0.lowercased() }
+                let ph = lowered.map { _ in "?" }.joined(separator: ",")
+                conds.append("EXISTS (SELECT 1 FROM track_genres tg WHERE tg.track_id = t.id AND LOWER(tg.genre) IN (\(ph)))")
+                args.append(contentsOf: lowered)
+            }
+            let sql = "SELECT COUNT(*) FROM tracks t WHERE " + conds.joined(separator: " AND ")
+            let count = try Int.fetchOne(db, sql: sql, arguments: StatementArguments(args)) ?? 0
+            return (count, total)
+        }) ?? (0, 0)
+    }
+
+    /// SQL-level compatible Camelot/BPM lookup for `/api/dj/live` without materializing the whole library.
+    public func liveDJSuggestions(seedKey: String, limit: Int = 20) async -> (seed: UnifiedTrackMeta?, suggestions: [UnifiedTrackMeta]) {
+        guard !seedKey.isEmpty else { return (nil, []) }
+        guard let seed = await unifiedTracks(ids: [seedKey])[seedKey] else { return (nil, []) }
+        let compat = Array(Camelot.compatible(seed.camelot ?? ""))
+        guard !compat.isEmpty, let bpm0 = seed.bpm else { return (seed, []) }
+        let pickIDs: [String] = (try? await pool.read { db in
+            let hasPlex = (try Int.fetchOne(db, sql: "SELECT 1 FROM tracks WHERE id LIKE 'plex::%' LIMIT 1")) != nil
+            let plexFilter = hasPlex ? "AND t.id LIKE 'plex::%'" : ""
+            let ph = compat.map { _ in "?" }.joined(separator: ",")
+            var args: [DatabaseValueConvertible] = [seed.id]
+            args.append(contentsOf: compat)
+            args.append(bpm0)
+            args.append(limit)
+            return try String.fetchAll(db, sql: """
+                SELECT t.id
+                FROM tracks t
+                JOIN track_audio_features af ON af.match_key = t.match_key
+                WHERE t.id != ?
+                  \(plexFilter)
+                  AND af.bpm IS NOT NULL
+                  AND af.camelot IN (\(ph))
+                ORDER BY ABS(af.bpm - ?) ASC
+                LIMIT ?
+            """, arguments: StatementArguments(args))
+        }) ?? []
+        let byID = await unifiedTracks(ids: pickIDs)
+        let suggestions = pickIDs.compactMap { byID[$0] }
+        return (seed, suggestions)
+    }
+
     // MARK: - Roon Play Events
 
     public func insertRoonPlayEvent(_ evt: RoonPlayTracker.PlayEvent) async throws {

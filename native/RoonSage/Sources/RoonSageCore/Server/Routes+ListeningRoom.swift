@@ -53,6 +53,18 @@ extension UnifiedAPIRouter {
                 zoneID: zoneID.isEmpty ? "default" : zoneID,
                 refresh: refresh
             )
+            // Look-ahead prefetch the upcoming track so the next DJ intro answers immediately (0 ms).
+            if let nextTrack {
+                let hostActor = host
+                let db = database
+                let safeZone = zoneID.isEmpty ? "default" : zoneID
+                Task.detached(priority: .utility) {
+                    await hostActor.prefetch(
+                        for: nextTrack, after: resolved, before: nil,
+                        style: style, dutch: dutch, database: db, zoneID: safeZone
+                    )
+                }
+            }
             let cards: [[String: Any]] = line?.cards.map { c in
                 [
                     "tag": c.tag,

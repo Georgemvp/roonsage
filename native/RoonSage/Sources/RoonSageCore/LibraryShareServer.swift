@@ -667,6 +667,55 @@ public final class LibraryShareServer: @unchecked Sendable {
         return loadApprovedLocked().values.sorted { $0.approvedAt < $1.approvedAt }
     }
 
+    /// Optional comma-separated reverse proxy IPs allowed to forward client addresses (`ROONSAGE_TRUSTED_PROXIES`).
+    public static var trustedProxies: Set<String> = {
+        let raw = ProcessInfo.processInfo.environment["ROONSAGE_TRUSTED_PROXIES"] ?? ""
+        return Set(raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+    }()
+
+    /// Opt-in strict mode requiring a token even for unproxied loopback `/api/*` mutations (`ROONSAGE_REQUIRE_LOOPBACK_TOKEN=1`).
+    public static var requireLoopbackToken: Bool = {
+        let raw = (ProcessInfo.processInfo.environment["ROONSAGE_REQUIRE_LOOPBACK_TOKEN"] ?? "").lowercased()
+        return raw == "1" || raw == "true" || raw == "yes"
+    }()
+
+    private static var _pairingTickets: [String: Date] = [:]
+
+    /// Issues a single-use, short-lived pairing ticket safe to embed in a QR code (never exposes the master token).
+    public static func issuePairingTicket(ttl: TimeInterval = 300) -> String {
+        deviceLock.lock(); defer { deviceLock.unlock() }
+        let now = Date()
+        _pairingTickets = _pairingTickets.filter { $0.value > now }
+        if _pairingTickets.count >= 20, let oldest = _pairingTickets.min(by: { $0.value < $1.value })?.key {
+            _pairingTickets[oldest] = nil
+        }
+        let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789")
+        var bytes = [UInt8](repeating: 0, count: 24)
+        for i in bytes.indices { bytes[i] = .random(in: .min ... .max) }
+        let ticket = String(bytes.map { alphabet[Int($0) % alphabet.count] })
+        _pairingTickets[ticket] = now.addingTimeInterval(max(30, ttl))
+        return ticket
+    }
+
+    /// Consumes a single-use pairing ticket and registers a brand-new approved device token.
+    public static func redeemPairingTicket(_ ticket: String, deviceName: String) -> String? {
+        let trimmed = ticket.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        deviceLock.lock(); defer { deviceLock.unlock() }
+        let now = Date()
+        _pairingTickets = _pairingTickets.filter { $0.value > now }
+        guard let expiry = _pairingTickets.removeValue(forKey: trimmed), expiry > now else { return nil }
+        var bytes = [UInt8](repeating: 0, count: 24)
+        for i in bytes.indices { bytes[i] = .random(in: .min ... .max) }
+        let deviceToken = bytes.map { String(format: "%02x", $0) }.joined()
+        let hash = SecretsEnvelope.tokenHash(deviceToken)
+        let label = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        var map = loadApprovedLocked()
+        map[hash] = ApprovedDevice(tokenHash: hash, name: label.isEmpty ? "QR Device" : String(label.prefix(80)), approvedAt: now)
+        persistApprovedLocked(map)
+        return deviceToken
+    }
+
     /// Move a pending device into the approved set. Its next poll (~1.5s) succeeds.
     /// Takes the clear-text token (the pending queue is in-memory only) and stores
     /// its hash.
@@ -961,6 +1010,35 @@ public final class LibraryShareServer: @unchecked Sendable {
             hdrs["Set-Cookie"] = Self.clearCookieHeader(requestHeader: req.rawHeader)
             return .response(status: "200 OK", contentType: "application/json", headers: hdrs, body: Data("{\"ok\":true}".utf8), headOnly: false)
         }
+        if req.method == "POST", req.path == "/api/auth/pair-ticket" {
+            if let denial = Self.authorize(method: "POST", path: req.path, header: req.rawHeader,
+                                           loopback: req.isLoopback, peerIP: req.peerIP) {
+                return .response(status: denial.0, contentType: denial.2, headers: withCORS(Self.securityHeaders(forContentType: denial.2)), body: denial.1, headOnly: false)
+            }
+            let ticket = Self.issuePairingTicket(ttl: 300)
+            var hdrs = withCORS(Self.securityHeaders(forContentType: "application/json"))
+            hdrs["Cache-Control"] = "no-store"
+            let json = Data("{\"ticket\":\"\(ticket)\",\"expires_in\":300}".utf8)
+            return .response(status: "200 OK", contentType: "application/json", headers: hdrs, body: json, headOnly: false)
+        }
+        if req.method == "POST", req.path == "/api/auth/redeem" {
+            var hdrs = withCORS(Self.securityHeaders(forContentType: "application/json"))
+            hdrs["Cache-Control"] = "no-store"
+            if Self.authThrottler.isThrottled(req.peerIP) {
+                return .response(status: "429 Too Many Requests", contentType: "application/json", headers: hdrs, body: Data("{\"error\":\"rate limited\"}".utf8), headOnly: false)
+            }
+            let d = UnifiedAPIRouter.parseJSONBody(req.body)
+            let ticket = (d["ticket"] as? String) ?? ""
+            let name = (d["device_name"] as? String) ?? ""
+            guard let minted = Self.redeemPairingTicket(ticket, deviceName: name) else {
+                Self.authThrottler.recordFailure(req.peerIP)
+                return .response(status: "401 Unauthorized", contentType: "application/json", headers: hdrs, body: Data("{\"error\":\"invalid or expired pairing ticket\"}".utf8), headOnly: false)
+            }
+            Self.authThrottler.recordSuccess(req.peerIP)
+            if let sc = Self.setCookieHeader(forToken: minted, requestHeader: req.rawHeader) { hdrs["Set-Cookie"] = sc }
+            let resp = (try? JSONSerialization.data(withJSONObject: ["ok": true, "token": minted])) ?? Data("{\"ok\":true}".utf8)
+            return .response(status: "200 OK", contentType: "application/json", headers: hdrs, body: resp, headOnly: false)
+        }
         if req.path.hasPrefix("/events") || req.path.hasPrefix("/api/events") {
             if let denial = Self.authorize(method: req.method, path: req.path, header: req.rawHeader,
                                            loopback: req.isLoopback, peerIP: req.peerIP) {
@@ -1237,6 +1315,39 @@ public final class LibraryShareServer: @unchecked Sendable {
                 self.send(conn, status: "200 OK", body: Data("{\"ok\":true}".utf8), ctype: "application/json",
                           requestHeader: header, setCookie: Self.clearCookieHeader(requestHeader: header),
                           loopback: loopback, peerIP: peerIP)
+                return
+            }
+            if targetInfo.method == "POST", targetInfo.path == "/api/auth/pair-ticket" {
+                if let denial = Self.authorize(method: "POST", path: targetInfo.path, header: header,
+                                               loopback: loopback, peerIP: peerIP) {
+                    self.send(conn, status: denial.0, body: denial.1, ctype: denial.2, requestHeader: header, loopback: loopback, peerIP: peerIP)
+                    return
+                }
+                let ticket = Self.issuePairingTicket(ttl: 300)
+                self.send(conn, status: "200 OK", body: Data("{\"ticket\":\"\(ticket)\",\"expires_in\":300}".utf8),
+                          ctype: "application/json", requestHeader: header, loopback: loopback, peerIP: peerIP)
+                return
+            }
+            if targetInfo.method == "POST", targetInfo.path == "/api/auth/redeem" {
+                if Self.authThrottler.isThrottled(peerIP) {
+                    self.send(conn, status: "429 Too Many Requests", body: Data("{\"error\":\"rate limited\"}".utf8),
+                              ctype: "application/json", requestHeader: header, loopback: loopback, peerIP: peerIP)
+                    return
+                }
+                let d = UnifiedAPIRouter.parseJSONBody(body)
+                let ticket = (d["ticket"] as? String) ?? ""
+                let name = (d["device_name"] as? String) ?? ""
+                guard let minted = Self.redeemPairingTicket(ticket, deviceName: name) else {
+                    Self.authThrottler.recordFailure(peerIP)
+                    self.send(conn, status: "401 Unauthorized", body: Data("{\"error\":\"invalid or expired pairing ticket\"}".utf8),
+                              ctype: "application/json", requestHeader: header, loopback: loopback, peerIP: peerIP)
+                    return
+                }
+                Self.authThrottler.recordSuccess(peerIP)
+                let sc = Self.setCookieHeader(forToken: minted, requestHeader: header)
+                let resp = (try? JSONSerialization.data(withJSONObject: ["ok": true, "token": minted])) ?? Data("{\"ok\":true}".utf8)
+                self.send(conn, status: "200 OK", body: resp, ctype: "application/json",
+                          requestHeader: header, setCookie: sc, loopback: loopback, peerIP: peerIP)
                 return
             }
             if targetInfo.path.hasPrefix("/events") || targetInfo.path.hasPrefix("/api/events") {
@@ -1614,8 +1725,10 @@ public final class LibraryShareServer: @unchecked Sendable {
         // Destination addresses are secrets themselves (an ntfy topic, a webhook with a key), so reading counts too.
         if path.hasPrefix("/system/notifications") { return true }
         guard method != "GET", method != "HEAD" else { return false }
-        if path == "/api/config" || path == "/api/analyzer/action" || path.hasPrefix("/api/analyzer/devices/") { return true }
+        if path == "/api/config" || path.hasPrefix("/api/config/") || path == "/api/analyzer/action"
+            || path.hasPrefix("/api/analyzer/devices/") || path == "/api/auth/pair-ticket" { return true }
         if ["/api/schedules", "/api/history/import", "/api/analyzer/health-fix", "/api/genres/groups"].contains(path) { return true }
+        if path.hasPrefix("/api/analyzer/") && path != "/api/analyzer/pause" && path != "/api/analyzer/resume" { return true }
         if path.hasPrefix("/api/schedules/") { return !path.hasSuffix("/run") }
         return method == "DELETE" && path.hasPrefix("/api/")
     }
@@ -1690,11 +1803,18 @@ public final class LibraryShareServer: @unchecked Sendable {
         if local, !loopback, !isManagement(method: method, path: path), TrustedNetwork.isTrusted(peerIP) { return nil }
 
         // Allow direct (non-proxied) loopback `/api/*` requests from this Mac when the owner
-        // enabled TrustedNetwork (preserving the local dashboard contract in LLMKeyBindingTests).
-        // Never allow reverse-proxied requests (`X-Forwarded-For` or `Forwarded`) to inherit loopback trust.
-        let isProxied = headerValue("X-Forwarded-For", in: header) != nil
-            || headerValue("Forwarded", in: header) != nil
-        if local, loopback, !isProxied, TrustedNetwork.enabled, path.hasPrefix("/api/") { return nil }
+        // enabled TrustedNetwork (preserving the local dashboard contract in LLMKeyBindingTests),
+        // unless `ROONSAGE_REQUIRE_LOOPBACK_TOKEN=1` opts into strict loopback tokens.
+        // Reverse-proxied requests (`X-Forwarded-For` or `Forwarded`) never inherit loopback trust
+        // unless the peer is in `ROONSAGE_TRUSTED_PROXIES`, the forwarded IP is trusted, and it is not management.
+        let xff = headerValue("X-Forwarded-For", in: header)
+        let fwd = headerValue("Forwarded", in: header)
+        let isProxied = xff != nil || fwd != nil
+        if local, loopback, !requireLoopbackToken, !isProxied, TrustedNetwork.enabled, path.hasPrefix("/api/") { return nil }
+        if local, isProxied, trustedProxies.contains(peerIP), !isManagement(method: method, path: path), TrustedNetwork.enabled {
+            let forwardedIP = xff?.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+            if !forwardedIP.isEmpty, TrustedNetwork.isTrusted(forwardedIP) { return nil }
+        }
 
         // Read-only non-secret requests (notably <img> /api/art/* and <audio> /api/audio/*) may authenticate
         // with a signed HttpOnly SameSite=Strict session cookie exchanged via POST /api/auth/session.

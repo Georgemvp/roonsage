@@ -274,17 +274,23 @@ public enum SmartMixGenerator {
         emit: @escaping @Sendable (String, [String: Any]) -> Void
     ) async throws -> MixOutput {
         let wantCount = max(5, min(100, request.trackCount ?? 25))
-        let maxAI = min(MixSelection.candidateLimit(config: llmConfig),
-                        max(100, min(maxCandidates, request.maxTracksToAI ?? maxCandidates)))
+        let maxAI = MixSelection.smartCandidateLimit(config: llmConfig, requested: request.maxTracksToAI)
         let isDutch = Self.isDutch
         let isTest = request.test ?? false
         let isScheduled = request.scheduleID != nil
         let saveHistory = (request.saveToHistory ?? true) && !isTest
         let prompt = (request.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // 1. Load library, genres, moods, bans & context
+        // 1. Load library, genres, moods, bans, enrichment & listen history concurrently
         emit("progress", ["step": "fetching", "message": isDutch ? "Bibliotheek laden..." : "Loading library..."])
-        let allRows = await database.unifiedTrackRows()
+        async let allRowsTask = database.unifiedTrackRows()
+        async let bannedRawTask = database.bannedTrackIDs(for: request.scheduleID)
+        async let genresByIDTask = database.trackGenresMap()
+        async let moodsByIDTask = database.plexMoodsByTrackID()
+        async let lbBonusesRawTask = database.listenBrainzRecBonuses()
+        async let knowTask = database.mixKnowledge()
+        async let listensTask = database.combinedListenHistory()
+        let allRows = await allRowsTask
         let playable = MixSelection.playable(allRows)
         // A listen, vote or recommendation may sit on another row of the same recording.
         var playableByMatch: [String: String] = [:]
@@ -311,18 +317,18 @@ public enum SmartMixGenerator {
         if !MixSelection.asksForRemixes(prompt) {
             library = library.filter { keepSet.contains($0.id) || $0.id == seedID || !TrackIdentity.looksLikeRemix(title: $0.title) }
         }
-        let banned = Set(await database.bannedTrackIDs(for: request.scheduleID).map(canonical))
+        let banned = Set((await bannedRawTask).map(canonical))
         let avoid = Set((request.leaveOutKeys ?? []).map(canonical)).union(banned).subtracting(keepSet)
-        let genresByID = await database.trackGenresMap()
+        let genresByID = await genresByIDTask
         if HolidayFilter.isEnabled, !HolidayFilter.isInSeason(date: started), !HolidayFilter.promptAsksForHoliday(prompt) {
             library = library.filter { t in
                 keepSet.contains(t.id) || t.id == seedID
                     || !HolidayFilter.looksLikeHoliday(title: t.title, album: t.album, genres: Array(genresByID[t.id] ?? []))
             }
         }
-        let moodsByID = await database.plexMoodsByTrackID()
+        let moodsByID = await moodsByIDTask
         var lbBonuses: [String: Double] = [:]
-        for (id, bonus) in await database.listenBrainzRecBonuses() {
+        for (id, bonus) in await lbBonusesRawTask {
             lbBonuses[canonical(id)] = max(bonus, lbBonuses[canonical(id)] ?? 0)
         }
 
@@ -366,7 +372,7 @@ public enum SmartMixGenerator {
         // 2. What does the request ask for? One short question; without an answer the plain text still steers.
         let context = [prompt, daypartText, weatherText, seasonText].filter { !$0.isEmpty }.joined(separator: "\n")
         var brief = MixBrief()
-        let know = await database.mixKnowledge()
+        let know = await knowTask
         let themeNames = know.themeNames
         if request.discovery != true, !context.isEmpty {
             emit("progress", ["step": "fetching", "message": isDutch ? "Je wens begrijpen..." : "Understanding your request..."])
@@ -453,9 +459,11 @@ public enum SmartMixGenerator {
         }
 
         // 4. Score: fit with the request first, then taste, recommendations and variety
-        let listens = await database.combinedListenHistory()
+        let listens = await listensTask
         let hist = ListenerBalance.historySummary(listens: listens, now: started.timeIntervalSince1970)
         let (tasteRanks, _) = await tasteModel.ranks(database: database)
+        let activeHour = resolvedMoment.daypart.flatMap { Dayparts.definitions[$0]?.startHour }
+        let daypartScores = await tasteModel.daypartBonuses(database: database, hour: activeHour)
         let recentRefs = runLog.recentTracks(hours: isScheduled ? VarietyEngine.memoryDays * 24 : VarietyEngine.freshHours)
         let skipSongs = VarietyEngine.songsToSkip(
             pool: pool, recent: recentRefs, scheduleID: request.scheduleID,
@@ -541,6 +549,7 @@ public enum SmartMixGenerator {
                 // Plateau top 20% so taste keeps out misfits without narrowing every mix to the same hits
                 s += (min(rank, 0.8) - 0.5) * 2.0 * tasteWeight
             }
+            if let dp = daypartScores[t.id] { s += 0.35 * dp }
             if let lb = lbBonuses[t.id] { s += lb }
             if let pen = artistPens[t.id] { s += pen }
             scores[t.id] = s

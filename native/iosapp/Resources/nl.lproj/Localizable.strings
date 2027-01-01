@@ -1,0 +1,23 @@
+/* iOS App & Widget localizations (Dutch) */
+"widget.zone.name" = "Roon-zone";
+"widget.zone.description" = "Zie wat er speelt en bedien je Roon-zone.";
+"widget.zone.empty" = "Open RoonSage om te verbinden";
+"widget.zone.pause" = "Pauzeer";
+"widget.zone.play" = "Speel af";
+"widget.zone.next" = "Volgende track";
+"widget.zone.previous" = "Vorige track";
+"widget.live.paused" = "Gepauzeerd";
+"intent.playPause.title" = "Speel / pauzeer";
+"intent.playPause.description" = "Speelt of pauzeert de huidige Roon-zone.";
+"intent.next.title" = "Volgende track";
+"intent.next.description" = "Slaat over naar de volgende track in de huidige Roon-zone.";
+"intent.previous.title" = "Vorige track";
+"intent.previous.description" = "Gaat terug naar de vorige track in de huidige Roon-zone.";
+"shell.title" = "Verbind met RoonSage";
+"shell.subtitle" = "Kies een RoonSage-server op je netwerk of vul het adres in (LAN of Tailscale).";
+"shell.scanning" = "Zoeken naar RoonSage-servers…";
+"shell.urlPlaceholder" = "http://192.168.1.10:5767";
+"shell.fallbackPlaceholder" = "Optionele remote/Tailscale fallback-URL";
+"shell.connect" = "Verbinden";
+"shell.useNative" = "Schakel naar native app-UI";
+"shell.switchServer" = "Server";

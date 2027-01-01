@@ -33,19 +33,13 @@ extension UnifiedAPIRouter {
         if method == "POST", path == "/api/filter/preview" {
             let req = (try? JSONDecoder().decode(SmartMixGenerator.GenerateRequest.self, from: body))
                 ?? SmartMixGenerator.GenerateRequest()
-            let all = MixSelection.playable(await database.unifiedTrackRows())
-            let genresByID = await database.trackGenresMap()
-            var filtered = all
-            if req.excludeLive ?? true { filtered = filtered.filter { !$0.isLive } }
-            if let decs = req.decades, !decs.isEmpty {
-                let s = Set(decs)
-                filtered = filtered.filter { $0.year.map { s.contains(($0 / 10) * 10) } ?? (req.includeUntagged ?? false) }
-            }
-            if let gs = req.genres, !gs.isEmpty {
-                let want = Set(gs.map { $0.lowercased() })
-                filtered = filtered.filter { t in (genresByID[t.id] ?? []).contains { want.contains($0.lowercased()) } }
-            }
-            return Self.jsonResponse(["count": filtered.count, "total": all.count])
+            let result = await database.filterPreviewCounts(
+                excludeLive: req.excludeLive ?? true,
+                decades: req.decades,
+                includeUntagged: req.includeUntagged ?? false,
+                genres: req.genres
+            )
+            return Self.jsonResponse(["count": result.count, "total": result.total])
         }
 
         // Save / update Plex playlist + Roon M3U8 export

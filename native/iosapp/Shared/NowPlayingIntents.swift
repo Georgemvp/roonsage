@@ -13,8 +13,8 @@ import RoonSageCore
 
 @available(iOS 17.0, *)
 struct PlayPauseIntent: LiveActivityIntent {
-    static var title: LocalizedStringResource = "Speel / pauzeer"
-    static var description = IntentDescription("Speelt of pauzeert de huidige Roon-zone.")
+    static var title: LocalizedStringResource = "intent.playPause.title"
+    static var description = IntentDescription("intent.playPause.description")
     static var openAppWhenRun: Bool = false
 
     @MainActor
@@ -33,8 +33,8 @@ struct PlayPauseIntent: LiveActivityIntent {
 
 @available(iOS 17.0, *)
 struct NextTrackIntent: LiveActivityIntent {
-    static var title: LocalizedStringResource = "Volgende track"
-    static var description = IntentDescription("Slaat over naar de volgende track in de huidige Roon-zone.")
+    static var title: LocalizedStringResource = "intent.next.title"
+    static var description = IntentDescription("intent.next.description")
     static var openAppWhenRun: Bool = false
 
     @MainActor
@@ -53,8 +53,8 @@ struct NextTrackIntent: LiveActivityIntent {
 
 @available(iOS 17.0, *)
 struct PreviousTrackIntent: LiveActivityIntent {
-    static var title: LocalizedStringResource = "Vorige track"
-    static var description = IntentDescription("Gaat terug naar de vorige track in de huidige Roon-zone.")
+    static var title: LocalizedStringResource = "intent.previous.title"
+    static var description = IntentDescription("intent.previous.description")
     static var openAppWhenRun: Bool = false
 
     @MainActor

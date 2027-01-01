@@ -365,3 +365,30 @@ test('Onboarding Setup Assistant appears when AI is unconfigured and Roon awaits
   await until('AI step opens', async () => await card.locator('[data-onb-apple]').isVisible());
   assert.deepEqual(page.wrong, []);
 }));
+
+test('lazy-loaded tabs, weather city search, and native bridge work cleanly', () => withPage(DESKTOP, async (page) => {
+  await page.goto(`${BASE}/#instellingen`);
+  await page.locator('#i-city-query').waitFor();
+  const hasBridge = await page.evaluate(() => Boolean(window.RoonSageNative && typeof window.RoonSageNative.haptic === 'function'));
+  assert.equal(hasBridge, true);
+  await page.locator('#i-city-query').fill('Amsterdam');
+  await page.locator('#i-city-btn').click();
+  const chip = page.locator('[data-city-idx="0"]');
+  await chip.waitFor();
+  await chip.click();
+  const lat = await page.locator('[name="weather_lat"]').inputValue();
+  assert.ok(lat.startsWith('52'), `expected Amsterdam latitude, got ${lat}`);
+  await page.goto(`${BASE}/#smaak`);
+  await page.locator('#tab-smaak.active').waitFor();
+  await page.goto(`${BASE}/#jaar`);
+  await page.locator('#tab-jaar.active').waitFor();
+  assert.deepEqual(page.wrong, []);
+}));
+
+test('one-time #pair= ticket redeems into device token and clears URL hash', () => withPage(DESKTOP, async (page) => {
+  await page.goto(`${BASE}/#pair=good-ticket`);
+  await until('pair ticket redeemed', () => page.evaluate(() => localStorage.getItem('roonsage_token') === 'minted-device-tok'));
+  const hash = await page.evaluate(() => location.hash);
+  assert.equal(hash, '');
+  assert.deepEqual(page.wrong, []);
+}));

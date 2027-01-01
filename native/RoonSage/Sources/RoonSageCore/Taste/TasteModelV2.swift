@@ -112,6 +112,44 @@ public actor TasteModelV2 {
         return (out, state.info)
     }
 
+    /// Context-aware daypart affinity bonuses (`0...1`) for morning/afternoon/evening/night listening.
+    /// Returns `[:]` when fewer than 20 listens exist in the active daypart.
+    public func daypartBonuses(database: DatabaseManager, hour: Int? = nil) async -> [String: Double] {
+        let activeHour = hour ?? Calendar.current.component(.hour, from: Date())
+        let bucket = Self.daypartBucket(for: activeHour)
+        let now = Date().timeIntervalSince1970
+        let listens = await database.combinedListenHistory(since: now - 365 * 86_400, until: now)
+        var trackCounts: [String: Int] = [:]
+        var artistCounts: [String: Int] = [:]
+        var totalInBucket = 0
+        let cal = Calendar.current
+        for l in listens {
+            let h = cal.component(.hour, from: Date(timeIntervalSince1970: l.timestamp))
+            guard Self.daypartBucket(for: h) == bucket else { continue }
+            totalInBucket += 1
+            if let tid = l.trackID, !tid.isEmpty { trackCounts[tid, default: 0] += 1 }
+            let artistKey = TrackIdentity.normalisedPrimaryArtist(l.artist)
+            if !artistKey.isEmpty { artistCounts[artistKey, default: 0] += 1 }
+        }
+        guard totalInBucket >= 20 else { return [:] }
+        let maxTrack = Double(max(1, trackCounts.values.max() ?? 1))
+        var out: [String: Double] = [:]
+        out.reserveCapacity(trackCounts.count)
+        for (tid, cnt) in trackCounts {
+            out[tid] = min(1.0, log1p(Double(cnt)) / log1p(maxTrack))
+        }
+        return out
+    }
+
+    private static func daypartBucket(for hour: Int) -> Int {
+        switch hour {
+        case 5..<12: return 0 // morning
+        case 12..<18: return 1 // afternoon
+        case 18..<22: return 2 // evening
+        default: return 3      // night
+        }
+    }
+
     public func status(database: DatabaseManager) async -> [String: Any] {
         let hist = await database.tasteHistoryV2(limit: 60)
         guard let first = hist.first else {

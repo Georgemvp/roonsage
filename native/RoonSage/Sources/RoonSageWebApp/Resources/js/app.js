@@ -1,4 +1,5 @@
 import { apiGet, apiPost } from './api.js';
+import { initNativeBridge } from './native-bridge.js';
 import { initErrorCapture } from './errors.js';
 import { openWhatsNew, maybeShowUpgradeToast } from './whatsnew.js';
 import { openBugReport } from './bugreport.js';
@@ -10,27 +11,37 @@ import { initPalette } from './palette.js';
 import { $, $$, esc, num, toast, isPhone, albumKey, setTrackActions, setTrackPlay } from './ui.js';
 import { initRoon, play, canPlay, zoneName } from './roon.js';
 import { initMixes, startFrom, promptAndRun } from './mixes.js';
-import { initDiscover, loadDiscover } from './discover.js';
-import { initSchedules, loadSchedules } from './schedules.js';
-import { initSearch, loadSearch, withTrack, albumOf, searchSound } from './search.js';
-import { initTaste, loadTaste } from './taste.js';
-import { initYear, loadYear } from './year.js';
-import { initEnrichment, loadEnrichment, openEnrichment } from './enrichment.js';
-import { initAnalyzer, loadAnalyzer, stopAnalyzerPoll } from './analyzer.js';
-import { initSettings, loadSettings } from './settings.js';
-import { openArtistModal, initActivityDrawer } from './artist.js';
-import { openStage, closeStage } from './nowplaying.js';
+
+// Secondary tab modules are lazy-loaded on first use (and gently warmed when idle) for fast initial load.
+const modCache = new Map();
+function ensureMod(key, loader, initFn) {
+  if (!modCache.has(key)) {
+    const p = loader().then((m) => { initFn?.(m); return m; }).catch((err) => { modCache.delete(key); throw err; });
+    modCache.set(key, p);
+  }
+  return modCache.get(key);
+}
+const getDiscover = () => ensureMod('discover', () => import('./discover.js'), (m) => m.initDiscover());
+const getSchedules = () => ensureMod('schedules', () => import('./schedules.js'), (m) => m.initSchedules());
+const getSearch = () => ensureMod('search', () => import('./search.js'), (m) => m.initSearch());
+const getTaste = () => ensureMod('taste', () => import('./taste.js'), (m) => m.initTaste());
+const getYear = () => ensureMod('year', () => import('./year.js'), (m) => m.initYear());
+const getEnrichment = () => ensureMod('enrichment', () => import('./enrichment.js'), (m) => m.initEnrichment());
+const getAnalyzer = () => ensureMod('analyzer', () => import('./analyzer.js'), (m) => m.initAnalyzer());
+const getSettings = () => ensureMod('settings', () => import('./settings.js'), (m) => m.initSettings({ onConfigChanged: refreshChromeStatus }));
+const getArtist = () => ensureMod('artist', () => import('./artist.js'), (m) => m.initActivityDrawer());
+const getStage = () => ensureMod('nowplaying', () => import('./nowplaying.js'));
 
 const pages = {
   maken: null,
-  ontdekken: loadDiscover,
-  automatisch: loadSchedules,
-  zoeken: loadSearch,
-  smaak: loadTaste,
-  jaar: loadYear,
-  verrijking: loadEnrichment,
-  analyzer: loadAnalyzer,
-  instellingen: loadSettings,
+  ontdekken: () => getDiscover().then((m) => m.loadDiscover()),
+  automatisch: () => getSchedules().then((m) => m.loadSchedules()),
+  zoeken: () => getSearch().then((m) => m.loadSearch()),
+  smaak: () => getTaste().then((m) => m.loadTaste()),
+  jaar: () => getYear().then((m) => m.loadYear()),
+  verrijking: () => getEnrichment().then((m) => m.loadEnrichment()),
+  analyzer: () => getAnalyzer().then((m) => m.loadAnalyzer()),
+  instellingen: () => getSettings().then((m) => m.loadSettings()),
 };
 
 const TITLES = {
@@ -62,8 +73,8 @@ function setMoreMenuOpen(open) {
 
 function goTo() {
   // A page of its own, so a tablet on the wall can open straight into it.
-  if (location.hash === '#speelt') { if ($('#sheet')?.open) $('#sheet').close(); setMoreMenuOpen(false); openStage(); return; }
-  closeStage();
+  if (location.hash === '#speelt') { if ($('#sheet')?.open) $('#sheet').close(); setMoreMenuOpen(false); void getStage().then((m) => m.openStage()); return; }
+  if (modCache.has('nowplaying')) void modCache.get('nowplaying').then((m) => m.closeStage());
   const name = location.hash.slice(1) in pages ? location.hash.slice(1) : 'maken';
   const prevTab = currentTab;
   setMoreMenuOpen(false);
@@ -73,7 +84,7 @@ function goTo() {
   const place = byTab ? places.get(name) || 0 : 0;
   byTab = false;
   if (prevTab) places.set(prevTab, window.scrollY);
-  if (name !== 'analyzer') stopAnalyzerPoll();
+  if (name !== 'analyzer' && modCache.has('analyzer')) void modCache.get('analyzer').then((m) => m.stopAnalyzerPoll());
   const commit = () => {
     $$('.tab').forEach((a) => {
       if (a.id === 'mob-more-btn') {
@@ -150,16 +161,17 @@ setTrackPlay(tr => play({ title: tr.title, track_keys: [tr.rating_key] }));
 setTrackActions(tr => [
   ...(canPlay() ? [
     { label: t('track.playIn', { zone: zoneName() }), run: () => play({ title: tr.title, track_keys: [tr.rating_key] }) },
-    ...(tr.album ? [{ label: t('track.playAlbum'), run: () => albumOf(tr) }] : []),
+    ...(tr.album ? [{ label: t('track.playAlbum'), run: () => { void getSearch().then((m) => m.albumOf(tr)); } }] : []),
   ] : []),
   { label: t('track.mixLike'), run: () => mixLike(tr) },
-  { label: t('track.soundLike'), run: () => withTrack('mix', tr) },
-  { label: t('track.whatNext'), run: () => withTrack('dj', tr) },
-  ...(tr.artist ? [{ label: t('artist.profileBtn', { name: tr.artist }), run: () => openArtistModal(tr.artist) }] : []),
-  ...(tr.artist && tr.title ? [{ label: t('enr.trackMenu'), run: () => openEnrichment({ kind: 'song', artist: tr.artist, title: tr.title, album: tr.album, art_key: albumKey(tr) }) }] : []),
+  { label: t('track.soundLike'), run: () => { void getSearch().then((m) => m.withTrack('mix', tr)); } },
+  { label: t('track.whatNext'), run: () => { void getSearch().then((m) => m.withTrack('dj', tr)); } },
+  ...(tr.artist ? [{ label: t('artist.profileBtn', { name: tr.artist }), run: () => { void getArtist().then((m) => m.openArtistModal(tr.artist)); } }] : []),
+  ...(tr.artist && tr.title ? [{ label: t('enr.trackMenu'), run: () => { void getEnrichment().then((m) => m.openEnrichment({ kind: 'song', artist: tr.artist, title: tr.title, album: tr.album, art_key: albumKey(tr) })); } }] : []),
   ...(tr.rating_key ? [{ label: t('track.excludeTaste'), run: () => apiPost('/api/taste/exclusions', { kind: 'track', value: tr.rating_key, label: `${tr.artist} — ${tr.title}` }).then(() => toast(t('artist.excludedToast', { name: tr.title }))) }] : []),
 ]);
 
+initNativeBridge();
 initErrorCapture();
 applyStatic();
 initTheme();
@@ -186,8 +198,6 @@ sbToggle?.addEventListener('click', () => {
 });
 
 initMixes();
-initDiscover();
-initSchedules();
 
 $('#mob-more-btn')?.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -218,19 +228,13 @@ document.addEventListener('click', (e) => {
   setMoreMenuOpen(false);
   window.scrollTo({ top: 0, behavior: isLite() ? 'auto' : 'smooth' });
 });
-initSearch();
-initTaste();
-initYear();
-initEnrichment();
-initAnalyzer();
-initSettings({ onConfigChanged: refreshChromeStatus });
 initRoon(mixLike);
-initActivityDrawer();
+void getArtist();
 applyTabVisibility();
 initPalette({
   onNavigate: (tab) => { location.hash = `#${tab}`; },
   onCreateMix: (q) => { location.hash = '#maken'; promptAndRun(q); },
-  onSonicSearch: (q) => searchSound(q),
+  onSonicSearch: (q) => { void getSearch().then((m) => m.searchSound(q)); },
   onWhatsNew: () => { void openWhatsNew(); },
   onBugReport: () => { void openBugReport(); },
   onSetupAssistant: () => { void openOnboardingModal({ onConfigured: refreshChromeStatus }); },
@@ -238,3 +242,7 @@ initPalette({
 refreshChromeStatus();
 window.addEventListener('hashchange', goTo);
 goTo();
+// Warm secondary modules after initial paint so tab switches feel instantaneous.
+const warm = () => { void getSearch(); void getDiscover(); void getSettings(); void getStage(); };
+if (typeof requestIdleCallback === 'function') requestIdleCallback(warm, { timeout: 2500 });
+else setTimeout(warm, 1500);

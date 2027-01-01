@@ -208,6 +208,38 @@ public final class UnifiedAPIRouter: Sendable {
                 "latency_ms": ms,
             ])
         }
+        if method == "GET", path == "/api/geocode" {
+            let q = (query["q"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard q.count >= 2 else { return Self.jsonResponse(["results": [Any]()]) }
+            guard let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                  let url = URLSafety.validateOutboundURL(
+                      "https://geocoding-api.open-meteo.com/v1/search?name=\(encoded)&count=5&language=\(ServerText.dutch ? "nl" : "en")",
+                      allowPrivateLAN: false
+                  ) else {
+                return Self.jsonResponse(["results": [Any]()])
+            }
+            var req = URLRequest(url: url, timeoutInterval: 6)
+            req.httpMethod = "GET"
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let items = obj["results"] as? [[String: Any]] else {
+                return Self.jsonResponse(["results": [Any]()])
+            }
+            let mapped: [[String: Any]] = items.compactMap { item in
+                guard let name = item["name"] as? String,
+                      let lat = item["latitude"] as? Double,
+                      let lon = item["longitude"] as? Double else { return nil }
+                return [
+                    "name": name,
+                    "admin1": Self.orNull(item["admin1"] as? String),
+                    "country": Self.orNull(item["country"] as? String),
+                    "lat": (lat * 10_000).rounded() / 10_000,
+                    "lon": (lon * 10_000).rounded() / 10_000,
+                ]
+            }
+            return Self.jsonResponse(["results": mapped])
+        }
         if method == "GET", path == "/api/release-notes" {
             let releasesURL = "https://github.com/Georgemvp/roonsage/releases"
             if let url = bridge.webAppRootURL?.appendingPathComponent("release-notes.json"),
@@ -382,7 +414,12 @@ public final class UnifiedAPIRouter: Sendable {
                     await cache.forget("plex")
                     await cache.forget("numbers")
                 }
-                if let dir = d["roon_playlist_dir"] as? String { RoonM3U8Exporter.playlistDirectory = dir }
+                if let dir = d["roon_playlist_dir"] as? String {
+                    guard let safeDir = URLSafety.validateUserDirectoryPath(dir) else {
+                        return Self.errorResponse("400 Bad Request", "Invalid Roon playlist directory path.")
+                    }
+                    RoonM3U8Exporter.playlistDirectory = safeDir
+                }
                 if let we = d["weather_enabled"] as? Bool { UserDefaults.standard.set(we, forKey: "weather_enabled") }
                 if let lat = d["weather_lat"] as? Double { UserDefaults.standard.set(lat, forKey: "weather_lat") }
                 if let lon = d["weather_lon"] as? Double { UserDefaults.standard.set(lon, forKey: "weather_lon") }
@@ -391,7 +428,11 @@ public final class UnifiedAPIRouter: Sendable {
                 if let hs = d["holiday_start_mmdd"] as? String { HolidayFilter.startMMDD = hs }
                 if let he = d["holiday_end_mmdd"] as? String { HolidayFilter.endMMDD = he }
                 if let ssURL = d["soulsync_url"] as? String {
-                    UserDefaults.standard.set(ssURL.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "soulsync_url")
+                    let trimmedURL = ssURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmedURL.isEmpty, URLSafety.validateOutboundURL(trimmedURL, allowPrivateLAN: true) == nil {
+                        return Self.errorResponse("400 Bad Request", "Invalid SoulSync URL.")
+                    }
+                    UserDefaults.standard.set(trimmedURL, forKey: "soulsync_url")
                 }
                 if let origin = soulSync.origin { SoulSyncKeyBinding.origin = origin }
                 if let ssKey = d["soulsync_api_key"] as? String {
@@ -441,7 +482,9 @@ public final class UnifiedAPIRouter: Sendable {
                     if !trimmed.isEmpty { KeychainStore.save(key: "genius_token", value: trimmed); enrichChanged = true }
                 }
                 if let rawStorage = d["enrichment_storage_path"] as? String {
-                    let trimmed = rawStorage.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard let trimmed = URLSafety.validateUserDirectoryPath(rawStorage) else {
+                        return Self.errorResponse("400 Bad Request", "Invalid enrichment storage path.")
+                    }
                     if trimmed != enrich.storagePath {
                         do {
                             _ = try await EnrichmentStore.shared.validateAndPrepare(rawPath: trimmed)
@@ -515,7 +558,13 @@ public final class UnifiedAPIRouter: Sendable {
         var changed = false
         if let name = d["llm_provider"] as? String, let p = provider(name) { llm.provider = p; changed = true }
         if let m = d["llm_model"] as? String { llm.model = m; changed = true }
-        if let b = d["llm_base_url"] as? String { llm.baseURL = b; changed = true }
+        if let b = d["llm_base_url"] as? String {
+            let trimmedB = b.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedB.isEmpty, URLSafety.validateOutboundURL(trimmedB, allowPrivateLAN: true) == nil {
+                return nil
+            }
+            llm.baseURL = trimmedB; changed = true
+        }
         if let k = d["llm_api_key"] as? String, !k.isEmpty { llm.apiKey = k; changed = true }
         if changed { out.llm = llm }
         for (name, key) in d["llm_provider_api_keys"] as? [String: String] ?? [:] {

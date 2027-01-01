@@ -28,7 +28,7 @@ This document is the single source of truth for **human contributors, Claude, an
 | Target | Responsibility | Hard Invariants |
 |---|---|---|
 | `RoonProtocol` | Roon MOO/1 WebSocket + SOOD discovery | Platform-independent (macOS, iOS, Linux) |
-| `AudioAnalysis` | Track identity, Camelot, FFT shims, `HostHeader`, `AuthThrottler`, `LinearAlgebra` | Zero ML models, zero AppKit |
+| `AudioAnalysis` | Track identity, Camelot, FFT shims, `HostHeader`, `URLSafety`, `AuthThrottler`, `LinearAlgebra` | Zero ML models, zero AppKit |
 | `CLAPEngine` | Core ML (macOS) / ONNX (Linux) CLAP inference, audio decoding | **NEVER** depended on by `RoonSageCore` or `RoonSageUI` (~746 MB) |
 | `AnalyzerCore` | `FeatureStore` (`analyzer.db`), pipeline workers, `HTTPServer` (`:5766`), `CalibrationTrainer`, `AnalyzerDiagnostics` | No AppKit |
 | `RoonSageCore` | `DatabaseManager` (`library.db`, GRDB), `RoonClient`, `LibraryShareServer` (`:5767`), `UnifiedAPIRouter`, `SmartMixGenerator`, `TasteModelV2`, `DJHost`, `EnrichmentBrowser`, `PlaybackEventHub` | No AppKit, no `CLAPEngine` |
@@ -68,7 +68,8 @@ This document is the single source of truth for **human contributors, Claude, an
 | **Roon Playback / Live SSE** | `js/roon.js`, `js/live.js` | `RoonClient.swift`, `PlaybackEventHub.swift`, `Server/Routes+RoonAndLibrary.swift` | `ZoneConnectionStabilityTests`, `web.test.mjs` |
 | **Settings / AI Test (`#instellingen`)** | `js/settings.js`, `css/settings.css` | `Server/UnifiedAPIRouter.swift`, `LLMClient.swift` | `LLMKeyBindingTests`, `AuditWave1Tests` |
 | **Release Notes / Bug Reporter** | `js/whatsnew.js`, `js/bugreport.js`, `js/errors.js` | `Server/UnifiedAPIRouter.swift`, `AnalyzerCore/AnalyzerDiagnostics.swift`, `RoonSageAnalyzerApp/AnalyzerUpdater.swift` | `AuditWave1Tests`, `web.test.mjs` |
-| **iOS App (`native/iosapp`)** | — | `native/iosapp/Sources/*`, `native/iosapp/Widgets/*`, `Sources/RoonSageUI/*` | `xcodegen generate && xcodebuild` |
+| **iOS App (`native/iosapp`)** | `js/native-bridge.js` | `native/iosapp/Sources/WebAppBridgeView.swift`, `native/iosapp/Widgets/*`, `native/iosapp/Resources/*`, `Sources/RoonSageUI/*` | `xcodegen generate && xcodebuild` |
+| **Android App (`native/android`)** | `js/native-bridge.js` | `native/android/app/src/main/java/com/roonsage/android/*`, `.github/workflows/release-android.yml` | `gradle testDebugUnitTest assembleDebug` |
 
 ## Canonical Verification Commands
 

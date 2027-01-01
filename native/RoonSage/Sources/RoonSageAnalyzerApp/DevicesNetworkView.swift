@@ -11,6 +11,7 @@ struct DevicesNetworkView: View {
     @State private var trustHome = TrustedNetwork.enabled
     @State private var selectedIP = ""
     @State private var showQR = true
+    @State private var pairTicket: String?
 
     var body: some View {
         ScrollView {
@@ -67,11 +68,23 @@ struct DevicesNetworkView: View {
 
                     Toggle(LS("analyzer.network.showQR"), isOn: $showQR)
                         .font(.caption)
+
+                    Button(pairTicket == nil ? LS("analyzer.network.qrOneTime") : LS("analyzer.network.qrOneTimeRefresh")) {
+                        pairTicket = LibraryShareServer.issuePairingTicket(ttl: 300)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    if pairTicket != nil {
+                        Text(LS("analyzer.network.qrOneTimeHint"))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 if showQR {
                     Spacer()
-                    QRCodeView(string: shareURL, size: 132)
+                    let qrTarget = pairTicket.map { "\(shareURL)/#pair=\($0)" } ?? shareURL
+                    QRCodeView(string: qrTarget, size: 132)
                 }
             }
         }

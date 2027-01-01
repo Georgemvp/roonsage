@@ -54,12 +54,18 @@ public enum RoonM3U8Exporter {
         return rel.isEmpty ? "." : rel
     }
 
+    private static func cleanLine(_ s: String) -> String {
+        s.replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\0", with: "")
+    }
+
     public static func buildM3U8(name: String, tracks: [TrackItem], folder: String) -> (content: String, count: Int) {
-        var lines = ["#EXTM3U", "#PLAYLIST:\(name)"]
+        var lines = ["#EXTM3U", "#PLAYLIST:\(cleanLine(name))"]
         var written = 0
         for t in tracks where !t.filePath.isEmpty {
-            let rel = relativePath(from: folder, to: t.filePath)
-            lines.append("#EXTINF:\(max(0, t.durationSeconds)),\(t.artist) - \(t.title)")
+            let rel = cleanLine(relativePath(from: folder, to: t.filePath))
+            lines.append("#EXTINF:\(max(0, t.durationSeconds)),\(cleanLine(t.artist)) - \(cleanLine(t.title))")
             lines.append(rel)
             written += 1
         }
