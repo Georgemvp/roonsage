@@ -109,7 +109,8 @@ public final class HTTPServer: @unchecked Sendable {
     var nioChannel: (any Channel)?
     #endif
     private let responseCache = ResponseCache()
-    private let authThrottler = AuthThrottler()
+    /// Internal, not private: `HTTPServer+Linux.swift` throttles with the same counter.
+    let authThrottler = AuthThrottler()
 
     public init(port: UInt16, store: FeatureStore, clap: CLAPModel? = nil, token: String? = nil,
                 isApprovedToken: @escaping @Sendable (String) -> Bool = { _ in false },
