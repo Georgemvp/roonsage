@@ -81,7 +81,7 @@ extension UnifiedAPIRouter {
 
     func history() async -> HistorySummary {
         let db = database
-        return await cache.value("history", seconds: 600) {
+        return await cache.value("history", seconds: 600, stale: 21_600) {
             let listens = await db.combinedListenHistory()
             let s = ListenerBalance.historySummary(listens: listens)
             return HistorySummary(songs: s.songs, artists: s.artists, ownMix: s.ownMix, listens: listens.count,
@@ -91,7 +91,7 @@ extension UnifiedAPIRouter {
 
     func profile() async -> ListenerBalance.ProfileSummary {
         let db = database
-        return await cache.value("profile", seconds: 1800) { await ListenerBalance.buildProfile(database: db) }
+        return await cache.value("profile", seconds: 1800, stale: 86_400) { await ListenerBalance.buildProfile(database: db) }
     }
 
     func tasteRanks() async -> [String: Double] {

@@ -46,6 +46,34 @@ enum HTTPPayload {
     /// sends it uncompressed rather than paying for a pointless round trip.
     static func gzip(_ body: Data) -> Data? {
         guard body.count >= minimumCompressibleBytes else { return nil }
+        // The sound map (3 MB) is asked for by every page and poll, and compressing it takes 0.15-0.4 s each time:
+        // the last big body is remembered by its content, so the same bytes are compressed once.
+        guard body.count >= largeBody else { return compress(body) }
+        let tag = etag(for: body)
+        remembered.lock.lock()
+        if let hit = remembered.entry, hit.tag == tag {
+            remembered.lock.unlock()
+            return hit.zipped
+        }
+        remembered.lock.unlock()
+        let zipped = compress(body)
+        remembered.lock.lock()
+        remembered.entry = zipped.map { (tag, $0) }
+        remembered.lock.unlock()
+        return zipped
+    }
+
+    /// Bodies from this size on are worth remembering (one copy is kept).
+    static let largeBody = 256 * 1024
+    private final class Remembered: @unchecked Sendable {
+        let lock = NSLock()
+        var entry: (tag: String, zipped: Data)?
+    }
+    private static let remembered = Remembered()
+    /// For tests: how many times the last large body was really compressed.
+    static func forgetRemembered() { remembered.lock.lock(); remembered.entry = nil; remembered.lock.unlock() }
+
+    private static func compress(_ body: Data) -> Data? {
         guard let deflated = rawDeflate(body), deflated.count < body.count else { return nil }
 
         var out = Data(capacity: deflated.count + 18)

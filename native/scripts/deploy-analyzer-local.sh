@@ -37,6 +37,10 @@ if [[ "${1:-}" == cert ]]; then
 fi
 
 VERSION="${1:?usage: $0 <version> [--build-only]}"; VERSION="${VERSION#analyzer-v}"
+# Release notes first: a build whose What's New is missing or stale must not be installed.
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Version must look like 3.24.1, got '$VERSION'"
+"$HERE/check-release-notes.sh" --release analyzer "$VERSION" \
+  || die "The release notes or the version are not ready: run sync-version.sh $VERSION and sync-release-notes.sh, then try again"
 [[ -f "$CHAIN" ]] || die "No certificate yet: run '$0 cert <file.cer>' first"
 unlock; search_list; ID="$(identity)"; [[ -n "$ID" ]] || die "No valid Developer ID identity"
 [[ -z "$(git -C "$NATIVE" status --porcelain)" ]] || echo "⚠ building with uncommitted changes"
@@ -61,9 +65,20 @@ prune_backups() {
     if rm -rf "$b"; then echo "  removed old backup: $b"; else echo "⚠ could not remove $b" >&2; fi
   done
 }
+# A new version may migrate the database. An older version cannot always read a migrated database, so keep a copy
+# from before the switch (VACUUM INTO only reads the live file). The newest two copies stay.
+snapshot_database() {
+  local db="$HOME/Library/Application Support/RoonSage/library.db" dir="$HOME/Library/Application Support/RoonSage/backups-before-update"
+  [[ -f "$db" ]] && command -v sqlite3 >/dev/null || return 0
+  mkdir -p "$dir" && chmod 700 "$dir"
+  local copy="$dir/library-$(date +%Y%m%d%H%M%S).db"
+  if sqlite3 "$db" "VACUUM INTO '$copy'" 2>/dev/null; then echo "  database copy: $copy"; else rm -f "$copy"; echo "⚠ could not copy the database" >&2; fi
+  ls -1t "$dir"/library-*.db 2>/dev/null | tail -n +3 | while IFS= read -r old; do rm -f "$old"; done
+}
 OLD="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$TARGET/Contents/Info.plist")"
 BAK="$TARGET.bak-$OLD-$(date +%Y%m%d%H%M%S)"
 stop || { launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || true; die "The analyzer does not stop; nothing replaced"; }
+snapshot_database
 mv "$TARGET" "$BAK"
 if ditto "$APP" "$TARGET" && start; then echo "✓ analyzer $OLD → $VERSION, both servers answer (previous: $BAK)"; prune_backups || true
   rm -f "$NATIVE/build/RoonSage-Analyzer-$VERSION.dmg"{,.sha256} || true  # 0.7 GB, only releases need it

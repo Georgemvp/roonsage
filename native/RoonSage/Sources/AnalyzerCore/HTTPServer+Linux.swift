@@ -203,6 +203,7 @@ private final class AnalyzerNIOHandler: ChannelInboundHandler, @unchecked Sendab
     private var body = Data()
     /// The request that is being read was refused (413/431); whatever still arrives of it is ignored.
     private var rejected = false
+    private var bodyLimit = ServerLimits.maxBodyBytes
     private var deadline: Scheduled<Void>?
 
     init(server: HTTPServer) { self.server = server }
@@ -231,15 +232,20 @@ private final class AnalyzerNIOHandler: ChannelInboundHandler, @unchecked Sendab
     }
 
     /// Answers without a handler and closes: the request is refused and the rest of it is not read.
-    private func reject(_ channel: Channel, status: HTTPResponseStatus) {
+    private func reject(_ channel: Channel, status: HTTPResponseStatus, answer: Data = Data()) {
         rejected = true
         currentHead = nil
         body.removeAll(keepingCapacity: false)
         disarmDeadline()
         var headers = HTTPHeaders()
-        headers.replaceOrAdd(name: "Content-Length", value: "0")
+        headers.replaceOrAdd(name: "Content-Length", value: String(answer.count))
         headers.replaceOrAdd(name: "Connection", value: "close")
         channel.write(HTTPServerResponsePart.head(HTTPResponseHead(version: .http1_1, status: status, headers: headers)), promise: nil)
+        if !answer.isEmpty {
+            var buf = channel.allocator.buffer(capacity: answer.count)
+            buf.writeBytes(answer)
+            channel.write(HTTPServerResponsePart.body(.byteBuffer(buf)), promise: nil)
+        }
         channel.writeAndFlush(HTTPServerResponsePart.end(nil)).whenComplete { _ in channel.close(promise: nil) }
     }
 
@@ -253,9 +259,26 @@ private final class AnalyzerNIOHandler: ChannelInboundHandler, @unchecked Sendab
             if headerBytes > ServerLimits.maxHeaderBytes {
                 return reject(context.channel, status: .requestHeaderFieldsTooLarge)
             }
-            if let declared = head.headers.first(name: "Content-Length").flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }),
-               declared > ServerLimits.maxBodyBytes {
+            let declared = head.headers.first(name: "Content-Length").flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            if let declared, declared > ServerLimits.maxBodyBytes {
                 return reject(context.channel, status: .payloadTooLarge)
+            }
+            bodyLimit = ServerLimits.maxBodyBytes
+            // Who may not come in is told now, before a byte of the body is kept in memory.
+            let verb = head.method.rawValue.uppercased()
+            if let server, (verb != "GET" && verb != "HEAD") || (declared ?? 0) > 0 {
+                var ip = context.channel.remoteAddress?.ipAddress ?? ""
+                if ip.hasPrefix("::ffff:") { ip = String(ip.dropFirst(7)) }
+                var raw = "\(verb) \(head.uri) HTTP/\(head.version.major).\(head.version.minor)\r\n"
+                for h in head.headers { raw += "\(h.name): \(h.value)\r\n" }
+                let loopback = ip == "127.0.0.1" || ip == "::1" || ip.hasPrefix("127.")
+                let verdict = server.bodyGate(method: verb, target: head.uri, head: raw, peerIP: ip, loopback: loopback)
+                if let denial = verdict.denial {
+                    return reject(context.channel, status: HTTPResponseStatus(
+                        statusCode: Int(denial.status.split(separator: " ").first ?? "401") ?? 401), answer: denial.body)
+                }
+                if let declared, declared > verdict.maxBodyBytes { return reject(context.channel, status: .payloadTooLarge) }
+                bodyLimit = verdict.maxBodyBytes
             }
             currentHead = head
             body.removeAll(keepingCapacity: false)
@@ -263,7 +286,7 @@ private final class AnalyzerNIOHandler: ChannelInboundHandler, @unchecked Sendab
             guard !rejected else { return }
             if let bytes = buf.readBytes(length: buf.readableBytes) {
                 // A body that is cut off would be handled as if it were complete: refuse it instead.
-                if body.count + bytes.count > ServerLimits.maxBodyBytes {
+                if body.count + bytes.count > bodyLimit {
                     return reject(context.channel, status: .payloadTooLarge)
                 }
                 body.append(contentsOf: bytes)

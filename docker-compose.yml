@@ -4,6 +4,8 @@ services:
     # image: ghcr.io/georgemvp/roonsage:latest
     container_name: roonsage
     restart: unless-stopped
+    # A ceiling on memory, so that one bad request or a runaway job restarts this container instead of the whole NAS.
+    mem_limit: 2g
     # Host networking enables Roon Core SOOD UDP multicast discovery (port 9003) on Linux/NAS/Unraid/Proxmox.
     network_mode: host
     # For Docker bridge networking (or Docker Desktop on macOS/Windows), replace `network_mode: host` with:
@@ -11,6 +13,9 @@ services:
     #   - "5767:5767"   # AI WebApp & unified API
     #   - "5766:5766"   # Analyzer Feature API
     # and set ROONSAGE_ROON_HOST to your Roon Core IP.
+    # Do NOT combine bridge networking with ROONSAGE_TRUST_HOME_NETWORK=true: Docker then shows every caller as the
+    # bridge address (172.x.0.1), which counts as "home network", so anybody who reaches the port (a port forward too)
+    # would be let in without a token. With bridge networking, leave trust off and pair each device instead.
     environment:
       ROONSAGE_DATA_DIR: /data
       ROONSAGE_MUSIC_DIR: /music
@@ -18,7 +23,7 @@ services:
       ROONSAGE_PORT: "5767"
       ROONSAGE_ANALYZER_PORT: "5766"
       ROONSAGE_LIBRARY_MODE: roon           # roon | plex_roon
-      ROONSAGE_TRUST_HOME_NETWORK: "false"  # set "true" on trusted private LAN / tailnet
+      ROONSAGE_TRUST_HOME_NETWORK: "false"  # "true" only with network_mode: host (see above)
       ROONSAGE_AUTO_START: "true"
       TZ: Europe/Amsterdam                  # your time zone: hours and days in the listening numbers follow it
       # ROONSAGE_ROON_HOST: "192.168.1.50"

@@ -572,34 +572,63 @@ extension DatabaseManager {
     }
 
     /// Deduplicated listen log combining `listening_history`, `imported_listens`, and heard/completed `roon_play_events`.
+    /// The whole log is built once and remembered while nothing in it changes (10 callers asked for it again and again;
+    /// parsing 49k dates alone took 2 s); a period is cut from that copy.
     public func combinedListenHistory(since: Double = 0, until: Double = .greatestFiniteMagnitude, respectExclusions: Bool = true) async -> [CombinedListen] {
-        let sinceInt = (since.isFinite && since > 0 && since < 4_000_000_000_000) ? Int(since) : 0
-        let untilInt = (until.isFinite && until < 4_000_000_000_000) ? Int(until) : Int.max
+        let revision = (try? await pool.read { db -> String in
+            func stamp(_ table: String) throws -> String {
+                guard try db.tableExists(table) else { return "-" }
+                return try String.fetchOne(db, sql: "SELECT COUNT(*) || '.' || IFNULL(MAX(rowid), 0) FROM \(table)") ?? "-"
+            }
+            // A play event is updated when it ends, so its played time is part of the stamp.
+            let events = try String.fetchOne(db, sql: "SELECT COUNT(*) || '.' || IFNULL(MAX(rowid), 0) || '.' || IFNULL(SUM(played_s), 0) || '.' || IFNULL(SUM(track_id IS NOT NULL), 0) FROM roon_play_events") ?? "-"
+            return [try stamp("listening_history"), try stamp("imported_listens"), events, try stamp("tracks")].joined(separator: "|")
+        }) ?? UUID().uuidString
+        var out = await listenHistoryCache.list(revision: revision) { [self] in await buildCombinedListens() }
+        if since > 0 || until < .greatestFiniteMagnitude {
+            out = out.filter { $0.timestamp > since && $0.timestamp <= until }
+        }
+        if respectExclusions {
+            let excl = await excludedTasteSets()
+            if !excl.artists.isEmpty || !excl.tracks.isEmpty {
+                out = out.filter { item in
+                    let na = TrackIdentity.normalisedPrimaryArtist(item.artist)
+                    if excl.artists.contains(na) { return false }
+                    if let tid = item.trackID, excl.tracks.contains(tid.lowercased()) { return false }
+                    let sk = "\(na)|\(TrackIdentity.normalise(item.title))".lowercased()
+                    return !excl.tracks.contains(sk)
+                }
+            }
+        }
+        return out
+    }
+
+    /// The whole listen log, before exclusions, oldest first.
+    func buildCombinedListens() async -> [CombinedListen] {
+        let since = 0.0
+        let sinceInt = 0
+        let untilInt = Int.max
         let roon = await roonPlayEvents(since: sinceInt, until: untilInt)
             .filter { $0.outcome == .completed || $0.outcome == .heard }
         let local: [(ts: Double, artist: String, title: String)] = (try? await pool.read { db in
-            let localISO = ISO8601DateFormatter()
-            // The stored text sorts like the time itself, so SQLite can leave out what is too old.
-            let from = since > 0 && since < 4_000_000_000 ? localISO.string(from: Date(timeIntervalSince1970: since - 1)) : ""
             var rows = try Row.fetchAll(db, sql: """
-                SELECT title, artist, played_at FROM listening_history WHERE played_at >= ? ORDER BY played_at ASC
-                """, arguments: [from])
+                SELECT title, artist, played_at FROM listening_history ORDER BY played_at ASC
+                """)
             if (try? db.tableExists("imported_listens")) == true {
                 rows.append(contentsOf: try Row.fetchAll(db, sql: """
-                    SELECT title, artist, played_at FROM imported_listens WHERE played_at >= ? ORDER BY played_at ASC
-                    """, arguments: [from]))
+                    SELECT title, artist, played_at FROM imported_listens ORDER BY played_at ASC
+                    """))
             }
             return rows.compactMap { r in
                 guard let title = r["title"] as String?,
                       let playedAt = r["played_at"] as String?,
-                      let date = localISO.date(from: playedAt) else { return nil }
-                let ts = date.timeIntervalSince1970
-                guard ts > since, ts <= until else { return nil }
+                      let ts = ListenDates.seconds(playedAt) else { return nil }
+                guard ts > since else { return nil }
                 return (ts, r["artist"] as String? ?? "", title)
             }
         }) ?? []
 
-        // Resolve track IDs in one pass; for a short period only the songs in it
+        // Resolve track IDs in one pass; for a short log only the songs in it
         let keys = Set(roon.map { TrackIdentity.matchKey(artist: $0.artist, album: $0.album, title: $0.title ?? "") }
             + local.prefix(3001).map { TrackIdentity.matchKey(artist: $0.artist, album: nil, title: $0.title) })
         let idMap: [String: String] = (try? await pool.read { db in
@@ -655,18 +684,6 @@ extension DatabaseManager {
             ))
         }
         out.sort { $0.timestamp < $1.timestamp }
-        if respectExclusions {
-            let excl = await excludedTasteSets()
-            if !excl.artists.isEmpty || !excl.tracks.isEmpty {
-                out = out.filter { item in
-                    let na = TrackIdentity.normalisedPrimaryArtist(item.artist)
-                    if excl.artists.contains(na) { return false }
-                    if let tid = item.trackID, excl.tracks.contains(tid.lowercased()) { return false }
-                    let sk = "\(na)|\(TrackIdentity.normalise(item.title))".lowercased()
-                    return !excl.tracks.contains(sk)
-                }
-            }
-        }
         return out
     }
 
@@ -1473,5 +1490,84 @@ public struct ScheduleRunRecord: Sendable, Codable {
         case reasonsJSON = "reasons_json"
         case featuresJSON = "features_json"
         case durationSeconds = "duration_seconds"
+    }
+}
+
+/// Reads the fixed-format times that the listen log stores ("2027-01-01T04:52:38Z") without a formatter (44 us each
+/// with `ISO8601DateFormatter`, so 2 s for 49k listens). Anything else falls back to the formatter, so the outcome is
+/// the same for every text.
+enum ListenDates {
+    private static let formatter = ISO8601DateFormatter()
+    private static let formatterLock = NSLock()
+
+    static func seconds(_ text: String) -> Double? {
+        if let fast = fast(text) { return fast }
+        formatterLock.lock(); defer { formatterLock.unlock() }
+        return formatter.date(from: text)?.timeIntervalSince1970
+    }
+
+    static func fast(_ text: String) -> Double? {
+        var result: Double?
+        var text = text
+        text.withUTF8 { b in
+            guard b.count == 20, b[4] == 45, b[7] == 45, b[10] == 84, b[13] == 58, b[16] == 58, b[19] == 90 else { return }
+            func n(_ i: Int, _ len: Int) -> Int? {
+                var v = 0
+                for k in i..<(i + len) {
+                    let c = Int(b[k]) - 48
+                    guard (0...9).contains(c) else { return nil }
+                    v = v * 10 + c
+                }
+                return v
+            }
+            guard let y = n(0, 4), let mo = n(5, 2), let d = n(8, 2), let h = n(11, 2), let mi = n(14, 2), let sec = n(17, 2),
+                  y >= 1970, (1...12).contains(mo), h < 24, mi < 60, sec < 60 else { return }
+            let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+            let days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+            guard (1...days[mo - 1]).contains(d) else { return }
+            // Days since 1970-01-01 (civil-from-days, Howard Hinnant).
+            let yy = mo <= 2 ? y - 1 : y
+            let era = yy / 400
+            let yoe = yy - era * 400
+            let doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1
+            let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+            let day = era * 146_097 + doe - 719_468
+            result = Double(day * 86_400 + h * 3_600 + mi * 60 + sec)
+        }
+        return result
+    }
+}
+
+/// The parsed listen log, kept while its stamp is the same. Callers at the same time share one build.
+final class ListenHistoryCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var revision: String?
+    private var builtAt = Date.distantPast
+    private var value: [CombinedListen] = []
+    private var inflight: (revision: String, task: Task<[CombinedListen], Never>)?
+    /// A stamp cannot see every kind of change; never trust a copy longer than this.
+    static let maxAge: TimeInterval = 300
+
+    func list(revision: String, build: @escaping @Sendable () async -> [CombinedListen]) async -> [CombinedListen] {
+        lock.lock()
+        if self.revision == revision, Date().timeIntervalSince(builtAt) < Self.maxAge {
+            let v = value
+            lock.unlock()
+            return v
+        }
+        let task: Task<[CombinedListen], Never>
+        if let inflight, inflight.revision == revision {
+            task = inflight.task
+        } else {
+            task = Task { await build() }
+            inflight = (revision, task)
+        }
+        lock.unlock()
+        let built = await task.value
+        lock.lock()
+        self.revision = revision; builtAt = Date(); value = built
+        if inflight?.revision == revision { inflight = nil }
+        lock.unlock()
+        return built
     }
 }

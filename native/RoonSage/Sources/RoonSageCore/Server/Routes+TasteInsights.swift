@@ -149,7 +149,7 @@ extension UnifiedAPIRouter {
     /// months. Each appears once, in the first list that has it.
     func ideas(now: Date = Date()) async -> Ideas {
         let db = database
-        return await cache.value("ideas", seconds: 1800) {
+        return await cache.value("ideas", seconds: 1800, stale: 21_600) {
             let moment = Dayparts.at(now), end = now.timeIntervalSince1970
             var atMoment: [String: Int] = [:], lately: [String: Int] = [:], before: [String: Int] = [:]
             var last: [String: Double] = [:], names: [String: String] = [:]

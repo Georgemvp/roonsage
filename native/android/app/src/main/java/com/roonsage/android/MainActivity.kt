@@ -11,6 +11,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -21,6 +24,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -33,6 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -57,7 +62,39 @@ class MainActivity : AppCompatActivity() {
 
     /** True from a failed page load until the next page starts, so a finished page does not hide the error. */
     private var loadFailed = false
+    /** Added to the next load only, so the page can pair this device. The server never sees it. */
+    private var pendingPairFragment = ""
     private var mediaController: ListenableFuture<MediaController>? = null
+
+    /** The file the page asked to save, until the person has chosen where. */
+    private var pendingSave: SaveFileRequest? = null
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private val crashGuard = CrashLoopGuard()
+
+    private val saveAs = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val file = pendingSave
+        pendingSave = null
+        if (file == null || uri == null) return@registerForActivityResult
+        val ok = try {
+            contentResolver.openOutputStream(uri)?.use { it.write(file.bytes) } != null
+        } catch (_: IOException) {
+            false
+        }
+        Toast.makeText(this, if (ok) R.string.file_saved else R.string.file_not_saved, Toast.LENGTH_SHORT).show()
+    }
+
+    private val chooseFile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val uris = if (result.resultCode == RESULT_OK) {
+            val data = result.data
+            val list = data?.clipData?.let { clip -> (0 until clip.itemCount).map { clip.getItemAt(it).uri } }
+                ?: data?.data?.let { listOf(it) }
+            list?.toTypedArray()
+        } else {
+            null
+        }
+        filePathCallback?.onReceiveValue(uris)
+        filePathCallback = null
+    }
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* the lock screen controls simply stay off when refused */ }
@@ -91,6 +128,7 @@ class MainActivity : AppCompatActivity() {
 
         webView.addJavascriptInterface(RoonSageBridge(this, store, discovery, gate, bridgeHost), "RoonSageAndroid")
         webView.webViewClient = shellClient
+        webView.webChromeClient = chromeClient
 
         findViewById<Button>(R.id.btn_connect).setOnClickListener { connectFromInputs() }
         pickerCancel.setOnClickListener { hidePicker() }
@@ -128,12 +166,51 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        override fun onNothingPlaying() {
+            NowPlayingWidgetProvider.clear(applicationContext)
+            PlaybackService.clearNowPlaying()
+        }
+
+        override fun saveFile(file: SaveFileRequest): Boolean {
+            runOnUiThread {
+                pendingSave = file
+                try {
+                    saveAs.launch(file.name)
+                } catch (_: ActivityNotFoundException) {
+                    pendingSave = null
+                }
+            }
+            return true
+        }
+
         override fun openExternal(url: String) {
             runOnUiThread { openInBrowser(url) }
         }
 
         override fun changeServer() {
             runOnUiThread { showPicker() }
+        }
+    }
+
+    /** Lets the page's file inputs (settings import) open the system file picker. */
+    private val chromeClient = object : WebChromeClient() {
+        override fun onShowFileChooser(
+            view: WebView?,
+            callback: ValueCallback<Array<Uri>>?,
+            params: FileChooserParams?
+        ): Boolean {
+            if (callback == null || params == null) return false
+            // A second request while one is open: the first is answered with "nothing chosen".
+            filePathCallback?.onReceiveValue(null)
+            filePathCallback = callback
+            return try {
+                chooseFile.launch(params.createIntent())
+                true
+            } catch (_: ActivityNotFoundException) {
+                filePathCallback = null
+                callback.onReceiveValue(null)
+                false
+            }
         }
     }
 
@@ -169,6 +246,18 @@ class MainActivity : AppCompatActivity() {
             gate.onPageUrl(url)
         }
 
+        /** The WebView process died (memory pressure). Without this Android ends the whole app. */
+        override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+            gate.onPageUrl(null)
+            if (crashGuard.allowReload(System.currentTimeMillis())) {
+                recreate()
+            } else {
+                loadFailed = true
+                showError()
+            }
+            return true
+        }
+
         override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
             if (request?.isForMainFrame == true) {
                 loadFailed = true
@@ -190,6 +279,20 @@ class MainActivity : AppCompatActivity() {
         ServerUrlResolver.isAcceptableServer(ServerUrlResolver.normalizeOrigin(store.primaryOrigin))
 
     private fun connectFromInputs() {
+        // The pairing link the server shows as a QR code: save the address and open it with the ticket.
+        val link = PairLink.parse(primaryInput.text?.toString())
+        if (link != null) {
+            if (!ServerUrlResolver.isAcceptableServer(link.origin)) {
+                pickerError.setText(R.string.picker_error_cleartext)
+                pickerError.visibility = View.VISIBLE
+                return
+            }
+            saveServer(link.origin, "")
+            pendingPairFragment = "#pair=${link.ticket}"
+            hidePicker()
+            loadWithFallback()
+            return
+        }
         val primary = ServerUrlResolver.normalizeOrigin(primaryInput.text?.toString()) ?: return
         val fallback = ServerUrlResolver.normalizeOrigin(fallbackInput.text?.toString()).orEmpty()
         val fallbackOk = fallback.isEmpty() || ServerUrlResolver.isAcceptableServer(fallback)
@@ -277,7 +380,9 @@ class MainActivity : AppCompatActivity() {
                     showError()
                 } else {
                     store.activeOrigin = chosen
-                    webView.loadUrl(chosen)
+                    val fragment = pendingPairFragment
+                    pendingPairFragment = ""
+                    webView.loadUrl(if (fragment.isEmpty()) chosen else "$chosen/$fragment")
                 }
             }
         }
@@ -330,6 +435,10 @@ class MainActivity : AppCompatActivity() {
         discovery.stop()
         mediaController?.let { MediaController.releaseFuture(it) }
         mediaController = null
+        filePathCallback?.onReceiveValue(null)
+        filePathCallback = null
+        (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+        webView.destroy()
         super.onDestroy()
     }
 }

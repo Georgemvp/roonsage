@@ -38,6 +38,18 @@ The mix fit (`MixFit.swift`), the sky, the listening screen and the DJ line foll
 - **FFmpeg** (<https://ffmpeg.org>) — in the Docker image this is Ubuntu's `ffmpeg` package, which is built with GPL parts (GPL v2 or later). RoonSage starts it as a separate program and does not link it. The source is available from Ubuntu (`apt source ffmpeg`, or <https://packages.ubuntu.com/source/noble/ffmpeg>). The Mac app does not contain FFmpeg.
 - **SQLite** (<https://www.sqlite.org>) — Public Domain (embedded FTS5/snapshot database in Docker image)
 
+## Android app dependencies
+
+The Android app (`native/android`) uses these libraries, all under the Apache License 2.0 (<https://www.apache.org/licenses/LICENSE-2.0>), except where noted:
+
+- **AndroidX** core, appcompat, activity, lifecycle, webkit and security-crypto (`androidx.security:security-crypto` is a 1.1.0 alpha release; replacing it is planned)
+- **Media3** session and common (lock screen and notification controls)
+- **Guava** (Android flavor)
+- **Material Components for Android**
+- **kotlinx.coroutines**
+
+The complete license text of the Apache License 2.0 is at the address above and is also included in each library's own package.
+
 ## Data from online services
 
 Genres, metadata, biographies, lyrics context, listening trends, and weather (optional, user-enabled): [MusicBrainz](https://musicbrainz.org), [Deezer](https://www.deezer.com), [Wikipedia](https://www.wikipedia.org), [Discogs](https://www.discogs.com), [TheAudioDB](https://www.theaudiodb.com), [Genius](https://genius.com), [Last.fm](https://www.last.fm), [ListenBrainz](https://listenbrainz.org), and [Open-Meteo](https://open-meteo.com). RoonSage is an independent project. It is not made, approved or supported by these services, nor by Roon Labs or Plex. Roon is a trademark of Roon Labs, LLC.

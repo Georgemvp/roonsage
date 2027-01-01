@@ -198,6 +198,7 @@ actor HeadlessAnalyzerService {
             },
             transcodeAudio: { src, format, kbps in
                 guard let codec = AudioTranscoder.Codec(rawValue: format),
+                      case let kbps = AudioTranscoder.clampedKbps(kbps, codec: codec),
                       AudioTranscoder.shouldTranscode(sourcePath: src, requestedKbps: kbps),
                       let result = await AudioTranscoder.shared.transcoded(sourcePath: src, kbps: kbps, codec: codec) else {
                     return nil
@@ -767,7 +768,10 @@ actor HeadlessAnalyzerService {
                 if !isPausedAll && !isAnalyzing && autoStart && !musicPath.isEmpty {
                     runFullPipeline()
                 }
-                _ = try? AnalyzerBackup.runIfDue(store: storeRef, directory: backups)
+                do { try AnalyzerBackup.runIfDue(store: storeRef, directory: backups) } catch {
+                    // A full disk or a read-only folder must not fail in silence: it is the reason a later restore finds nothing.
+                    AnalyzerIssues.shared.record("backup", "weekly analyzer backup failed: \(error)")
+                }
                 refreshStats()
             }
         }

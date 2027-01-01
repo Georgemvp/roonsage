@@ -29,15 +29,29 @@ public final class LinuxHTTPServer: @unchecked Sendable {
 
     public typealias Handler = @Sendable (Request) async -> Action
 
+    /// What to do with a request once its head has arrived, before any of its body is kept in memory.
+    public enum GateResult: Sendable {
+        /// Read the body, but no more than this many bytes.
+        case proceed(maxBodyBytes: Int)
+        /// Answer this and read no more of the request.
+        case deny(status: String, contentType: String, body: Data)
+    }
+
+    /// (method, target, raw header, peer address, peer is loopback, declared Content-Length or -1).
+    public typealias Gate = @Sendable (String, String, String, String, Bool, Int) -> GateResult
+
     private let host: String
     private let port: UInt16
     private let maxBodyBytes: Int
     private let handler: Handler
+    private let gate: Gate?
     private let group: EventLoopGroup
     private let lock = NSLock()
     private var channel: (any Channel)?
 
-    public init(host: String = "0.0.0.0", port: UInt16, maxBodyBytes: Int = ServerLimits.maxBodyBytes, handler: @escaping Handler) {
+    public init(host: String = "0.0.0.0", port: UInt16, maxBodyBytes: Int = ServerLimits.maxBodyBytes,
+                gate: Gate? = nil, handler: @escaping Handler) {
+        self.gate = gate
         self.host = host
         self.port = port
         self.maxBodyBytes = maxBodyBytes
@@ -48,6 +62,7 @@ public final class LinuxHTTPServer: @unchecked Sendable {
     public func start() throws {
         let handler = self.handler
         let maxBody = self.maxBodyBytes
+        let gate = self.gate
         let openCount = OSAllocatedUnfairLock<Int>(initialState: 0)
         let bootstrap = ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.backlog, value: 256)
@@ -62,7 +77,7 @@ public final class LinuxHTTPServer: @unchecked Sendable {
                 guard admitted else { return channel.close() }
                 channel.closeFuture.whenComplete { _ in openCount.withLock { $0 -= 1 } }
                 return channel.pipeline.configureHTTPServerPipeline(withErrorHandling: true).flatMap {
-                    channel.pipeline.addHandler(NIOBridgeHandler(maxBodyBytes: maxBody, handler: handler))
+                    channel.pipeline.addHandler(NIOBridgeHandler(maxBodyBytes: maxBody, gate: gate, handler: handler))
                 }
             }
             .childChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
@@ -102,15 +117,20 @@ private final class NIOBridgeHandler: ChannelInboundHandler, @unchecked Sendable
     typealias OutboundOut = HTTPServerResponsePart
 
     private let maxBodyBytes: Int
+    private let gate: LinuxHTTPServer.Gate?
     private let handler: LinuxHTTPServer.Handler
+    /// The most that the request being read may bring (lower than `maxBodyBytes` for a caller without a credential).
+    private var bodyLimit: Int
     private var currentHead: HTTPRequestHead?
     private var body = Data()
     /// The request that is being read was refused (413/431); whatever still arrives of it is ignored.
     private var rejected = false
     private var deadline: Scheduled<Void>?
 
-    init(maxBodyBytes: Int, handler: @escaping LinuxHTTPServer.Handler) {
+    init(maxBodyBytes: Int, gate: LinuxHTTPServer.Gate?, handler: @escaping LinuxHTTPServer.Handler) {
         self.maxBodyBytes = maxBodyBytes
+        self.bodyLimit = maxBodyBytes
+        self.gate = gate
         self.handler = handler
     }
 
@@ -139,16 +159,29 @@ private final class NIOBridgeHandler: ChannelInboundHandler, @unchecked Sendable
     }
 
     /// Answers without a handler and closes: the request is refused and the rest of it is not read.
-    private func reject(_ channel: Channel, status: HTTPResponseStatus) {
+    private func reject(_ channel: Channel, status: HTTPResponseStatus, contentType: String? = nil, answer: Data = Data()) {
         rejected = true
         currentHead = nil
         body.removeAll(keepingCapacity: false)
         disarmDeadline()
         var headers = HTTPHeaders()
-        headers.replaceOrAdd(name: "Content-Length", value: "0")
+        headers.replaceOrAdd(name: "Content-Length", value: String(answer.count))
+        if let contentType { headers.replaceOrAdd(name: "Content-Type", value: contentType) }
         headers.replaceOrAdd(name: "Connection", value: "close")
         channel.write(HTTPServerResponsePart.head(HTTPResponseHead(version: .http1_1, status: status, headers: headers)), promise: nil)
+        if !answer.isEmpty {
+            var buf = channel.allocator.buffer(capacity: answer.count)
+            buf.writeBytes(answer)
+            channel.write(HTTPServerResponsePart.body(.byteBuffer(buf)), promise: nil)
+        }
         channel.writeAndFlush(HTTPServerResponsePart.end(nil)).whenComplete { _ in channel.close(promise: nil) }
+    }
+
+    /// The request line and headers as text, the form that `LibraryShareServer.authorize` reads.
+    private static func rawHeader(of head: HTTPRequestHead, method: String) -> String {
+        var raw = "\(method) \(head.uri) HTTP/\(head.version.major).\(head.version.minor)\r\n"
+        for h in head.headers { raw += "\(h.name): \(h.value)\r\n" }
+        return raw
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
@@ -162,9 +195,24 @@ private final class NIOBridgeHandler: ChannelInboundHandler, @unchecked Sendable
             if headerBytes > ServerLimits.maxHeaderBytes {
                 return reject(context.channel, status: .requestHeaderFieldsTooLarge)
             }
-            if let declared = head.headers.first(name: "Content-Length").flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }),
-               declared > maxBodyBytes {
+            let declared = head.headers.first(name: "Content-Length").flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            if let declared, declared > maxBodyBytes {
                 return reject(context.channel, status: .payloadTooLarge)
+            }
+            bodyLimit = maxBodyBytes
+            // Who may not come in is told now, before a byte of the body is kept: 256 connections that each
+            // announce 32 MB must not be able to fill the memory of a small server.
+            let method = head.method.rawValue.uppercased()
+            if let gate, (method != "GET" && method != "HEAD" && method != "OPTIONS") || (declared ?? 0) > 0 {
+                let peer = LinuxHTTPServer.peerInfo(from: context.channel.remoteAddress)
+                switch gate(method, head.uri, Self.rawHeader(of: head, method: method), peer.ip, peer.loopback, declared ?? -1) {
+                case .deny(let status, let contentType, let answer):
+                    return reject(context.channel, status: LinuxHTTPServer.statusFromString(status),
+                                  contentType: contentType, answer: answer)
+                case .proceed(let limit):
+                    if let declared, declared > limit { return reject(context.channel, status: .payloadTooLarge) }
+                    bodyLimit = min(limit, maxBodyBytes)
+                }
             }
             currentHead = head
             body.removeAll(keepingCapacity: false)
@@ -172,7 +220,7 @@ private final class NIOBridgeHandler: ChannelInboundHandler, @unchecked Sendable
             guard !rejected else { return }
             if let bytes = buf.readBytes(length: buf.readableBytes) {
                 // A body that is cut off would be handled as if it were complete: refuse it instead.
-                if body.count + bytes.count > maxBodyBytes {
+                if body.count + bytes.count > bodyLimit {
                     return reject(context.channel, status: .payloadTooLarge)
                 }
                 body.append(contentsOf: bytes)
@@ -190,8 +238,7 @@ private final class NIOBridgeHandler: ChannelInboundHandler, @unchecked Sendable
             let target = head.uri
             let path = target.split(separator: "?", maxSplits: 1).first.map(String.init) ?? target
             let hdrs = head.headers.map { ($0.name, $0.value) }
-            var rawHeader = "\(method) \(target) HTTP/\(head.version.major).\(head.version.minor)\r\n"
-            for (k, v) in hdrs { rawHeader += "\(k): \(v)\r\n" }
+            let rawHeader = Self.rawHeader(of: head, method: method)
             let req = LinuxHTTPServer.Request(
                 method: method, target: target, path: path,
                 headers: hdrs, rawHeader: rawHeader, body: capturedBody,

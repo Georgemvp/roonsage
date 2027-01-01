@@ -108,6 +108,12 @@ public struct RecommendationItemDTO: Codable, Sendable, Identifiable {
     public var status: String          // pending|accepted|rejected
     public var createdAt: String
     public var section: RecommendationSection?   // nil: from a server before 3.1.0
+    /// For albums: whether it can be played from here (it resolved to a Qobuz album). False means "suggested, but not
+    /// in your library and not on Qobuz": the page shows it as a wishlist idea, not as something to play.
+    /// Nil for artists and for a server from before this field existed.
+    public var available: Bool?
+    /// "qobuz" or "wishlist_only" for albums; nil otherwise. The page turns the code into its own words.
+    public var availability: String?
 
     public init(id: Int64, kind: RecommendationKind, artist: String, artistMbid: String? = nil,
                 album: String? = nil, releaseGroupMbid: String? = nil, year: Int? = nil,
@@ -121,6 +127,11 @@ public struct RecommendationItemDTO: Codable, Sendable, Identifiable {
         self.components = components; self.sources = sources; self.genres = genres
         self.explanation = explanation; self.status = status; self.createdAt = createdAt
         self.section = section
+        if kind == .album {
+            let playable = qobuzAlbumID?.isEmpty == false
+            self.available = playable
+            self.availability = playable ? "qobuz" : "wishlist_only"
+        }
     }
 
     /// Whether Accept can actually act on this (must resolve to a Qobuz album).

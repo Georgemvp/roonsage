@@ -1,4 +1,4 @@
-import { apiGet } from './api.js';
+import { apiGet, forgetSharedAnswers } from './api.js';
 import { t } from './i18n.js';
 
 // Tells an open tab that a newer version is on the server, and registers the offline shell.
@@ -33,6 +33,7 @@ async function check() {
   const mine = pageVersion();
   if (!mine || shown) return;
   try {
+    forgetSharedAnswers();
     const cfg = await apiGet('/api/config');
     if (cfg?.version && cfg.version !== mine) showBar();
   } catch (_) { /* no answer: the error states say so */ }

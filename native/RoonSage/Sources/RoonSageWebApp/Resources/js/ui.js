@@ -54,6 +54,8 @@ export async function busy(button, work) {
 
 export const loading = (text = t('common.loading')) => `<p class="empty"><span class="spin"></span>${esc(text)}</p>`;
 export const skeletonCards = (n = 4) => `<div class="skel-grid" aria-hidden="true">${'<div class="skel-card"><span class="skel-art"></span><span class="skel-line med"></span><span class="skel-line short"></span></div>'.repeat(n)}</div>`;
+/// The big card at the top of a screen (Taste): its height is reserved in flow.css, so the page below does not jump.
+export const skeletonHero = () => '<div class="skel-hero" aria-hidden="true"><span class="skel-line short"></span><span class="skel-line tall"></span><span class="skel-line med"></span></div>';
 export const skeletonKpis = (n = 4) => `<div class="skel-kpis" aria-hidden="true">${'<div class="skel-kpi"><span class="skel-line short"></span><span class="skel-line tall"></span></div>'.repeat(n)}</div>`;
 export const skeletonTracks = (n = 6) => `<div class="skel-tracks" aria-hidden="true">${'<div class="skel-track"><span class="skel-thumb"></span><div style="display:grid;gap:6px"><span class="skel-line med"></span><span class="skel-line short"></span></div></div>'.repeat(n)}</div>`;
 export const empty = (text) => `<p class="empty">${esc(text)}</p>`;
@@ -566,3 +568,6 @@ export function segments(el, items, value, change) {
   el.onclick = (e) => { const b = e.target.closest('button'); if (b) choose(b.dataset.v); };
   return choose;
 }
+
+/// Only looks at the address; resolving it is done by artist.js, which is loaded when it is needed.
+export const looksLikeMusicURL = (s) => /^https?:\/\/(?:[\w.-]+\.)?(spotify\.com|music\.apple\.com|tidal\.com|qobuz\.com|deezer\.com|youtube\.com|youtu\.be|music\.youtube\.com|bandcamp\.com|soundcloud\.com|musicbrainz\.org|discogs\.com|song\.link|odesli\.co|album\.link)\//i.test(String(s || '').trim());

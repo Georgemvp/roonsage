@@ -12,6 +12,10 @@ import org.json.JSONObject
 /** What the bridge asks of the app around it. All three may be called from any thread. */
 interface BridgeHost {
     fun onNowPlaying(snapshot: NowPlayingSnapshot)
+    fun onNothingPlaying()
+
+    /** Opens the system "save as" screen for the file. False when the file is refused. */
+    fun saveFile(file: SaveFileRequest): Boolean
     fun openExternal(url: String)
     fun changeServer()
 }
@@ -19,7 +23,7 @@ interface BridgeHost {
 /**
  * Exposed as `window.RoonSageAndroid` inside the WebView (the contract lives in docs/MOBILE_RELEASE.md
  * and js/native-bridge.js): haptic, syncNowPlaying, storeToken, getToken, openExternal, changeServer,
- * discoverServers, getPlatformInfo.
+ * discoverServers, getPlatformInfo, clearNowPlaying, saveFile.
  *
  * Android gives a JavaScript interface to every page and frame, so each method first asks the
  * [OriginGate]. A page that is not the RoonSage server gets empty answers and nothing happens.
@@ -60,6 +64,21 @@ class RoonSageBridge(
             ) ?: return
             host.onNowPlaying(snap)
         }
+    }
+
+    /** The page says nothing plays in the zone any more: drop the lock screen, the notification and the widget. */
+    @JavascriptInterface
+    fun clearNowPlaying() {
+        if (!gate.isTrusted()) return
+        host.onNothingPlaying()
+    }
+
+    /** A blob download does nothing in a WebView, so the page hands over the bytes. True when the save screen opened. */
+    @JavascriptInterface
+    fun saveFile(name: String?, mime: String?, base64: String?): Boolean {
+        if (!gate.isTrusted()) return false
+        val file = SaveFileRequest.of(name, mime, base64) ?: return false
+        return host.saveFile(file)
     }
 
     @JavascriptInterface
@@ -103,6 +122,8 @@ class RoonSageBridge(
         if (!gate.isTrusted()) return "{}"
         return JSONObject()
             .put("platform", "android")
+            .put("shell", "RoonSageAndroid")
+            .put("version", BuildConfig.VERSION_NAME)
             .put("sdk", Build.VERSION.SDK_INT)
             .toString()
     }

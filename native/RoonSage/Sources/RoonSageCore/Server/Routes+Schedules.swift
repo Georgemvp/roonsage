@@ -31,7 +31,7 @@ extension UnifiedAPIRouter {
                 database: database, title: d["title"] as? String, taste: taste, trackCount: count,
                 seasonal: d["seasonal"] as? String ?? "subtle", timezone: Self.timezone(d) ?? "Europe/Amsterdam"
             ) else {
-                return Self.errorResponse("500 Internal Server Error", "Failed to create Dagdeelmix")
+                return Self.errorResponse("500 Internal Server Error", ServerText.say("Aanmaken is niet gelukt.", "Could not create it."))
             }
             startRun(sched.id)
             return Self.jsonResponse(["accepted": true, "schedule": await scheduleDict(sched)], status: "202 Accepted")
@@ -68,7 +68,7 @@ extension UnifiedAPIRouter {
                 database: database, title: d["title"] as? String, weekday: wd, hour: hour, trackCount: count,
                 timezone: Self.timezone(d) ?? "Europe/Amsterdam"
             ) else {
-                return Self.errorResponse("500 Internal Server Error", "Failed to create Ontdekkingsmix")
+                return Self.errorResponse("500 Internal Server Error", ServerText.say("Aanmaken is niet gelukt.", "Could not create it."))
             }
             startRun(sched.id)
             return Self.jsonResponse(["accepted": true, "schedule": await scheduleDict(sched)], status: "202 Accepted")
@@ -83,7 +83,7 @@ extension UnifiedAPIRouter {
             guard let sched = try? await MixScheduler.createDayMix(
                 database: database, hour: hour, trackCount: d["track_count"] as? Int ?? 25, timezone: Self.timezone(d) ?? "Europe/Amsterdam"
             ) else {
-                return Self.errorResponse("500 Internal Server Error", "Failed to create Smart-AI Mixes")
+                return Self.errorResponse("500 Internal Server Error", ServerText.say("Aanmaken is niet gelukt.", "Could not create it."))
             }
             startRun(sched.id)
             return Self.jsonResponse(["accepted": true, "schedule": await scheduleDict(sched)], status: "202 Accepted")
@@ -112,7 +112,7 @@ extension UnifiedAPIRouter {
             if comps.count == 1 {
                 if method == "PATCH" {
                     guard var sched = await database.getScheduledMix(id: id) else {
-                        return Self.errorResponse("404 Not Found", "Schedule not found")
+                        return Self.errorResponse("404 Not Found", ServerText.say("Dit schema bestaat niet meer.", "This schedule no longer exists."))
                     }
                     let d = Self.parseJSONBody(body)
                     // Before anything changes: the rename below also reaches Plex and Roon.
@@ -182,7 +182,7 @@ extension UnifiedAPIRouter {
                 let sub = comps[1]
                 if method == "POST", sub == "run" {
                     guard await database.getScheduledMix(id: id) != nil else {
-                        return Self.errorResponse("404 Not Found", "Schedule not found")
+                        return Self.errorResponse("404 Not Found", ServerText.say("Dit schema bestaat niet meer.", "This schedule no longer exists."))
                     }
                     startRun(id)
                     return Self.jsonResponse(["started": true, "schedule_id": id], status: "202 Accepted")
@@ -205,7 +205,7 @@ extension UnifiedAPIRouter {
                     guard let sched = await database.getScheduledMix(id: id),
                           let pid = sched.playlistID,
                           let plex = await plexClient() else {
-                        return Self.errorResponse("400 Bad Request", "Schedule has no Plex playlist")
+                        return Self.errorResponse("400 Bad Request", ServerText.say("Dit schema heeft nog geen Plex-afspeellijst.", "This schedule has no Plex playlist yet."))
                     }
                     let latest = (await database.scheduleRuns(scheduleID: id, limit: 1)).first
                     let base = MixScheduler.baseTitle(sched.playlistTitle)
@@ -311,7 +311,7 @@ extension UnifiedAPIRouter {
     /// The tracks of the newest run: why each was chosen, how it sounds and what the listener did with it.
     private func scheduleTracks(_ id: String) async -> (String, Data, String) {
         guard let sched = await database.getScheduledMix(id: id) else {
-            return Self.errorResponse("404 Not Found", "Schedule not found")
+            return Self.errorResponse("404 Not Found", ServerText.say("Dit schema bestaat niet meer.", "This schedule no longer exists."))
         }
         let request = try? JSONDecoder().decode(SmartMixGenerator.GenerateRequest.self, from: Data(sched.requestJSON.utf8))
         guard let latest = (await database.scheduleRuns(scheduleID: id, limit: 1)).first else {

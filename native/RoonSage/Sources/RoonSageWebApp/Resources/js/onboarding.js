@@ -398,7 +398,8 @@ function wire(el, state, { inDialog = false, dialog = null, rerender }) {
 /// The first step that is not done; 3 (Ready) when all are.
 function firstStep(state) {
   const s = summarize(state);
-  if (s.tracks === 0 && !s.rb.ok) return s.rb.st === 'unreachable' ? 0 : 0;
+  // Roon that is waiting for the owner comes first, whatever the library says; a library from Plex needs no Roon.
+  if (!s.rb.ok && (s.tracks === 0 || ['awaiting_authorization', 'discovering', 'connecting'].includes(s.rb.st))) return 0;
   if (s.tracks === 0) return 1;
   return s.aiDone ? 3 : 2;
 }

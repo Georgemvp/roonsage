@@ -127,7 +127,7 @@ public final class UnifiedAPIRouter: Sendable {
             let calState = await database.loadCalibrationState()
             let analyzer = bridge.analyzerHealth?() ?? ["status": "unavailable"]
             let llm = LLMConfigStore.load()
-            let folder = RoonM3U8Exporter.playlistDirectory
+            let folder = RoonM3U8Exporter.effectiveDirectory
             let files = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
             let plexOK = await plexConnected()
             return Self.jsonResponse([
@@ -138,10 +138,11 @@ public final class UnifiedAPIRouter: Sendable {
                 "plex_connected": plexOK,
                 "library_mode": LibraryMode.current.rawValue,
                 "media_server": plexOK ? "plex" : "roon",
-                "llm_configured": llm.isConfigured,
+                "llm_configured": LLMConfigStore.isUsable(llm),
                 "roon": [
-                    "enabled": RoonM3U8Exporter.isEnabled, "folder": folder,
-                    "writable": RoonM3U8Exporter.isEnabled && FileManager.default.isWritableFile(atPath: folder),
+                    "enabled": RoonM3U8Exporter.isEnabled, "folder": CallerStanding.mayReadPrivateSettings ? folder : "",
+                    "writable": RoonM3U8Exporter.isEnabled
+                        && (FileManager.default.isWritableFile(atPath: folder) || RoonM3U8Exporter.playlistDirectory.isEmpty),
                     "playlists": files.filter { $0.hasSuffix(".m3u8") && !$0.hasPrefix(".") }.count,
                 ] as [String: Any],
                 "sonic": ["moods": numbers.moods, "tagged_tracks": numbers.moodTagged, "syncing": false] as [String: Any],
@@ -314,7 +315,7 @@ public final class UnifiedAPIRouter: Sendable {
                 "roon_zones_count": zonesCount,
                 "ai_provider": llm.provider.rawValue,
                 "ai_model": llm.effectiveModel,
-                "llm_configured": llm.isConfigured,
+                "llm_configured": LLMConfigStore.isUsable(llm),
                 "clap_ready": (analyzer["clap_ready"] as? Bool) ?? false,
                 "library_tracks": numbers.plexTracks,
                 "active_alerts": activeAlerts,
@@ -344,11 +345,11 @@ public final class UnifiedAPIRouter: Sendable {
                 for prov in LLMConfig.Provider.allCases {
                     providerKeys[prov.rawValue] = !prov.needsAPIKey || LLMConfigStore.hasAPIKey(for: prov)
                 }
-                return Self.jsonResponse([
+                let payload: [String: Any] = [
                     "version": Self.appVersion,
                     "llm_provider": llm.provider.rawValue,
                     "llm_providers": LLMConfig.Provider.allCases.map(\.rawValue),
-                    "llm_configured": llm.isConfigured,
+                    "llm_configured": LLMConfigStore.isUsable(llm),
                     "apple_intelligence_available": EditorialTranslator.isAppleIntelligenceAvailable,
                     "plex_connected": plexOK,
                     "library_mode": LibraryMode.current.rawValue,
@@ -361,6 +362,10 @@ public final class UnifiedAPIRouter: Sendable {
                     "dj_host_persona": DJHost.customPersona,
                     "playlist_language": SmartMixGenerator.playlistLanguage,
                     "roon_playlist_dir": RoonM3U8Exporter.playlistDirectory,
+                    // Used when the folder above is empty; made when the first playlist is saved.
+                    "roon_playlist_dir_default": RoonM3U8Exporter.defaultDirectory ?? "",
+                    "roon_playlist_dir_in_use": RoonM3U8Exporter.effectiveDirectory,
+                    "roon_playlist_dir_is_default": RoonM3U8Exporter.playlistDirectory.isEmpty && RoonM3U8Exporter.defaultDirectory != nil,
                     "weather_enabled": WeatherService.isEnabled,
                     "weather_lat": WeatherService.latitude,
                     "weather_lon": WeatherService.longitude,
@@ -393,7 +398,8 @@ public final class UnifiedAPIRouter: Sendable {
                     "has_soulsync_key": !(KeychainStore.load(key: "soulsync_api_key") ?? "").isEmpty,
                     "concerts_city": UserDefaults.standard.string(forKey: "concerts_city") ?? "",
                     "news_feeds_enabled": UserDefaults.standard.bool(forKey: "news_feeds_enabled"),
-                ])
+                ]
+                return Self.jsonResponse(CallerStanding.mayReadPrivateSettings ? payload : CallerStanding.redactingConfig(payload))
             }
             if method == "POST" {
                 let d = Self.parseJSONBody(body)
@@ -405,87 +411,28 @@ public final class UnifiedAPIRouter: Sendable {
                 guard soulSync.allowed else {
                     return Self.errorResponse("400 Bad Request", "Enter the SoulSync API key again to use another address.")
                 }
-                if let persona = d["dj_host_persona"] as? String {
-                    DJHost.customPersona = persona
-                    await host.clearCache()
-                }
-                if let lang = d["playlist_language"] as? String, !lang.isEmpty { SmartMixGenerator.playlistLanguage = lang }
-                if let modeRaw = d["library_mode"] as? String, let mode = LibraryMode(rawValue: modeRaw) {
-                    LibraryMode.current = mode
-                    await MainActor.run { RoonClient.shared.plexSyncEnabled = mode.usesPlex }
-                    await cache.forget("plex")
-                    await cache.forget("numbers")
-                }
+                // Everything that can be refused is checked before anything is written, so that a refused request
+                // changes nothing (the page shows one clear error, not a half-saved form).
+                var safeRoonDir: String?
                 if let dir = d["roon_playlist_dir"] as? String {
-                    guard let safeDir = URLSafety.validateUserDirectoryPath(dir) else {
-                        return Self.errorResponse("400 Bad Request", "Invalid Roon playlist directory path.")
+                    guard let safe = URLSafety.validateUserDirectoryPath(dir) else {
+                        return Self.errorResponse("400 Bad Request", ServerText.say("Ongeldig pad voor de afspeellijstmap.", "Invalid playlist folder path."))
                     }
-                    RoonM3U8Exporter.playlistDirectory = safeDir
+                    safeRoonDir = safe
                 }
-                if let we = d["weather_enabled"] as? Bool { UserDefaults.standard.set(we, forKey: "weather_enabled") }
-                if let lat = d["weather_lat"] as? Double { UserDefaults.standard.set(lat, forKey: "weather_lat") }
-                if let lon = d["weather_lon"] as? Double { UserDefaults.standard.set(lon, forKey: "weather_lon") }
-                if let lb = d["listenbrainz_user"] as? String { UserDefaults.standard.set(lb, forKey: "listenbrainz_user") }
-                if let hf = d["holiday_filter_enabled"] as? Bool { HolidayFilter.isEnabled = hf }
-                if let hs = d["holiday_start_mmdd"] as? String { HolidayFilter.startMMDD = hs }
-                if let he = d["holiday_end_mmdd"] as? String { HolidayFilter.endMMDD = he }
+                var safeSoulSyncURL: String?
                 if let ssURL = d["soulsync_url"] as? String {
                     let trimmedURL = ssURL.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmedURL.isEmpty, URLSafety.validateOutboundURL(trimmedURL, allowPrivateLAN: true) == nil {
-                        return Self.errorResponse("400 Bad Request", "Invalid SoulSync URL.")
+                        return Self.errorResponse("400 Bad Request", ServerText.say("Ongeldig SoulSync-adres.", "Invalid SoulSync URL."))
                     }
-                    UserDefaults.standard.set(trimmedURL, forKey: "soulsync_url")
+                    safeSoulSyncURL = trimmedURL
                 }
-                if let origin = soulSync.origin { SoulSyncKeyBinding.origin = origin }
-                if let ssKey = d["soulsync_api_key"] as? String {
-                    let trimmed = ssKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty { KeychainStore.save(key: "soulsync_api_key", value: trimmed) }
-                }
-                if let city = d["concerts_city"] as? String {
-                    UserDefaults.standard.set(city.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "concerts_city")
-                }
-                if let newsOn = d["news_feeds_enabled"] as? Bool {
-                    UserDefaults.standard.set(newsOn, forKey: "news_feeds_enabled")
-                    await cache.forget("music_news_v1")
-                }
-
                 var enrich = EnrichmentConfig.load()
                 var enrichChanged = false
-                if let mStr = d["enrichment_mode"] as? String, let m = EnrichmentConfig.Mode(rawValue: mStr) {
-                    enrich.mode = m; enrichChanged = true
-                }
-                if let sStr = d["enrichment_scope"] as? String, let s = EnrichmentConfig.Scope(rawValue: sStr) {
-                    enrich.scope = s; enrichChanged = true
-                }
-                if let ttl = d["enrichment_ttl_days"] as? Int, ttl >= 0 {
-                    enrich.ttlDays = ttl; enrichChanged = true
-                }
-                if let w = d["enrichment_wikipedia"] as? Bool { enrich.wikipediaEnabled = w; enrichChanged = true }
-                if let mb = d["enrichment_musicbrainz"] as? Bool { enrich.musicBrainzEnabled = mb; enrichChanged = true }
-                if let dc = d["enrichment_discogs"] as? Bool { enrich.discogsEnabled = dc; enrichChanged = true }
-                if let lf = d["enrichment_lastfm"] as? Bool { enrich.lastfmEnabled = lf; enrichChanged = true }
-                if let dz = d["enrichment_deezer"] as? Bool { enrich.deezerEnabled = dz; enrichChanged = true }
-                if let adb = d["enrichment_audiodb"] as? Bool { enrich.audioDBEnabled = adb; enrichChanged = true }
-                if let gn = d["enrichment_genius"] as? Bool { enrich.geniusEnabled = gn; enrichChanged = true }
-                if let tok = d["discogs_token"] as? String {
-                    let trimmed = tok.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty { KeychainStore.save(key: "discogs_token", value: trimmed); enrichChanged = true }
-                }
-                if let key = d["lastfm_api_key"] as? String {
-                    let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty { KeychainStore.save(key: "lastfm_api_key", value: trimmed); enrichChanged = true }
-                }
-                if let key = d["audiodb_api_key"] as? String {
-                    let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty { KeychainStore.save(key: "audiodb_api_key", value: trimmed); enrichChanged = true }
-                }
-                if let tok = d["genius_token"] as? String {
-                    let trimmed = tok.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty { KeychainStore.save(key: "genius_token", value: trimmed); enrichChanged = true }
-                }
                 if let rawStorage = d["enrichment_storage_path"] as? String {
                     guard let trimmed = URLSafety.validateUserDirectoryPath(rawStorage) else {
-                        return Self.errorResponse("400 Bad Request", "Invalid enrichment storage path.")
+                        return Self.errorResponse("400 Bad Request", ServerText.say("Ongeldig pad voor de verrijkingsopslag.", "Invalid enrichment storage path."))
                     }
                     if trimmed != enrich.storagePath {
                         do {
@@ -503,6 +450,65 @@ public final class UnifiedAPIRouter: Sendable {
                         enrichChanged = true
                     }
                 }
+                // A secret that cannot be stored (full disk, read-only folder) is said out loud at the end, not "ok".
+                var secretNotStored = false
+                func saveSecret(_ key: String, _ raw: Any?) -> Bool {
+                    guard let raw = raw as? String else { return false }
+                    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { return false }
+                    if !KeychainStore.save(key: key, value: trimmed) { secretNotStored = true }
+                    return true
+                }
+                if let persona = d["dj_host_persona"] as? String {
+                    DJHost.customPersona = persona
+                    await host.clearCache()
+                }
+                if let lang = d["playlist_language"] as? String, !lang.isEmpty { SmartMixGenerator.playlistLanguage = lang }
+                if let modeRaw = d["library_mode"] as? String, let mode = LibraryMode(rawValue: modeRaw) {
+                    LibraryMode.current = mode
+                    await MainActor.run { RoonClient.shared.plexSyncEnabled = mode.usesPlex }
+                    await cache.forget("plex")
+                    await cache.forget("numbers")
+                }
+                if let safeDir = safeRoonDir { RoonM3U8Exporter.playlistDirectory = safeDir }
+                if let we = d["weather_enabled"] as? Bool { UserDefaults.standard.set(we, forKey: "weather_enabled") }
+                if let lat = d["weather_lat"] as? Double { UserDefaults.standard.set(lat, forKey: "weather_lat") }
+                if let lon = d["weather_lon"] as? Double { UserDefaults.standard.set(lon, forKey: "weather_lon") }
+                if let lb = d["listenbrainz_user"] as? String { UserDefaults.standard.set(lb, forKey: "listenbrainz_user") }
+                if let hf = d["holiday_filter_enabled"] as? Bool { HolidayFilter.isEnabled = hf }
+                if let hs = d["holiday_start_mmdd"] as? String { HolidayFilter.startMMDD = hs }
+                if let he = d["holiday_end_mmdd"] as? String { HolidayFilter.endMMDD = he }
+                if let trimmedURL = safeSoulSyncURL { UserDefaults.standard.set(trimmedURL, forKey: "soulsync_url") }
+                if let origin = soulSync.origin { SoulSyncKeyBinding.origin = origin }
+                _ = saveSecret("soulsync_api_key", d["soulsync_api_key"])
+                if let city = d["concerts_city"] as? String {
+                    UserDefaults.standard.set(city.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "concerts_city")
+                }
+                if let newsOn = d["news_feeds_enabled"] as? Bool {
+                    UserDefaults.standard.set(newsOn, forKey: "news_feeds_enabled")
+                    await cache.forget("music_news_v1")
+                }
+
+                if let mStr = d["enrichment_mode"] as? String, let m = EnrichmentConfig.Mode(rawValue: mStr) {
+                    enrich.mode = m; enrichChanged = true
+                }
+                if let sStr = d["enrichment_scope"] as? String, let s = EnrichmentConfig.Scope(rawValue: sStr) {
+                    enrich.scope = s; enrichChanged = true
+                }
+                if let ttl = d["enrichment_ttl_days"] as? Int, ttl >= 0 {
+                    enrich.ttlDays = ttl; enrichChanged = true
+                }
+                if let w = d["enrichment_wikipedia"] as? Bool { enrich.wikipediaEnabled = w; enrichChanged = true }
+                if let mb = d["enrichment_musicbrainz"] as? Bool { enrich.musicBrainzEnabled = mb; enrichChanged = true }
+                if let dc = d["enrichment_discogs"] as? Bool { enrich.discogsEnabled = dc; enrichChanged = true }
+                if let lf = d["enrichment_lastfm"] as? Bool { enrich.lastfmEnabled = lf; enrichChanged = true }
+                if let dz = d["enrichment_deezer"] as? Bool { enrich.deezerEnabled = dz; enrichChanged = true }
+                if let adb = d["enrichment_audiodb"] as? Bool { enrich.audioDBEnabled = adb; enrichChanged = true }
+                if let gn = d["enrichment_genius"] as? Bool { enrich.geniusEnabled = gn; enrichChanged = true }
+                if saveSecret("discogs_token", d["discogs_token"]) { enrichChanged = true }
+                if saveSecret("lastfm_api_key", d["lastfm_api_key"]) { enrichChanged = true }
+                if saveSecret("audiodb_api_key", d["audiodb_api_key"]) { enrichChanged = true }
+                if saveSecret("genius_token", d["genius_token"]) { enrichChanged = true }
                 if enrichChanged {
                     EnrichmentConfig.save(enrich)
                     await host.clearCache()
@@ -512,11 +518,16 @@ public final class UnifiedAPIRouter: Sendable {
                 }
 
                 if let llm = ai.llm { LLMConfigStore.save(llm) }
-                for (provider, key) in ai.keys { LLMConfigStore.saveAPIKey(key, for: provider) }
+                for (provider, key) in ai.keys where !LLMConfigStore.saveAPIKey(key, for: provider) { secretNotStored = true }
                 if let origins = ai.origins { LLMKeyBinding.origins = origins }
                 if let features = ai.features {
                     LLMConfigStore.saveFeatureSettings(features)
                     await host.clearCache()
+                }
+                if secretNotStored {
+                    return Self.errorResponse("500 Internal Server Error", ServerText.say(
+                        "De sleutel kon niet worden opgeslagen: de map met instellingen is niet beschrijfbaar of de schijf is vol. De andere instellingen zijn wel opgeslagen.",
+                        "The key could not be saved: the settings folder is not writable or the disk is full. The other settings were saved."))
                 }
                 return Self.jsonResponse(["ok": true])
             }

@@ -1,4 +1,8 @@
+import AudioAnalysis
 import Foundation
+#if canImport(os)
+import os
+#endif
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -46,7 +50,36 @@ public enum TrustedNetwork {
     /// with an optional `%scope` and optional brackets) is on the user's own network.
     public static func isTrusted(_ ip: String) -> Bool {
         guard enabled else { return false }
-        return isHomeOrTailnet(ip, localIPv6Prefixes: localIPv6Prefixes())
+        let trusted = isHomeOrTailnet(ip, localIPv6Prefixes: localIPv6Prefixes())
+        if trusted, isDockerBridgeAddress(ip) { warnAboutBridgeOnce() }
+        return trusted
+    }
+
+    /// 172.16.0.0/12, where Docker's bridge network puts the gateway that every caller appears to come from.
+    static func isDockerBridgeAddress(_ raw: String) -> Bool {
+        let parts = raw.split(separator: ".").compactMap { Int($0) }
+        return parts.count == 4 && parts[0] == 172 && (16...31).contains(parts[1])
+    }
+
+    /// Whether this process runs in a container (the file Docker puts in every one).
+    static var runsInContainer: Bool { FileManager.default.fileExists(atPath: "/.dockerenv") }
+
+    private static let bridgeWarned = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+    /// Said once, with no address in it: a caller from Docker's bridge range was let in without a token because trust is
+    /// on. With bridge networking that can be anybody who reaches the port (a port forward too).
+    static func warnAboutBridgeOnce() {
+        guard runsInContainer, !bridgeWarned.withLock({ let was = $0; $0 = true; return was }) else { return }
+        Log.warning("Trust home network is on and a caller from the Docker bridge range (172.16.0.0/12) was let in without a token. "
+                    + "With bridge networking every caller looks like that. Use network_mode: host, or turn trust off and pair each device.",
+                    category: .network)
+    }
+
+    /// At start: trust inside a container is only safe with host networking, and the server cannot see which one it has.
+    public static func warnIfTrustInContainer() {
+        guard enabled, runsInContainer else { return }
+        Log.warning("Trust home network is on inside a container. This is only safe with network_mode: host; with bridge networking "
+                    + "(ports:) every caller looks like the private bridge address and is let in without a token.", category: .network)
     }
 
     /// The pure decision, with the machine's own /64 prefixes passed in (testable).

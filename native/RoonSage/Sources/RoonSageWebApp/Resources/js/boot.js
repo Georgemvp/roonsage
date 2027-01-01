@@ -11,4 +11,11 @@ try {
   if (meta) meta.content = s === 'auto' ? 'light dark' : (dark ? 'dark' : 'light');
   const tc = document.querySelector('meta[name="theme-color"]');
   if (tc && BAR_COLORS[t]) tc.content = BAR_COLORS[t];
+  // The texts of the language in use are needed before anything can be drawn: start fetching them at once.
+  const saved = localStorage.getItem('roonsage_ui_lang');
+  const lang = saved === 'en' || saved === 'nl' ? saved : ((navigator.language || '').toLowerCase().startsWith('nl') ? 'nl' : 'en');
+  const pre = document.createElement('link');
+  pre.rel = 'modulepreload';
+  pre.href = `/js/lang/${lang}.js`;
+  document.head.append(pre);
 } catch (_) {}

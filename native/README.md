@@ -8,34 +8,18 @@ The actively-developed RoonSage: a single unified macOS app (`RoonSage Analyzer.
 |------|------------|
 | `RoonSage/` | Unified SPM package. Targets: **RoonSageCore** (Roon client, optional Plex, `LibraryMode`, sync, GRDB v52–v58, Taste v2, scheduler, `LibraryShareServer` + `UnifiedAPIRouter`), **RoonSageUI** (shared SwiftUI views + EN/NL localization), **RoonSageWebApp** (bundled zero-build EN/NL ES6 webapp, `RoonSageAnalyzerApp`-only), **RoonSageMCP** (Claude Desktop stdio bridge), **AudioAnalysis** (lightweight DSP/identity, no Core ML models), **CLAPEngine** (CLAP Core ML models + single-pass decoder, Analyzer-only), **AnalyzerCore** (WAL `FeatureStore`, orchestration, HTTP v2 server, `AnalyzerDiagnostics`, calibration), and the executables (`RoonSageAnalyzerApp`, `roonsage-analyzer`, `roonsage-mcp`). |
 | `RoonProtocol/` | Dependency-free Roon transport protocol codec (MOO/SOOD) + `protocol-check`. |
-| `iosapp/` | Legacy standalone iOS/iPadOS client (xcodegen — `project.yml` is the source of truth). The bundled webapp at `:5767` works directly on iPhone and iPad as a PWA. |
+| `iosapp/` | The iPhone and iPad app (xcodegen — `project.yml` is the source of truth): a native version and a web version that wraps the page at `:5767`. Released as `ios-vX.Y.Z`. |
+| `android/` | The Android app (Kotlin, Gradle): a thin shell around the page at `:5767`, with lock screen controls and a widget. Released as `android-vX.Y.Z`; see [`android/README.md`](android/README.md). |
 | `assets/` | App icons + generators (`make-icon.swift`, `make-analyzer-icon.swift`, `make-launch-logo.swift`, `make-icns.sh`). |
 | `scripts/` | Release build (`build-analyzer-release.sh`), local deploy (`deploy-analyzer-local.sh`), migration/cutover scripts, and model setup. |
 | `docs/`, `SIGNING.md` | Native docs. Architecture: [`../docs/UNIFIED_ARCHITECTURE.md`](../docs/UNIFIED_ARCHITECTURE.md) and [`../docs/NATIVE_APP_AUDIT.md`](../docs/NATIVE_APP_AUDIT.md). |
 
 ## Common commands
 
-```bash
-# Tests (run from each package dir)
-cd RoonSage      && ROONSAGE_CLAP_CPU_ONLY=1 swift test
-cd RoonProtocol  && swift test
-
-# Release-build sanity (CI is stricter than debug — run before tagging)
-cd RoonSage && swift build -c release -Xswiftc -strict-concurrency=complete
-
-# Localization & full local CI verification
-./scripts/check-localization.sh --strict
-./scripts/check-local.sh HEAD --no-report
-
-# Lint (config at repo root)
-swiftlint lint --config ../.swiftlint.yml
-
-# Package the Analyzer / Unified Server app + DMG
-./scripts/build-analyzer-release.sh <version>
-```
+All commands (tests, release-build check, localization, lint, packaging) are in [`../docs/COMMANDS.md`](../docs/COMMANDS.md). They are not copied here, so that they cannot drift.
 
 ## Releases
 
 Primary release track: **`analyzer-vX.Y.Z`** → triggers `Release Analyzer App` and publishes `RoonSage-Analyzer-<version>.dmg` + CLI zip.
-Legacy/retired tracks: **`vX.Y.Z`** (standalone macOS desktop client, retired after `v1.10.301` and removed in v3.4.0) and **`ios-vX.Y.Z`** (legacy standalone iOS client, latest `ios-v1.8.0`).
+Retired track: **`vX.Y.Z`** (standalone macOS desktop client, retired after `v1.10.301` and removed in v3.4.0). Other tracks: **`ios-vX.Y.Z`** is not legacy: it is the current iPhone and iPad app, and **`android-vX.Y.Z`** is the Android app. Each platform has its own version and its own section in `CHANGELOG.md`.
 Versions are stamped into Info.plist from the tag at build time.

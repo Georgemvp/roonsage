@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">RoonSage</string>
     <string name="picker_title">Connect to RoonSage</string>
-    <string name="picker_subtitle">Pick a RoonSage server on your Wi-Fi or enter its LAN / Tailscale address.</string>
+    <string name="picker_subtitle">Pick a RoonSage server on your Wi-Fi, or type its address. You can also paste the pairing link from the server screen or log.</string>
     <string name="picker_scanning">Searching local network…</string>
     <string name="picker_primary_hint">http://192.168.1.10:5767</string>
     <string name="picker_fallback_hint">Optional Tailscale / HTTPS fallback URL</string>
@@ -14,4 +14,6 @@
     <string name="error_retry">Retry</string>
     <string name="error_change_server">Change server</string>
     <string name="control_failed">RoonSage could not reach the server</string>
+    <string name="file_saved">Saved</string>
+    <string name="file_not_saved">Could not save the file</string>
 </resources>

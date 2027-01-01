@@ -12,7 +12,7 @@ object NowPlayingParser {
         data class Song(val snapshot: NowPlayingSnapshot) : Result()
 
         /** The server answered and the zone has no song (stopped, or gone). */
-        object Nothing : Result()
+        object Empty : Result()
 
         /** The answer could not be read: keep what is shown. */
         object Unreadable : Result()
@@ -34,9 +34,9 @@ object NowPlayingParser {
                     isPlaying = state == "playing",
                     ratingKey = zone.optString("rating_key").let { if (it == "null") "" else it }
                 )
-                return if (snap == null || state == "stopped") Result.Nothing else Result.Song(snap)
+                return if (snap == null || state == "stopped") Result.Empty else Result.Song(snap)
             }
-            Result.Nothing
+            Result.Empty
         } catch (_: Exception) {
             Result.Unreadable
         }
@@ -69,7 +69,7 @@ class FollowPolicy {
 
     fun onResult(result: NowPlayingParser.Result): Action = when (result) {
         is NowPlayingParser.Result.Song -> { empty = 0; failures = 0; Action.Show(result.snapshot) }
-        NowPlayingParser.Result.Nothing -> {
+        NowPlayingParser.Result.Empty -> {
             failures = 0
             empty += 1
             if (empty >= CLEAR_AFTER) Action.Clear else Action.Keep

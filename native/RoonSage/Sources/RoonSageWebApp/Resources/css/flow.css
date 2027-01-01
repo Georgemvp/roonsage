@@ -1,0 +1,72 @@
+/* First run, pairing and the small motions that tie the screens together.
+   Motion uses the tokens of base.css (--dur-1..3, --ease-out) and only moves transform and opacity. */
+
+/* ---- Pairing ---- */
+dialog.pair { max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior: contain; }
+dialog.pair[open] { padding: 22px; }
+dialog.pair h2 { font-size: clamp(20px, 6vw, 24px); }
+.pair-wait { display: grid; gap: 10px; justify-items: center; text-align: center; padding: 14px 10px; border-radius: var(--r-m, 16px); background: var(--kaart-2); border: 1px solid var(--lijn); }
+.pair-code-label { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--tekst-2); }
+.pair-code { font-size: clamp(38px, 15vw, 60px); line-height: 1; letter-spacing: .14em; padding-left: .14em; font-weight: 700; color: var(--tekst); font-variant-numeric: tabular-nums; user-select: all; }
+.pair-code-chip { display: inline-block; padding: 1px 8px; border-radius: 99px; background: var(--acc-zacht); color: var(--tekst); font-weight: 700; letter-spacing: .1em; font-size: 13px; }
+.pair-state { font-size: 13px; color: var(--tekst-2); }
+.pair-wait .btn { justify-self: stretch; }
+/* A phone with a small screen: the title and the button come first, the picture goes. */
+@media (max-height: 700px) { dialog.pair img { display: none; } dialog.pair[open] { gap: 10px; } }
+
+/* ---- First-run wizard ---- */
+.onb-one { font-size: 15px; line-height: 1.45; }
+.onb-folder { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+.onb-folder .field { margin: 0; }
+.onb-adv { border: 1px solid var(--lijn); border-radius: var(--r-s); padding: 8px 12px; background: var(--kaart-2); }
+.onb-adv summary { cursor: pointer; font-size: 13.5px; color: var(--tekst-2); min-height: 32px; display: flex; align-items: center; }
+.onb-adv[open] summary { margin-bottom: 8px; }
+.onb-provs { display: grid; gap: 8px; }
+.onb-prov { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--lijn); border-radius: var(--r-s); background: var(--kaart-2); cursor: pointer; min-height: 44px; }
+.onb-prov:has(input:checked) { border-color: var(--acc); background: var(--acc-zacht); }
+.onb-prov small { display: block; color: var(--tekst-2); }
+.onb-actions { flex-wrap: wrap; }
+.onb-test-msg.bad { color: var(--stuk); }
+@media (max-width: 420px) { .onb-stepper { grid-template-columns: repeat(2, minmax(0, 1fr)); } .onb-folder { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---- Motion (off under reduced motion, by base.css and by the query below) ---- */
+@media (prefers-reduced-motion: no-preference) {
+  /* A step of the wizard and of the progress card comes in softly, once. */
+  .onb-step { animation: flow-in var(--dur-3) var(--ease-out) both; }
+  /* The waiting code appears with a small pop so the eye goes there. */
+  .pair-wait:not([hidden]) { animation: flow-in var(--dur-3) var(--ease-out) both; }
+  /* Screen changes: a short cross-fade, the chrome stays still. */
+  ::view-transition-old(rs-main) { animation: 120ms var(--ease) both rs-fade-out; }
+  ::view-transition-new(rs-main) { animation: 200ms var(--ease-out) 40ms both rs-fade-in; }
+}
+@keyframes flow-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes rs-fade-out { to { opacity: 0; } }
+@keyframes rs-fade-in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: .01ms !important; }
+}
+
+/* ---- Skeletons that keep the room of the real thing, so a slow answer does not push the page around ---- */
+.skel-hero { border-radius: var(--r-l); border: 1px solid var(--lijn); background: var(--kaart); padding: 22px; display: grid; gap: 14px; align-content: start; min-height: 544px; }
+#s-week { min-height: 198px; }
+#s-week[hidden] { display: none; }
+@media (min-width: 821px) { .skel-hero { min-height: 290px; } #s-week { min-height: 116px; } }
+.taste-story.pending { min-height: 92px; align-content: center; }
+#a-list .skel-grid { grid-template-columns: minmax(0, 1fr); }
+#a-list .skel-card { min-height: 234px; }
+.skel-week { border-radius: var(--r-l); border: 1px solid var(--lijn); background: var(--kaart); padding: 22px; display: grid; gap: 14px; align-content: start; min-height: 515px; }
+@media (min-width: 821px) { #a-list .skel-card { min-height: 202px; } .skel-week { min-height: 511px; } }
+.discover-toolbar.loading { visibility: hidden; }
+#a-now { min-height: 44px; }
+@media (min-width: 821px) { #a-now { min-height: 22px; } }
+
+/* The finished mix unfolds from the place where the progress card was. */
+@media (prefers-reduced-motion: no-preference) {
+  .mix-stage.unfold { transform-origin: 50% 0; animation: flow-unfold var(--dur-3) var(--ease-out) both; }
+  /* A step that is done ticks off with a check that pops in. */
+  .mix-steps li.done::before { transition: background var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease); }
+  .mix-steps li.done::after { animation: flow-tick var(--dur-2) var(--ease-spring) both; }
+}
+.mix-steps li.done::after { content: ''; position: absolute; left: 6px; top: 5px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg) scale(1); transform-origin: 50% 70%; }
+@keyframes flow-unfold { from { opacity: 0; transform: translateY(-14px) scaleY(.94); } to { opacity: 1; transform: none; } }
+@keyframes flow-tick { from { transform: rotate(45deg) scale(0); } to { transform: rotate(45deg) scale(1); } }

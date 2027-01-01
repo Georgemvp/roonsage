@@ -2,9 +2,11 @@ import { apiGet, apiPost, apiDelete } from './api.js';
 import { t, lang } from './i18n.js';
 import { play, playAlbum, canPlay } from './roon.js';
 import { promptAndRun } from './mixes.js';
-import { searchSound, searchTheme } from './search.js';
-import { openEnrichment } from './enrichment.js';
-import { $, esc, num, toast, failed, busy, loading, cover, openSheet, closeSheet, when } from './ui.js';
+// Search and the enrichment screen are only loaded when somebody opens them from here.
+const searchSound = (q) => import('./search.js').then(m => m.searchSound(q));
+const searchTheme = (q) => import('./search.js').then(m => m.searchTheme(q));
+const openEnrichment = (item) => import('./enrichment.js').then(m => m.openEnrichment(item));
+import { $, esc, num, toast, failed, busy, loading, cover, openSheet, closeSheet, when, looksLikeMusicURL } from './ui.js';
 
 // MARK: Rich Artist Modal ("Jij & deze artiest")
 
@@ -179,7 +181,7 @@ export async function openArtistModal(name) {
 
 // MARK: Universal Music Link Resolver
 
-export const looksLikeMusicURL = (s) => /^https?:\/\/(?:[\w.-]+\.)?(spotify\.com|music\.apple\.com|tidal\.com|qobuz\.com|deezer\.com|youtube\.com|youtu\.be|music\.youtube\.com|bandcamp\.com|soundcloud\.com|musicbrainz\.org|discogs\.com|song\.link|odesli\.co|album\.link)\//i.test(String(s || '').trim());
+export { looksLikeMusicURL } from './ui.js';
 
 export async function resolveAndShowLink(url) {
   const d = openSheet(`<h3>${esc(t('link.title'))}</h3>${loading(t('link.checking'))}`);

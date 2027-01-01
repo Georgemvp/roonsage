@@ -38,6 +38,15 @@ public actor RequestLimiter {
     /// Covers: a page with a few mixes on it shows a hundred of them at once.
     public static let coverBudget = Budget(rate: 40, capacity: 400)
 
+    /// GET routes that call the AI and cache per name: a random name is a new paid call, so even a caller on this
+    /// Mac gets a limit (ten a minute is far more than a person browsing artists makes).
+    public static let aiBudget = Budget(rate: 1.0 / 6.0, capacity: 10)
+
+    static func isAIPath(_ path: String) -> Bool {
+        ["/api/artist/story", "/api/taste/story", "/api/year-in-review/story", "/api/dj/host",
+         "/api/lyrics/translate"].contains { path.hasPrefix($0) }
+    }
+
     /// Which budget a path falls under. `/health` and `/events` are exempt:
     /// discovery must work before pairing, and the event stream is one long-lived
     /// connection rather than a stream of requests.
@@ -52,6 +61,7 @@ public actor RequestLimiter {
             return heavyBudget
         }
         if path.hasPrefix("/api/art/") { return coverBudget }
+        if isAIPath(path) { return aiBudget }
         return defaultBudget
     }
 
@@ -63,6 +73,7 @@ public actor RequestLimiter {
         switch budget.rate {
         case heavyBudget.rate: return "heavy"
         case coverBudget.rate: return "covers"
+        case aiBudget.rate: return "ai"
         default: return "default"
         }
     }

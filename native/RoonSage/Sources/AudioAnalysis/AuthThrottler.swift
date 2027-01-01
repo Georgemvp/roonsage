@@ -105,3 +105,15 @@ public enum ServerLimits {
     /// Open connections at the same time (open event streams count). More are closed at once.
     public static let maxConnections = 256
 }
+
+
+/// The bitrates that a client may ask for when it has music transcoded (`format=aac|opus&bitrate=`). One rule for the
+/// Mac server, the Linux servers and the transcoder, so that the value in the cache key is already a sensible one.
+public enum TranscodeLimits {
+    /// Inside the range, and in steps of 16: the apps ask for 64, 96, 128, 192, 256 or 320, and a script that tries
+    /// every number can make at most 18 files per track and codec instead of hundreds.
+    public static func clampedKbps(_ kbps: Int, opus: Bool) -> Int {
+        let inRange = opus ? min(320, max(32, kbps)) : min(320, max(48, kbps))
+        return min(320, max(opus ? 32 : 48, (inRange + 8) / 16 * 16))
+    }
+}

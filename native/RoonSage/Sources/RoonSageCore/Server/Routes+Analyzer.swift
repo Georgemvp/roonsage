@@ -16,6 +16,8 @@ extension UnifiedAPIRouter {
                 "token_preview": "••••\(suffix)",
                 "name": d.name,
                 "ip": d.ip,
+                "code": d.code,
+                "via": d.via,
                 "first_seen": Self.isoTimestamp(d.firstSeen),
                 "last_seen": Self.isoTimestamp(d.lastSeen),
             ]

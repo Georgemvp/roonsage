@@ -2,8 +2,8 @@ import { apiGet, apiPost } from './api.js';
 import { t } from './i18n.js';
 import { THEMES, applyTheme, isLiteMode, setLiteMode } from './theme.js';
 import { play, canPlay, zoneName, zoneList, chooseZone, control } from './roon.js';
-import { looksLikeMusicURL, resolveAndShowLink } from './artist.js';
-import { $, $$, esc, failed, toast, wireDialogDismiss, closeDialog } from './ui.js';
+import { $, $$, esc, failed, toast, wireDialogDismiss, closeDialog, looksLikeMusicURL } from './ui.js';
+const resolveAndShowLink = (url) => import('./artist.js').then(m => m.resolveAndShowLink(url));
 
 let dialog, input, listEl, rows = [], activeIdx = 0, searchTimer, turn = 0;
 let handlers = { onCreateMix: () => {}, onSonicSearch: () => {}, onNavigate: () => {}, onWhatsNew: () => {}, onBugReport: () => {}, onSetupAssistant: () => {} };

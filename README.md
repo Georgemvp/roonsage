@@ -59,6 +59,10 @@ Search by sound needs a model that you export once. That and all variables are i
 
 The page on the server itself always opens. Another device needs a code the first time: set `ROONSAGE_SHARE_TOKEN` in `docker-compose.yml` and enter it on the page.
 
+### On your phone: the apps
+
+Open `http://<address>:5767` in the browser of the phone, or use the RoonSage app for iPhone and iPad or for Android. The app is a thin shell around the same page and adds the lock screen controls, a widget and a server picker. It needs your own RoonSage server: on the first start it looks for one on your Wi-Fi. A server in Docker is not found by itself, so type its address once (the container log prints it). To pair, open the pairing link that the server shows and prints, or paste it into the server field of the app. What the apps send where is in [docs/PRIVACY.md](docs/PRIVACY.md).
+
 ### After that, in Settings
 
 - Choose an **AI provider** if you want mixes.
@@ -184,6 +188,9 @@ Your music, the analysis, your history and what RoonSage learned about you are s
 - **To ListenBrainz and Last.fm:** what you play, if you connect them.
 - **To LRCLIB:** artist, title and album of songs that have no lyrics in their file. This runs in the background for your whole library.
 - **To Open-Meteo:** your location, only if you enter one for the weather.
+- **To song.link:** only when you paste a music link into "resolve link". The link goes to api.song.link to find the same song elsewhere.
+- **To Cover Art Archive:** the MusicBrainz id of an album, to fetch a cover that your files do not have.
+- **To news sites:** Discover can read the public feeds of Pitchfork, NME, Stereogum and Resident Advisor. This is off until you turn it on.
 - **To GitHub:** a daily check for updates by the Mac app.
 
 On a new installation, every device needs your approval before it gets in. You can also choose to trust your whole home network. The page uses plain HTTP, so don't open its ports to the internet. More in [SECURITY.md](SECURITY.md).

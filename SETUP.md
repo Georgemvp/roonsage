@@ -76,6 +76,10 @@ FLAC, ALAC, M4A, AAC, MP3, WAV and AIFF are read. Other formats are skipped.
 
 ---
 
+## The phone apps
+
+The page works in the browser of a phone. The RoonSage apps for iPhone, iPad and Android add lock screen controls and a widget. On the first start the app looks for your server on the Wi-Fi. A server in Docker is not found by itself: type `http://<address>:5767` once. To pair a phone, scan the code under **Devices** with the camera and open the link in the app, or paste the pairing link into the server field of the app. What the apps send where: [docs/PRIVACY.md](docs/PRIVACY.md).
+
 ## Choose an AI provider
 
 You need one for mixes, scheduled mixes and album suggestions. Set it on the page under **Settings → AI & Costs**, or in the app under **Settings → Integrations**.

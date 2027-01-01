@@ -42,6 +42,15 @@ targets:
         # changed DHCP address of the serving Mac no longer breaks the connection.
         NSBonjourServices:
           - _roonsage._tcp
+        # Plain http to a server on the home network or a Tailscale name (http://name.ts.net:5767). iOS lets
+        # local addresses through but treats ts.net as an ordinary domain; the shell itself only ever opens
+        # private addresses over http (WebShellPolicy.isAcceptableServer).
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
         UIApplicationSupportsIndirectInputEvents: YES
         # Live Activity (lock screen / Dynamic Island now-playing).
         NSSupportsLiveActivities: YES

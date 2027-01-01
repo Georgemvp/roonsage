@@ -85,7 +85,10 @@ struct RoonSageWebShellView: View {
                 )
             }
         }
-        .sheet(isPresented: $showPicker) {
+        .sheet(isPresented: $showPicker, onDismiss: {
+            // A pasted pairing link for the server that is already open: load it again with the ticket.
+            if !PairHandoff.fragment.isEmpty { reloadToken += 1 }
+        }) {
             ServerPickerSheet(
                 primaryURL: $serverURLString,
                 fallbackURL: $fallbackURLString,
@@ -207,6 +210,17 @@ private struct ServerPickerSheet: View {
     }
 
     private func connect() {
+        if let link = WebShellPolicy.pairLink(draftPrimary) {
+            guard WebShellPolicy.isAcceptableServer(link.server) else {
+                refused = true
+                return
+            }
+            PairHandoff.fragment = link.ticket
+            primaryURL = link.server.absoluteString
+            fallbackURL = ""
+            dismiss()
+            return
+        }
         let primary = WebShellPolicy.normalizeServer(draftPrimary)
         let trimmedFallback = draftFallback.trimmingCharacters(in: .whitespacesAndNewlines)
         let fallback = WebShellPolicy.normalizeServer(trimmedFallback)
@@ -336,6 +350,19 @@ private final class BonjourServerFinder: ObservableObject {
     }
 }
 
+/// A pairing link pasted into the picker: the ticket goes to the page after `#`, once, on the next load.
+@MainActor
+private enum PairHandoff {
+    static var fragment = ""
+
+    /// The address to load: the server itself, or with the pending ticket.
+    static func take(_ url: URL) -> URL {
+        guard !fragment.isEmpty else { return url }
+        defer { fragment = "" }
+        return URL(string: url.absoluteString + "/#pair=" + fragment) ?? url
+    }
+}
+
 private struct RoonSageWebView: UIViewRepresentable {
     let initialURL: URL
     let fallbackURL: URL?
@@ -374,7 +401,7 @@ private struct RoonSageWebView: UIViewRepresentable {
         coordinator.webView = webView
         coordinator.lastLoadedURL = initialURL
         coordinator.lastReloadToken = reloadToken
-        webView.load(URLRequest(url: initialURL))
+        webView.load(URLRequest(url: PairHandoff.take(initialURL)))
         return webView
     }
 
@@ -386,11 +413,11 @@ private struct RoonSageWebView: UIViewRepresentable {
             coordinator.configure(primary: initialURL, fallback: fallbackURL)
             coordinator.lastLoadedURL = initialURL
             coordinator.lastReloadToken = reloadToken
-            uiView.load(URLRequest(url: initialURL))
+            uiView.load(URLRequest(url: PairHandoff.take(initialURL)))
         } else if coordinator.lastReloadToken != reloadToken {
             coordinator.lastReloadToken = reloadToken
             coordinator.configure(primary: initialURL, fallback: fallbackURL)
-            uiView.load(URLRequest(url: initialURL))
+            uiView.load(URLRequest(url: PairHandoff.take(initialURL)))
         }
     }
 
@@ -459,6 +486,12 @@ private struct RoonSageWebView: UIViewRepresentable {
             decisionHandler(.allow)
         }
 
+        /// iOS ends the page process in the background to free memory; the view then stays white until it is loaded again.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            guard let target = webView.url ?? primary else { return }
+            webView.load(URLRequest(url: target))
+        }
+
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
             onLoaded()
         }
@@ -475,6 +508,8 @@ private struct RoonSageWebView: UIViewRepresentable {
             let ns = error as NSError
             // A navigation that was cancelled on purpose (a link sent to Safari) is not a failure.
             if ns.domain == NSURLErrorDomain, ns.code == NSURLErrorCancelled { return }
+            // "Frame load interrupted": the server sent a file (a download) instead of a page. The server is fine.
+            if ns.domain == "WebKitErrorDomain", ns.code == 102 { return }
             if !triedFallback, let fallback, webView.url == nil || WebShellPolicy.sameOrigin(webView.url, primary) {
                 triedFallback = true
                 webView.load(URLRequest(url: fallback))
@@ -514,6 +549,24 @@ private struct RoonSageWebView: UIViewRepresentable {
                 SharedNowPlaying.save(snap)
                 WidgetCenter.shared.reloadTimelines(ofKind: "ZoneControl")
 
+            case "clearNowPlaying":
+                // Nothing plays in the zone any more: the widget must not keep the last song.
+                SharedNowPlaying.save(nil)
+                WidgetCenter.shared.reloadTimelines(ofKind: "ZoneControl")
+
+            case "getPlatformInfo":
+                if let reqId {
+                    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+                    let info = ["platform": "ios", "shell": "RoonSageiOS", "version": version]
+                    resolve(reqId: reqId, jsLiteral: WebShellPolicy.jsonLiteral([info]) + "[0]")
+                }
+
+            case "saveFile":
+                let name = (body["name"] as? String) ?? ""
+                let data = (body["data"] as? String) ?? ""
+                let saved = presentSaveSheet(name: name, base64: data)
+                if let reqId { resolve(reqId: reqId, jsLiteral: saved ? "true" : "false") }
+
             case "storeToken":
                 // The page sends the token whenever it accepts or saves one, and "" when it drops it.
                 let token = (body["token"] as? String) ?? ""
@@ -548,6 +601,30 @@ private struct RoonSageWebView: UIViewRepresentable {
             default:
                 break
             }
+        }
+
+        /// A file the page wants saved (CSV, calendar file, picture, bug report): the share sheet offers Files, AirDrop, Mail.
+        private func presentSaveSheet(name: String, base64: String) -> Bool {
+            guard base64.count <= 12 * 1024 * 1024, let bytes = Data(base64Encoded: base64), !bytes.isEmpty,
+                  bytes.count <= 8 * 1024 * 1024, let webView else { return false }
+            let safe = name.split(whereSeparator: { "/\\:*?\"<>|".contains($0) || $0.isNewline }).last.map(String.init) ?? ""
+            let fileName = String(safe.drop(while: { $0 == "." }).prefix(100))
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let file = dir.appendingPathComponent(fileName.isEmpty ? "roonsage-file" : fileName)
+            do {
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try bytes.write(to: file)
+            } catch { return false }
+            guard let scene = webView.window?.windowScene,
+                  let top = scene.windows.first(where: \.isKeyWindow)?.rootViewController else { return false }
+            var presenter = top
+            while let next = presenter.presentedViewController { presenter = next }
+            let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+            sheet.popoverPresentationController?.sourceView = webView
+            sheet.popoverPresentationController?.sourceRect = CGRect(x: webView.bounds.midX, y: webView.bounds.midY, width: 1, height: 1)
+            sheet.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: dir) }
+            presenter.present(sheet, animated: true)
+            return true
         }
 
         private func resolve(reqId: String, jsLiteral: String) {

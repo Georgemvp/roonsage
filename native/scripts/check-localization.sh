@@ -131,5 +131,26 @@ for lang in nl en; do
     fi
 done
 
+# The Android app: every string in values/ must exist in values-nl/ and the other way round, or a Dutch phone
+# shows English (or nothing) for it. Same failure as above, in the Android resource format.
+ANDROID_RES="$ROOT/native/android/app/src/main/res"
+if [[ -f "$ANDROID_RES/values/strings.xml" && -f "$ANDROID_RES/values-nl/strings.xml" ]]; then
+    android_diff=$(python3 -I - "$ANDROID_RES" <<'PYEOF'
+import re, sys
+res = sys.argv[1]
+def names(path):
+    return set(re.findall(r'<string\s+name="([^"]+)"', open(path, encoding="utf-8").read()))
+en, nl = names(res + "/values/strings.xml"), names(res + "/values-nl/strings.xml")
+for n in sorted(en - nl): print("missing in values-nl: " + n)
+for n in sorted(nl - en): print("missing in values: " + n)
+PYEOF
+)
+    if [[ -n "$android_diff" ]]; then
+        echo "── Android strings out of sync (values vs values-nl):"
+        printf '%s\n' "$android_diff" | sed 's/^/     /'
+        status=1
+    fi
+fi
+
 if [[ "${1:-}" == "--strict" ]]; then exit $status; fi
 exit 0

@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">RoonSage</string>
     <string name="picker_title">Verbind met RoonSage</string>
-    <string name="picker_subtitle">Kies een RoonSage-server op je wifi of vul het LAN- / Tailscale-adres in.</string>
+    <string name="picker_subtitle">Kies een RoonSage-server op je wifi, of typ het adres. Je kunt ook de koppelingslink van het serverscherm of de log plakken.</string>
     <string name="picker_scanning">Zoeken op lokaal netwerk…</string>
     <string name="picker_primary_hint">http://192.168.1.10:5767</string>
     <string name="picker_fallback_hint">Optionele Tailscale / HTTPS fallback-URL</string>
@@ -14,4 +14,6 @@
     <string name="error_retry">Opnieuw proberen</string>
     <string name="error_change_server">Andere server</string>
     <string name="control_failed">RoonSage kon de server niet bereiken</string>
+    <string name="file_saved">Opgeslagen</string>
+    <string name="file_not_saved">Bestand opslaan mislukt</string>
 </resources>

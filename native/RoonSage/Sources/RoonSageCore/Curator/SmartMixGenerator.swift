@@ -300,6 +300,9 @@ public enum SmartMixGenerator {
         }
     }
 
+    /// How long a skipped track stays out of new mixes.
+    static let skipMemoryDays = 3.0
+
     private static func build(
         request: GenerateRequest, database: DatabaseManager, tasteModel: TasteModelV2,
         discoveryEngine: DiscoveryCornerEngine, runLog: RunLogStore, llmConfig: LLMConfig,
@@ -315,6 +318,10 @@ public enum SmartMixGenerator {
         let saveHistory = (request.saveToHistory ?? true) && !isTest
         let prompt = (request.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
+        // Nothing to choose from at all is not the listener's filters: say so, with what to do. Checked before anything
+        // is started, so an empty library never costs an AI call.
+        if ((try? await database.trackCount()) ?? 0) == 0 { throw MixError.emptyLibrary }
+
         // 1. Load library, genres, moods, bans, enrichment & listen history concurrently
         emit("progress", ["step": "fetching", "message": isDutch ? "Bibliotheek laden..." : "Loading library..."])
         async let allRowsTask = database.unifiedTrackRows()
@@ -322,10 +329,65 @@ public enum SmartMixGenerator {
         async let genresByIDTask = database.trackGenresMap()
         async let moodsByIDTask = database.plexMoodsByTrackID()
         async let lbBonusesRawTask = database.listenBrainzRecBonuses()
-        async let knowTask = database.mixKnowledge()
+        let knowTask = Task { await database.mixKnowledge() }
+        let matrixTask = Task { await database.embeddingsMatrix() }
         async let listensTask = database.combinedListenHistory()
+        // Moment, season & weather context
+        let tz = TimeZone.current
+        let resolvedMoment: (weekday: Int?, daypart: String?)
+        if request.momentAuto == true {
+            let c = Dayparts.coming(now: started, timeZone: tz)
+            resolvedMoment = (c.weekday, c.daypart)
+        } else {
+            resolvedMoment = (request.momentWeekday, request.momentDaypart)
+        }
+        var momentLabel: String? = {
+            if let wd = resolvedMoment.weekday, let dp = resolvedMoment.daypart {
+                return isDutch ? Dayparts.labelNL(weekday: wd, daypart: dp) : Dayparts.labelEN(weekday: wd, daypart: dp)
+            }
+            return nil
+        }()
+        let targetDate = resolvedMoment.weekday.map { Dayparts.nextDate(matchingWeekday: $0, from: started, timeZone: tz) } ?? started
+        let targetDay = DutchSeasons.DayDate(from: targetDate, timeZone: tz)
+        let seasonalMode = request.seasonal == "auto" ? "subtle" : (request.seasonal ?? "subtle")
+        let seasonText = DutchSeasons.context(for: targetDay, mode: seasonalMode)
+        let daypartText = Dayparts.context(weekday: resolvedMoment.weekday, daypart: resolvedMoment.daypart)
+        // The weather does not depend on the library: ask for it now, while the library loads.
+        let weatherLabel = momentLabel
+        let weatherTask = Task { () -> (text: String, rainy: Bool) in
+            guard request.useWeather ?? true, WeatherService.isEnabled else { return ("", false) }
+            if let dp = resolvedMoment.daypart, let def = Dayparts.definitions[dp] {
+                let w = await WeatherService.shared.forMoment(
+                    day: targetDay, startHour: def.startHour, endHour: def.endHour, label: weatherLabel ?? dp)
+                return (w.promptLine, false)
+            }
+            let now = await WeatherService.shared.forNow()
+            return (now.promptLine, (now.summary?.rainMm ?? 0) >= 1)
+        }
+        // So does the question about the request: it needs the prompt, the moment and the weather, plus two
+        // small lists. It runs next to the library load instead of after it.
+        let briefTask = Task { () -> (reply: LLMClient.CompletionWithUsage?, error: String?, moods: [String], genres: [String], context: String) in
+            let weatherText = await weatherTask.value.text
+            let context = [prompt, daypartText, weatherText, seasonText].filter { !$0.isEmpty }.joined(separator: "\n")
+            let plexMoodNames = await database.allMoodNames().map(\.mood)
+            let moodNames = plexMoodNames.isEmpty ? Self.clapMoodNames : plexMoodNames
+            let genreNames = await database.topGenres(limit: 80).map(\.genre)
+            guard let askAI, request.discovery != true, !context.isEmpty else { return (nil, nil, moodNames, genreNames, context) }
+            let themeNames = await knowTask.value.themeNames
+            do {
+                let reply = try await askAI(MixBrief.systemPrompt(moods: moodNames, genres: genreNames, themes: themeNames), "Request: \(context)", 1500)
+                return (reply, nil, moodNames, genreNames, context)
+            } catch {
+                return (nil, error.localizedDescription, moodNames, genreNames, context)
+            }
+        }
+
         let allRows = await allRowsTask
         let playable = MixSelection.playable(allRows)
+        guard !playable.isEmpty else {
+            weatherTask.cancel(); matrixTask.cancel(); briefTask.cancel()
+            throw MixError.emptyLibrary
+        }
         // A listen, vote or recommendation may sit on another row of the same recording.
         var playableByMatch: [String: String] = [:]
         for t in playable { if let mk = t.matchKey, playableByMatch[mk] == nil { playableByMatch[mk] = t.id } }
@@ -353,62 +415,29 @@ public enum SmartMixGenerator {
             lbBonuses[canonical(id)] = max(bonus, lbBonuses[canonical(id)] ?? 0)
         }
 
-        // Moment, season & weather context
-        let tz = TimeZone.current
-        let resolvedMoment: (weekday: Int?, daypart: String?)
-        if request.momentAuto == true {
-            let c = Dayparts.coming(now: started, timeZone: tz)
-            resolvedMoment = (c.weekday, c.daypart)
-        } else {
-            resolvedMoment = (request.momentWeekday, request.momentDaypart)
-        }
-        var momentLabel: String? = {
-            if let wd = resolvedMoment.weekday, let dp = resolvedMoment.daypart {
-                return isDutch ? Dayparts.labelNL(weekday: wd, daypart: dp) : Dayparts.labelEN(weekday: wd, daypart: dp)
-            }
-            return nil
-        }()
-        let targetDate = resolvedMoment.weekday.map { Dayparts.nextDate(matchingWeekday: $0, from: started, timeZone: tz) } ?? started
-        let targetDay = DutchSeasons.DayDate(from: targetDate, timeZone: tz)
-        let seasonalMode = request.seasonal == "auto" ? "subtle" : (request.seasonal ?? "subtle")
-        let seasonText = DutchSeasons.context(for: targetDay, mode: seasonalMode)
-        let daypartText = Dayparts.context(weekday: resolvedMoment.weekday, daypart: resolvedMoment.daypart)
-        var weatherText = ""
-        var rainy = false
-        if request.useWeather ?? true, WeatherService.isEnabled {
-            if let dp = resolvedMoment.daypart, let def = Dayparts.definitions[dp] {
-                weatherText = await WeatherService.shared.forMoment(
-                    day: targetDay, startHour: def.startHour, endHour: def.endHour,
-                    label: momentLabel ?? dp
-                ).promptLine
-            } else {
-                let now = await WeatherService.shared.forNow()
-                weatherText = now.promptLine
-                rainy = (now.summary?.rainMm ?? 0) >= 1
-            }
-        }
+        let weather = await weatherTask.value
+        let weatherText = weather.text
+        let rainy = weather.rainy
         let arc = Self.resolveArc(request.energyArc, daypart: resolvedMoment.daypart)
         trace.stage("context", ["daypart": resolvedMoment.daypart ?? "none", "arc": arc, "season": seasonalMode])
 
         // 2. What does the request ask for? One short question; without an answer the plain text still steers.
-        let context = [prompt, daypartText, weatherText, seasonText].filter { !$0.isEmpty }.joined(separator: "\n")
+        // It was started together with the library load; here its answer is collected.
         var brief = MixBrief()
-        let know = await knowTask
+        let know = await knowTask.value
         let themeNames = know.themeNames
-        if let askAI, request.discovery != true, !context.isEmpty {
+        let briefAnswer = await briefTask.value
+        let context = briefAnswer.context
+        if askAI != nil, request.discovery != true, !briefAnswer.context.isEmpty {
             emit("progress", ["step": "fetching", "message": isDutch ? "Je wens begrijpen..." : "Understanding your request..."])
-            let plexMoodNames = await database.allMoodNames().map(\.mood)
-            let moodNames = plexMoodNames.isEmpty ? Self.clapMoodNames : plexMoodNames
-            let genreNames = await database.topGenres(limit: 80).map(\.genre)
-            do {
-                let reply = try await askAI(MixBrief.systemPrompt(moods: moodNames, genres: genreNames, themes: themeNames), "Request: \(context)", 1500)
+            if let reply = briefAnswer.reply {
                 trace.spent(reply, config: llmConfig)
-                brief = MixBrief.parse(reply.text, moods: moodNames, genres: genreNames, themes: themeNames)
-            } catch {
-                trace.stage("brief", ["error": error.localizedDescription])
+                brief = MixBrief.parse(reply.text, moods: briefAnswer.moods, genres: briefAnswer.genres, themes: themeNames)
+            } else if let error = briefAnswer.error {
+                trace.stage("brief", ["error": error])
             }
         }
-        let matrix = await database.embeddingsMatrix()
+        let matrix = await matrixTask.value
         trace.stage("brief", ["sound": brief.sound, "moods": brief.moods,
                               "artists_named": brief.artists.count, "genres": brief.genres, "themes": brief.themes])
 
@@ -454,7 +483,8 @@ public enum SmartMixGenerator {
         let activeHour = resolvedMoment.daypart.flatMap { Dayparts.definitions[$0]?.startHour }
         let daypartScores = TasteModelV2.daypartLift(
             listens: listens, hour: activeHour ?? Calendar.current.component(.hour, from: started),
-            now: started.timeIntervalSince1970, canonical: canonical)
+            now: started.timeIntervalSince1970, canonical: canonical,
+            weekend: Calendar.current.isDateInWeekend(targetDate))
         let recentRefs = runLog.recentTracks(hours: isScheduled ? VarietyEngine.memoryDays * 24 : VarietyEngine.freshHours)
         let skipSongs = VarietyEngine.songsToSkip(
             pool: pool, recent: recentRefs, scheduleID: request.scheduleID,
@@ -467,15 +497,28 @@ public enum SmartMixGenerator {
         let recentlyHeardSongs = Set(recentListens.map { VarietyEngine.songKey(artist: $0.artist, title: $0.title) })
         let fresh = pool.filter {
             keepSet.contains($0.id) || $0.id == seedID
-                || (!recentlyHeard.contains($0.id) && !recentlyHeardSongs.contains(VarietyEngine.songKey(artist: $0.artist, title: $0.title)))
+                || (!recentlyHeard.contains($0.id) && !recentlyHeardSongs.contains(TrackFacts.shared.songKey($0)))
         }
         if fresh.count >= wantCount * 8 { pool = fresh }
+        // Skipped in the last three days: out of a new mix, again only while enough others remain.
+        if !artistsAreFilter {
+            let skipped = await database.recentlySkipped(days: Self.skipMemoryDays, now: started)
+            if !skipped.ids.isEmpty || !skipped.matchKeys.isEmpty {
+                let skippedIDs = Set(skipped.ids.map(canonical))
+                let unskipped = pool.filter {
+                    keepSet.contains($0.id) || $0.id == seedID
+                        || (!skippedIDs.contains($0.id) && !($0.matchKey.map(skipped.matchKeys.contains) ?? false))
+                }
+                trace.stage("skips", ["recently_skipped": pool.count - unskipped.count])
+                if unskipped.count >= wantCount * 8 { pool = unskipped }
+            }
+        }
         if isScheduled, !artistsAreFilter {
             let cooldownArtists = VarietyEngine.recentArtists(from: recentRefs, withinHours: 24)
             if !cooldownArtists.isEmpty {
                 let cooled = pool.filter {
                     keepSet.contains($0.id) || $0.id == seedID
-                        || cooldownArtists.isDisjoint(with: TrackIdentity.creditedArtists($0.artist))
+                        || cooldownArtists.isDisjoint(with: TrackFacts.shared.credited($0))
                 }
                 if cooled.count >= wantCount * 8 { pool = cooled }
             }

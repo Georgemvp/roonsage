@@ -22,7 +22,7 @@ export function initSchedules() {
       </div>
       <p id="a-now" class="muted"></p>
     </div>
-    <div id="a-week"></div>
+    <div id="a-week"><div class="skel-week" aria-hidden="true"><span class="skel-line short"></span><span class="skel-line med"></span></div></div>
     <div id="a-list" style="display:grid;gap:14px">${skeletonCards(3)}</div>
     <p id="a-cost" class="muted mono" style="font-size:12px"></p>`;
   $('#a-new-btn').onclick = openCreateSheet;

@@ -4,6 +4,17 @@ import Foundation
 /// Port of `mediasage-roon/backend/roon_export.py`.
 public enum RoonM3U8Exporter {
 
+    /// What kind of machine this is, so that the default folder can be decided (and tested) per platform.
+    enum EnvironmentKind {
+        static var isLinux: Bool {
+            #if os(Linux)
+            true
+            #else
+            false
+            #endif
+        }
+    }
+
     public struct TrackItem: Sendable {
         public let filePath: String
         public let artist: String
@@ -27,7 +38,40 @@ public enum RoonM3U8Exporter {
         set { UserDefaults.standard.set(newValue, forKey: "roon_playlist_dir") }
     }
 
-    public static var isEnabled: Bool { !playlistDirectory.isEmpty }
+    /// Name of the folder that RoonSage makes for its playlists when the user has not chosen one.
+    public static let defaultFolderName = "RoonSage Playlists"
+
+    /// Where playlists go when no folder is set, or nil when there is no safe place:
+    /// - on a Mac, a "RoonSage Playlists" folder inside the music folder, when that folder exists and can be written to
+    ///   (Roon watches the music folder, so the playlists show up by themselves; nothing else in it is touched);
+    /// - in Docker, the `/playlists` folder, when it exists and can be written to.
+    /// The folder itself is made when the first playlist is saved (`writePlaylist`). An unplugged music drive gives
+    /// nil, so that a path on the wrong disk is never created.
+    static func defaultDirectory(musicFolder: String, dockerPlaylists: String = "/playlists",
+                                        isLinux: Bool = EnvironmentKind.isLinux,
+                                        fileManager fm: FileManager = .default) -> String? {
+        func usable(_ path: String) -> Bool {
+            var isDir: ObjCBool = false
+            return fm.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue && fm.isWritableFile(atPath: path)
+        }
+        if isLinux { return usable(dockerPlaylists) ? dockerPlaylists : nil }
+        let music = musicFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard music.hasPrefix("/"), usable(music) else { return nil }
+        return (music as NSString).appendingPathComponent(defaultFolderName)
+    }
+
+    /// The default for this machine, from the music folder that is set.
+    public static var defaultDirectory: String? {
+        defaultDirectory(musicFolder: UserDefaults.standard.string(forKey: "music_path") ?? "")
+    }
+
+    /// The folder that is used: the one the user chose, else the default.
+    public static var effectiveDirectory: String {
+        let chosen = playlistDirectory
+        return chosen.isEmpty ? (defaultDirectory ?? "") : chosen
+    }
+
+    public static var isEnabled: Bool { !effectiveDirectory.isEmpty }
 
     public static func safeFilename(_ name: String) -> String {
         let unsafe = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)
@@ -74,7 +118,7 @@ public enum RoonM3U8Exporter {
 
     @discardableResult
     public static func writePlaylist(name: String, tracks: [TrackItem], folder: String? = nil) -> WriteResult {
-        let targetDir = (folder ?? playlistDirectory).trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetDir = (folder ?? effectiveDirectory).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !targetDir.isEmpty else {
             return WriteResult(written: false, path: nil, tracks: 0, error: "roon_playlist_dir is not set")
         }
@@ -107,7 +151,7 @@ public enum RoonM3U8Exporter {
 
     @discardableResult
     public static func renamePlaylist(old: String, new: String, folder: String? = nil) -> Bool {
-        let dir = (folder ?? playlistDirectory).trimmingCharacters(in: .whitespacesAndNewlines)
+        let dir = (folder ?? effectiveDirectory).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !dir.isEmpty else { return false }
         let dirURL = URL(fileURLWithPath: dir, isDirectory: true)
         let src = dirURL.appendingPathComponent("\(safeFilename(old)).m3u8")
@@ -126,7 +170,7 @@ public enum RoonM3U8Exporter {
 
     @discardableResult
     public static func deletePlaylist(name: String, folder: String? = nil) -> Bool {
-        let dir = (folder ?? playlistDirectory).trimmingCharacters(in: .whitespacesAndNewlines)
+        let dir = (folder ?? effectiveDirectory).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !dir.isEmpty else { return false }
         let target = URL(fileURLWithPath: dir, isDirectory: true)
             .appendingPathComponent("\(safeFilename(name)).m3u8")

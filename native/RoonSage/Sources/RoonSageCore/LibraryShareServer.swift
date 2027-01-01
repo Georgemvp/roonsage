@@ -887,29 +887,58 @@ public final class LibraryShareServer: @unchecked Sendable {
         self.unifiedRouter = UnifiedAPIRouter(database: database, bridge: bridge)
     }
 
+    // MARK: Listening
+
+    private static let problemLock = NSLock()
+    nonisolated(unsafe) private static var _listenProblem: String?
+
+    /// Why the server does not listen right now, in plain words, or nil while it does. The app shows it; without
+    /// it a port that another process still holds looks like a running server that nobody can reach.
+    public static var listenProblem: String? {
+        get { problemLock.withLock { _listenProblem } }
+        set { problemLock.withLock { _listenProblem = newValue } }
+    }
+
+    private let stateLock = NSLock()
+    private var stopped = false
+    private var retries = 0
+
+    /// Seconds before the next attempt after `retries` failures: 5, 10, 20, 40, then every minute.
+    static func retryDelay(afterFailures n: Int) -> TimeInterval { min(60, 5 * pow(2, Double(max(0, n - 1)))) }
+
+    /// A listener that fails is logged, made visible through `listenProblem` and tried again, so that a port which
+    /// the previous process still held at a restart does not leave a server that is "on" but unreachable.
+    private func listenFailed(_ detail: String) {
+        let (giveUp, attempt) = stateLock.withLock { () -> (Bool, Int) in retries += 1; return (stopped, retries) }
+        guard !giveUp else { return }
+        let delay = Self.retryDelay(afterFailures: attempt)
+        Self.listenProblem = ServerText.say(
+            "RoonSage kan niet luisteren op poort \(port). Draait er al een andere RoonSage? Nieuwe poging over \(Int(delay)) seconden.",
+            "RoonSage cannot listen on port \(port). Is another RoonSage running? Trying again in \(Int(delay)) seconds.")
+        Log.error("share-server: cannot listen on port \(port) (\(detail)); attempt \(attempt), retrying in \(Int(delay)) s", category: .network)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, !self.stateLock.withLock({ self.stopped }) else { return }
+            self.begin()
+        }
+    }
+
+    private func listenSucceeded() {
+        stateLock.withLock { retries = 0 }
+        if Self.listenProblem != nil { Log.info("share-server: listening on port \(port) again", category: .network) }
+        Self.listenProblem = nil
+    }
+
+    /// One attempt to open the port; a failure goes to `listenFailed` (which tries again).
+    private func begin() {
+        do { try openListener() } catch { listenFailed("\(error)") }
+    }
+
     public func start() throws {
         _ = Self.currentToken()   // warm the token cache before any request
-        #if canImport(Network)
-        let params = NWParameters.tcp
-        params.allowLocalEndpointReuse = true
-        let listener = try NWListener(using: params, on: NWEndpoint.Port(rawValue: port)!)
-        // Advertise on the LAN so clients auto-discover us at our current IP even
-        // after a DHCP address change (see BonjourDiscovery). Named after the
-        // device so a user with several servers can tell them apart.
-        if advertise { listener.service = NWListener.Service(name: Self.thisDeviceName, type: Self.bonjourType) }
-        listener.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
-        listener.start(queue: serverQueue)
-        self.listener = listener
-        #elseif os(Linux)
-        let server = LinuxHTTPServer(port: port) { [weak self] req in
-            guard let self else {
-                return .response(status: "503 Service Unavailable", contentType: "text/plain", headers: [:], body: Data(), headOnly: req.method == "HEAD")
-            }
-            return await self.handleLinuxRequest(req)
-        }
-        try server.start()
-        self.linuxServer = server
-        #endif
+        stateLock.withLock { stopped = false; retries = 0 }
+        TrustedNetwork.warnIfTrustInContainer()
+        begin()
 
         #if canImport(Darwin)
         // Optional secondary non-blocking alias listener (e.g. :5765 at cutover from Docker MediaSage).
@@ -927,7 +956,53 @@ public final class LibraryShareServer: @unchecked Sendable {
         #endif
     }
 
+    private func openListener() throws {
+        #if canImport(Network)
+        let params = NWParameters.tcp
+        params.allowLocalEndpointReuse = true
+        let listener = try NWListener(using: params, on: NWEndpoint.Port(rawValue: port)!)
+        // Advertise on the LAN so clients auto-discover us at our current IP even
+        // after a DHCP address change (see BonjourDiscovery). Named after the
+        // device so a user with several servers can tell them apart.
+        if advertise { listener.service = NWListener.Service(name: Self.thisDeviceName, type: Self.bonjourType) }
+        listener.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
+            switch state {
+            case .ready: self?.listenSucceeded()
+            case .failed(let error):
+                listener?.cancel()
+                self?.listenFailed("\(error)")
+            default: break
+            }
+        }
+        listener.start(queue: serverQueue)
+        self.listener = listener
+        #elseif os(Linux)
+        let gate: LinuxHTTPServer.Gate = { method, target, header, peerIP, loopback, declared in
+            let path = target.split(separator: "?", maxSplits: 1).first.map(String.init) ?? target
+            switch LibraryShareServer.bodyGate(method: method, path: path, header: header, loopback: loopback,
+                                               peerIP: peerIP, declaredLength: declared) {
+            case .deny(let status, let body, let ctype): return .deny(status: status, contentType: ctype, body: body)
+            case .allow(let maxBytes): return .proceed(maxBodyBytes: maxBytes)
+            }
+        }
+        let server = LinuxHTTPServer(port: port, gate: gate) { [weak self] req in
+            guard let self else {
+                return .response(status: "503 Service Unavailable", contentType: "text/plain", headers: [:], body: Data(), headOnly: req.method == "HEAD")
+            }
+            return await self.handleLinuxRequest(req)
+        }
+        do { try server.start() } catch {
+            server.stop()   // frees the event loop threads of the failed attempt
+            throw error
+        }
+        self.linuxServer = server
+        listenSucceeded()
+        #endif
+    }
+
     public func stop() {
+        stateLock.withLock { stopped = true }
         #if canImport(Network)
         listener?.cancel()
         listener = nil
@@ -1201,7 +1276,8 @@ public final class LibraryShareServer: @unchecked Sendable {
             }
             let qParams = UnifiedAPIRouter.queryParams(from: req.target)
             let format = qParams["format"]?.lowercased()
-            let bitrate = Int(qParams["bitrate"] ?? "") ?? (format == "opus" ? 128 : 192)
+            let bitrate = TranscodeLimits.clampedKbps(Int(qParams["bitrate"] ?? "") ?? (format == "opus" ? 128 : 192),
+                                                      opus: format == "opus")
             guard let sourcePath = await unifiedRouter.audioPath(rawID: rawID) else {
                 return .response(status: "404 Not Found", contentType: "application/json", headers: [:], body: Data("{\"detail\":\"Audio file not found\"}".utf8), headOnly: headOnly)
             }
@@ -1363,11 +1439,18 @@ public final class LibraryShareServer: @unchecked Sendable {
                 // Who may not come in is told before the body (up to 32 MB) is kept in memory.
                 if !authorized {
                     let (method, path, _) = Self.requestTarget(header)
-                    if let denial = Self.authorize(method: method, path: path, header: header,
-                                                   loopback: loopback, peerIP: peerIP) {
+                    switch Self.bodyGate(method: method, path: path, header: header, loopback: loopback,
+                                         peerIP: peerIP, declaredLength: contentLength) {
+                    case .deny(let status, let body, let ctype):
                         timeout.cancel()
-                        self.send(conn, status: denial.0, body: denial.1, ctype: denial.2)
+                        self.send(conn, status: status, body: body, ctype: ctype)
                         return
+                    case .allow(let maxBytes):
+                        if contentLength > maxBytes {
+                            timeout.cancel()
+                            self.send(conn, status: "413 Payload Too Large", body: Data("payload too large".utf8), ctype: "text/plain")
+                            return
+                        }
                     }
                 }
                 readMore(authorized: true)
@@ -1705,7 +1788,8 @@ public final class LibraryShareServer: @unchecked Sendable {
         }
         let qParams = UnifiedAPIRouter.queryParams(from: target)
         let format = qParams["format"]?.lowercased()
-        let requestedBitrate = Int(qParams["bitrate"] ?? "") ?? (format == "opus" ? 128 : 192)
+        let requestedBitrate = TranscodeLimits.clampedKbps(Int(qParams["bitrate"] ?? "") ?? (format == "opus" ? 128 : 192),
+                                                           opus: format == "opus")
         let headOnly = method == "HEAD"
         let rangeHeader = Self.headerValue("Range", in: header)
 
@@ -1835,6 +1919,53 @@ public final class LibraryShareServer: @unchecked Sendable {
         if path.hasPrefix("/api/ai/") || path.hasPrefix("/api/providers/") { return true }
         // Every DELETE, also the older routes without /api (/playlists, /radio-configs).
         return method == "DELETE"
+    }
+
+    /// A body from a caller that has shown no token or session is this big at most: a login, a ticket, a small action.
+    /// Nobody unknown gets to make the server hold megabytes.
+    static let maxBodyWithoutCredential = 64 * 1024
+
+    enum BodyGate: Equatable {
+        /// Read the body, up to this many bytes.
+        case allow(maxBytes: Int)
+        /// Answer this and read no more of the request.
+        case deny(status: String, body: Data, contentType: String)
+    }
+
+    /// Decides at the head of a request, before any of its body is kept in memory, whether the body may come in.
+    /// The same decision `route` takes afterwards (`authorize`), so that a stranger cannot fill the memory of a
+    /// small server with requests that would be refused anyway. Used by both the Mac and the Linux listener.
+    static func bodyGate(method: String, path: String, header: String, loopback: Bool, peerIP: String,
+                         declaredLength: Int) -> BodyGate {
+        // These check their own credential inside the handler (they are how a device gets one).
+        let selfAuthenticating = ["/api/auth/verify", "/api/auth/session", "/api/auth/logout", "/api/auth/redeem"]
+        if !selfAuthenticating.contains(path),
+           let denial = authorize(method: method, path: path, header: header, loopback: loopback, peerIP: peerIP) {
+            return .deny(status: denial.0, body: denial.1, contentType: denial.2)
+        }
+        let hasCredential = headerValue(tokenHeader, in: header).map { !$0.isEmpty } ?? false
+            || cookieValue(sessionCookieName, in: header) != nil
+        return .allow(maxBytes: hasCredential ? maxRequestBodyBytes : maxBodyWithoutCredential)
+    }
+
+    /// A token (the master one or a paired device's) or a session cookie, or the owner's own browser on this Mac. Not a
+    /// guest who got in through "Trust home network" or Tailscale Serve without a token.
+    static func mayReadPrivateSettings(header: String, loopback: Bool, peerIP: String) -> Bool {
+        if let provided = headerValue(tokenHeader, in: header), !provided.isEmpty,
+           constantTimeEquals(provided, currentToken()) || isApprovedDevice(provided) { return true }
+        if validSessionCookie(in: header) { return true }
+        let verdict = ClientOrigin.classify(rawHeader: header, peerIP: peerIP, peerIsLoopback: loopback, trustedProxies: trustedProxies)
+        return verdict.kind == .directLoopback && HostHeader.isLocal(host: headerValue("Host", in: header),
+                                                                     origin: headerValue("Origin", in: header))
+    }
+
+    /// Discovery (`/health`) tells a caller the addresses of this machine only when it came in directly from the home
+    /// network or this Mac, or shows a token.
+    static func mayListHosts(header: String, loopback: Bool, peerIP: String) -> Bool {
+        if mayReadPrivateSettings(header: header, loopback: loopback, peerIP: peerIP) { return true }
+        let verdict = ClientOrigin.classify(rawHeader: header, peerIP: peerIP, peerIsLoopback: loopback, trustedProxies: trustedProxies)
+        return verdict.kind == .ordinary
+            && TrustedNetwork.isHomeOrTailnet(peerIP, localIPv6Prefixes: TrustedNetwork.localIPv6Prefixes())
     }
 
     /// The owner clicked a link to the page from somewhere else: a top-level navigation to the page shell.
@@ -2012,7 +2143,7 @@ public final class LibraryShareServer: @unchecked Sendable {
             ?? peerIP
         // Everything behind Tailscale Serve and MacStatus arrives as 127.0.0.1: one shared "client" for every screen in
         // the house. Those are already trusted, so only the heavy routes keep a limit for them.
-        let localLight = loopback && RequestLimiter.bucketClass(forPath: path) != "heavy"
+        let localLight = loopback && !["heavy", "ai"].contains(RequestLimiter.bucketClass(forPath: path))
         if !localLight, let wait = await Self.requestLimiter.consume(client: client, path: path) {
             Log.warning("share-server: budget used up for \(method) \(path) (\(peerIP)), wait \(Int(wait)) s", category: .network)
             return ("429 Too Many Requests",
@@ -2031,8 +2162,11 @@ public final class LibraryShareServer: @unchecked Sendable {
         }
 
         // Unified /api/* router (MediaSage + MacStatus + Sonic/DJ + Analyzer)
+        let mayRead = Self.mayReadPrivateSettings(header: header, loopback: loopback, peerIP: peerIP)
         let apiResp = await ServerText.$requestDutch.withValue(ServerText.language(of: header)) {
-            await unifiedRouter.handle(method: method, path: path, target: target, body: body)
+            await CallerStanding.$mayReadPrivateSettings.withValue(mayRead) {
+                await unifiedRouter.handle(method: method, path: path, target: target, body: body)
+            }
         }
         if let apiResp {
             return apiResp
@@ -2443,8 +2577,10 @@ public final class LibraryShareServer: @unchecked Sendable {
             // reach us on the ZeroTier address over 4G/5G — where Bonjour can't
             // help and the LAN address is dead. Addresses only, no secrets;
             // /health is deliberately token-free for discovery.
-            let hosts = Self.localIPv4Addresses()
-            let obj: [String: Any] = ["status": "ok", "tracks": n, "hosts": hosts]
+            // Only to a caller that is on this Mac or the home network, or has a token: through Serve, Funnel or a
+            // tunnel the same answer would hand every private address of this machine to the internet.
+            var obj: [String: Any] = ["status": "ok", "tracks": n]
+            if Self.mayListHosts(header: header, loopback: loopback, peerIP: peerIP) { obj["hosts"] = Self.localIPv4Addresses() }
             let data = (try? JSONSerialization.data(withJSONObject: obj))
                 ?? Data("{\"status\":\"ok\",\"tracks\":\(n)}".utf8)
             return ("200 OK", data, "application/json")

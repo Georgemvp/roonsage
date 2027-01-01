@@ -884,6 +884,14 @@ public final class RoonClient {
     public static var databaseFileOverride: String?
 
     static var databaseURL: URL {
+        #if os(macOS) || os(iOS)
+        // A test that makes a RoonClient must never open, let alone migrate, the library of the person running it.
+        if NSClassFromString("XCTestCase") != nil {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("RoonSage-testdata", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            return dir.appendingPathComponent("library-\(ProcessInfo.processInfo.processIdentifier).db")
+        }
+        #endif
         let dir = PlatformPaths.isUsingExplicitDataDir
             ? PlatformPaths.dataRoot
             : PlatformPaths.dataRoot.appendingPathComponent("RoonSage", isDirectory: true)

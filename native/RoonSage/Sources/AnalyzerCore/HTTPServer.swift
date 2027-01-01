@@ -792,8 +792,8 @@ public final class HTTPServer: @unchecked Sendable {
         var ctypeOverride: String?
         if let requested = Self.queryValue("format", in: target)?.lowercased(),
            let codec = AudioTranscoder.Codec(rawValue: requested) {
-            let kbps = Int(Self.queryValue("bitrate", in: target) ?? "")
-                ?? (codec == .opus ? 128 : 256)
+            let kbps = AudioTranscoder.clampedKbps(Int(Self.queryValue("bitrate", in: target) ?? "")
+                ?? (codec == .opus ? 128 : 256), codec: codec)
             if AudioTranscoder.shouldTranscode(sourcePath: sourcePath, requestedKbps: kbps),
                let result = await AudioTranscoder.shared.transcoded(
                    sourcePath: sourcePath, kbps: kbps, codec: codec) {

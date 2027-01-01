@@ -11,6 +11,8 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Media3 MediaSessionService that puts RoonSage's transport controls on the lock screen, in the
@@ -24,12 +26,61 @@ class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var remote: RemotePlayer? = null
 
+    // The page cannot report while the app is in the background, so the service asks the server itself.
+    // Everything below runs on this one thread, so the policy needs no lock.
+    private val follower = Executors.newSingleThreadScheduledExecutor()
+    private val policy = FollowPolicy()
+    private var followScheduled = false
+
     override fun onCreate() {
         super.onCreate()
         val player = RemotePlayer(applicationContext, mainLooper)
         remote = player
         mediaSession = MediaSession.Builder(this, SkipPlayer(player)).build()
         instance = this
+        ensureFollowing()
+    }
+
+    /** Starts the follow loop when it is not running. It stops by itself when nothing is shown. */
+    private fun ensureFollowing() {
+        try {
+            follower.execute {
+                if (followScheduled || current == null) return@execute
+                followScheduled = true
+                follower.schedule({ followOnce() }, FollowPolicy.PLAYING_MS, TimeUnit.MILLISECONDS)
+            }
+        } catch (_: Exception) {
+            // The service is shutting down.
+        }
+    }
+
+    private fun followOnce() {
+        followScheduled = false
+        val shown = current ?: return // nothing shown: no requests until the page reports a song again
+        val now = System.currentTimeMillis()
+        if (policy.shouldAsk(now, lastPageReportMs)) {
+            val body = RoonControl.fetchNow(applicationContext)
+            if (body == null) {
+                policy.onFailure()
+            } else {
+                when (val action = policy.onResult(NowPlayingParser.parse(body, shown.zoneId))) {
+                    is FollowPolicy.Action.Show -> if (action.snapshot != current) {
+                        current = action.snapshot
+                        NowPlayingWidgetProvider.update(applicationContext, action.snapshot)
+                        mainHandler.post { refresh() }
+                    }
+                    FollowPolicy.Action.Clear -> {
+                        current = null
+                        NowPlayingWidgetProvider.clear(applicationContext)
+                        mainHandler.post { refresh() }
+                    }
+                    FollowPolicy.Action.Keep -> Unit
+                }
+            }
+        }
+        val next = current ?: return
+        followScheduled = true
+        follower.schedule({ followOnce() }, policy.delayMs(next.isPlaying), TimeUnit.MILLISECONDS)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -42,6 +93,7 @@ class PlaybackService : MediaSessionService() {
         }
         mediaSession = null
         remote = null
+        follower.shutdownNow()
         super.onDestroy()
     }
 
@@ -127,12 +179,20 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         @Volatile private var current: NowPlayingSnapshot? = null
+        @Volatile private var lastPageReportMs = 0L
         @Volatile private var instance: PlaybackService? = null
         private val mainHandler = Handler(Looper.getMainLooper())
 
         /** Called from any thread; the session's state is refreshed on the main thread. */
         fun updateNowPlaying(snapshot: NowPlayingSnapshot) {
             current = snapshot
+            lastPageReportMs = System.currentTimeMillis()
+            mainHandler.post { instance?.refresh(); instance?.ensureFollowing() }
+        }
+
+        /** The page says nothing plays any more: the session and its notification go away. */
+        fun clearNowPlaying() {
+            current = null
             mainHandler.post { instance?.refresh() }
         }
     }
