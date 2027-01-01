@@ -1,7 +1,6 @@
 import AudioAnalysis
 import Foundation
 #if canImport(FoundationNetworking)
-import AudioAnalysis
 import FoundationNetworking
 #endif
 /// Outbound notifications.

@@ -23,8 +23,9 @@ get() { curl -fsS -m 20 -H "X-RoonSage-Token: $TOKEN" "http://127.0.0.1:$WEB$1";
 action() { curl -sS -m 20 -H "X-RoonSage-Token: $TOKEN" -H 'Content-Type: application/json' -d "$1" "http://127.0.0.1:$WEB/api/analyzer/action"; }
 overview() { get /api/analyzer/overview | jq -e "$1" >/dev/null; }
 
-docker run --rm --entrypoint ffmpeg -v "$MUSIC:/out" "$IMAGE" -v error -f lavfi -i 'sine=frequency=440:duration=5' \
+docker run --rm --user "$(id -u):$(id -g)" --entrypoint ffmpeg -v "$MUSIC:/out" "$IMAGE" -v error -f lavfi -i 'sine=frequency=440:duration=5' \
   -metadata artist=Smoke -metadata title=Test -metadata album=Smoke /out/test.flac
+chmod a+r "$MUSIC/test.flac"
 
 docker run -d --name "$NAME" -p "$WEB:$WEB" -p "$API:$API" -v "$MUSIC:/music:ro" \
   -e ROONSAGE_PORT="$WEB" -e ROONSAGE_ANALYZER_PORT="$API" -e ROONSAGE_SHARE_TOKEN="$TOKEN" \

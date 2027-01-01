@@ -1150,7 +1150,7 @@ public final class LibraryShareServer: @unchecked Sendable {
             }
         }
         hdrs["Cache-Control"] = Self.cacheControl(requestHeader: req.rawHeader, ctype: ctype, status: status)
-        return .response(status: status, contentType: ctype, headers: hdrs, body: payload, headOnly: headOnly)
+        return .response(status: status, contentType: ctype, headers: withCORS(hdrs), body: payload, headOnly: headOnly)
     }
     #endif
 

@@ -1,7 +1,5 @@
-import CryptoKit
 import Foundation
 #if canImport(FoundationNetworking)
-import CryptoKit
 import FoundationNetworking
 #endif
 import Observation
@@ -12,6 +10,7 @@ import AppKit
 // The in-app DMG updater is macOS-only (Process + hdiutil + bundle swap).
 // On iOS, updates ship through the App Store, so this whole subsystem is omitted.
 #if os(macOS)
+import CryptoKit
 
 /// Manages the full lifecycle of an in-app update:
 /// download DMG with progress → mount → replace .app bundle → relaunch.
