@@ -4,6 +4,7 @@ import Foundation
 extension HTTPServer {
     /// The most a request may bring when it is not the clip upload: the small JSON bodies of the few POST routes.
     static let maxSmallBodyBytes = 64 * 1024
+    static let maxAudioEmbedBytes = 10 * 1024 * 1024
 
     /// Decides at the head of a request, before any of its body is kept in memory, whether it may come in, and how
     /// much body it may bring. The same checks as the handler makes afterwards, so that a stranger cannot fill the

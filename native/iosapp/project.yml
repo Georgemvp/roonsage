@@ -27,7 +27,7 @@ targets:
       path: RoonSageiOS.entitlements
       properties:
         # App Group: deelt de now-playing snapshot met de widget-extensie.
-        com.apple.security.application-groups: [group.com.roonsage.ios]
+        com.apple.security.application-groups: [group.com.roonsage.app]
     info:
       path: Sources/Info.plist
       properties:
@@ -69,7 +69,7 @@ targets:
           - fetch
         # BGTaskScheduler task identifiers — must be here (Info.plist), not a build setting.
         BGTaskSchedulerPermittedIdentifiers:
-          - com.roonsage.ios.refresh
+          - com.roonsage.app.refresh
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown
@@ -90,7 +90,7 @@ targets:
         - RoonSageiOSUITests
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.roonsage.ios
+        PRODUCT_BUNDLE_IDENTIFIER: com.roonsage.app
         PRODUCT_NAME: RoonSage
         # Keep > the highest version already on TestFlight (1.6.1 was uploaded
         # once via a manual workflow_dispatch). CI overrides both values: the
@@ -117,7 +117,7 @@ targets:
     entitlements:
       path: Widgets/RoonSageWidgets.entitlements
       properties:
-        com.apple.security.application-groups: [group.com.roonsage.ios]
+        com.apple.security.application-groups: [group.com.roonsage.app]
     info:
       path: Widgets/Info.plist
       properties:
@@ -130,7 +130,7 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.roonsage.ios.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: com.roonsage.app.widgets
         PRODUCT_NAME: RoonSageWidgets
         # Onderscheidt de widget-compilatie van de app: de gedeelde intents
         # importeren RoonSageCore alleen buiten de extensie.
@@ -164,7 +164,7 @@ targets:
       - target: RoonSageiOS
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.roonsage.ios.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: com.roonsage.app.uitests
         SWIFT_VERSION: "5.9"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: 5W3QDZ94FH

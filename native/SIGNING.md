@@ -67,7 +67,7 @@ xcodebuild -scheme RoonSageiOS -destination 'generic/platform=iOS' \
 ```
 
 ### App Store Connect
-Create the app record (bundle id `com.roonsage.ios`) at appstoreconnect.apple.com before the first TestFlight upload.
+Create the app record (bundle id `com.roonsage.app`) at appstoreconnect.apple.com before the first TestFlight upload.
 
 ---
 

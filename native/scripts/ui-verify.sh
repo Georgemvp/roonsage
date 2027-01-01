@@ -24,7 +24,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 IOS="$ROOT/native/iosapp"
 OUT="${1:-/tmp/roonsage-ui}"
 DERIVED="/tmp/roonsage-ui-dd"
-BUNDLE_ID="com.roonsage.ios"
+BUNDLE_ID="com.roonsage.app"
 SIM_NAME="RoonSage-UX"
 DEVICE_TYPE="${DEVICE_TYPE:-com.apple.CoreSimulator.SimDeviceType.iPhone-17}"
 

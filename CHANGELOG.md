@@ -58,6 +58,7 @@ history.
 
 #### For maintainers
 
+- The app has its own bundle ID `com.roonsage.app` and app group `group.com.roonsage.app`: another app uses `com.roonsage.ios`.
 - `WebAppBridgeView.swift`: `saveFile` in the bridge, `webViewWebContentProcessDidTerminate` reloads, `PairHandoff` passes a pairing code once to the next load.
 
 ### Android v1.1.0 — A lock screen that keeps up (2027-01-01)

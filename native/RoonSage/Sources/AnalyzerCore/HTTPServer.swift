@@ -591,7 +591,6 @@ public final class HTTPServer: @unchecked Sendable {
 
     // MARK: - Search by recording
 
-    static let maxAudioEmbedBytes = 10 * 1024 * 1024
     static let maxCalibrationBytes = 25 * 1024 * 1024
 
     private func receiveCalibration(_ conn: NWConnection, head: String, firstBody: Data,

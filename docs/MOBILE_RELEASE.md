@@ -13,7 +13,7 @@ CI builds and signs, and publishes notes on GitHub. A few things only the owner 
 ## iPhone and iPad (App Store Connect)
 
 1. Apple Developer Program membership (team ID is in `native/iosapp/project.yml`).
-2. In App Store Connect: create the app with bundle ID `com.roonsage.ios`, and the widget ID `com.roonsage.ios.widgets`.
+2. In App Store Connect: create the app with bundle ID `com.roonsage.app`, and the widget ID `com.roonsage.app.widgets`.
 3. Create an API key (App Store Connect, Users and Access, Integrations). Save the secrets `ASC_KEY_ID`, `ASC_KEY_ISSUER_ID` and `ASC_KEY_CONTENT` (the `.p8` file, base64). Optional: `APPLE_DISTRIBUTION_CERTIFICATE`, `APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD`, `KEYCHAIN_PASSWORD`, `APPLE_TEAM_ID`.
 4. Fill in the App Privacy answers (no data collected; the app ships `PrivacyInfo.xcprivacy`), age rating, screenshots and the review notes from step 4 above.
 5. Tag `ios-vX.Y.Z`. The build goes to TestFlight; paste the "What to Test" text that the release job prints. Submit for review from App Store Connect.
