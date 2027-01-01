@@ -1547,6 +1547,7 @@
 "analyzer.onboarding.roonRetry" = "Zoek Roon opnieuw";
 "analyzer.onboarding.aiTitle" = "Wil je hulp van AI?";
 "analyzer.onboarding.aiBody" = "Met AI omschrijf je een mix in je eigen woorden en vertelt een DJ over de muziek. Je kunt dit altijd veranderen.";
+"analyzer.onboarding.aiKeep" = "%@ houden (al ingesteld)";
 "analyzer.onboarding.aiUseApple" = "Apple Intelligence (gratis, blijft op deze Mac)";
 "analyzer.onboarding.aiProvider" = "Aanbieder";
 "analyzer.onboarding.aiKeyPlaceholder" = "Plak je API-sleutel";

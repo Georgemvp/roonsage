@@ -5,6 +5,7 @@ import SwiftUI
 @MainActor
 struct AnalyzerRootView: View {
     @Environment(AnalyzerModel.self) private var model
+    @Environment(RoonClient.self) private var client
     @Binding var section: Section?
     @State private var pendingCount = 0
     @State private var showOnboarding = false
@@ -56,6 +57,7 @@ struct AnalyzerRootView: View {
         .sheet(isPresented: $showOnboarding) {
             OnboardingWizardView()
                 .environment(model)
+                .environment(client)
         }
         .onAppear {
             pendingCount = LibraryShareServer.pendingDevices().count

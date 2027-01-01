@@ -64,7 +64,7 @@ export function pairDevice() {
     document.body.append(d);
     const $ = (s) => d.querySelector(s);
     const ask = $('[data-ask]'), wait = $('[data-wait]'), state = $('[data-state]'), typed = $('[data-typed]');
-    let timer = null, over = false, key = null, checking = false;
+    let timer = null, over = false, key = null, checking = null;
 
     const finish = (result) => {
       if (over) return;
@@ -87,12 +87,12 @@ export function pairDevice() {
     };
 
     const check = async () => {
-      if (over || !key || checking) return;
+      if (over || !key || checking === key) return;
       clearTimeout(timer);
       const mine = key;
-      checking = true;
+      checking = mine;
       const answer = document.hidden ? 'hidden' : await knows(mine);
-      checking = false;
+      if (checking === mine) checking = null;
       if (over || key !== mine) return;
       if (answer === 'ok') { finish(mine); return; }
       state.textContent = t(answer === 'busy' ? 'pair.busy' : 'pair.waiting');

@@ -1547,6 +1547,7 @@
 "analyzer.onboarding.roonRetry" = "Search Roon again";
 "analyzer.onboarding.aiTitle" = "Do you want help from AI?";
 "analyzer.onboarding.aiBody" = "With AI you describe a mix in your own words, and a DJ tells about the music. You can change this at any time.";
+"analyzer.onboarding.aiKeep" = "Keep %@ (already set up)";
 "analyzer.onboarding.aiUseApple" = "Apple Intelligence (free, stays on this Mac)";
 "analyzer.onboarding.aiProvider" = "Provider";
 "analyzer.onboarding.aiKeyPlaceholder" = "Paste your API key";

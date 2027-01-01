@@ -28,7 +28,17 @@ extension FeatureStore {
         var problem: Error?
         do {
             let store = try FeatureStore(path: path)
-            if store.verifyIntegrity() == "ok" { return (store, .none) }
+            switch store.verifyIntegrity() {
+            case "ok":
+                return (store, .none)
+            case "error":
+                // The check itself could not run (a busy lock, a network disk that hiccups). That says nothing about
+                // the file, and a backup of last week must not replace a good one.
+                AnalyzerIssues.shared.record("database", "the integrity check of analyzer.db could not run; the database is used as it is")
+                return (store, .none)
+            default:
+                break
+            }
             problem = DatabaseError(resultCode: .SQLITE_CORRUPT, message: "integrity check failed")
         } catch {
             guard isDamage(error) else { throw error }

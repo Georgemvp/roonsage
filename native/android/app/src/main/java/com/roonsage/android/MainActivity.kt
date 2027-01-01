@@ -69,7 +69,8 @@ class MainActivity : AppCompatActivity() {
     /** The file the page asked to save, until the person has chosen where. */
     private var pendingSave: SaveFileRequest? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
-    private val crashGuard = CrashLoopGuard()
+    /** The web view cannot be used any more; only a new activity has a new one. */
+    private var rendererGone = false
 
     private val saveAs = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val file = pendingSave
@@ -132,7 +133,7 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btn_connect).setOnClickListener { connectFromInputs() }
         pickerCancel.setOnClickListener { hidePicker() }
-        findViewById<Button>(R.id.btn_retry).setOnClickListener { loadWithFallback() }
+        findViewById<Button>(R.id.btn_retry).setOnClickListener { if (rendererGone) recreate() else loadWithFallback() }
         findViewById<Button>(R.id.btn_change_server).setOnClickListener { showPicker() }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -252,6 +253,7 @@ class MainActivity : AppCompatActivity() {
             if (crashGuard.allowReload(System.currentTimeMillis())) {
                 recreate()
             } else {
+                rendererGone = true
                 loadFailed = true
                 showError()
             }
@@ -440,5 +442,10 @@ class MainActivity : AppCompatActivity() {
         (webView.parent as? android.view.ViewGroup)?.removeView(webView)
         webView.destroy()
         super.onDestroy()
+    }
+
+    private companion object {
+        /** Lives as long as the process: a crash makes a new activity, and that must not start counting again. */
+        val crashGuard = CrashLoopGuard()
     }
 }

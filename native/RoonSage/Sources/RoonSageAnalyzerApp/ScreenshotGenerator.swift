@@ -41,16 +41,18 @@ enum ScreenshotGenerator {
             renderPNG(framed, size: shot.size, to: outDir.appendingPathComponent(shot.name))
         }
 
-        fputs("Rendering onboarding.png...\n", stderr)
-
-        let onboarding = OnboardingWizardView()
-            .environment(model)
-            .environment(\.locale, Locale(identifier: "en"))
-            .environment(\.colorScheme, .dark)
-            .environment(\.controlActiveState, .active)
-            .background(Color(red: 0.145, green: 0.145, blue: 0.155))
-        renderPNG(onboarding, size: CGSize(width: 560, height: 500), to: outDir.appendingPathComponent("onboarding.png"))
-        print("Rendered 6 screenshots to \(outDir.path)")
+        for (step, name) in ["onboarding.png", "onboarding-roon.png", "onboarding-ai.png", "onboarding-ready.png"].enumerated() {
+            fputs("Rendering \(name)...\n", stderr)
+            let onboarding = OnboardingWizardView(startAt: step, savedAI: nil)
+                .environment(model)
+                .environment(client)
+                .environment(\.locale, Locale(identifier: "en"))
+                .environment(\.colorScheme, .dark)
+                .environment(\.controlActiveState, .active)
+                .background(Color(red: 0.145, green: 0.145, blue: 0.155))
+            renderPNG(onboarding, size: CGSize(width: 560, height: 580), to: outDir.appendingPathComponent(name))
+        }
+        print("Rendered 9 screenshots to \(outDir.path)")
     }
 
     private static func showcaseShell(selected: AnalyzerRootView.Section, model: AnalyzerModel, size: CGSize, detail: AnyView) -> some View {

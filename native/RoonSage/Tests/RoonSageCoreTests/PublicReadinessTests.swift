@@ -34,18 +34,18 @@ final class PublicReadinessTests: XCTestCase {
 
     func testFeatureServerWantsATokenUnderAPublicName() async throws {
         let store = try FeatureStore(path: ":memory:")
-        let server = HTTPServer(port: 57693, store: store, token: "secret")
+        let server = HTTPServer(port: 47693, store: store, token: "secret")
         try server.start()
         defer { server.stop() }
         for path in ["/genres", "/features", "/diagnostics", "/artwork?match_key=x", "/audio?match_key=x"] {
-            let rebound = try await status(port: 57693, path: path, host: "evil.example")
+            let rebound = try await status(port: 47693, path: path, host: "evil.example")
             XCTAssertEqual(rebound, 401, path)
-            let local = try await status(port: 57693, path: path, host: "127.0.0.1:57693")
+            let local = try await status(port: 47693, path: path, host: "127.0.0.1:47693")
             XCTAssertNotEqual(local, 401, path)
-            let withToken = try await status(port: 57693, path: path, host: "evil.example", token: "secret")
+            let withToken = try await status(port: 47693, path: path, host: "evil.example", token: "secret")
             XCTAssertNotEqual(withToken, 401, path)
         }
-        let health = try await status(port: 57693, path: "/health", host: "evil.example")
+        let health = try await status(port: 47693, path: "/health", host: "evil.example")
         XCTAssertEqual(health, 200)
     }
 
@@ -107,7 +107,7 @@ final class PublicReadinessTests: XCTestCase {
         let database = try DatabaseManager(url: URL(fileURLWithPath: dir + "/library.db"))
         // Without this the server reads the real token, and macOS asks the user for permission.
         LibraryShareServer.cachedToken = "test-token"
-        let server = LibraryShareServer(port: 57694, database: database, advertise: false)
+        let server = LibraryShareServer(port: 47694, database: database, advertise: false)
         try server.start()
         defer {
             server.stop()
@@ -115,7 +115,7 @@ final class PublicReadinessTests: XCTestCase {
         }
         try await Task.sleep(for: .milliseconds(300))
         func ask(_ path: String, _ headers: [String], post: Bool = false) async throws -> Int {
-            try await status(port: 57694, path: path, host: "127.0.0.1:57694", extra: headers.flatMap { ["-H", $0] }
+            try await status(port: 47694, path: path, host: "127.0.0.1:47694", extra: headers.flatMap { ["-H", $0] }
                 + (post ? ["--data", "{}"] : []))
         }
         let health = try await ask("/health", [])

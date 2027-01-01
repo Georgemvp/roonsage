@@ -37,12 +37,12 @@ final class AudioEmbedRouteTests: XCTestCase {
     }
 
     func testBinaryBodyLargerThanOneReadIsAcceptedWithoutCLAP() async throws {
-        let server = HTTPServer(port: 57671, store: store, token: "meet-token")
+        let server = HTTPServer(port: 47671, store: store, token: "meet-token")
         try server.start()
         defer { server.stop() }
         // 600 KB of non-UTF-8 bytes: several receive() chunks, and invalid UTF-8.
         let body = Data((0..<600_000).map { UInt8(truncatingIfNeeded: $0 &* 131 &+ 0x80) })
-        let (status, text) = try await post(port: 57671, body: body)
+        let (status, text) = try await post(port: 47671, body: body)
         // No CLAP model in tests: the body was read in full and the route answers
         // 404 "unavailable" instead of dropping the connection.
         XCTAssertEqual(status, 404, text)

@@ -134,9 +134,14 @@ public final class FeatureStore {
         cachedCount.withLock { $0 }
     }
 
-    /// Runs SQLite's quick integrity check against the live store.
+    /// Runs SQLite's quick integrity check against the live store: "ok", what is damaged, or "error" when the check
+    /// could not run for another reason than damage.
     public func verifyIntegrity() -> String {
-        (try? dbWriter.read { db in try String.fetchOne(db, sql: "PRAGMA quick_check(1)") ?? "unknown" }) ?? "error"
+        do {
+            return try dbWriter.read { db in try String.fetchOne(db, sql: "PRAGMA quick_check(1)") ?? "unknown" }
+        } catch {
+            return Self.isDamage(error) ? "damaged: \(error)" : "error"
+        }
     }
 
     /// File size of the database on disk (including active WAL/SHM sidecars).

@@ -189,20 +189,28 @@ final class Audit4PairingSecurityTests: XCTestCase {
         XCTAssertEqual(LibraryShareServer.bodyGate(method: "POST", path: "/api/history/import", header: withToken, loopback: true,
                                                    peerIP: "127.0.0.1", declaredLength: 5_000_000),
                        .allow(maxBytes: ServerLimits.maxBodyBytes))
-        // A direct loopback caller of a non-secret route passes, but without a credential it is still small.
-        let local = "POST /api/feedback HTTP/1.1\r\nHost: 127.0.0.1:5767\r\n\r\n"
+        // A made-up token on a route that is open to everybody does not open the door for a big body.
+        for head in ["X-RoonSage-Token: x\r\n", "Cookie: roonsage_session=x\r\n"] {
+            XCTAssertEqual(LibraryShareServer.bodyGate(method: "POST", path: "/api/auth/verify",
+                                                       header: "POST /api/auth/verify HTTP/1.1\r\n\(host)\(head)\r\n", loopback: true,
+                                                       peerIP: "127.0.0.1", declaredLength: 30_000_000),
+                           .allow(maxBytes: 64 * 1024))
+        }
+        // The owner's browser on this Mac has no token when the home network is trusted, and imports a listening
+        // history of a few hundred KB per step: who may make the request may send its body.
+        let local = "POST /api/history/import HTTP/1.1\r\nHost: 127.0.0.1:5767\r\n\r\n"
         TrustedNetwork.enabled = true
         defer { TrustedNetwork.enabled = false }
-        XCTAssertEqual(LibraryShareServer.bodyGate(method: "POST", path: "/api/feedback", header: local, loopback: true,
-                                                   peerIP: "127.0.0.1", declaredLength: 100),
-                       .allow(maxBytes: 64 * 1024))
+        XCTAssertEqual(LibraryShareServer.bodyGate(method: "POST", path: "/api/history/import", header: local, loopback: true,
+                                                   peerIP: "127.0.0.1", declaredLength: 220_000),
+                       .allow(maxBytes: ServerLimits.maxBodyBytes))
     }
 
     func testTheAnalyzerRefusesAtTheHeadToo() throws {
         let dir = NSTemporaryDirectory() + "audit4-gate-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: dir) }
-        let server = HTTPServer(port: 57871, store: try FeatureStore(path: dir + "/analyzer.db"), token: "gate-secret")
+        let server = HTTPServer(port: 47871, store: try FeatureStore(path: dir + "/analyzer.db"), token: "gate-secret")
         let stranger = "POST /audio-embed HTTP/1.1\r\nHost: mini.example.com\r\n\r\n"
         let a = server.bodyGate(method: "POST", target: "/audio-embed", head: stranger, peerIP: "203.0.113.7", loopback: false)
         XCTAssertEqual(a.denial?.status, "401 Unauthorized")
@@ -240,7 +248,7 @@ final class Audit4ListenerTests: XCTestCase {
         // Without a cached token the server would read (and create) the real one in the keychain.
         LibraryShareServer.cachedToken = "audit4-listener-token-0123456789"
         defer { LibraryShareServer.cachedToken = nil }
-        let port: UInt16 = 57912
+        let port: UInt16 = 47912
         let first = LibraryShareServer(port: port, database: db, advertise: false)
         try first.start()
         defer { first.stop() }
@@ -301,5 +309,31 @@ final class Audit4HealthHostsTests: XCTestCase {
                                                        loopback: true, peerIP: "127.0.0.1"), "through a tunnel")
         XCTAssertFalse(LibraryShareServer.mayListHosts(header: head(["Host: 203.0.113.5:5767"]), loopback: false, peerIP: "198.51.100.3"),
                        "a forwarded port from the internet")
+    }
+}
+
+/// Findings of the review of audit 4.
+final class Audit4ReviewTests: XCTestCase {
+    /// A retry that was planned before a restart must not open a second listener or report a problem that is gone.
+    func testStopClearsTheListenProblem() throws {
+        let db = try DatabaseManager(url: FileManager.default.temporaryDirectory.appendingPathComponent("audit4-\(UUID().uuidString).db"))
+        let previous = LibraryShareServer.cachedToken
+        LibraryShareServer.cachedToken = "audit4-review-token-000000"
+        defer { LibraryShareServer.cachedToken = previous; LibraryShareServer.listenProblem = nil }
+        let server = LibraryShareServer(port: 45991, database: db, advertise: false)
+        LibraryShareServer.listenProblem = "busy"
+        server.stop()
+        XCTAssertNil(LibraryShareServer.listenProblem)
+    }
+
+    /// Five strangers behind a tunnel that names no client must not keep the owner's phone out.
+    func testAProxyWithoutClientAddressHasRoomForMoreThanFive() {
+        for i in 0..<LibraryShareServer.maxPendingPerAddress {
+            XCTAssertEqual(LibraryShareServer.recordPending(token: "stranger-\(i)", name: "x", ip: "127.0.0.1", via: "proxy"), .added)
+        }
+        XCTAssertEqual(LibraryShareServer.recordPending(token: "owner-phone", name: "iPhone", ip: "127.0.0.1", via: "proxy"), .added)
+        for token in (0..<LibraryShareServer.maxPendingPerAddress).map({ "stranger-\($0)" }) + ["owner-phone"] {
+            LibraryShareServer.rejectDevice(token: token)
+        }
     }
 }

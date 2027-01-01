@@ -146,7 +146,7 @@ final class UnifiedAPITests: XCTestCase {
         let token = LibraryShareServer.cachedToken
         LibraryShareServer.cachedToken = "test-token"
         defer { LibraryShareServer.cachedToken = token }
-        let server = LibraryShareServer(port: 57682, webPort: 0, database: db, advertise: false)
+        let server = LibraryShareServer(port: 47682, webPort: 0, database: db, advertise: false)
         try server.start()
         defer { server.stop() }
         let config = URLSessionConfiguration.ephemeral
@@ -155,7 +155,7 @@ final class UnifiedAPITests: XCTestCase {
         defer { session.invalidateAndCancel() }
         var codes: [Int] = []
         for path in ["/api/audio/none", "/api/library/search", "/api/audio/none"] {
-            let url = try XCTUnwrap(URL(string: "http://127.0.0.1:57682\(path)"))
+            let url = try XCTUnwrap(URL(string: "http://127.0.0.1:47682\(path)"))
             let (_, response) = try await session.data(from: url)
             codes.append((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -379,8 +379,8 @@ final class UnifiedAPITests: XCTestCase {
         defer { LibraryShareServer.cachedToken = prevToken }
 
         let server = LibraryShareServer(
-            port: 57691,
-            webPort: 57692,
+            port: 47691,
+            webPort: 47692,
             database: db,
             advertise: false,
             bridge: AnalyzerBridge(webAppRootURL: WebAppBundle.rootURL)
@@ -395,12 +395,12 @@ final class UnifiedAPITests: XCTestCase {
         let session = URLSession(configuration: cfg)
         defer { session.invalidateAndCancel() }
 
-        let livezURL = URL(string: "http://127.0.0.1:57692/api/livez")!
+        let livezURL = URL(string: "http://127.0.0.1:47692/api/livez")!
         let (livezData, livezResp) = try await session.data(from: livezURL)
         XCTAssertEqual((livezResp as? HTTPURLResponse)?.statusCode, 200)
         XCTAssertTrue(String(decoding: livezData, as: UTF8.self).contains("\"ok\""))
 
-        var headReq = URLRequest(url: URL(string: "http://127.0.0.1:57692/")!)
+        var headReq = URLRequest(url: URL(string: "http://127.0.0.1:47692/")!)
         headReq.httpMethod = "HEAD"
         let (headData, headResp) = try await session.data(for: headReq)
         let http = try XCTUnwrap(headResp as? HTTPURLResponse)
@@ -431,7 +431,7 @@ final class UnifiedAPITests: XCTestCase {
         XCTAssertTrue((http.value(forHTTPHeaderField: "Content-Security-Policy") ?? "").contains("script-src 'self'"))
 
         // Cross-site mutating request must be rejected with 403
-        var crossSiteReq = URLRequest(url: URL(string: "http://127.0.0.1:57692/api/analyzer/action")!)
+        var crossSiteReq = URLRequest(url: URL(string: "http://127.0.0.1:47692/api/analyzer/action")!)
         crossSiteReq.httpMethod = "POST"
         crossSiteReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
         crossSiteReq.setValue("cross-site", forHTTPHeaderField: "Sec-Fetch-Site")
@@ -445,7 +445,7 @@ final class UnifiedAPITests: XCTestCase {
         XCTAssertEqual(ListenBrainzRecsError.httpStatus(429, path: "/").localizedDescription,
                        "ListenBrainz rate limit reached (HTTP 429). Will retry automatically.")
         for (assetPath, mimePrefix) in expectedAssets {
-            var req = URLRequest(url: URL(string: "http://127.0.0.1:57692\(assetPath)")!)
+            var req = URLRequest(url: URL(string: "http://127.0.0.1:47692\(assetPath)")!)
             req.httpMethod = "HEAD"
             let (data, resp) = try await session.data(for: req)
             let assetHTTP = try XCTUnwrap(resp as? HTTPURLResponse)
@@ -548,8 +548,8 @@ final class UnifiedAPITests: XCTestCase {
         LibraryShareServer.cachedToken = "test-token"
         defer { LibraryShareServer.cachedToken = prevToken }
 
-        let primaryPort: UInt16 = 57693
-        let aliasPort: UInt16 = 57694
+        let primaryPort: UInt16 = 47693
+        let aliasPort: UInt16 = 47694
         let server = LibraryShareServer(
             port: primaryPort,
             webPort: aliasPort,

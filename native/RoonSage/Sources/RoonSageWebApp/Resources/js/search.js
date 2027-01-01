@@ -5,7 +5,8 @@ import { show, sceneRail } from './mixes.js';
 // The sound map is the heaviest part of this screen: it is loaded when somebody opens it.
 let galaxyReady = null;
 function loadGalaxy() {
-  galaxyReady ??= import('./galaxy.js').then((g) => { g.initGalaxy($('#z-galaxy')); return g; });
+  galaxyReady ??= import('./galaxy.js').then((g) => { g.initGalaxy($('#z-galaxy')); return g; })
+    .catch((e) => { galaxyReady = null; throw e; });
   return galaxyReady.then(g => g.loadGalaxy());
 }
 import { openArtistModal, looksLikeMusicURL, resolveAndShowLink } from './artist.js';

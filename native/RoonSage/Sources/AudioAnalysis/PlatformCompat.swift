@@ -27,9 +27,9 @@ public enum PlatformPaths {
 
     #if os(macOS) || os(iOS)
     /// Under XCTest every store lives in a temporary folder: a test must never open, let alone migrate, the library
-    /// of the person who runs it (that happened on 2027-01-01).
+    /// of the person who runs it (that happened on 2027-01-01). The same goes for the app that makes the pictures.
     private static let testRoot: URL? = {
-        guard NSClassFromString("XCTestCase") != nil else { return nil }
+        guard NSClassFromString("XCTestCase") != nil || CommandLine.arguments.contains("--screenshot-demo") else { return nil }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("RoonSage-testdata/\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

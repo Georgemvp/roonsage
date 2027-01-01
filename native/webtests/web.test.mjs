@@ -919,6 +919,23 @@ test('the DJ hears which track follows the next one', () => withPage(DESKTOP, as
   assert.equal(asked[0].get('after_next_title'), 'Third');
 }));
 
+test('stopping and asking again during a slow answer keeps asking the server', () => withPage({ ...PHONE, locale: 'en-US' }, async (page) => {
+  await control('token?v=geheim');
+  const keys = [];
+  await page.route('**/api/auth/verify', async (r) => {
+    keys.push(r.request().headers()['x-roonsage-token']);
+    if (keys.length === 1) await new Promise(ok => setTimeout(ok, 1500));
+    await r.fulfill({ status: 401, json: { pending: true } }).catch(() => {});
+  });
+  await page.goto(BASE);
+  const dialog = page.locator('dialog.pair');
+  await dialog.locator('[data-ask]').click();
+  await until('the first key is sent', async () => keys.length === 1);
+  await dialog.locator('[data-stop]').click();
+  await dialog.locator('[data-ask]').click();
+  await until('the second key is sent', async () => keys.length > 1 && keys.at(-1) !== keys[0], 6000);
+}));
+
 test('the waiting phone shows a large code that the owner sees too, and can stop waiting', () => withPage({ ...PHONE, viewport: { width: 360, height: 640 }, locale: 'en-US' }, async (page) => {
   await control('token?v=geheim');
   await page.goto(BASE);

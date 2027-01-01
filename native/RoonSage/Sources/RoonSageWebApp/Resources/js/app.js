@@ -17,7 +17,15 @@ import { initMixes, startFrom, promptAndRun } from './mixes.js';
 const modCache = new Map();
 function ensureMod(key, loader, initFn) {
   if (!modCache.has(key)) {
-    const p = loader().then((m) => { initFn?.(m); return m; }).catch((err) => { modCache.delete(key); throw err; });
+    const p = loader().then((m) => { initFn?.(m); return m; }).catch((err) => {
+      modCache.delete(key);
+      // A tab from before an update gets a new screen that does not fit its old parts: load the page again, once.
+      if (err instanceof SyntaxError && !sessionStorage.getItem('roonsage_reloaded')) {
+        sessionStorage.setItem('roonsage_reloaded', '1');
+        location.reload();
+      }
+      throw err;
+    });
     modCache.set(key, p);
   }
   return modCache.get(key);

@@ -423,10 +423,10 @@ final class LocalLibrarySourceTests: XCTestCase {
             guard let p = store.filePath(forMatchKey: key) else { return false }
             return MetadataReader.artwork(url: URL(fileURLWithPath: p)) != nil
         })
-        let server = HTTPServer(port: 57661, store: store, token: "meet-token")
+        let server = HTTPServer(port: 47661, store: store, token: "meet-token")
         try server.start()
         defer { server.stop() }
-        let base = "http://127.0.0.1:57661/artwork?match_key="
+        let base = "http://127.0.0.1:47661/artwork?match_key="
         let enc = servedKey.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? servedKey
 
         let okURL = try XCTUnwrap(URL(string: "\(base)\(enc)&size=200&token=meet-token"))

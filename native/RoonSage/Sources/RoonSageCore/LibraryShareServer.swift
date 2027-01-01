@@ -722,7 +722,9 @@ public final class LibraryShareServer: @unchecked Sendable {
             _pending[token] = p
             return .existing
         }
-        if !ip.isEmpty, _pending.values.filter({ $0.ip == ip && $0.via == via }).count >= maxPendingPerAddress {
+        // Behind a proxy that names no client everybody shares one address, so five strangers must not fill it.
+        let limit = via == "proxy" && ["127.0.0.1", "::1"].contains(ip) ? maxPendingPerAddress * 5 : maxPendingPerAddress
+        if !ip.isEmpty, _pending.values.filter({ $0.ip == ip && $0.via == via }).count >= limit {
             return .refused
         }
         // Evict the stalest entry when full (like AuthThrottler.maxEntries) so
@@ -902,6 +904,8 @@ public final class LibraryShareServer: @unchecked Sendable {
     private let stateLock = NSLock()
     private var stopped = false
     private var retries = 0
+    /// Goes up at every start and stop: a retry that was planned before belongs to an older run and does nothing.
+    private var run = 0
 
     /// Seconds before the next attempt after `retries` failures: 5, 10, 20, 40, then every minute.
     static func retryDelay(afterFailures n: Int) -> TimeInterval { min(60, 5 * pow(2, Double(max(0, n - 1)))) }
@@ -909,7 +913,7 @@ public final class LibraryShareServer: @unchecked Sendable {
     /// A listener that fails is logged, made visible through `listenProblem` and tried again, so that a port which
     /// the previous process still held at a restart does not leave a server that is "on" but unreachable.
     private func listenFailed(_ detail: String) {
-        let (giveUp, attempt) = stateLock.withLock { () -> (Bool, Int) in retries += 1; return (stopped, retries) }
+        let (giveUp, attempt, mine) = stateLock.withLock { () -> (Bool, Int, Int) in retries += 1; return (stopped, retries, run) }
         guard !giveUp else { return }
         let delay = Self.retryDelay(afterFailures: attempt)
         Self.listenProblem = ServerText.say(
@@ -918,7 +922,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         Log.error("share-server: cannot listen on port \(port) (\(detail)); attempt \(attempt), retrying in \(Int(delay)) s", category: .network)
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
-            guard let self, !self.stateLock.withLock({ self.stopped }) else { return }
+            guard let self, self.stateLock.withLock({ !self.stopped && self.run == mine }) else { return }
             self.begin()
         }
     }
@@ -936,7 +940,7 @@ public final class LibraryShareServer: @unchecked Sendable {
 
     public func start() throws {
         _ = Self.currentToken()   // warm the token cache before any request
-        stateLock.withLock { stopped = false; retries = 0 }
+        stateLock.withLock { stopped = false; retries = 0; run += 1 }
         TrustedNetwork.warnIfTrustInContainer()
         begin()
 
@@ -1002,7 +1006,8 @@ public final class LibraryShareServer: @unchecked Sendable {
     }
 
     public func stop() {
-        stateLock.withLock { stopped = true }
+        stateLock.withLock { stopped = true; run += 1 }
+        Self.listenProblem = nil
         #if canImport(Network)
         listener?.cancel()
         listener = nil
@@ -1921,7 +1926,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         return method == "DELETE"
     }
 
-    /// A body from a caller that has shown no token or session is this big at most: a login, a ticket, a small action.
+    /// A body for a route that is open to everybody is this big at most: a login, a ticket.
     /// Nobody unknown gets to make the server hold megabytes.
     static let maxBodyWithoutCredential = 64 * 1024
 
@@ -1943,9 +1948,10 @@ public final class LibraryShareServer: @unchecked Sendable {
            let denial = authorize(method: method, path: path, header: header, loopback: loopback, peerIP: peerIP) {
             return .deny(status: denial.0, body: denial.1, contentType: denial.2)
         }
-        let hasCredential = headerValue(tokenHeader, in: header).map { !$0.isEmpty } ?? false
-            || cookieValue(sessionCookieName, in: header) != nil
-        return .allow(maxBytes: hasCredential ? maxRequestBodyBytes : maxBodyWithoutCredential)
+        // Who got past `authorize` is the owner, a paired device or a trusted one (a history import from the browser on
+        // this Mac has no token). The routes that are open to everybody get little, whatever headers they show.
+        let openToAll = selfAuthenticating.contains(path) || path == "/health" || path == "/api/livez" || isAppShell(path)
+        return .allow(maxBytes: openToAll ? maxBodyWithoutCredential : maxRequestBodyBytes)
     }
 
     /// A token (the master one or a paired device's) or a session cookie, or the owner's own browser on this Mac. Not a

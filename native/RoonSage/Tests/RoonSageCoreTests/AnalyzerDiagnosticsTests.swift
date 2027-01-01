@@ -142,7 +142,7 @@ final class AnalyzerDiagnosticsTests: XCTestCase {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try FeatureStore(path: dir.appendingPathComponent("http.db").path)
-        let port: UInt16 = 57693
+        let port: UInt16 = 47693
         let server = HTTPServer(port: port, store: store, token: "diag-secret")
         try server.start()
         defer { server.stop() }

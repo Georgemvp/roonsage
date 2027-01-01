@@ -7,11 +7,14 @@ import UniformTypeIdentifiers
 @MainActor
 struct OnboardingWizardView: View {
     @Environment(AnalyzerModel.self) private var model
+    @Environment(RoonClient.self) private var client
     @Environment(\.dismiss) private var dismiss
-    @State private var step = 0
+    @State private var step: Int
     @State private var showFolderPicker = false
-    private enum AIChoice: Hashable { case apple, key, none }
-    @State private var aiChoice: AIChoice = EditorialTranslator.isAppleIntelligenceAvailable ? .apple : .none
+    private enum AIChoice: Hashable { case current, apple, key, none }
+    @State private var aiChoice: AIChoice
+    /// The AI that already works here; the guide proposes to keep it.
+    private let savedAI: String?
     @State private var aiProvider: LLMConfig.Provider = .gemini
     @State private var aiAPIKey = ""
     @State private var aiTesting = false
@@ -25,6 +28,13 @@ struct OnboardingWizardView: View {
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url.path
     }()
+    /// `startAt` is for the pictures in the README.
+    init(startAt step: Int = 0, savedAI: String? = LLMConfigStore.isUsable() ? LLMConfigStore.load().provider.rawValue : nil) {
+        _step = State(initialValue: step)
+        self.savedAI = savedAI
+        _aiChoice = State(initialValue: savedAI != nil ? .current : EditorialTranslator.isAppleIntelligenceAvailable ? .apple : .none)
+    }
+
     private var chosenFolder: String { model.musicPath.isEmpty ? (suggestedFolder ?? "") : model.musicPath }
 
     var body: some View {
@@ -37,7 +47,7 @@ struct OnboardingWizardView: View {
             Divider()
             footer
         }
-        .frame(width: 560, height: 540)
+        .frame(width: 560, height: 580)
         .fileImporter(isPresented: $showFolderPicker, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result {
                 model.musicPath = url.path
@@ -112,7 +122,7 @@ struct OnboardingWizardView: View {
             stepTitle(LS("analyzer.onboarding.readyTitle"), LS("analyzer.onboarding.readyBody"))
             HStack(alignment: .top, spacing: 16) {
                 if let phoneLink {
-                    QRCodeView(string: phoneLink, size: 120)
+                    QRCodeView(string: phoneLink, size: 96)
                         .accessibilityLabel(LS("analyzer.onboarding.phoneTitle"))
                 }
                 VStack(alignment: .leading, spacing: 8) {
@@ -170,7 +180,7 @@ struct OnboardingWizardView: View {
     }
 
     private var roonStepView: some View {
-        let state = RoonClient.shared.connectionState
+        let state = client.connectionState
         let isConnected = state.isConnected
         let isAwaiting: Bool = {
             if case .awaitingAuthorization = state { return true }
@@ -188,7 +198,7 @@ struct OnboardingWizardView: View {
                 if !isConnected {
                     caption(LS("analyzer.onboarding.roonSteps"))
                     Button(LS("analyzer.onboarding.roonRetry")) {
-                        RoonClient.shared.reconnectOnForeground()
+                        client.reconnectOnForeground()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -202,6 +212,9 @@ struct OnboardingWizardView: View {
         VStack(alignment: .leading, spacing: 12) {
             stepTitle(LS("analyzer.onboarding.aiTitle"), LS("analyzer.onboarding.aiBody"))
             Picker(LS("analyzer.onboarding.aiTitle"), selection: $aiChoice) {
+                if let savedAI {
+                    Text(String(format: LS("analyzer.onboarding.aiKeep"), savedAI)).tag(AIChoice.current)
+                }
                 if EditorialTranslator.isAppleIntelligenceAvailable {
                     Text(LS("analyzer.onboarding.aiUseApple")).tag(AIChoice.apple)
                 }
@@ -211,6 +224,7 @@ struct OnboardingWizardView: View {
             .pickerStyle(.radioGroup)
             .labelsHidden()
             switch aiChoice {
+            case .current: EmptyView()
             case .apple: caption(LS("analyzer.onboarding.aiAppleHelp"))
             case .none: caption(LS("analyzer.onboarding.aiNoneHelp"))
             case .key: aiKeyBox
@@ -246,13 +260,17 @@ struct OnboardingWizardView: View {
 
     private var trimmedKey: String { aiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private func saveWizardAI(_ provider: LLMConfig.Provider, key: String = "") {
-        guard !model.isDemoMode else { return }
+    private func candidate(_ provider: LLMConfig.Provider, key: String = "") -> LLMConfig {
         var cfg = LLMConfigStore.load()
         cfg.provider = provider
         cfg.model = provider.defaultModel
         cfg.apiKey = key
-        LLMConfigStore.save(cfg)
+        return cfg
+    }
+
+    private func save(_ config: LLMConfig) {
+        guard !model.isDemoMode else { return }
+        LLMConfigStore.save(config)
     }
 
     /// What Next means on each step: the proposal on screen is what gets used.
@@ -261,9 +279,9 @@ struct OnboardingWizardView: View {
         case 0 where model.musicPath.isEmpty:
             model.musicPath = chosenFolder
         case 2 where aiChoice == .apple:
-            saveWizardAI(.appleIntelligence)
-        case 2 where aiChoice == .key && !trimmedKey.isEmpty:
-            saveWizardAI(aiProvider, key: trimmedKey)
+            save(candidate(.appleIntelligence))
+        case 2 where aiChoice == .key && !trimmedKey.isEmpty && aiTestResult?.ok != false:
+            save(candidate(aiProvider, key: trimmedKey))
         default:
             break
         }
@@ -272,15 +290,15 @@ struct OnboardingWizardView: View {
     private func testWizardAI() {
         aiTesting = true
         aiTestResult = nil
-        saveWizardAI(aiProvider, key: trimmedKey)
-        let candidate = LLMConfigStore.load()
+        let config = candidate(aiProvider, key: trimmedKey)
         Task {
-            let err = await LLMClient.shared.test(config: candidate)
+            let err = await LLMClient.shared.test(config: config)
             await MainActor.run {
                 aiTesting = false
                 if let err {
                     aiTestResult = (false, err)
                 } else {
+                    save(config)
                     aiTestResult = (true, LS("analyzer.onboarding.aiTestOk"))
                 }
             }

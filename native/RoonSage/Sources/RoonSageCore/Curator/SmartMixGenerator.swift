@@ -382,10 +382,12 @@ public enum SmartMixGenerator {
             }
         }
 
+        // These four are not child tasks: whatever way this function ends, or when the mix is cancelled, they stop too.
+        defer { weatherTask.cancel(); matrixTask.cancel(); briefTask.cancel(); knowTask.cancel() }
+
         let allRows = await allRowsTask
         let playable = MixSelection.playable(allRows)
         guard !playable.isEmpty else {
-            weatherTask.cancel(); matrixTask.cancel(); briefTask.cancel()
             throw MixError.emptyLibrary
         }
         // A listen, vote or recommendation may sit on another row of the same recording.
@@ -415,7 +417,7 @@ public enum SmartMixGenerator {
             lbBonuses[canonical(id)] = max(bonus, lbBonuses[canonical(id)] ?? 0)
         }
 
-        let weather = await weatherTask.value
+        let weather = await Self.value(of: weatherTask)
         let weatherText = weather.text
         let rainy = weather.rainy
         let arc = Self.resolveArc(request.energyArc, daypart: resolvedMoment.daypart)
@@ -424,9 +426,9 @@ public enum SmartMixGenerator {
         // 2. What does the request ask for? One short question; without an answer the plain text still steers.
         // It was started together with the library load; here its answer is collected.
         var brief = MixBrief()
-        let know = await knowTask.value
+        let know = await Self.value(of: knowTask)
         let themeNames = know.themeNames
-        let briefAnswer = await briefTask.value
+        let briefAnswer = await Self.value(of: briefTask)
         let context = briefAnswer.context
         if askAI != nil, request.discovery != true, !briefAnswer.context.isEmpty {
             emit("progress", ["step": "fetching", "message": isDutch ? "Je wens begrijpen..." : "Understanding your request..."])
@@ -437,7 +439,7 @@ public enum SmartMixGenerator {
                 trace.stage("brief", ["error": error])
             }
         }
-        let matrix = await matrixTask.value
+        let matrix = await Self.value(of: matrixTask)
         trace.stage("brief", ["sound": brief.sound, "moods": brief.moods,
                               "artists_named": brief.artists.count, "genres": brief.genres, "themes": brief.themes])
 
@@ -1092,6 +1094,11 @@ public enum SmartMixGenerator {
     }
 
     // MARK: - Helpers
+
+    /// The value of a task that is not a child task; cancelling the caller cancels it as well.
+    private static func value<T: Sendable>(of task: Task<T, Never>) async -> T {
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    }
 
     public static func resolveArc(_ requested: String?, daypart: String?) -> String {
         if let r = requested, !r.isEmpty, r != "auto" { return r }
