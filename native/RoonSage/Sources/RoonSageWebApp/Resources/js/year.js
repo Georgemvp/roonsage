@@ -2,7 +2,7 @@ import { apiGet, apiPost } from './api.js';
 import { t, locale, lang } from './i18n.js';
 import { play, canPlay } from './roon.js';
 import { openArtistModal } from './artist.js';
-import { $, esc, num, toast, busy, skeletonKpis, skeletonCards, empty, cover } from './ui.js';
+import { $, esc, num, toast, busy, skeletonKpis, skeletonCards, empty, cover, problem } from './ui.js';
 
 let root, data = null, yearStory = null, storyTurn = 0, lastStoryStatus = '', curYear = new Date().getFullYear();
 
@@ -53,7 +53,7 @@ export async function loadYear() {
     $('#y-export').disabled = !data.total_plays;
     render();
   } catch (e) {
-    $('#y-body').innerHTML = `<div class="card"><p class="bad">${esc(e.message)}</p></div>`;
+    $('#y-body').innerHTML = problem(e);
   }
 }
 

@@ -50,13 +50,22 @@ export async function openWhatsNew() {
     try { localStorage.setItem(SEEN_KEY, data.version); } catch (_) { /* ignore */ }
   }
 
+  // A note is one short sentence; a long one shows its first sentence and keeps the rest behind "More".
+  const line = (h) => {
+    const text = String(h);
+    if (text.length <= 170) return `<li>${esc(text)}</li>`;
+    const cut = text.search(/[.!?](\s|$)/);
+    const head = cut > 20 && cut < 200 ? text.slice(0, cut + 1) : `${text.slice(0, 150).trimEnd()}…`;
+    const rest = text.slice(head.endsWith('…') ? 150 : cut + 1).trim();
+    return `<li>${esc(head)}${rest ? ` <details class="wn-more"><summary>${esc(t('wn.more'))}</summary><p>${esc(rest)}</p></details>` : ''}</li>`;
+  };
   const renderEntry = (entry, open) => `<details class="wn-entry"${open ? ' open' : ''}>
     <summary>
       <b>${esc(entry.version)}</b>
       ${entry.title ? `<span class="wn-title">${esc(entry.title)}</span>` : ''}
       ${entry.date ? `<small class="mono muted">${esc(entry.date)}</small>` : ''}
     </summary>
-    <ul class="lines wn-list">${(entry.highlights || []).map(h => `<li>${esc(h)}</li>`).join('')}</ul>
+    <ul class="lines wn-list">${(entry.highlights || []).map(line).join('')}</ul>
   </details>`;
 
   dialog.innerHTML = `<div class="sheet-body">

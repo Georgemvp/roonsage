@@ -1,5 +1,5 @@
 import { apiGet, apiPost, apiDelete } from './api.js';
-import { mountOnboardingCard } from './onboarding.js';
+import { mountOnboardingCard, openOnboardingModal } from './onboarding.js';
 import { t, lang } from './i18n.js';
 import { streamSSE } from './sse.js';
 import { play, playAlbum } from './roon.js';
@@ -206,6 +206,9 @@ export function promptAndRun(text) {
   make(wish());
 }
 
+// null until the server has said whether an AI is set up. A mix without one comes from the library, and its note offers the setup.
+let aiReady = null;
+
 async function run(path, request) {
   if (running) { toast(t('mix.alreadyRunning')); return; }
   running = true;
@@ -227,7 +230,7 @@ async function run(path, request) {
   try {
     await streamSSE(path, request, {
       progress: (d) => say(d.message || t('mix.working'), STEPS[d.step] || 2),
-      narrative: (d) => { next.title = d.playlist_title; next.story = d.narrative || ''; reasons = d.track_reasons || {}; say(t('mix.stepFinishing'), 5); },
+      narrative: (d) => { next.title = d.playlist_title; next.note = d.ai === false ? d.note || '' : ''; next.story = next.note ? '' : d.narrative || ''; reasons = d.track_reasons || {}; say(t('mix.stepFinishing'), 5); },
       tracks: (d) => { next.tracks.push(...(d.batch || [])); },
       complete: (d) => { next.resultID = d.result_id; next.cost = d.estimated_cost; next.filled = d.backfilled; say(t('mix.stepDone'), 6); },
     });
@@ -266,13 +269,14 @@ export function show(next, { scroll = true } = {}) {
   el.className = 'mix-stage';
   el.innerHTML = `
     <header class="mix-head">${mosaic(mix.tracks, 'huge')}<div>
-      ${mix.request ? `<span class="pill accent" style="justify-self:start">✦ ${esc(t('mix.aiCurated'))}</span>` : ''}
+      ${mix.request && !mix.note ? `<span class="pill accent" style="justify-self:start">✦ ${esc(t('mix.aiCurated'))}</span>` : ''}
       <div class="title-edit-wrap">
         <label class="sr" for="r-title">${esc(t('mix.nameLabel'))}</label>
         <input id="r-title" class="title" aria-label="${esc(t('mix.editTitleAria'))}" value="${esc(mix.title || t('mix.defaultTitle'))}">
         <svg class="ico title-edit-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
       </div>
       ${mix.story ? `<div class="ai-note"><span>${esc(mix.story)}</span></div>` : ''}
+      ${mix.note ? `<div class="ai-note" id="r-without-ai"><span>${esc(mix.note)}</span>${aiReady === false ? `<button type="button" class="btn sm" data-setup-ai>${esc(t('mix.needAiBtn'))}</button>` : ''}</div>` : ''}
       <p class="muted mono" style="font-size:12px">${esc(facts.join(' · '))}</p>
       <div class="row">
         <button class="btn primary" data-do="save">${esc(mix.playlistID ? t('mix.updatePlaylist') : t('mix.savePlaylist'))}</button>
@@ -296,6 +300,7 @@ export function show(next, { scroll = true } = {}) {
   el.onclick = (e) => {
     const adj = e.target.closest('[data-adj]');
     if (adj && $('#r-more')) { $('#r-more').value = adj.dataset.adj; $('#r-change').requestSubmit(); return; }
+    if (e.target.closest('[data-setup-ai]')) { void openOnboardingModal({ step: 2, onConfigured: loadContext }); return; }
     const b = e.target.closest('[data-do]');
     if (b) busy(b, { save, play: playMix, plan, del: deleteOpenMix }[b.dataset.do]);
   };
@@ -395,6 +400,7 @@ async function loadContext() {
   const get = (p) => apiGet(p).catch(() => null);
   const [cfg, day, health] = await Promise.all([get('/api/config'), get('/api/dayparts'), get('/api/health')]);
   const pills = [];
+  if (cfg) aiReady = Boolean(cfg.llm_configured);
   if (cfg?.llm_configured) pills.push(`<span class="pill ok"><span class="pill-dot"></span>${esc(cfg.llm_model || cfg.llm_provider)}</span>`);
   else if (cfg) pills.push(`<span class="pill bad">${esc(t('set.notConfigured'))}</span>`);
   if (day?.now) {
@@ -478,8 +484,8 @@ async function openResult(id, scroll = true) {
   if (!tracks.length) throw new Error(t('mix.noSnapshot'));
   let request = {};
   try { request = JSON.parse(d.request_json || '{}'); } catch (_) { /* older mixes have none */ }
-  const { keep_keys: _k, leave_out_keys: _l, ...rest } = request;
-  show({ title: d.title, story: d.subtitle && !d.subtitle.startsWith(d.prompt || '\n') ? d.subtitle : '', tracks, request: { ...rest, prompt: d.prompt || rest.prompt || '' }, resultID: d.id }, { scroll });
+  const { keep_keys: _k, leave_out_keys: _l, without_ai: note = '', ...rest } = request;
+  show({ title: d.title, story: d.subtitle && !d.subtitle.startsWith(d.prompt || '\n') ? d.subtitle : '', note, tracks, request: { ...rest, prompt: d.prompt || rest.prompt || '' }, resultID: d.id }, { scroll });
 }
 
 export async function loadHistory() {

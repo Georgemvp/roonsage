@@ -3,7 +3,7 @@ import { t, lang } from './i18n.js';
 import { searchSound } from './search.js';
 import { openArtistModal } from './artist.js';
 import { animateCounters, animateRings } from './motion.js';
-import { $, esc, skeletonCards, skeletonKpis, empty, plural, cover, num, toast } from './ui.js';
+import { $, esc, skeletonCards, skeletonKpis, empty, plural, cover, num, toast, problem } from './ui.js';
 
 const GROUP_KEYS = ['heard', 'artist', 'new'];
 const SIGNAL_KEYS = [
@@ -64,7 +64,8 @@ export async function loadTaste() {
     </div>${most?.heard ? `<p class="muted" style="margin-top:8px;font-size:13.5px">${esc(t('taste.mostPlayed', { name: most.name, tracks: plural(most.heard, t('mix.trackOne'), t('mix.trackMany')) }))}</p>` : ''}`;
     animateCounters($('#s-week'));
   }
-  if (taste.status !== 'fulfilled') { $('#s-body').innerHTML = `<p class="empty bad">${esc(taste.reason.message)}</p>`; return; }
+  if (week.status !== 'fulfilled') $('#s-week').innerHTML = '';
+  if (taste.status !== 'fulfilled') { $('#s-body').innerHTML = problem(taste.reason); return; }
   const { profile: p, albums = {}, own = {}, target = {}, model = {} } = taste.value;
   const findings = found.status === 'fulfilled' ? found.value.findings || [] : [];
   const weights = Object.entries(model.weights || {}).filter(([k]) => SIGNAL_KEYS.includes(k)).sort((a, b) => b[1] - a[1]);

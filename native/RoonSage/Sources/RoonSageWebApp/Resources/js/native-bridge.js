@@ -19,7 +19,7 @@ export function isNativeApp() {
   return nativePlatform() !== 'web';
 }
 
-function sendIOS(action, payload = {}, expectReply = false) {
+function sendIOS(action, payload = {}, expectReply = false, waitMs = 8000) {
   const handler = window.webkit?.messageHandlers?.roonsage;
   if (!handler) return expectReply ? Promise.resolve(null) : undefined;
   if (!expectReply) {
@@ -28,7 +28,7 @@ function sendIOS(action, payload = {}, expectReply = false) {
   }
   const reqId = String(nextReqId++);
   return new Promise((resolve) => {
-    const timer = setTimeout(() => { pending.delete(reqId); resolve(null); }, 8000);
+    const timer = setTimeout(() => { pending.delete(reqId); resolve(null); }, waitMs);
     pending.set(reqId, (val) => { clearTimeout(timer); resolve(val); });
     try { handler.postMessage({ action, reqId, ...payload }); } catch (_) {
       clearTimeout(timer); pending.delete(reqId); resolve(null);
@@ -55,11 +55,14 @@ export function haptic(style = 'light') {
   } catch (_) { /* ignore */ }
 }
 
+/// Lock screen, widget and headset controls in the shells. The field names are the contract with both shells:
+/// {title, artist, zoneId, zoneName, isPlaying, ratingKey}, all text except isPlaying.
 export function syncNativeNowPlaying(info) {
   if (!info || !info.title) return;
   const payload = {
     title: String(info.title || ''),
     artist: String(info.artist || ''),
+    zoneId: String(info.zoneId || ''),
     zoneName: String(info.zoneName || ''),
     isPlaying: Boolean(info.isPlaying),
     ratingKey: String(info.ratingKey || ''),
@@ -69,6 +72,57 @@ export function syncNativeNowPlaying(info) {
   if (plat === 'android') {
     try { window.RoonSageAndroid.syncNowPlaying?.(JSON.stringify(payload)); } catch (_) { /* ignore */ }
   }
+}
+
+/// The page calls this whenever a device token is accepted or saved, and with '' when it is removed,
+/// so the shell can keep it for the widget and the lock screen.
+export function storeNativeToken(token) {
+  const value = String(token || '');
+  const plat = nativePlatform();
+  if (plat === 'ios') { sendIOS('storeToken', { token: value }); return; }
+  if (plat === 'android') {
+    try { window.RoonSageAndroid.storeToken?.(value); } catch (_) { /* ignore */ }
+  }
+}
+
+/// Asked once at start when the page has no token itself. Resolves to '' in a browser or when the shell has none.
+export async function getNativeToken() {
+  const plat = nativePlatform();
+  if (plat === 'ios') return String((await sendIOS('getToken', {}, true, 1500)) || '');
+  if (plat === 'android') {
+    try { return String(window.RoonSageAndroid.getToken?.() || ''); } catch (_) { return ''; }
+  }
+  return '';
+}
+
+const webUrl = (raw) => {
+  try {
+    const u = new URL(String(raw), location.href);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : '';
+  } catch (_) { return ''; }
+};
+
+/// A link to another site. In the shells it opens in the system browser (the page itself stays on the server).
+export function openExternal(url) {
+  const href = webUrl(url);
+  if (!href) return false;
+  const plat = nativePlatform();
+  if (plat === 'ios') { sendIOS('openExternal', { url: href }); return true; }
+  if (plat === 'android') {
+    try { window.RoonSageAndroid.openExternal?.(href); return true; } catch (_) { return false; }
+  }
+  window.open(href, '_blank', 'noopener,noreferrer');
+  return true;
+}
+
+/// Opens the server picker of the shell. Nothing happens in a browser.
+export function changeNativeServer() {
+  const plat = nativePlatform();
+  if (plat === 'ios') { sendIOS('changeServer'); return true; }
+  if (plat === 'android') {
+    try { window.RoonSageAndroid.changeServer?.(); return true; } catch (_) { return false; }
+  }
+  return false;
 }
 
 export async function discoverNativeServers() {
@@ -112,13 +166,31 @@ export function setActiveServerOrigin(origin, fallbackOrigin = '') {
   } catch (_) { /* ignore */ }
 }
 
+/// Inside a shell a link to another site must not replace the page: the shell answers the server only.
+function routeExternalLinks() {
+  document.addEventListener('click', (e) => {
+    if (e.defaultPrevented || !isNativeApp() || e.button > 0) return;
+    const a = e.target.closest?.('a[href]');
+    if (!a) return;
+    const href = webUrl(a.getAttribute('href'));
+    if (!href || new URL(href).origin === location.origin) return;
+    e.preventDefault();
+    openExternal(href);
+  });
+}
+
 export function initNativeBridge() {
   if (typeof window === 'undefined') return;
+  routeExternalLinks();
   window.RoonSageNative = {
     platform: nativePlatform(),
     isNative: isNativeApp(),
     haptic,
     syncNowPlaying: syncNativeNowPlaying,
+    storeToken: storeNativeToken,
+    getToken: getNativeToken,
+    openExternal,
+    changeServer: changeNativeServer,
     discoverServers: discoverNativeServers,
     getServerProfiles,
     saveServerProfile,

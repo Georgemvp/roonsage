@@ -218,6 +218,7 @@ export function initStudioClock() {
 }
 
 export function initMotion() {
+  initArtFade();
   const topbar = document.getElementById('topbar');
   if (topbar) {
     let last = 0;
@@ -261,4 +262,58 @@ export function initMotion() {
       if (activeCard) { activeCard.classList.remove('glow-aan'); activeCard = null; activeRect = null; }
     });
   }
+}
+
+// MARK: shared element and entrance
+
+/// The cover moves from one place to another (player bar <-> listening room) with the View Transitions API.
+/// `change` does the real work (open or close the room); it runs at once when motion is not wanted.
+export function moveCover(fromSel, toSel, change) {
+  const from = document.querySelector(fromSel);
+  if (!from || document.hidden || isLite() || typeof document.startViewTransition !== 'function') { change(); return; }
+  const clear = () => document.querySelectorAll('[data-rs-art]').forEach((el) => { el.style.viewTransitionName = ''; delete el.dataset.rsArt; });
+  from.style.viewTransitionName = 'rs-art';
+  from.dataset.rsArt = '1';
+  try {
+    const vt = document.startViewTransition(() => {
+      clear();
+      change();
+      const to = document.querySelector(toSel);
+      if (to) { to.style.viewTransitionName = 'rs-art'; to.dataset.rsArt = '1'; }
+    });
+    vt.finished.finally(clear);
+  } catch (_) { clear(); change(); }
+}
+
+const entered = new WeakSet();
+const CARDS = '.card, .kpi, .discover-card, .album, .ai-hero, .taste-hero';
+
+/// A page's cards come in one after the other, the first time it is shown and not again. Only opacity and
+/// transform move, so nothing shifts and nothing waits for it.
+export function staggerIn(panel) {
+  if (!panel || entered.has(panel) || isLite() || document.hidden) return;
+  entered.add(panel);
+  const seen = new WeakSet();
+  let n = 0;
+  const mark = () => {
+    for (const el of panel.querySelectorAll(CARDS)) {
+      if (seen.has(el) || n >= 14) continue;
+      seen.add(el);
+      el.style.setProperty('--i', String(n++));
+      el.classList.add('rs-in');
+    }
+  };
+  mark();
+  const watch = new MutationObserver(mark);
+  watch.observe(panel, { childList: true, subtree: true });
+  // The page has its content within a moment; later changes are not a first paint.
+  setTimeout(() => { watch.disconnect(); panel.querySelectorAll('.rs-in').forEach((el) => el.classList.remove('rs-in')); }, 1800);
+}
+
+/// Cover art fades in once it is loaded, not when the first pixels arrive.
+export function initArtFade() {
+  document.addEventListener('load', (e) => {
+    const img = e.target;
+    if (img instanceof HTMLImageElement && img.closest('.cover') && !isLite()) img.classList.add('in');
+  }, true);
 }

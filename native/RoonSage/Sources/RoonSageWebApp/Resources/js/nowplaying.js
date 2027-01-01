@@ -4,7 +4,7 @@ import { $, $$, esc, toast, busy } from './ui.js';
 import { isLite, restSlot } from './motion.js';
 import { openArtistModal } from './artist.js';
 import { DEVICE, setDeviceDuck } from './device.js';
-import { nowPlaying, onRoon, refreshRoon, chooseZone, zoneList, control, seek, setVolume, upNext, setRoonWhisper } from './roon.js';
+import { nowPlaying, onRoon, refreshRoon, chooseZone, zoneList, control, seek, setVolume, addUpcoming, setRoonWhisper } from './roon.js';
 
 // Full-screen Listening Room 2.0 — inspired by SUB/WAVE (github.com/perminder-klair/subwave, MIT):
 // 6 looks (cover, drift + kaleidoscope unfocus, platter 2.0 + dive-to-needle, liquid glass lens,
@@ -1452,13 +1452,7 @@ async function host({ refresh = false } = {}) {
     if (last.artist) q.set('previous_artist', last.artist);
     if (last.album) q.set('previous_album', last.album);
   }
-  const next = upNext();
-  if (next?.title) {
-    if (next.rating_key) q.set('next', next.rating_key);
-    q.set('next_title', next.title);
-    if (next.artist) q.set('next_artist', next.artist);
-    if (next.album) q.set('next_album', next.album);
-  }
+  addUpcoming(q);
   if (refresh) q.set('refresh', '1');
   try {
     const d = await apiGet(`/api/dj/host?${q}`);
