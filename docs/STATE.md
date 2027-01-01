@@ -163,6 +163,7 @@ en een gebundelde EN+NL ES6-webapp.
 - CSS: een regel hoort in het bestand van zijn scherm; gebruiken meer schermen hem, dan in `css/base.css`. Dat wordt eerst geladen, `themes.css` als laatste.
 
 ## Done
+- iOS 1.10.0 (build 1342) naar TestFlight geüpload (2027-01-01) — RESULT: run 53114510550, "Upload succeeded". Nog niet op een echte iPhone geprobeerd.
 - Gewone iPhone-app op beeld getest (2027-01-01) — RESULT: `native/scripts/ui-verify.sh` tegen de verzonnen server: 9 tests, 0 fouten, met een mix van wens tot resultaat. Proefbouw met ondertekening op GitHub (run 53110473000) geslaagd.
 - Audit 4 op `feat/audit-4` (2027-01-01) — RESULT: `swift test` 1667 uitgevoerd, 10 overgeslagen, 0 fouten; browsertests 73/73.
 - Audit 3 op `feat/audit-3` (2027-01-01) — RESULT: `swift test` 1590 uitgevoerd, 10 overgeslagen, 0 fouten; browsertests 47/47; strikte release-build, iOS-simulatorbuild en swiftlint exit 0.
@@ -172,6 +173,7 @@ en een gebundelde EN+NL ES6-webapp.
 - Geschiedenis van 3.6.0 t/m 3.19.0 — RESULT: staat volledig in `docs/STATE-archief-2026-12-30.md`.
 
 ## Open items
+- Apple weigert vanaf april 2027 uploads die niet met de iOS 27 SDK (Xcode 27) zijn gebouwd: `release-ios.yml` moet dan op een GitHub-machine met Xcode 27 draaien (waarschuwing bij de upload van 2027-01-01).
 - Vaste Nederlandse teksten in de gewone app (niet vertaald in de Engelse versie): `SonicFingerprintView`, `TasteProfileView`, `TrackInfoSheet`, `SonicRadioView`, `SonicSearchView` (2027-01-01).
 - `AutomaticMixesSection.kind(of:)` herkent een zelfgemaakte wekelijkse ontdekkingsmix niet, want `/api/schedules` stuurt geen soort mee; aanzetten maakt geen tweede aan (`MixScheduler` hergebruikt de bestaande) (2027-01-01).
 - De simulator van `ui-verify.sh` is rechtstreeks gekoppeld met de echte Roon Core en heeft de echte bibliotheek: beelden uit `/tmp/roonsage-ui` nooit publiceren, en geen test op een Roon-zone laten afspelen (2027-01-01).
