@@ -115,7 +115,7 @@ public enum KeychainStore {
     @discardableResult
     public static func save(key: String, value: String) -> Bool {
         fileLock.lock(); defer { fileLock.unlock() }
-        SecretsFileStore.update(at: secretsURL) { $0["\(service)::\(key)"] = value }
+        return SecretsFileStore.update(at: secretsURL) { $0["\(service)::\(key)"] = value }
     }
 
     public static func load(key: String) -> String? {
@@ -128,7 +128,7 @@ public enum KeychainStore {
     @discardableResult
     public static func delete(key: String) -> Bool {
         fileLock.lock(); defer { fileLock.unlock() }
-        SecretsFileStore.update(at: secretsURL) { $0.removeValue(forKey: "\(service)::\(key)") }
+        return SecretsFileStore.update(at: secretsURL) { $0.removeValue(forKey: "\(service)::\(key)") }
     }
     #endif
 }
