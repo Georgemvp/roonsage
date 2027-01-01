@@ -22,7 +22,7 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
-**2027-01-01: derde, diepere audit op branch `feat/audit-4` (bovenop `feat/audit-3` = PR #67, zelfde worktree `~/roonsage-audit3`), versie 3.25.0 / iOS 1.10.0 / Android 1.1.0. "Doe nogmaals een diepere een audit van Roonsage … een leek moet dit kunnen gebruiken" (Casper).** Gepusht met een concept-PR (basis `feat/audit-3`); 3.25.0 komt op de mini zodra de GitHub-controles groen zijn ("Ja", Casper). 3.24.0 draait op de mini.
+**2027-01-01: derde, diepere audit op branch `feat/audit-4` (bovenop `feat/audit-3` = PR #67, zelfde worktree `~/roonsage-audit3`), versie 3.25.0 / iOS 1.10.0 / Android 1.1.0. "Doe nogmaals een diepere een audit van Roonsage … een leek moet dit kunnen gebruiken" (Casper).** Gepusht met concept-PR #68 (basis `feat/audit-3`), GitHub-controles groen op `887987d`. 3.25.0 draait op de mini, iOS 1.10.0 (build 1342) staat in TestFlight.
 - **Gewone iPhone-app beter dan de webversie** ("deze moet dus beter worden dan de webapp van ios omdat hij native is", Casper): mixen maken werkte in de gewone app nooit, want `URLSession` `bytes.lines` slaat lege regels over en daarop knipte `UnifiedServerClient` zijn berichten. Nu `SSEParser` en `RoonSageCore/MixStudio.swift` (voortgang, herstel via `/api/mix/status`); schermen in `RoonSageUI/Mixes/`.
 - Op de iPhone van Casper staat MacStatus onder `com.roonsage.ios`. RoonSage heet daarom `com.roonsage.app` (app-groep `group.com.roonsage.app`) en komt ernaast. Nooit iets met `com.roonsage.ios` installeren.
 - Server: `bodyGate` beslist vóór het lezen van een verzoek, koppelcode, `CallerStanding`, `openOrRecover`, `listenProblem`, standaardmap voor playlists.
@@ -74,8 +74,7 @@ en een gebundelde EN+NL ES6-webapp.
 **2026-12-30: "Fix alles" (Casper) — `SETUP.md` opnieuw geschreven op basis van de code, `native/ROADMAP.md` weg (staat in git), `CONTRIBUTING.md`, `SECURITY.md` en `docs/DOCKER.md` bijgewerkt via `docs/setup-guide`. Daarna 3.19.2 op de mini voor de songtekstreparatie, zonder openbare release.**
 
 ## Next
-0. `feat/audit-4`: GitHub-controles groen krijgen, dan 3.25.0 op de mini zetten (akkoord gegeven).
-0. RoonSage op de iPhone van Casper: app-ID `com.roonsage.app` en de app in App Store Connect heeft hij zelf gemaakt ("Gedaan"). Uploaden naar TestFlight mag zodra de app getest is ("Ja maar kan jij dat niet voor mij doen?"): `gh workflow run release-ios.yml --ref feat/audit-4 -f version=1.10.0 -f runner=macos-26 -f upload=true`. Daarna voegt hij zichzelf toe als interne tester in App Store Connect en installeert hij via de TestFlight-app.
+0. Casper installeert iOS 1.10.0 via TestFlight; zijn bevindingen op een echte iPhone verwerken. Daarna PR #67 en #68 samenvoegen (alleen na zijn akkoord).
 0. De Docker-, Android- en iOS-controles van de concept-PR van `feat/audit-3` nalopen. De Docker-rooktest faalde op #66 omdat ffmpeg als uid 10001 niet in de tijdelijke map mocht schrijven; `native/scripts/smoke-docker.sh` gebruikt nu de eigen uid.
 **Navidrome-audit 2026-12-29:** kandidaten en afgewezen ideeën staan in `docs/NAVIDROME_AUDIT.md`; de eerste is een OpenSubsonic-API. Navidrome is GPL-3.0: geen code overnemen zolang RoonSage MIT is.
 
@@ -149,6 +148,7 @@ en een gebundelde EN+NL ES6-webapp.
 - Sonic-fit CLAP zit achter `SonicFitScoring`; alleen `ClapSonicFit` in de analyzer-app registreert. Client = provider nil = pre-sonische ordening (2026-08-23).
 
 ## Facts
+- iOS naar TestFlight: `gh workflow run release-ios.yml --ref <branch> -f version=X.Y.Z -f runner=macos-26 -f upload=true` (`upload=false` is een proef met ondertekening). App-ID `com.roonsage.app`, door Casper aangemaakt; een nieuwe upload vraagt zijn akkoord.
 - test/build: `cd native/RoonSage && swift build && swift test`; release: `swift build -c release --product RoonSageAnalyzerApp`; lint: `swiftlint lint --config .swiftlint.yml`
 - `xcode-select` wijst naar de CLT: zet `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` voor `swift test` (anders "unable to resolve module dependency: 'XCTest'") en voor swiftlint (anders mist `sourcekitdInProc`).
 - iOS: `cd native/iosapp && xcodegen generate`, dan `xcodebuild -project RoonSageiOS.xcodeproj -scheme RoonSageiOS -sdk iphonesimulator -derivedDataPath build/dd build`
@@ -163,6 +163,7 @@ en een gebundelde EN+NL ES6-webapp.
 - CSS: een regel hoort in het bestand van zijn scherm; gebruiken meer schermen hem, dan in `css/base.css`. Dat wordt eerst geladen, `themes.css` als laatste.
 
 ## Done
+- 3.25.0 op de mini (2027-01-01) — RESULT: `deploy-analyzer-local.sh` -> "analyzer 3.24.0 → 3.25.0, both servers answer"; webpagina via Tailscale 200. Vorige app: `.bak-3.24.0-20270101101855`.
 - iOS 1.10.0 (build 1342) naar TestFlight geüpload (2027-01-01) — RESULT: run 53114510550, "Upload succeeded". Nog niet op een echte iPhone geprobeerd.
 - Gewone iPhone-app op beeld getest (2027-01-01) — RESULT: `native/scripts/ui-verify.sh` tegen de verzonnen server: 9 tests, 0 fouten, met een mix van wens tot resultaat. Proefbouw met ondertekening op GitHub (run 53110473000) geslaagd.
 - Audit 4 op `feat/audit-4` (2027-01-01) — RESULT: `swift test` 1667 uitgevoerd, 10 overgeslagen, 0 fouten; browsertests 73/73.
