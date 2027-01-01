@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @testable import RoonSageCore
 
 final class ServerPairingTests: XCTestCase {
@@ -62,5 +65,32 @@ final class ServerPairingTests: XCTestCase {
         XCTAssertEqual(ServerPairing.interpret(status: 429, body: body("{}")), .rateLimited)
         XCTAssertEqual(ServerPairing.interpret(status: 404, body: body("nope")), .notRoonSage)
         XCTAssertEqual(ServerPairing.interpret(status: 401, body: body("<html>")), .notRoonSage)
+    }
+
+    /// A server that trusts the home network answers "waiting" on verify but lets the device in; the app must not wait.
+    func testTrustedNetworkNeedsNoApproval() async {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [PairingStub.self]
+        let session = URLSession(configuration: config)
+        let trusted = await ServerPairing.checkAccess(baseURL: "http://trusted.test:5767", token: "t", deviceName: "iPhone", session: session)
+        XCTAssertEqual(trusted, .approved)
+        let strict = await ServerPairing.checkAccess(baseURL: "http://strict.test:5767", token: "t", deviceName: "iPhone", session: session)
+        XCTAssertEqual(strict, .waiting(code: "A1B2C3"))
+    }
+}
+
+/// `verify` never knows the token; the host "trusted.test" still answers everything else.
+private final class PairingStub: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let allowed = url.host == "trusted.test" && url.path != "/api/auth/verify"
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: allowed ? 200 : 401, httpVersion: nil, headerFields: nil)!,
+                            cacheStoragePolicy: .notAllowed)
+        let body = allowed ? "{}" : "{\"error\":\"unauthorized; awaiting approval\",\"pending\":true,\"code\":\"A1B2C3\"}"
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
     }
 }

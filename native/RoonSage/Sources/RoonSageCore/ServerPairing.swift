@@ -156,7 +156,23 @@ public enum ServerPairing {
         req.setValue(deviceName, forHTTPHeaderField: LibraryShareServer.deviceHeader)
         guard let (data, response) = try? await session.data(for: req),
               let http = response as? HTTPURLResponse else { return .unreachable }
-        return interpret(status: http.statusCode, body: data)
+        let answer = interpret(status: http.statusCode, body: data)
+        // A server that trusts the home network lets this device in without knowing its token, yet `verify` only
+        // knows tokens and keeps answering "waiting" (or "full"). An ordinary request tells whether there is anything to wait for.
+        switch answer {
+        case .waiting, .full:
+            return await allowsOrdinaryRequests(baseURL: baseURL, headers: req.allHTTPHeaderFields, session: session) ? .approved : answer
+        default:
+            return answer
+        }
+    }
+
+    private static func allowsOrdinaryRequests(baseURL: String, headers: [String: String]?, session: URLSession) async -> Bool {
+        guard let url = URL(string: "\(baseURL)/api/schedules") else { return false }
+        var req = URLRequest(url: url, timeoutInterval: 4)
+        req.allHTTPHeaderFields = headers
+        guard let (_, response) = try? await session.data(for: req) else { return false }
+        return (response as? HTTPURLResponse)?.statusCode == 200
     }
 
     /// Split from `checkAccess` so the answers can be tested without a network.
