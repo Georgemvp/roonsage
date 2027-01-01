@@ -121,9 +121,10 @@ export function animateRings(root = document) {
 export function animatePanel(panelEl) {
   if (!panelEl || isLite()) return;
   panelEl.classList.remove('entering');
-  void panelEl.offsetWidth;
-  panelEl.classList.add('entering');
-  setTimeout(() => panelEl.classList.remove('entering'), 600);
+  requestAnimationFrame(() => {
+    panelEl.classList.add('entering');
+    setTimeout(() => panelEl.classList.remove('entering'), 600);
+  });
 }
 
 // Broadcast studio clock in topbar (SUB/WAVE StationClock.tsx):
@@ -151,29 +152,43 @@ export function initStudioClock() {
   const timeEl = btn.querySelector('.sc-time');
   let lastHM = '';
 
+  let dialBuilt = false, lampEls = [], hourEls = [], skyEl = null, bigEl = null, dateEl = null;
   const renderPop = (d) => {
     if (pop.hidden) return;
+    if (!dialBuilt) {
+      dialBuilt = true;
+      const lamps = Array.from({ length: 60 }, (_, i) => {
+        const [cx, cy] = turn(i, 60, 78);
+        return `<circle cx="${cx}" cy="${cy}" r="2.6" class="sc-lamp"/>`;
+      }).join('');
+      const hours = Array.from({ length: 12 }, (_, i) => {
+        const [cx, cy] = turn(i, 12, 88);
+        return `<circle cx="${cx}" cy="${cy}" r="2.4" class="sc-hlamp"/>`;
+      }).join('');
+      pop.innerHTML = `<div class="sc-dial">
+        <svg viewBox="-94 -94 188 188" aria-hidden="true">${hours}<g>${lamps}</g></svg>
+        <div class="sc-center">
+          <span class="sc-sky" aria-hidden="true"></span>
+          <span class="sc-big mono"></span>
+          <span class="sc-date"></span>
+        </div>
+      </div>`;
+      lampEls = [...pop.querySelectorAll('.sc-lamp')];
+      hourEls = [...pop.querySelectorAll('.sc-hlamp')];
+      skyEl = pop.querySelector('.sc-sky');
+      bigEl = pop.querySelector('.sc-big');
+      dateEl = pop.querySelector('.sc-date');
+    }
     const sec = d.getSeconds(), hr = d.getHours(), day = hr >= 6 && hr < 20;
-    const lamps = Array.from({ length: 60 }, (_, i) => {
-      const [cx, cy] = turn(i, 60, 78);
-      return `<circle cx="${cx}" cy="${cy}" r="2.6" class="${i <= sec ? 'sc-lamp on' : 'sc-lamp'}"/>`;
-    }).join('');
-    const hours = Array.from({ length: 12 }, (_, i) => {
-      const [cx, cy] = turn(i, 12, 88);
-      return `<circle cx="${cx}" cy="${cy}" r="2.4" class="${i === hr % 12 ? 'sc-hlamp on' : 'sc-hlamp'}"/>`;
-    }).join('');
     const loc = locale();
-    const hm = d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    const date = d.toLocaleDateString(loc, { weekday: 'short', day: 'numeric', month: 'short' });
-    const pip = d.getMinutes() === 59 && sec >= 55;
-    pop.innerHTML = `<div class="sc-dial">
-      <svg viewBox="-94 -94 188 188" aria-hidden="true">${hours}<g>${lamps}</g></svg>
-      <div class="sc-center">
-        <span class="sc-sky" aria-hidden="true">${day ? '☀' : '☾'}</span>
-        <span class="sc-big mono${pip ? ' pip' : ''}">${hm}</span>
-        <span class="sc-date">${date}</span>
-      </div>
-    </div>`;
+    lampEls.forEach((el, i) => el.classList.toggle('on', i <= sec));
+    hourEls.forEach((el, i) => el.classList.toggle('on', i === hr % 12));
+    if (skyEl) skyEl.textContent = day ? '☀' : '☾';
+    if (bigEl) {
+      bigEl.textContent = d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      bigEl.classList.toggle('pip', d.getMinutes() === 59 && sec >= 55);
+    }
+    if (dateEl) dateEl.textContent = d.toLocaleDateString(loc, { weekday: 'short', day: 'numeric', month: 'short' });
   };
 
   const paint = () => {
@@ -221,7 +236,10 @@ export function initMotion() {
   initStudioClock();
 
   if (matchMedia('(hover: hover)').matches) {
-    let activeCard = null, raf = 0, lastEvent = null;
+    let activeCard = null, activeRect = null, raf = 0, lastEvent = null;
+    const clearRect = () => { activeRect = null; };
+    window.addEventListener('scroll', clearRect, { passive: true });
+    window.addEventListener('resize', clearRect, { passive: true });
     document.addEventListener('pointermove', (e) => {
       if (isLite()) return;
       lastEvent = e;
@@ -230,17 +248,17 @@ export function initMotion() {
         raf = 0;
         const ev = lastEvent;
         const card = ev?.target?.closest?.('.card, .kpi, .ai-hero, .taste-hero, .discover-card, .album');
-        if (activeCard && activeCard !== card) activeCard.classList.remove('glow-aan');
+        if (activeCard && activeCard !== card) { activeCard.classList.remove('glow-aan'); activeRect = null; }
         if (!card) { activeCard = null; return; }
-        const r = card.getBoundingClientRect();
-        card.style.setProperty('--mx', `${(ev.clientX - r.left).toFixed(1)}px`);
-        card.style.setProperty('--my', `${(ev.clientY - r.top).toFixed(1)}px`);
+        if (activeCard !== card || !activeRect) activeRect = card.getBoundingClientRect();
+        card.style.setProperty('--mx', `${(ev.clientX - activeRect.left).toFixed(1)}px`);
+        card.style.setProperty('--my', `${(ev.clientY - activeRect.top).toFixed(1)}px`);
         card.classList.add('glow-aan');
         activeCard = card;
       });
     }, { passive: true });
     document.addEventListener('pointerleave', () => {
-      if (activeCard) { activeCard.classList.remove('glow-aan'); activeCard = null; }
+      if (activeCard) { activeCard.classList.remove('glow-aan'); activeCard = null; activeRect = null; }
     });
   }
 }

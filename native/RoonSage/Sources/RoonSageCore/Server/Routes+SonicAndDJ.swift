@@ -59,7 +59,7 @@ extension UnifiedAPIRouter {
                     for i in 0..<matrix.dim { acc[i] -= v[i] * 0.6 }
                 }
             }
-            return await Self.rankByVector(acc, limit: limit, excluding: Set(plusIDs + minusIDs), database: database)
+            return await Self.rankByVector(acc, limit: limit, excluding: Set(plusIDs + minusIDs), database: database, preloadedMatrix: matrix)
         }
 
         // 2D Music Map (PCA projection of sampled CLAP vectors, colored by Camelot key)
@@ -136,19 +136,13 @@ extension UnifiedAPIRouter {
             return Self.jsonResponse(["tracks": set.map(Self.trackDict)])
         }
 
-        // Live DJ harmonic next tracks
+        // Live DJ harmonic next tracks (SQL-level Camelot/BPM lookup)
         if method == "GET", path == "/api/dj/live" {
             let key = TrackKey.internalID(query["key"] ?? "")
-            let rows = await database.unifiedTrackRows()
-            let all = MixSelection.playable(rows) + rows.filter { $0.id == key && !TrackKey.isPlex(key) }
-            guard let seed = all.first(where: { $0.id == key }) else {
+            let (seed, picks) = await database.liveDJSuggestions(seedKey: key, limit: 20)
+            guard let seed else {
                 return Self.jsonResponse(["seed": NSNull(), "suggestions": []])
             }
-            let compat = Camelot.compatible(seed.camelot ?? "")
-            let bpm0 = seed.bpm ?? 120
-            let picks = all.filter { $0.id != seed.id && $0.bpm != nil && $0.camelot != nil && compat.contains($0.camelot ?? "") }
-                .sorted { abs(($0.bpm ?? bpm0) - bpm0) < abs(($1.bpm ?? bpm0) - bpm0) }
-                .prefix(20)
             return Self.jsonResponse([
                 "seed": Self.trackDict(seed), "suggestions": picks.map { Self.trackDict($0).merging(MixFit(from: seed, to: $0).dict) { a, _ in a } },
             ])
@@ -236,21 +230,32 @@ extension UnifiedAPIRouter {
         limit: Int,
         excluding: Set<String> = [],
         skipHoliday: Bool = false,
-        database: DatabaseManager
+        database: DatabaseManager,
+        preloadedMatrix: EmbeddingMatrix? = nil
     ) async -> (String, Data, String) {
-        guard let matrix = await database.embeddingsMatrix(), queryVec.count == matrix.dim else {
+        let matrixOpt: EmbeddingMatrix?
+        if let preloadedMatrix { matrixOpt = preloadedMatrix } else { matrixOpt = await database.embeddingsMatrix() }
+        guard let matrix = matrixOpt, queryVec.count == matrix.dim else {
             return jsonResponse(["tracks": []])
         }
-        var normFlat = matrix.rawFlat
-        ReducedEmbeddingSpace.l2NormalizeRows(&normFlat, rows: matrix.count, dim: matrix.dim)
         var q = queryVec
         var sq: Float = 0
         vDSP_svesq(q, 1, &sq, vDSP_Length(q.count))
         var inv = 1.0 / max(sq.squareRoot(), 1e-9)
         vDSP_vsmul(q, 1, &inv, &q, 1, vDSP_Length(q.count))
 
+        // Zero-copy cosine scoring: multiply rawFlat directly and divide each row dot by its L2 norm.
         var scores = [Float](repeating: 0, count: matrix.count)
-        vDSP_mmul(normFlat, 1, q, 1, &scores, 1, vDSP_Length(matrix.count), 1, vDSP_Length(matrix.dim))
+        vDSP_mmul(matrix.rawFlat, 1, q, 1, &scores, 1, vDSP_Length(matrix.count), 1, vDSP_Length(matrix.dim))
+        matrix.rawFlat.withUnsafeBufferPointer { flat in
+            guard let base = flat.baseAddress else { return }
+            let dim = matrix.dim
+            for r in 0..<matrix.count {
+                var rSq: Float = 0
+                vDSP_svesq(base + r * dim, 1, &rSq, vDSP_Length(dim))
+                scores[r] /= max(rSq.squareRoot(), 1e-9)
+            }
+        }
 
         // One row per song, the copy Plex can play.
         let hasPlex = matrix.keys.contains(where: TrackKey.isPlex)

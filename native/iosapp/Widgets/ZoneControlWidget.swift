@@ -14,8 +14,8 @@ struct ZoneControlWidget: Widget {
             ZoneControlView(entry: entry)
                 .containerBackground(.fill.tertiary, for: .widget)
         }
-        .configurationDisplayName("Roon-zone")
-        .description("Zie wat er speelt en bedien je Roon-zone.")
+        .configurationDisplayName(Text("widget.zone.name"))
+        .description(Text("widget.zone.description"))
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
     }
 }
@@ -70,7 +70,7 @@ struct ZoneControlView: View {
             Image(systemName: "music.note.house")
                 .font(.title2)
                 .foregroundStyle(widgetGold)
-            Text("Open RoonSage om te verbinden")
+            Text("widget.zone.empty")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -108,7 +108,7 @@ struct ZoneControlView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(snap.isPlaying ? "Pauzeer" : "Speel af")
+                .accessibilityLabel(Text(snap.isPlaying ? "widget.zone.pause" : "widget.zone.play"))
                 Button(intent: NextTrackIntent()) {
                     Image(systemName: "forward.fill")
                         .font(.callout)
@@ -117,7 +117,7 @@ struct ZoneControlView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Volgende track")
+                .accessibilityLabel(Text("widget.zone.next"))
                 Spacer()
             }
         }
@@ -150,7 +150,7 @@ struct ZoneControlView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Vorige track")
+                .accessibilityLabel(Text("widget.zone.previous"))
                 Button(intent: PlayPauseIntent()) {
                     Image(systemName: snap.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                         .font(.system(size: 40))
@@ -159,7 +159,7 @@ struct ZoneControlView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(snap.isPlaying ? "Pauzeer" : "Speel af")
+                .accessibilityLabel(Text(snap.isPlaying ? "widget.zone.pause" : "widget.zone.play"))
                 Button(intent: NextTrackIntent()) {
                     Image(systemName: "forward.fill")
                         .foregroundStyle(.secondary)
@@ -167,7 +167,7 @@ struct ZoneControlView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Volgende track")
+                .accessibilityLabel(Text("widget.zone.next"))
             }
         }
     }

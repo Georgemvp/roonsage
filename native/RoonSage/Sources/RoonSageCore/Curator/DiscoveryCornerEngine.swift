@@ -37,17 +37,34 @@ public actor DiscoveryCornerEngine {
         minTracksOverride: Int? = nil,
         now: Double = Date().timeIntervalSince1970
     ) async -> CornerChoice? {
-        guard let matrix = await database.embeddingsMatrix() else { return nil }
-        let k = min(requestedK, max(2, matrix.count / 4))
-        let sig = "\(matrix.count)|\(matrix.dim)|\(k)"
+        guard let embSig = await database.embeddingsSignature() else { return nil }
+        let k = min(requestedK, max(2, embSig.count / 4))
+        let sig = "\(embSig.count)|\(embSig.dim)|\(k)"
 
         let assignments: [String: Int]
         let centroids: [Int: [Float]]
+        let dim = embSig.dim
+        let listens = await database.combinedListenHistory(since: now - Self.playedDays * 86_400, until: now)
+        var playCounts: [String: Int] = [:]
+        var tasteSum = [Float](repeating: 0, count: dim)
 
         if let cached = await database.loadDiscoveryClustersV2(), cached.syncedAt == sig, cached.k == k {
             assignments = cached.assignments
             centroids = cached.centroids
+            // 0-MB fast path: fetch ONLY embeddings for played tracks instead of the full 330 MB matrix.
+            let playedIDs = Set(listens.compactMap(\.trackID))
+            for l in listens {
+                if let tid = l.trackID { playCounts[tid, default: 0] += 1 }
+            }
+            if !playedIDs.isEmpty, let subset = await database.embeddingsForTracks(ids: Array(playedIDs)), subset.dim == dim {
+                for l in listens {
+                    if let tid = l.trackID, let v = subset.vectors[tid] {
+                        for d in 0..<dim { tasteSum[d] += v[d] }
+                    }
+                }
+            }
         } else {
+            guard let matrix = await database.embeddingsMatrix() else { return nil }
             let reduced = ReducedEmbeddingSpace.reduce(
                 rawFlat: matrix.rawFlat, rows: matrix.count, dim: matrix.dim, targetDim: 128
             )
@@ -61,7 +78,6 @@ public actor DiscoveryCornerEngine {
                 pairs.append((tid, km.labels[i]))
             }
             var centMap: [Int: [Float]] = [:]
-            // Build 512-d unit centroids in original embedding space
             var sums = [[Float]](repeating: [Float](repeating: 0, count: matrix.dim), count: k)
             for (i, label) in km.labels.enumerated() {
                 let base = i * matrix.dim
@@ -83,18 +99,14 @@ public actor DiscoveryCornerEngine {
             )
             assignments = assignMap
             centroids = centMap
-        }
-
-        let listens = await database.combinedListenHistory(since: now - Self.playedDays * 86_400, until: now)
-        var playCounts: [String: Int] = [:]
-        var tasteSum = [Float](repeating: 0, count: matrix.dim)
-        let rowByID = matrix.indexByKey()
-        for l in listens {
-            guard let tid = l.trackID else { continue }
-            playCounts[tid, default: 0] += 1
-            if let r = rowByID[tid] {
-                let base = r * matrix.dim
-                for d in 0..<matrix.dim { tasteSum[d] += matrix.rawFlat[base + d] }
+            let rowByID = matrix.indexByKey()
+            for l in listens {
+                guard let tid = l.trackID else { continue }
+                playCounts[tid, default: 0] += 1
+                if let r = rowByID[tid], matrix.dim == dim {
+                    let base = r * matrix.dim
+                    for d in 0..<matrix.dim { tasteSum[d] += matrix.rawFlat[base + d] }
+                }
             }
         }
         let recent = await database.recentDiscoveryHistoryV2(weeks: Self.rotationWeeks).map(\.trackIDs)

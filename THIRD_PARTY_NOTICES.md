@@ -30,6 +30,14 @@ The bundled `RoonSageWebApp` self-hosts three variable fonts under the SIL Open 
 
 The mix fit (`MixFit.swift`), the sky, the listening screen and the DJ line follow ideas from [SUB/WAVE](https://github.com/perminder-klair/subwave), MIT License, Copyright (c) 2026 Parminder Klair. The code is written for RoonSage.
 
+## Additional Swift & Runtime Dependencies
+
+- **swift-nio** (<https://github.com/apple/swift-nio>) — Apache License 2.0 (HTTP server on Linux)
+- **swift-crypto** (<https://github.com/apple/swift-crypto>) — Apache License 2.0 (HKDF/HMAC/AES-GCM on Linux)
+- **ONNX Runtime** (<https://github.com/microsoft/onnxruntime>) — MIT License (optional Linux CLAP inference)
+- **FFmpeg** (<https://ffmpeg.org>) — LGPL 2.1+ / GPL depending on build flags (runtime audio decoding/transcoding in Docker image)
+- **SQLite** (<https://www.sqlite.org>) — Public Domain (embedded FTS5/snapshot database in Docker image)
+
 ## Data from online services
 
-Genres and genre hierarchy: [MusicBrainz](https://musicbrainz.org). Popularity and genres: [Deezer](https://www.deezer.com). RoonSage is not made or endorsed by these services, nor by Roon Labs or Plex.
+Genres, metadata, biographies, lyrics context, listening trends, and weather (optional, user-enabled): [MusicBrainz](https://musicbrainz.org), [Deezer](https://www.deezer.com), [Wikipedia](https://www.wikipedia.org), [Discogs](https://www.discogs.com), [TheAudioDB](https://www.theaudiodb.com), [Genius](https://genius.com), [Last.fm](https://www.last.fm), [ListenBrainz](https://listenbrainz.org), and [Open-Meteo](https://open-meteo.com). RoonSage is not made or endorsed by these services, nor by Roon Labs or Plex.

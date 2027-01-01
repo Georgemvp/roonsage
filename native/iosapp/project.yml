@@ -20,6 +20,7 @@ targets:
     sources:
       - path: Sources
       - path: Shared          # ActivityAttributes shared with the widget extension
+      - path: Resources       # Localized strings (EN + NL)
       - path: Assets.xcassets
     entitlements:
       path: RoonSageiOS.entitlements
@@ -84,7 +85,7 @@ targets:
         # Keep > the highest version already on TestFlight (1.6.1 was uploaded
         # once via a manual workflow_dispatch). CI overrides both values: the
         # version from the ios-v* tag, the build from `git rev-list --count`.
-        MARKETING_VERSION: "1.6.2"
+        MARKETING_VERSION: "1.9.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"          # iPhone + iPad
@@ -101,6 +102,7 @@ targets:
     sources:
       - path: Widgets
       - path: Shared
+      - path: Resources       # Localized widget & intent strings (EN + NL)
     entitlements:
       path: Widgets/RoonSageWidgets.entitlements
       properties:
@@ -122,7 +124,7 @@ targets:
         # Onderscheidt de widget-compilatie van de app: de gedeelde intents
         # importeren RoonSageCore alleen buiten de extensie.
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION"
-        MARKETING_VERSION: "1.6.2"
+        MARKETING_VERSION: "1.9.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"

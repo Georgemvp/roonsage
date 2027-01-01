@@ -326,3 +326,69 @@ test('lyrics open at the line that is being sung', () => withPage(DESKTOP, async
     return now.top > box.top && now.bottom < box.bottom;
   }), 3000);
 }));
+
+test("What's New modal renders release notes without errors", () => withPage(DESKTOP, async (page) => {
+  await page.goto(BASE);
+  await page.locator('[data-sf-whatsnew]').waitFor();
+  await page.locator('[data-sf-whatsnew]').click();
+  const dialog = page.locator('#whatsnew-dialog[open]');
+  await dialog.waitFor();
+  await until('release notes load', async () => (await dialog.innerText()).includes('3.23.0'));
+  await dialog.locator('[data-wn-close]').first().click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(page.wrong, []);
+}));
+
+test('Report a Bug modal renders redacted diagnostic bundle', () => withPage(DESKTOP, async (page) => {
+  await page.goto(BASE);
+  await page.locator('[data-sf-bug]').waitFor();
+  await page.locator('[data-sf-bug]').click();
+  const dialog = page.locator('#bugreport-dialog[open]');
+  await dialog.waitFor();
+  await dialog.locator('summary').click();
+  await until('bundle preview fills', async () => (await dialog.locator('#bug-preview').innerText()).includes('RoonSage version'));
+  assert.ok((await dialog.locator('#bug-github').isVisible()) && (await dialog.locator('#bug-ai').isVisible()));
+  await dialog.locator('[data-bug-close]').click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(page.wrong, []);
+}));
+
+test('Onboarding Setup Assistant appears when AI is unconfigured and Roon awaits approval', () => withPage(PHONE, async (page) => {
+  await page.route('**/api/config', r => r.fulfill({ json: { llm_configured: false, llm_provider: 'Google', llm_providers: ['Google', 'Ollama', 'Apple Intelligence'], apple_intelligence_available: true, version: '3.23.0' } }));
+  await page.route('**/api/roon', r => r.fulfill({ json: { enabled: true, status: 'disconnected', connection_state: 'awaiting_authorization', hint: 'Open Roon → Settings → Extensions', zones: [] } }));
+  await page.goto(BASE);
+  const card = page.locator('#m-onboarding:not([hidden])');
+  await card.waitFor();
+  const text = await card.innerText();
+  assert.ok(text.includes('Roon') && text.includes('Extensions'), text);
+  await card.locator('[data-onb-step="2"]').click();
+  await until('AI step opens', async () => await card.locator('[data-onb-apple]').isVisible());
+  assert.deepEqual(page.wrong, []);
+}));
+
+test('lazy-loaded tabs, weather city search, and native bridge work cleanly', () => withPage(DESKTOP, async (page) => {
+  await page.goto(`${BASE}/#instellingen`);
+  await page.locator('#i-city-query').waitFor();
+  const hasBridge = await page.evaluate(() => Boolean(window.RoonSageNative && typeof window.RoonSageNative.haptic === 'function'));
+  assert.equal(hasBridge, true);
+  await page.locator('#i-city-query').fill('Amsterdam');
+  await page.locator('#i-city-btn').click();
+  const chip = page.locator('[data-city-idx="0"]');
+  await chip.waitFor();
+  await chip.click();
+  const lat = await page.locator('[name="weather_lat"]').inputValue();
+  assert.ok(lat.startsWith('52'), `expected Amsterdam latitude, got ${lat}`);
+  await page.goto(`${BASE}/#smaak`);
+  await page.locator('#tab-smaak.active').waitFor();
+  await page.goto(`${BASE}/#jaar`);
+  await page.locator('#tab-jaar.active').waitFor();
+  assert.deepEqual(page.wrong, []);
+}));
+
+test('one-time #pair= ticket redeems into device token and clears URL hash', () => withPage(DESKTOP, async (page) => {
+  await page.goto(`${BASE}/#pair=good-ticket`);
+  await until('pair ticket redeemed', () => page.evaluate(() => localStorage.getItem('roonsage_token') === 'minted-device-tok'));
+  const hash = await page.evaluate(() => location.hash);
+  assert.equal(hash, '');
+  assert.deepEqual(page.wrong, []);
+}));

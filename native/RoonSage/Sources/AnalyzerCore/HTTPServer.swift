@@ -296,9 +296,11 @@ public final class HTTPServer: @unchecked Sendable {
                                        issues: AnalyzerIssues.shared.snapshot(),
                                        clapReady: clap != nil,
                                        alerts: AnalyzerDiagnostics.shared.activeAlertCount())
+            let keep = Self.wantsKeepAlive(head)
             sendRaw(conn, status: "200 OK",
                     headers: ["Content-Type": "application/json", "Cache-Control": "no-store"],
-                    body: body, headOnly: method == "HEAD")
+                    body: body, headOnly: method == "HEAD",
+                    keepAlive: keep ? (loopback, peerIP, firstBody) : nil)
             Self.recordHTTP(path: "/health", status: "200 OK", startedAt: startedAt)
             return
         }
@@ -346,10 +348,13 @@ public final class HTTPServer: @unchecked Sendable {
             return
         }
 
+        let keep = Self.wantsKeepAlive(head)
         Task.detached {
             let (status, body, ctype) = self.routeSimple(path: path, target: target, request: head,
                                                          exempt: exempt, peerIP: peerIP)
-            self.sendRaw(conn, status: status, headers: ["Content-Type": ctype], body: body, headOnly: method == "HEAD")
+            self.sendRaw(conn, status: status, headers: ["Content-Type": ctype], body: body,
+                         headOnly: method == "HEAD",
+                         keepAlive: keep ? (loopback, peerIP, firstBody) : nil)
             Self.recordHTTP(path: path, status: status, startedAt: startedAt)
         }
     }
@@ -492,19 +497,36 @@ public final class HTTPServer: @unchecked Sendable {
         "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
     ]
 
+    static func wantsKeepAlive(_ head: String) -> Bool {
+        let firstLine = head.split(separator: "\r\n", maxSplits: 1).first ?? ""
+        guard firstLine.contains("HTTP/1.1") else { return false }
+        let connHdr = Self.headerValue("Connection", in: head)?.lowercased() ?? ""
+        return !connHdr.contains("close")
+    }
+
     private func sendRaw(_ conn: NWConnection, status: String, headers: [String: String],
-                         body: Data, headOnly: Bool = false) {
+                         body: Data, headOnly: Bool = false,
+                         keepAlive: (loopback: Bool, peerIP: String, leftover: Data)? = nil) {
         var header = "HTTP/1.1 \(status)\r\n"
         for (k, v) in headers { header += "\(k): \(v)\r\n" }
         for (k, v) in Self.securityHeaders where headers[k] == nil {
             header += "\(k): \(v)\r\n"
         }
         header += "Content-Length: \(body.count)\r\n"
-        header += "Connection: close\r\n\r\n"
+        header += (keepAlive != nil) ? "Connection: keep-alive\r\nKeep-Alive: timeout=30\r\n\r\n" : "Connection: close\r\n\r\n"
         var out = Data(header.utf8)
         if !headOnly { out.append(body) }
-        conn.send(content: out, completion: .contentProcessed { _ in
-            conn.send(content: nil, isComplete: true, completion: .contentProcessed { _ in conn.cancel() })
+        conn.send(content: out, completion: .contentProcessed { [weak self] err in
+            guard err == nil, let self, let next = keepAlive else {
+                conn.send(content: nil, isComplete: true, completion: .contentProcessed { _ in conn.cancel() })
+                return
+            }
+            let timeout = Task {
+                try? await Task.sleep(for: .seconds(Self.idleTimeoutSeconds))
+                guard !Task.isCancelled else { return }
+                conn.cancel()
+            }
+            self.readRequestHead(conn, buffer: next.leftover, loopback: next.loopback, peerIP: next.peerIP, timeout: timeout)
         })
     }
 

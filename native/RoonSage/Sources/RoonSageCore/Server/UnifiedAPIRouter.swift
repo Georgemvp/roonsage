@@ -77,7 +77,27 @@ public final class UnifiedAPIRouter: Sendable {
         return obj
     }
 
-    public static let fallbackVersion = "3.19.1"
+    /// Privacy-safe redactor for bug report bundles (strips home/volume paths, tokens, keys, and private IPs).
+    public static func redactForSharing(_ text: String) -> String {
+        var s = text
+        let patterns: [(String, String)] = [
+            (#"/Users/[^/\s:,\)\"]+"#, "/Users/<user>"),
+            (#"/Volumes/[^/\s:,\)\"]+"#, "/Volumes/<vol>"),
+            (#"(?i)(token|x-plex-token|api_key|apikey|key)=([^&\s]+)"#, "$1=<redacted>"),
+            (#"(?i)bearer\s+\S+"#, "Bearer <redacted>"),
+            (#"\bsk-[A-Za-z0-9_-]{8,}\b"#, "sk-<redacted>"),
+            (#"\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}\b"#, "<private-ip>"),
+        ]
+        for (pattern, template) in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern) {
+                let range = NSRange(s.startIndex..<s.endIndex, in: s)
+                s = regex.stringByReplacingMatches(in: s, range: range, withTemplate: template)
+            }
+        }
+        return s
+    }
+
+    public static let fallbackVersion = "3.23.0"
 
     static var appVersion: String {
         if let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, !v.isEmpty {
@@ -157,6 +177,148 @@ public final class UnifiedAPIRouter: Sendable {
         if method == "GET", path == "/api/usage" {
             let days = min(max(query["days"].flatMap(Int.init) ?? 62, 1), 400)
             return Self.jsonResponse(LLMUsage.summary(records: runLog.read(kind: LLMUsage.logKind, limit: .max), days: days))
+        }
+        if method == "POST", path == "/api/ai/test" {
+            let d = Self.parseJSONBody(body)
+            let current = LLMConfigStore.load()
+            guard let ai = Self.aiSettings(from: d, current: current) else {
+                return Self.errorResponse("400 Bad Request", "Enter the API key again to test a different AI server address.")
+            }
+            var candidate = ai.llm ?? current
+            if candidate.apiKey.isEmpty {
+                candidate.apiKey = KeychainStore.load(key: "llm_apikey_\(candidate.provider.rawValue)") ?? ""
+            }
+            let t0 = ContinuousClock.now
+            let err = await LLMClient.shared.test(config: candidate)
+            let elapsed = t0.duration(to: .now)
+            let ms = Int((Double(elapsed.components.seconds) * 1_000.0 + Double(elapsed.components.attoseconds) / 1e15).rounded())
+            if let err {
+                return Self.jsonResponse([
+                    "ok": false,
+                    "provider": candidate.provider.rawValue,
+                    "model": candidate.effectiveModel,
+                    "latency_ms": ms,
+                    "detail": err,
+                ], status: "502 Bad Gateway")
+            }
+            return Self.jsonResponse([
+                "ok": true,
+                "provider": candidate.provider.rawValue,
+                "model": candidate.effectiveModel,
+                "latency_ms": ms,
+            ])
+        }
+        if method == "GET", path == "/api/geocode" {
+            let q = (query["q"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard q.count >= 2 else { return Self.jsonResponse(["results": [Any]()]) }
+            guard let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                  let url = URLSafety.validateOutboundURL(
+                      "https://geocoding-api.open-meteo.com/v1/search?name=\(encoded)&count=5&language=\(ServerText.dutch ? "nl" : "en")",
+                      allowPrivateLAN: false
+                  ) else {
+                return Self.jsonResponse(["results": [Any]()])
+            }
+            var req = URLRequest(url: url, timeoutInterval: 6)
+            req.httpMethod = "GET"
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let items = obj["results"] as? [[String: Any]] else {
+                return Self.jsonResponse(["results": [Any]()])
+            }
+            let mapped: [[String: Any]] = items.compactMap { item in
+                guard let name = item["name"] as? String,
+                      let lat = item["latitude"] as? Double,
+                      let lon = item["longitude"] as? Double else { return nil }
+                return [
+                    "name": name,
+                    "admin1": Self.orNull(item["admin1"] as? String),
+                    "country": Self.orNull(item["country"] as? String),
+                    "lat": (lat * 10_000).rounded() / 10_000,
+                    "lon": (lon * 10_000).rounded() / 10_000,
+                ]
+            }
+            return Self.jsonResponse(["results": mapped])
+        }
+        if method == "GET", path == "/api/release-notes" {
+            let releasesURL = "https://github.com/Georgemvp/roonsage/releases"
+            if let url = bridge.webAppRootURL?.appendingPathComponent("release-notes.json"),
+               let data = try? Data(contentsOf: url),
+               var obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                obj["version"] = Self.appVersion
+                if obj["releases_url"] == nil { obj["releases_url"] = releasesURL }
+                return Self.jsonResponse(obj)
+            }
+            return Self.jsonResponse(["version": Self.appVersion, "releases_url": releasesURL, "entries": []])
+        }
+        if method == "GET", path == "/api/diagnostics/bundle" {
+            let numbers = await numbers()
+            let llm = LLMConfigStore.load()
+            let (roonState, zonesCount) = await MainActor.run {
+                let c = RoonClient.shared
+                let key: String
+                switch c.connectionState {
+                case .connected: key = "connected"
+                case .awaitingAuthorization: key = "awaiting_authorization"
+                case .discovering: key = "discovering"
+                case .connecting: key = "connecting"
+                case .failed: key = "failed"
+                case .disconnected: key = "disconnected"
+                }
+                return (key, c.zones.count)
+            }
+            let analyzer = bridge.analyzerHealth?() ?? ["status": "unavailable"]
+            var activeAlerts: [[String: Any]] = []
+            var topErrors: [[String: Any]] = []
+            if let raw = bridge.analyzerDiagnostics?(),
+               let snap = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] {
+                for a in (snap["activeAlerts"] as? [[String: Any]] ?? []).prefix(8) {
+                    activeAlerts.append([
+                        "severity": a["severity"] as? String ?? "info",
+                        "title": Self.redactForSharing(a["title"] as? String ?? ""),
+                        "detail": Self.redactForSharing(a["detail"] as? String ?? ""),
+                    ])
+                }
+                for e in (snap["errorClusters"] as? [[String: Any]] ?? []).prefix(5) {
+                    topErrors.append([
+                        "category": e["category"] as? String ?? "",
+                        "kind": e["kind"] as? String ?? "",
+                        "count": e["count"] as? Int ?? 0,
+                        "fingerprint": Self.redactForSharing(e["fingerprint"] as? String ?? ""),
+                        "sample": Self.redactForSharing(e["sampleMessage"] as? String ?? ""),
+                    ])
+                }
+            }
+            #if os(macOS)
+            let osName = "macOS"
+            #elseif os(Linux)
+            let osName = "Linux"
+            #else
+            let osName = "other"
+            #endif
+            #if arch(arm64)
+            let archName = "arm64"
+            #elseif arch(x86_64)
+            let archName = "x86_64"
+            #else
+            let archName = "other"
+            #endif
+            return Self.jsonResponse([
+                "version": Self.appVersion,
+                "os": osName,
+                "arch": archName,
+                "library_mode": LibraryMode.current.rawValue,
+                "roon_state": roonState,
+                "roon_zones_count": zonesCount,
+                "ai_provider": llm.provider.rawValue,
+                "ai_model": llm.effectiveModel,
+                "llm_configured": llm.isConfigured,
+                "clap_ready": (analyzer["clap_ready"] as? Bool) ?? false,
+                "library_tracks": numbers.plexTracks,
+                "active_alerts": activeAlerts,
+                "top_errors": topErrors,
+                "issues_url": "https://github.com/Georgemvp/roonsage/issues/new?template=bug_report.md",
+            ])
         }
         if path == "/api/config" {
             if method == "GET" {
@@ -252,7 +414,12 @@ public final class UnifiedAPIRouter: Sendable {
                     await cache.forget("plex")
                     await cache.forget("numbers")
                 }
-                if let dir = d["roon_playlist_dir"] as? String { RoonM3U8Exporter.playlistDirectory = dir }
+                if let dir = d["roon_playlist_dir"] as? String {
+                    guard let safeDir = URLSafety.validateUserDirectoryPath(dir) else {
+                        return Self.errorResponse("400 Bad Request", "Invalid Roon playlist directory path.")
+                    }
+                    RoonM3U8Exporter.playlistDirectory = safeDir
+                }
                 if let we = d["weather_enabled"] as? Bool { UserDefaults.standard.set(we, forKey: "weather_enabled") }
                 if let lat = d["weather_lat"] as? Double { UserDefaults.standard.set(lat, forKey: "weather_lat") }
                 if let lon = d["weather_lon"] as? Double { UserDefaults.standard.set(lon, forKey: "weather_lon") }
@@ -261,7 +428,11 @@ public final class UnifiedAPIRouter: Sendable {
                 if let hs = d["holiday_start_mmdd"] as? String { HolidayFilter.startMMDD = hs }
                 if let he = d["holiday_end_mmdd"] as? String { HolidayFilter.endMMDD = he }
                 if let ssURL = d["soulsync_url"] as? String {
-                    UserDefaults.standard.set(ssURL.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "soulsync_url")
+                    let trimmedURL = ssURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmedURL.isEmpty, URLSafety.validateOutboundURL(trimmedURL, allowPrivateLAN: true) == nil {
+                        return Self.errorResponse("400 Bad Request", "Invalid SoulSync URL.")
+                    }
+                    UserDefaults.standard.set(trimmedURL, forKey: "soulsync_url")
                 }
                 if let origin = soulSync.origin { SoulSyncKeyBinding.origin = origin }
                 if let ssKey = d["soulsync_api_key"] as? String {
@@ -311,7 +482,9 @@ public final class UnifiedAPIRouter: Sendable {
                     if !trimmed.isEmpty { KeychainStore.save(key: "genius_token", value: trimmed); enrichChanged = true }
                 }
                 if let rawStorage = d["enrichment_storage_path"] as? String {
-                    let trimmed = rawStorage.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard let trimmed = URLSafety.validateUserDirectoryPath(rawStorage) else {
+                        return Self.errorResponse("400 Bad Request", "Invalid enrichment storage path.")
+                    }
                     if trimmed != enrich.storagePath {
                         do {
                             _ = try await EnrichmentStore.shared.validateAndPrepare(rawPath: trimmed)
@@ -385,7 +558,13 @@ public final class UnifiedAPIRouter: Sendable {
         var changed = false
         if let name = d["llm_provider"] as? String, let p = provider(name) { llm.provider = p; changed = true }
         if let m = d["llm_model"] as? String { llm.model = m; changed = true }
-        if let b = d["llm_base_url"] as? String { llm.baseURL = b; changed = true }
+        if let b = d["llm_base_url"] as? String {
+            let trimmedB = b.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedB.isEmpty, URLSafety.validateOutboundURL(trimmedB, allowPrivateLAN: true) == nil {
+                return nil
+            }
+            llm.baseURL = trimmedB; changed = true
+        }
         if let k = d["llm_api_key"] as? String, !k.isEmpty { llm.apiKey = k; changed = true }
         if changed { out.llm = llm }
         for (name, key) in d["llm_provider_api_keys"] as? [String: String] ?? [:] {

@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Setup guide
+    url: https://github.com/Georgemvp/roonsage/blob/main/SETUP.md
+    about: Step-by-step installation, Roon extension pairing, and troubleshooting.
+  - name: Release notes
+    url: https://github.com/Georgemvp/roonsage/releases
+    about: Check whether your issue is already fixed in the latest release.
+  - name: Security advisory (private)
+    url: https://github.com/Georgemvp/roonsage/security/advisories/new
+    about: Report vulnerabilities privately without exposing exploit details.

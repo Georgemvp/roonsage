@@ -1771,6 +1771,15 @@ final class AnalyzerModel {
     private func evaluateMemoryPressure(currentMB mem: Int, critical: Bool) {
         if critical || mem >= Self.hardMemoryPauseMB {
             server?.clearCaches()
+            URLCache.shared.removeAllCachedResponses()
+            Task { await RoonClient.shared.clearSonicCache() }
+            if !isAnalyzing && !isTagging && clap != nil {
+                server?.attachCLAP(nil)
+                setSharedCLAP(nil)
+                clap = nil
+                clapLoadState = .idle
+                Log.info("memory guard: unloaded idle CLAP model at \(mem) MB", category: .audio)
+            }
             _ = malloc_zone_pressure_relief(nil, 0)
             if !isPausedAll {
                 pauseAll()
@@ -1781,6 +1790,8 @@ final class AnalyzerModel {
             }
         } else if mem >= Self.softMemoryEvictMB {
             server?.clearCaches()
+            URLCache.shared.removeAllCachedResponses()
+            Task { await RoonClient.shared.clearSonicCache() }
             _ = malloc_zone_pressure_relief(nil, 0)
             Log.info("memory guard: evicted caches at \(mem) MB", category: .audio)
         } else if autoPausedForMemory, mem < Self.memoryResumeMB {

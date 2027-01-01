@@ -104,7 +104,10 @@ struct DashboardView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
-                    if let url = URL(string: "http://127.0.0.1:5767") {
+                    let token = model.isDemoMode ? model.demoAccessToken : LibraryShareServer.currentToken()
+                    let encoded = token.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? token
+                    let rawURL = encoded.isEmpty ? "http://127.0.0.1:5767" : "http://127.0.0.1:5767/#token=\(encoded)"
+                    if let url = URL(string: rawURL) {
                         NSWorkspace.shared.open(url)
                     }
                 } label: {
@@ -205,7 +208,10 @@ struct DashboardView: View {
             Spacer(minLength: 4)
             HStack(spacing: 12) {
                 Button(LS("analyzer.ai.openStudio")) {
-                    if let url = URL(string: "http://127.0.0.1:5767/#maken") {
+                    let token = model.isDemoMode ? model.demoAccessToken : LibraryShareServer.currentToken()
+                    let encoded = token.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? token
+                    let rawURL = encoded.isEmpty ? "http://127.0.0.1:5767/#maken" : "http://127.0.0.1:5767/#token=\(encoded)"
+                    if let url = URL(string: rawURL) {
                         NSWorkspace.shared.open(url)
                     }
                 }
@@ -426,6 +432,10 @@ struct DashboardView: View {
             Text(String(format: LS("analyzer.update.available"), info.version))
                 .font(.callout.weight(.medium))
             Spacer()
+            if let rawURL = info.releaseURL, let url = URL(string: rawURL) {
+                Link(LS("analyzer.update.releaseNotes"), destination: url)
+                    .font(.caption)
+            }
             if updater.isInstalling {
                 ProgressView().controlSize(.small)
             } else {

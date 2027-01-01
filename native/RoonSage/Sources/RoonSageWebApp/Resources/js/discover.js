@@ -3,7 +3,7 @@ import { t } from './i18n.js';
 import { pauseDevice } from './device.js';
 import { searchSound } from './search.js';
 import { openArtistModal } from './artist.js';
-import { $, $$, esc, toast, busy, skeletonCards, empty, problem, initials, when, foldClass, foldMore } from './ui.js';
+import { $, $$, esc, safeHttpUrl, toast, busy, skeletonCards, empty, problem, initials, when, foldClass, foldMore } from './ui.js';
 
 const PLAY_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z"/></svg>';
 const PAUSE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg>';
@@ -138,7 +138,7 @@ async function loadExtras() {
       <div class="row between"><h2>${esc(t('disc.news'))}</h2>
         <div class="segments"><button type="button" data-nfilt="you" aria-pressed="${newsOnlyForYou}">${esc(t('disc.newsForYou'))}</button><button type="button" data-nfilt="all" aria-pressed="${!newsOnlyForYou}">${esc(t('disc.newsAll'))}</button></div>
       </div>
-      <ul class="news-list${foldClass('news', Math.min(12, list.length), 6)}">${list.slice(0, 12).map(n => `<li><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(plain(n.title))}</a><small>${esc(n.source)}${n.artist ? ` · ✦ ${esc(n.artist)}` : ''}</small></li>`).join('')}</ul>${foldMore('news', Math.min(12, list.length), 6)}
+      <ul class="news-list${foldClass('news', Math.min(12, list.length), 6)}">${list.slice(0, 12).map(n => { const href = safeHttpUrl(n.url); return `<li>${href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(plain(n.title))}</a>` : `<span>${esc(plain(n.title))}</span>`}<small>${esc(n.source)}${n.artist ? ` · ✦ ${esc(n.artist)}` : ''}</small></li>`; }).join('')}</ul>${foldMore('news', Math.min(12, list.length), 6)}
     </section>`);
   }
   box.innerHTML = parts.join('');
@@ -148,12 +148,15 @@ async function loadExtras() {
     const ic = e.target.closest('[data-ics]');
     if (ic && concertsRes?.concerts) {
       const c = concertsRes.concerts[Number(ic.dataset.ics)];
-      const dt = String(c.date || '').replace(/-/g, '');
-      const ics = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nSUMMARY:${c.artist} - ${c.title}\r\nDTSTART;VALUE=DATE:${dt}\r\nLOCATION:${c.city}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
+      const icsEsc = (v) => String(v ?? '').replace(/[\r\n]+/g, ' ').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,');
+      const dt = String(c.date || '').replace(/[^0-9]/g, '');
+      const ics = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nSUMMARY:${icsEsc(c.artist)} - ${icsEsc(c.title)}\r\nDTSTART;VALUE=DATE:${dt}\r\nLOCATION:${icsEsc(c.city)}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
-      a.download = `${c.artist}-${c.date}.ics`.replace(/\s+/g, '-');
+      const blobURL = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
+      a.href = blobURL;
+      a.download = `${String(c.artist || 'concert').replace(/[^a-zA-Z0-9_-]+/g, '-')}-${dt}.ics`;
       a.click();
+      setTimeout(() => URL.revokeObjectURL(blobURL), 5000);
     }
   };
 }
@@ -162,7 +165,8 @@ function render() {
   const active = items.filter(it => it.status !== 'rejected');
   $('#d-toolbar').hidden = !active.length;
   if (!active.length) {
-    $('#d-body').innerHTML = `<div class="card">${empty(t('disc.empty'))}</div>`;
+    $('#d-body').innerHTML = `<div class="card"><div class="empty-cta"><p class="empty">${esc(t('disc.empty'))}</p><button type="button" class="btn primary sm" data-disc-start>${esc(t('disc.scan'))}</button></div></div>`;
+    $('[data-disc-start]', $('#d-body'))?.addEventListener('click', () => $('#d-run')?.click());
     return;
   }
   const advNorm = advValue / 100;
@@ -219,8 +223,9 @@ function card(it) {
     ? [it.artist, it.year].filter(Boolean).join(' · ')
     : [t('disc.newArtistType'), it.album || ''].filter(Boolean).join(' · ');
   const genres = (it.genres || []).slice(0, 3);
-  const art = it.imageURL
-    ? `<span class="cover big monogram" data-initials="${esc(initials(it.artist))}"><img loading="lazy" alt="" src="${esc(it.imageURL)}"></span>`
+  const imgUrl = safeHttpUrl(it.imageURL);
+  const art = imgUrl
+    ? `<span class="cover big monogram" data-initials="${esc(initials(it.artist))}"><img loading="lazy" alt="" src="${esc(imgUrl)}"></span>`
     : `<span class="cover big monogram" data-initials="${esc(initials(it.artist))}"></span>`;
   const accepted = it.status === 'accepted';
   const scorePct = typeof it.score === 'number' && it.score > 0 ? Math.round(it.score * 100) : null;
@@ -335,29 +340,49 @@ function stopPreview() {
 
 document.addEventListener('device-play', () => { if (playState) stopPreview(); });
 
+function ensurePreviewAudio() {
+  if (!audio) {
+    audio = new Audio();
+    audio.addEventListener('timeupdate', () => {
+      if (!audio.duration || playingID == null) return;
+      playPct = Math.min(1, audio.currentTime / audio.duration);
+      syncPreviewButtons();
+    });
+    audio.addEventListener('ended', stopPreview);
+    audio.addEventListener('error', () => { stopPreview(); toast(t('disc.noPreview'), { bad: true }); });
+  }
+  return audio;
+}
+
+/// iOS Safari only unlocks <audio> inside the synchronous tap handler (before any await).
+function unlockPreviewAudio(a) {
+  const wav = new Uint8Array(46);
+  const view = new DataView(wav.buffer);
+  const text = (pos, s) => [...s].forEach((c, i) => { wav[pos + i] = c.charCodeAt(0); });
+  text(0, 'RIFF'); view.setUint32(4, 38, true); text(8, 'WAVEfmt '); view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, 8000, true); view.setUint32(28, 16000, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true); text(36, 'data'); view.setUint32(40, 2, true);
+  const blobUrl = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+  a.src = blobUrl;
+  a.play().catch(() => {}).finally(() => setTimeout(() => URL.revokeObjectURL(blobUrl), 2000));
+}
+
 async function togglePreview(id, btn) {
   if (playingID === id && playState) { stopPreview(); return; }
   stopPreview();
   pauseDevice();
+  const a = ensurePreviewAudio();
+  unlockPreviewAudio(a);
   playingID = id; playingTitle = items.find(x => x.id === id)?.artist || 'Preview'; playState = 'loading'; playPct = 0;
   syncPreviewButtons();
   try {
     const frag = await apiGet(`/api/discovery/fragment?id=${encodeURIComponent(id)}`);
+    if (playingID !== id) return;
     if (!frag?.url) throw new Error(t('disc.noPreview'));
-    if (!audio) {
-      audio = new Audio();
-      audio.addEventListener('timeupdate', () => {
-        if (!audio.duration || playingID == null) return;
-        playPct = Math.min(1, audio.currentTime / audio.duration);
-        syncPreviewButtons();
-      });
-      audio.addEventListener('ended', stopPreview);
-      audio.addEventListener('error', () => { stopPreview(); toast(t('disc.noPreview'), { bad: true }); });
-    }
-    audio.src = frag.url;
+    a.src = frag.url;
     playState = 'playing';
     playingTitle = frag.title || playingTitle;
-    await audio.play();
+    await a.play();
     syncPreviewButtons();
     if (frag.title) toast(`♪ ${frag.title}`);
   } catch (err) {

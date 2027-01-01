@@ -33,17 +33,19 @@ Row matched: write `TRIGGER: <event> -> <doc>`; your next tool call is Read on t
 
 ## Project
 <!-- Project-specific commands, ports, paths, and constraints go below this line. Cap: 40 lines. -->
-starting work / unsure where something lives -> Read docs/guardrails/PROJECT.md#repository-structure-read-first
+starting work / unsure where something lives -> Read ARCHITECTURE.md (and docs/guardrails/PROJECT.md)
+AI bug triage & prompt template -> Read docs/BUG_TRIAGE_AI.md (also mirrored in GEMINI.md / AGENTS.md)
 working with Roon browse/search/playback semantics -> Read docs/guardrails/PROJECT.md#roon-api-constraints
 Library-first (product constitution): every suggested track must exist either in the user's Roon library or on Qobuz — nothing is hallucinated.
-Native is the primary product — Swift packages native/RoonSage (macOS 14 / iOS 17) + native/RoonProtocol; no Docker/Python in this path.
-test -> cd native/RoonProtocol && swift test ; cd native/RoonSage && swift test
-before tagging / release-sanity (CI is stricter than debug) -> cd native/RoonSage && swift build -c release --product RoonSageAnalyzerApp
-lint gate -> swiftlint lint --config .swiftlint.yml
+Primary product: native Swift package native/RoonSage (macOS 14 / iOS 17 / Linux) + native/RoonProtocol + bundled ES6 WebApp (RoonSageWebApp) + Docker roonsage-server.
+test -> DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --package-path native/RoonProtocol && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ROONSAGE_CLAP_CPU_ONLY=1 swift test --package-path native/RoonSage
+release sanity (CI strict) -> DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build --package-path native/RoonSage -c release -Xswiftc -strict-concurrency=complete --product RoonSageAnalyzerApp
+lint & i18n gate -> swiftlint lint --config .swiftlint.yml --lenient && ./native/scripts/check-localization.sh --strict
+browser tests -> cd native/webtests && CHROMIUM="$(find ~/Library/Caches/ms-playwright -name chrome-headless-shell -type f 2>/dev/null | head -n 1)" npm test
+all local checks -> native/scripts/check-local.sh HEAD --no-report
+release notes sync -> native/scripts/sync-release-notes.sh (and native/scripts/sync-version.sh X.Y.Z)
 iOS build -> cd native/iosapp && xcodegen generate (regenerates RoonSageiOS.xcodeproj — never hand-edit it)
-release DMGs -> native/scripts/build-release.sh [version] / build-analyzer-release.sh [version]
-tag namespaces: app vX.Y.Z · iOS ios-vX.Y.Z · analyzer analyzer-vX.Y.Z (scripts match their own prefix; unfiltered git describe stamps the wrong version)
-releasing / signing / deploy-to-mini / ports / ZeroTier -> Read docs/guardrails/PROJECT.md#native-build-release
+release DMG -> native/scripts/build-analyzer-release.sh [version] (tags: analyzer-vX.Y.Z · ios-vX.Y.Z)
 
 <!-- BEGIN KIT FOOTER v1.0 -->
 ## Hard stops

@@ -41,9 +41,11 @@ step "SwiftLint"             swiftlint lint --config .swiftlint.yml --lenient --
 step "Localization keys"     native/scripts/check-localization.sh --strict
 step "RoonProtocol tests"    swift test --package-path native/RoonProtocol
 step "RoonSage tests"        swift test --package-path native/RoonSage
-for product in RoonSageAnalyzerApp roonsage-analyzer roonsage-mcp; do
+step "Release: RoonSageAnalyzerApp" swift build --package-path native/RoonSage -c release -Xswiftc -strict-concurrency=complete --product RoonSageAnalyzerApp
+for product in roonsage-analyzer roonsage-mcp; do
   step "Release: $product"   swift build --package-path native/RoonSage -c release --product "$product"
 done
+step "WebApp browser tests"  bash -c 'cd native/webtests && CHROMIUM="${CHROMIUM:-$(find "$HOME/Library/Caches/ms-playwright" -name chrome-headless-shell -type f 2>/dev/null | head -n 1)}" && npm test'
 step "iOS project"           bash -c 'cd native/iosapp && xcodegen generate'
 step "iOS app (simulator)"   bash -c 'cd native/iosapp && xcodebuild -quiet -project RoonSageiOS.xcodeproj -scheme RoonSageiOS \
                                -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -configuration Debug \

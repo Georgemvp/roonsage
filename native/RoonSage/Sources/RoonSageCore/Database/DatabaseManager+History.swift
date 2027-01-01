@@ -614,6 +614,16 @@ extension DatabaseManager {
                     ORDER BY artist, year, album LIMIT ? OFFSET ?
                 """
                 args = StatementArguments([limit, offset] as [DatabaseValueConvertible])
+            } else if let match = Self.ftsQuery(query) {
+                sql = """
+                    SELECT t.album_key, t.album, t.artist, t.year, COUNT(*) as track_count, MAX(t.image_key) as image_key
+                    FROM tracks t
+                    JOIN tracks_fts ON tracks_fts.rowid = t.rowid
+                    WHERE tracks_fts MATCH ?
+                    GROUP BY t.album_key
+                    ORDER BY MIN(rank), t.artist, t.year, t.album LIMIT ? OFFSET ?
+                """
+                args = StatementArguments([match, limit, offset] as [DatabaseValueConvertible])
             } else {
                 let pattern = "%\(query)%"
                 sql = """
@@ -697,6 +707,18 @@ extension DatabaseManager {
             if query.isEmpty {
                 sql = base + " GROUP BY artist ORDER BY artist LIMIT ? OFFSET ?"
                 args = StatementArguments([limit, offset] as [DatabaseValueConvertible])
+            } else if let match = Self.ftsQuery(query) {
+                sql = """
+                    SELECT t.artist,
+                           COUNT(*) AS track_count,
+                           COUNT(DISTINCT t.album_key) AS album_count,
+                           MAX(t.image_key) AS image_key
+                    FROM tracks t
+                    JOIN tracks_fts ON tracks_fts.rowid = t.rowid
+                    WHERE t.artist IS NOT NULL AND t.artist != '' AND tracks_fts MATCH ?
+                    GROUP BY t.artist ORDER BY MIN(rank), t.artist LIMIT ? OFFSET ?
+                """
+                args = StatementArguments([match, limit, offset] as [DatabaseValueConvertible])
             } else {
                 let pattern = "%\(query)%"
                 sql = base + " AND LOWER(artist) LIKE LOWER(?) GROUP BY artist ORDER BY artist LIMIT ? OFFSET ?"

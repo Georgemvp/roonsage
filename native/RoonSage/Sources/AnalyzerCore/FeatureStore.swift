@@ -119,6 +119,8 @@ public final class FeatureStore {
         } else {
             config.prepareDatabase { db in
                 try db.execute(sql: "PRAGMA synchronous=NORMAL")
+                try db.execute(sql: "PRAGMA temp_store=MEMORY")
+                try db.execute(sql: "PRAGMA journal_size_limit=67108864")
             }
             dbWriter = try DatabasePool(path: path, configuration: config)
         }
@@ -401,6 +403,8 @@ public final class FeatureStore {
             if updatedIsNew {
                 try db.execute(sql: "UPDATE track_features SET updated_at = analyzed_at WHERE updated_at IS NULL")
             }
+            // Guarantee updated_at is never NULL so `updated_at > ?` can use idx_tf_updated_at.
+            try db.execute(sql: "UPDATE track_features SET updated_at = analyzed_at WHERE updated_at IS NULL")
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_tf_updated_at ON track_features(updated_at)")
 
             // Duplicate/twin paths that share a `match_key` owned by another file.
@@ -519,6 +523,19 @@ public final class FeatureStore {
                     (CASE WHEN native_camelot IS NOT NULL THEN native_key_model ELSE key_model END),
                     key_checked_at
                 )
+            """)
+            // Partial indexes so MB/Deezer genre enricher queues skip already-checked rows.
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_tf_mb_pending ON track_features(artist, album)
+                WHERE mb_checked_at IS NULL AND bpm IS NOT NULL
+            """)
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_tf_deezer_pending ON track_features(artist, album)
+                WHERE deezer_genre_checked_at IS NULL AND bpm IS NOT NULL
+            """)
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_tf_mb_artist_pending ON track_features(artist)
+                WHERE mb_genres IS NULL AND mb_checked_at IS NOT NULL AND mb_artist_checked_at IS NULL AND bpm IS NOT NULL
             """)
         }
     }
@@ -1178,7 +1195,7 @@ public final class FeatureStore {
     public func contentSignature() -> String {
         (try? dbWriter.read { db in
             let r = try Row.fetchOne(db, sql: """
-                SELECT COUNT(*) AS c, COUNT(embedding) AS e, COUNT(tags) AS t, COUNT(attributes) AS a,
+                SELECT COUNT(*) AS c, COUNT(embedding_model) AS e, COUNT(tags) AS t, COUNT(attributes) AS a,
                        COUNT(mb_genres) AS g, COUNT(popularity) AS p, COUNT(deezer_genres) AS dg,
                        SUM(CASE WHEN attributes LIKE '%"arousal"%' THEN 1 ELSE 0 END) AS ar,
                        SUM(CASE WHEN tags_model = ? THEN 1 ELSE 0 END) AS tm,
@@ -1404,24 +1421,30 @@ public final class FeatureStore {
     /// run just re-selects the albums it didn't reach.
     public func albumsNeedingMBGenres(limit: Int) -> [MBAlbumGroup] {
         (try? dbWriter.read { db in
-            let albums = try Row.fetchAll(db, sql: """
-                SELECT artist, album FROM track_features
-                WHERE mb_checked_at IS NULL AND bpm IS NOT NULL
-                  AND album IS NOT NULL AND album != '' AND artist IS NOT NULL AND artist != ''
-                GROUP BY LOWER(artist), LOWER(album)
-                ORDER BY artist, album
-                LIMIT ?
+            let rows = try Row.fetchAll(db, sql: """
+                WITH target_albums AS (
+                    SELECT LOWER(artist) AS la, LOWER(album) AS lb, MIN(artist) AS artist, MIN(album) AS album
+                    FROM track_features
+                    WHERE mb_checked_at IS NULL AND bpm IS NOT NULL
+                      AND album IS NOT NULL AND album != '' AND artist IS NOT NULL AND artist != ''
+                    GROUP BY LOWER(artist), LOWER(album)
+                    ORDER BY artist, album
+                    LIMIT ?
+                )
+                SELECT ta.artist, ta.album, json_group_array(tf.match_key) AS mks
+                FROM target_albums ta
+                JOIN track_features tf
+                  ON LOWER(tf.artist) = ta.la AND LOWER(tf.album) = ta.lb
+                GROUP BY ta.la, ta.lb
+                ORDER BY ta.artist, ta.album
             """, arguments: [limit])
-            var out: [MBAlbumGroup] = []
-            for a in albums {
-                guard let artist = a["artist"] as String?, let album = a["album"] as String? else { continue }
-                let mks = try String.fetchAll(db, sql: """
-                    SELECT match_key FROM track_features
-                    WHERE LOWER(artist) = LOWER(?) AND LOWER(album) = LOWER(?)
-                """, arguments: [artist, album])
-                if !mks.isEmpty { out.append(MBAlbumGroup(artist: artist, album: album, matchKeys: mks)) }
+            return rows.compactMap { r in
+                guard let artist = r["artist"] as String?,
+                      let album = r["album"] as String?,
+                      let joined = r["mks"] as String?,
+                      let mks = try? JSONDecoder().decode([String].self, from: Data(joined.utf8)) else { return nil }
+                return mks.isEmpty ? nil : MBAlbumGroup(artist: artist, album: album, matchKeys: mks)
             }
-            return out
         }) ?? []
     }
 
@@ -1475,28 +1498,33 @@ public final class FeatureStore {
     /// didn't reach.
     public func albumsNeedingDeezerGenre(limit: Int) -> [DeezerAlbumGroup] {
         (try? dbWriter.read { db in
-            let albums = try Row.fetchAll(db, sql: """
-                SELECT artist, album FROM track_features
-                WHERE deezer_genre_checked_at IS NULL AND bpm IS NOT NULL
-                  AND album IS NOT NULL AND album != '' AND artist IS NOT NULL AND artist != ''
-                GROUP BY LOWER(artist), LOWER(album)
-                ORDER BY artist, album
-                LIMIT ?
+            let rows = try Row.fetchAll(db, sql: """
+                WITH target_albums AS (
+                    SELECT LOWER(artist) AS la, LOWER(album) AS lb, MIN(artist) AS artist, MIN(album) AS album
+                    FROM track_features
+                    WHERE deezer_genre_checked_at IS NULL AND bpm IS NOT NULL
+                      AND album IS NOT NULL AND album != '' AND artist IS NOT NULL AND artist != ''
+                    GROUP BY LOWER(artist), LOWER(album)
+                    ORDER BY artist, album
+                    LIMIT ?
+                )
+                SELECT ta.artist, ta.album,
+                       json_group_array(tf.match_key) AS mks,
+                       MIN(CASE WHEN tf.title IS NOT NULL AND tf.title != '' THEN tf.title END) AS sample_title
+                FROM target_albums ta
+                JOIN track_features tf
+                  ON LOWER(tf.artist) = ta.la AND LOWER(tf.album) = ta.lb
+                GROUP BY ta.la, ta.lb
+                ORDER BY ta.artist, ta.album
             """, arguments: [limit])
-            var out: [DeezerAlbumGroup] = []
-            for a in albums {
-                guard let artist = a["artist"] as String?, let album = a["album"] as String? else { continue }
-                let rows = try Row.fetchAll(db, sql: """
-                    SELECT match_key, title FROM track_features
-                    WHERE LOWER(artist) = LOWER(?) AND LOWER(album) = LOWER(?)
-                """, arguments: [artist, album])
-                let mks = rows.compactMap { $0["match_key"] as String? }
-                let sampleTitle = rows.compactMap { $0["title"] as String? }.first { !$0.isEmpty } ?? ""
-                if !mks.isEmpty, !sampleTitle.isEmpty {
-                    out.append(DeezerAlbumGroup(artist: artist, album: album, sampleTitle: sampleTitle, matchKeys: mks))
-                }
+            return rows.compactMap { r in
+                guard let artist = r["artist"] as String?,
+                      let album = r["album"] as String?,
+                      let joined = r["mks"] as String?,
+                      let mks = try? JSONDecoder().decode([String].self, from: Data(joined.utf8)),
+                      let sampleTitle = r["sample_title"] as String?, !sampleTitle.isEmpty else { return nil }
+                return mks.isEmpty ? nil : DeezerAlbumGroup(artist: artist, album: album, sampleTitle: sampleTitle, matchKeys: mks)
             }
-            return out
         }) ?? []
     }
 
@@ -1536,24 +1564,30 @@ public final class FeatureStore {
     /// `mb_artist_checked_at`; re-runs over the existing checked-but-empty backlog.
     public func artistsNeedingMBGenres(limit: Int) -> [MBArtistGroup] {
         (try? dbWriter.read { db in
-            let artists = try Row.fetchAll(db, sql: """
-                SELECT artist FROM track_features
-                WHERE mb_genres IS NULL AND mb_checked_at IS NOT NULL AND mb_artist_checked_at IS NULL
-                  AND bpm IS NOT NULL AND artist IS NOT NULL AND artist != ''
-                GROUP BY LOWER(artist)
-                ORDER BY artist
-                LIMIT ?
+            let rows = try Row.fetchAll(db, sql: """
+                WITH target_artists AS (
+                    SELECT LOWER(artist) AS la, MIN(artist) AS artist
+                    FROM track_features
+                    WHERE mb_genres IS NULL AND mb_checked_at IS NOT NULL AND mb_artist_checked_at IS NULL
+                      AND bpm IS NOT NULL AND artist IS NOT NULL AND artist != ''
+                    GROUP BY LOWER(artist)
+                    ORDER BY artist
+                    LIMIT ?
+                )
+                SELECT ta.artist, json_group_array(tf.match_key) AS mks
+                FROM target_artists ta
+                JOIN track_features tf
+                  ON LOWER(tf.artist) = ta.la
+                 AND tf.mb_genres IS NULL AND tf.mb_artist_checked_at IS NULL
+                GROUP BY ta.la
+                ORDER BY ta.artist
             """, arguments: [limit])
-            var out: [MBArtistGroup] = []
-            for a in artists {
-                guard let artist = a["artist"] as String? else { continue }
-                let mks = try String.fetchAll(db, sql: """
-                    SELECT match_key FROM track_features
-                    WHERE LOWER(artist) = LOWER(?) AND mb_genres IS NULL AND mb_artist_checked_at IS NULL
-                """, arguments: [artist])
-                if !mks.isEmpty { out.append(MBArtistGroup(artist: artist, matchKeys: mks)) }
+            return rows.compactMap { r in
+                guard let artist = r["artist"] as String?,
+                      let joined = r["mks"] as String?,
+                      let mks = try? JSONDecoder().decode([String].self, from: Data(joined.utf8)) else { return nil }
+                return mks.isEmpty ? nil : MBArtistGroup(artist: artist, matchKeys: mks)
             }
-            return out
         }) ?? []
     }
 
@@ -2302,7 +2336,7 @@ public final class FeatureStore {
         let sinceFilter = (since?.isEmpty == false) ? since : nil
         let rows: [Row] = (try? dbWriter.read { db -> [Row] in
             let whereClause = sinceFilter != nil
-                ? "WHERE bpm IS NOT NULL AND COALESCE(updated_at, analyzed_at) > ?"
+                ? "WHERE bpm IS NOT NULL AND updated_at > ?"
                 : "WHERE bpm IS NOT NULL"
             let args: StatementArguments = sinceFilter.map { StatementArguments([$0]) } ?? StatementArguments()
             return try Row.fetchAll(db, sql: """
@@ -2383,7 +2417,7 @@ public final class FeatureStore {
         let sinceFilter = (since?.isEmpty == false) ? since : nil
         let rows: [Row] = (try? dbWriter.read { db -> [Row] in
             let whereClause = sinceFilter != nil
-                ? "WHERE embedding IS NOT NULL AND COALESCE(updated_at, analyzed_at) > ?"
+                ? "WHERE embedding IS NOT NULL AND updated_at > ?"
                 : "WHERE embedding IS NOT NULL"
             let args: StatementArguments = sinceFilter.map { StatementArguments([$0]) } ?? StatementArguments()
             return try Row.fetchAll(db, sql: """
@@ -2502,7 +2536,7 @@ public final class FeatureStore {
             )
         }
         let result = try? dbWriter.read { db -> ([SyncFeatureExport], [(String, String?, String?)], String?) in
-            let maxUpdatedAt = try String.fetchOne(db, sql: "SELECT MAX(COALESCE(updated_at, analyzed_at)) FROM track_features")
+            let maxUpdatedAt = try String.fetchOne(db, sql: "SELECT MAX(updated_at) FROM track_features")
             let rows: [Row]
             if let since, !since.isEmpty {
                 rows = try Row.fetchAll(db, sql: """
@@ -2510,7 +2544,7 @@ public final class FeatureStore {
                            energy, duration, tags, moods, attributes, mb_genres, popularity, loudness, isrc,
                            recording_mbid, deezer_bpm, album_upc, label, release_date, explicit, deezer_genres, tags_model
                     FROM track_features
-                    WHERE bpm IS NOT NULL AND COALESCE(updated_at, analyzed_at) > ?
+                    WHERE bpm IS NOT NULL AND updated_at > ?
                     ORDER BY analyzed_at DESC, rowid DESC
                 """, arguments: [since])
             } else {
@@ -2614,7 +2648,7 @@ public final class FeatureStore {
             if let since, !since.isEmpty {
                 rows = try Row.fetchAll(db, sql: """
                     SELECT rowid, artist, album, title, embedding FROM track_features
-                    WHERE rowid > ? AND embedding IS NOT NULL AND COALESCE(updated_at, analyzed_at) > ?
+                    WHERE rowid > ? AND embedding IS NOT NULL AND updated_at > ?
                     ORDER BY rowid LIMIT ?
                 """, arguments: [afterRowid, since, max(100, limit)])
             } else {

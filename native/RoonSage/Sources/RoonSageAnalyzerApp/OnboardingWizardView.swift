@@ -10,6 +10,12 @@ struct OnboardingWizardView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var step = 0
     @State private var showFolderPicker = false
+    @State private var aiProvider: LLMConfig.Provider = LLMConfigStore.load().provider
+    @State private var aiAPIKey = ""
+    @State private var aiModel = LLMConfigStore.load().model
+    @State private var aiTesting = false
+    @State private var aiTestResult: (ok: Bool, text: String)?
+    private let totalSteps = 5
 
     var body: some View {
         VStack(spacing: 0) {
@@ -37,7 +43,7 @@ struct OnboardingWizardView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(LS("analyzer.onboarding.title"))
                     .font(.headline)
-                Text(String(format: LS("analyzer.onboarding.step"), step + 1, 3))
+                Text(String(format: LS("analyzer.onboarding.step"), step + 1, totalSteps))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -92,6 +98,10 @@ struct OnboardingWizardView: View {
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         case 1:
+            roonStepView
+        case 2:
+            aiStepView
+        case 3:
             VStack(alignment: .leading, spacing: 14) {
                 Text(LS("analyzer.onboarding.clapTitle"))
                     .font(.title3.bold())
@@ -134,7 +144,10 @@ struct OnboardingWizardView: View {
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                 Button {
-                    if let url = URL(string: "http://127.0.0.1:5767") {
+                    let token = model.isDemoMode ? model.demoAccessToken : LibraryShareServer.currentToken()
+                    let encoded = token.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? token
+                    let rawURL = encoded.isEmpty ? "http://127.0.0.1:5767" : "http://127.0.0.1:5767/#token=\(encoded)"
+                    if let url = URL(string: rawURL) {
                         NSWorkspace.shared.open(url)
                     }
                 } label: {
@@ -145,6 +158,132 @@ struct OnboardingWizardView: View {
                 Text(LS("analyzer.onboarding.hint"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var roonStepView: some View {
+        let state = RoonClient.shared.connectionState
+        let isConnected = state.isConnected
+        let isAwaiting: Bool = {
+            if case .awaitingAuthorization = state { return true }
+            return false
+        }()
+        return VStack(alignment: .leading, spacing: 14) {
+            Text(LS("analyzer.onboarding.roonTitle"))
+                .font(.title3.bold())
+            Text(LS("analyzer.onboarding.roonBody"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: isConnected ? "checkmark.circle.fill" : (isAwaiting ? "exclamationmark.circle.fill" : "antenna.radiowaves.left.and.right"))
+                        .foregroundStyle(isConnected ? .green : (isAwaiting ? .orange : .secondary))
+                    Text(isConnected ? LS("analyzer.onboarding.roonConnected") : (isAwaiting ? LS("analyzer.onboarding.roonAwaiting") : LS("analyzer.onboarding.roonSearching")))
+                        .font(.subheadline.weight(.medium))
+                }
+                Text(LS("analyzer.onboarding.roonSteps"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(LS("analyzer.onboarding.roonRetry")) {
+                    RoonClient.shared.reconnectOnForeground()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+
+    private var aiStepView: some View {
+        let hasApple = EditorialTranslator.isAppleIntelligenceAvailable
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(LS("analyzer.onboarding.aiTitle"))
+                .font(.title3.bold())
+            Text(LS("analyzer.onboarding.aiBody"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            if hasApple {
+                Button {
+                    aiProvider = .appleIntelligence
+                    aiModel = "on-device"
+                    saveWizardAI()
+                    aiTestResult = (true, LS("analyzer.onboarding.aiSavedLocal"))
+                } label: {
+                    Label(LS("analyzer.onboarding.aiUseApple"), systemImage: "sparkles")
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Picker(LS("analyzer.onboarding.aiProvider"), selection: $aiProvider) {
+                    ForEach(LLMConfig.Provider.allCases, id: \.self) { prov in
+                        Text(prov.rawValue).tag(prov)
+                    }
+                }
+                .onChange(of: aiProvider) { _, next in
+                    aiModel = next.defaultModel
+                    aiTestResult = nil
+                }
+                if aiProvider.needsAPIKey {
+                    SecureField(LS("analyzer.onboarding.aiKeyPlaceholder"), text: $aiAPIKey)
+                        .textFieldStyle(.roundedBorder)
+                }
+                TextField(LS("analyzer.onboarding.aiModelPlaceholder"), text: $aiModel)
+                    .textFieldStyle(.roundedBorder)
+                HStack(spacing: 10) {
+                    Button {
+                        testWizardAI()
+                    } label: {
+                        if aiTesting {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text(LS("analyzer.onboarding.aiTestSave"))
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(aiTesting)
+                    if let res = aiTestResult {
+                        Text(res.text)
+                            .font(.caption)
+                            .foregroundStyle(res.ok ? .green : .orange)
+                            .lineLimit(2)
+                    }
+                }
+            }
+            .padding(12)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+
+    private func saveWizardAI() {
+        var cfg = LLMConfigStore.load()
+        cfg.provider = aiProvider
+        cfg.model = aiModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? aiProvider.defaultModel : aiModel
+        if !aiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            cfg.apiKey = aiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            cfg.apiKey = KeychainStore.load(key: "llm_apikey_\(aiProvider.rawValue)") ?? ""
+        }
+        LLMConfigStore.save(cfg)
+    }
+
+    private func testWizardAI() {
+        aiTesting = true
+        aiTestResult = nil
+        saveWizardAI()
+        let candidate = LLMConfigStore.load()
+        Task {
+            let err = await LLMClient.shared.test(config: candidate)
+            await MainActor.run {
+                aiTesting = false
+                if let err {
+                    aiTestResult = (false, err)
+                } else {
+                    aiTestResult = (true, LS("analyzer.onboarding.aiTestOk"))
+                }
             }
         }
     }
@@ -202,7 +341,7 @@ struct OnboardingWizardView: View {
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
 
-            if step < 2 {
+            if step < totalSteps - 1 {
                 Button(LS("analyzer.onboarding.next")) { step += 1 }
                     .buttonStyle(.borderedProminent)
             } else {

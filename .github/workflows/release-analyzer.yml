@@ -17,15 +17,18 @@ permissions:
 jobs:
   # A tag can sit on a commit that never went through a pull request, so the tests run here too.
   test:
-    name: swift test
+    name: swift test & checks
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v4
+      - run: native/scripts/check-localization.sh --strict
       - run: cd native/RoonProtocol && swift test
       - env:
           ROONSAGE_CLAP_CPU_ONLY: "1"
         run: cd native/RoonSage && swift test
+      - run: cd native/RoonSage && swift build -c release -Xswiftc -strict-concurrency=complete --product RoonSageAnalyzerApp
+      - run: cd native/webtests && npm ci && npx playwright install chromium && npm test
 
   build:
     name: Build Analyzer DMG
@@ -39,7 +42,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
@@ -126,27 +129,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="${{ steps.version.outputs.version }}"
-          cat > /tmp/notes.md << 'NOTES'
-          **RoonSage Analyzer** — standalone native macOS audio analyzer and feature/streaming server (macOS 14+, Apple silicon).
+          chmod +x native/scripts/sync-release-notes.sh
+          native/scripts/sync-release-notes.sh --extract "$VERSION" > /tmp/notes.md
+          cat >> /tmp/notes.md << 'FOOTER'
 
-          ### Highlights
-          - **New in 3.7, the listening room:** full-screen Now Playing with lyrics and a DJ line, your library as a zoomable sky you can circle a mix from, a week overview of your schedules, mixes that can start by themselves in a Roon zone, and songs that run into each other better
-          - **WebApp Library Analyzer (`#analyzer`):** full browser dashboard for all 11 analysis stages, ring gauges, start/pause/resume/re-analyze controls, problem files with retry, device/network pairing (`token_hash` masking), diagnostics, and database backup/vacuum/reset
-          - **Multi-arch Linux Docker, beta (`ghcr.io/georgemvp/roonsage`):** headless `roonsage-server` for `linux/amd64` and `linux/arm64` with `ffmpeg`/`ffprobe`, SQLite 3.48 (`FTS5` + `SNAPSHOT`), SwiftNIO HTTP/WebSocket, and optional ONNX Runtime CLAP embeddings
-          - **Roon only or Plex + Roon:** choose your library mode right in onboarding or Settings — no Plex required (exports M3U8 playlists for Roon watched folders)
-          - **AI-first Webapp for desktop and phone (`:5767`, EN + NL, 6 themes, `⌘K`):** AI Studio, AI Music Discovery with 30s previews, scheduled mixes, Sonic AI, Taste Model v2, and live AI usage/cost tracking
-          - **Single-pass audio decoding:** BPM, learned HPCP Camelot key, BS.1770 loudness, and 512-dim CLAP embeddings
-          - **Zero-shot audio-grounded tagging:** library-relative z-score calibration — no Ollama tagger required
-          - **Free & local core + optional AI:** bring your own API key (Mistral, Anthropic, OpenAI, Gemini) or free local Ollama, with built-in token and cost tracking
-          - **Fast & reliable:** WAL-backed SQLite `DatabasePool`, batched backfills, FSEvents live watching, automatic diagnostics, and verified SHA-256 auto-updater
-          - **CLI binary (`roonsage-analyzer`):** `stats`, `diagnostics`, `unreadable`, `backup`, `vacuum`, `analyze`, and `serve`
-
+          ---
           ### Install
-          1. Download `RoonSage-Analyzer-<version>.dmg` (and optionally verify against `SHA256SUMS.txt`).
-          2. Drag **RoonSage Analyzer** to `/Applications` and launch (requires **macOS 14+ on Apple silicon**).
-          3. Follow the 3-step onboarding wizard (library mode, music folder, optional 1-click CLAP model download, network settings).
-          4. Open `http://localhost:5767` in your browser, authorize the extension in **Roon → Settings → Extensions**, and start exploring.
-          NOTES
+          1. Download `RoonSage-Analyzer-<version>.dmg` (verify against `SHA256SUMS.txt`).
+          2. Drag **RoonSage Analyzer** to `/Applications` (requires **macOS 14+ on Apple silicon**).
+          3. Open `http://localhost:5767` and follow the guided setup assistant.
+          FOOTER
           gh release create "analyzer-v${VERSION}" \
             --title "RoonSage Analyzer v${VERSION}" \
             --notes-file /tmp/notes.md \

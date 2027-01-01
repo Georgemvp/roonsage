@@ -39,7 +39,7 @@
   .discover-card-top { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; align-items: start; }
   .discover-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .discover-card .discover-art { width: 96px; height: 96px; aspect-ratio: 1; }
-  .discover-card .discover-preview { width: 38px; height: 38px; right: 6px; bottom: 6px; }
+  .discover-card .discover-preview { width: 44px; height: 44px; right: 6px; bottom: 6px; }
   .discover-actions { padding-top: 8px; }
 }
 .preview-bar-prog { position: absolute; left: 0; right: 0; bottom: 0; height: 2.5px; background: var(--kaart-4); }

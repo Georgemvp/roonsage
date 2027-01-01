@@ -1,5 +1,8 @@
 .git
 .github
+.claude
+.env
+.env.*
 .DS_Store
 docs/images
 native/build
@@ -7,6 +10,9 @@ native/RoonSage/.build
 native/RoonProtocol/.build
 native/RoonSage/Sources/CLAPEngine/Resources/CLAP
 native/.venv
+native/webtests/node_modules
 data
+config*.yaml
+*.log
 *.dmg
 *.sha256

@@ -1,4 +1,5 @@
 import { t } from './i18n.js';
+import { apiUrl } from './api.js';
 
 // Shown when the server doesn't know this device. It asks for access with a key of its own, which the owner approves
 // under Devices, or takes a code that is typed in.
@@ -19,7 +20,9 @@ const newKey = () => [...crypto.getRandomValues(new Uint8Array(24))].map(b => b.
 /// 'ok', 'unknown' (not approved yet) or 'busy' (no answer, or too many attempts).
 async function knows(key) {
   try {
-    const res = await fetch('/api/config', { headers: { Accept: 'application/json', 'X-RoonSage-Token': key, 'X-RoonSage-Device': deviceName() } });
+    const hdrs = { Accept: 'application/json', 'X-RoonSage-Token': key, 'X-RoonSage-Device': deviceName() };
+    let res = await fetch(apiUrl('/api/auth/verify'), { headers: hdrs });
+    if (res.status === 404) res = await fetch(apiUrl('/api/config'), { headers: hdrs });
     return res.ok ? 'ok' : res.status === 401 ? 'unknown' : 'busy';
   } catch (_) { return 'busy'; }
 }

@@ -67,4 +67,18 @@ public enum SecretsEnvelope {
     public static func tokenHash(_ token: String) -> String {
         SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
     }
+
+    /// Computes a deterministic HMAC-SHA256 tag binding a session cookie to `tokenHash`
+    /// and the server's current master secret without exposing the raw token to browser JS.
+    public static func sessionMAC(forTokenHash hash: String, secret: String) -> String {
+        guard !hash.isEmpty, !secret.isEmpty else { return "" }
+        let macKey = HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: SymmetricKey(data: Data(secret.utf8)),
+            salt: salt,
+            info: Data("RoonSage-SessionCookie-v1".utf8),
+            outputByteCount: 32
+        )
+        let tag = HMAC<SHA256>.authenticationCode(for: Data(hash.utf8), using: macKey)
+        return tag.map { String(format: "%02x", $0) }.joined()
+    }
 }

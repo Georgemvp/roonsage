@@ -106,9 +106,28 @@ extension DutchSeasons.DayDate {
     }
 }
 
+private actor MixKnowledgeCache {
+    static let shared = MixKnowledgeCache()
+    private var entries: [String: (expiresAt: Date, value: MixKnowledge)] = [:]
+
+    func get(key: String, now: Date = Date()) -> MixKnowledge? {
+        guard let e = entries[key], e.expiresAt > now else { return nil }
+        return e.value
+    }
+
+    func set(key: String, value: MixKnowledge, ttl: TimeInterval = 120) {
+        if entries.count > 16 { entries.removeAll() }
+        entries[key] = (Date().addingTimeInterval(ttl), value)
+    }
+}
+
 extension DatabaseManager {
-    /// Only from the sources that are switched on.
+    /// Only from the sources that are switched on. Cached per database instance for 120s so back-to-back mixes skip rebuilding the graph.
     func mixKnowledge(config: EnrichmentConfig = .load()) async -> MixKnowledge {
+        let cacheKey = "\(pool.path)|\(config.cacheTag)"
+        if let cached = await MixKnowledgeCache.shared.get(key: cacheKey) {
+            return cached
+        }
         var know = MixKnowledge()
         func list(_ json: String?) -> [String] {
             json.flatMap { try? JSONDecoder().decode([String].self, from: Data($0.utf8)) } ?? []
@@ -120,7 +139,10 @@ extension DatabaseManager {
         know.themes = MixKnowledge.telling(Dictionary(themes.map { row in
             (row.key, Set(list(row.json).map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { $0.count > 1 }))
         }, uniquingKeysWith: { a, _ in a }))
-        guard config.mode != .off else { return know }
+        guard config.mode != .off else {
+            await MixKnowledgeCache.shared.set(key: cacheKey, value: know)
+            return know
+        }
 
         let artists = await readEnrichment { db in
             try Row.fetchAll(db, sql: "SELECT artist_key, country, deezer_similar_json FROM artist_enrichment")
@@ -141,14 +163,16 @@ extension DatabaseManager {
             if config.discogsEnabled { album.styles = Set(list(a.styles).map { $0.lowercased() }) }
             know.albums[a.key] = album
         }
-        guard config.geniusEnabled else { return know }
-        let songs = await readEnrichment { db in
-            try Row.fetchAll(db, sql: """
-                SELECT song_key, genius_recording_location, genius_relations_json FROM song_enrichment
-                WHERE COALESCE(genius_recording_location, genius_relations_json) IS NOT NULL
-                """).map { (key: $0["song_key"] as String, place: $0["genius_recording_location"] as String?, links: $0["genius_relations_json"] as String?) }
-        } ?? []
-        for s in songs { know.songs[s.key] = .init(recordedAt: s.place, relations: list(s.links)) }
+        if config.geniusEnabled {
+            let songs = await readEnrichment { db in
+                try Row.fetchAll(db, sql: """
+                    SELECT song_key, genius_recording_location, genius_relations_json FROM song_enrichment
+                    WHERE COALESCE(genius_recording_location, genius_relations_json) IS NOT NULL
+                    """).map { (key: $0["song_key"] as String, place: $0["genius_recording_location"] as String?, links: $0["genius_relations_json"] as String?) }
+            } ?? []
+            for s in songs { know.songs[s.key] = .init(recordedAt: s.place, relations: list(s.links)) }
+        }
+        await MixKnowledgeCache.shared.set(key: cacheKey, value: know)
         return know
     }
 }

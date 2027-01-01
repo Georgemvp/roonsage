@@ -1,51 +1,43 @@
 # PROJECT.md — RoonSage project rules
 
-The Roon section comes verbatim from the pre-kit CLAUDE.md (git 9a6b20f). The rest of that file described the old
-Docker web app, which was removed on 2026-12-25; git history has it (last in 949c324).
+See [`ARCHITECTURE.md`](../../ARCHITECTURE.md) for the full topology, SPM target graph, and fast AI bug-triage map.
 
 ## Repository structure (READ FIRST)
-- **`native/`** — the **product**: native macOS & iOS apps (Swift/SwiftUI).
-  Shared SPM package (`native/RoonSage` — RoonSageCore/UI/MCP/AudioAnalysis/Analyzer),
-  the protocol package (`native/RoonProtocol`), the iOS app (`native/iosapp`, xcodegen),
-  the analyzer, build scripts (`native/scripts/`) and docs (`native/SIGNING.md`). These apps use their own **GRDB** database.
-  CI: `.github/workflows/native-tests.yml` +
-  the `release-macos`/`release-ios`/`release-analyzer` tag-triggered workflows.
-- **`docs/`** — state of the work (`STATE.md`), API reference, audits and these rules.
+- **`native/RoonSage/`** — Unified Swift package (macOS 14 / iOS 17 / Linux):
+  - Libraries: `RoonSageCore`, `RoonSageUI`, `RoonSageLocalization`, `AudioAnalysis`, `CLAPEngine`, `AnalyzerCore`, `RoonSageWebApp`, `COnnxRuntime`.
+  - Executables: `RoonSageAnalyzerApp` (macOS GUI server & analyzer), `roonsage-server` (headless Linux/Docker server), `roonsage-analyzer` (CLI), `roonsage-mcp` (Claude Desktop MCP).
+- **`native/RoonProtocol/`** — Platform-independent Roon MOO/1 WebSocket + SOOD discovery package.
+- **`native/iosapp/`** — Active native iOS client (XcodeGen `project.yml`, never hand-edit `.xcodeproj`).
+- **`native/webtests/`** — Playwright browser tests against `fixtures.json` (`server.mjs`).
+- **`native/scripts/`** — Release, localization, release-note sync, version sync, and local check scripts.
+- **`Dockerfile` / `docker-compose.yml`** — Multi-arch Linux server container (`linux/amd64` + `linux/arm64`, non-root `USER roonsage`).
+- **`docs/`** — `STATE.md`, `API.md`, `BUG_TRIAGE_AI.md`, `DOCKER.md`, audits, and guardrails.
 
 ## Roon API constraints
-Product/domain constraints that also apply to the native stack (originally documented against the
-removed Python backend — its file and symbol names no longer exist here, the behaviour is real):
-### Roon API constraints (NOT bugs — work around them)
-
-- **No user ratings**: `user_rating` is always `None`. Any `min_rating` filter code has been removed.
-- **No play counts via Roon**: `view_count` is hardcoded to `0`. Play counts come from the local `listening_history` table (logged by `roon_intelligence._log_listen`) + LB/LF stats.
-- **No playlist creation via Roon Extension API**: use `qobuz_api.py` (direct Qobuz JSON API) for playlist save. `app_id` is auto-detected — never hardcode.
-- **No direct track queries**: every library access goes through Browse hierarchy (Root → Library → Albums → tracks per album).
-- **Metadata parsed from subtitle strings**: `"Artist • Year • Genre"` split on `•`. Fragile — defend against missing fields.
-- **ARC zones invisible**: Roon ARC playback is not observable from the Extension API.
-- **Single-session Browse API**: concurrent browse calls on the same hierarchy interfere. All Roon Browse sequences must be serialized — `_browse_lock` (and the album/genre variants) on `RoonClient` exists for this reason. Don't bypass it.
-- **`hierarchy: "search"` (global search) returns ephemeral item keys**. They expire as soon as another browse/search call mutates session state. For Qobuz global-search fallback, `qobuz_browser.py` generates a synthetic key `qobuz_search::{url-encoded artist}::{url-encoded title}`; `roon_playback.play_tracks` detects this prefix and re-issues a fresh search at playback time. Don't try to "fix" this by storing the real key.
+Product/domain constraints (NOT bugs — work around them):
+- **No user ratings:** Roon exposes no `user_rating`.
+- **No play counts via Roon:** Local play counts come from `listening_history` / `roon_play_events`.
+- **No playlist creation via Roon Extension API:** Export `.m3u8` playlists (`RoonM3U8Exporter`) into a Roon watched folder, or save directly to Plex in `Plex + Roon` mode.
+- **No direct track queries:** Library reads walk Browse hierarchy (Root → Library → Albums → tracks per album).
+- **Subtitle parsing is fragile:** `"Artist • Year • Genre"` split on `•` may miss fields.
+- **ARC zones invisible:** Roon ARC playback is not observable via the Extension API.
+- **Single-session Browse API:** Concurrent browse calls interfere; serialize Browse sequences.
+- **Ephemeral global search keys:** `hierarchy: "search"` keys expire on subsequent browse/search mutations.
 
 ## Native build & release
-> Authored (not transported) 2026-07-06, verified against the code that day. Native is the primary
-> product; there is **no Docker/Python in this path**. Recheck a fact before relying on it if the
-> tree has moved on.
+- **Tests:**
+  - `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --package-path native/RoonProtocol`
+  - `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ROONSAGE_CLAP_CPU_ONLY=1 swift test --package-path native/RoonSage`
+- **Strict release sanity:** `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build --package-path native/RoonSage -c release -Xswiftc -strict-concurrency=complete --product RoonSageAnalyzerApp`
+- **Localization gate:** `./native/scripts/check-localization.sh --strict`
+- **Browser tests:** `cd native/webtests && CHROMIUM="$(find ~/Library/Caches/ms-playwright -name chrome-headless-shell -type f 2>/dev/null | head -n 1)" npm test`
+- **All local checks:** `native/scripts/check-local.sh HEAD --no-report`
+- **Release DMGs:** `native/scripts/build-analyzer-release.sh [version]` (tag namespace: `analyzer-vX.Y.Z`; iOS tag namespace: `ios-vX.Y.Z`).
+- **Release notes & version sync:** Update `CHANGELOG.md`, run `native/scripts/sync-release-notes.sh` and `native/scripts/sync-version.sh <X.Y.Z>`.
 
-**Packages & products** (`native/RoonSage/Package.swift`, platforms macOS 14 / iOS 17):
-- Libraries: `RoonSageCore`, `RoonSageUI`, `AudioAnalysis`, `AnalyzerCore`.
-- Executables: `RoonSage` (Mac app), `roonsage-mcp`, `roonsage-analyzer` (CLI analyzer), `RoonSageAnalyzerApp` (GUI analyzer). Second package: `native/RoonProtocol`.
-
-**Build / test / lint** (each `cd`s into the package):
-- `cd native/RoonProtocol && swift test` and `cd native/RoonSage && swift test`.
-- Release-build sanity (CI runs this; a debug `swift test` can pass while release fails): `cd native/RoonSage && swift build -c release --product RoonSage`. The full CI release step also builds `--product RoonSageAnalyzerApp roonsage-analyzer roonsage-mcp`.
-- Lint gate: `swiftlint lint --config .swiftlint.yml`.
-- iOS: `cd native/iosapp && xcodegen generate` regenerates `RoonSageiOS.xcodeproj` from `project.yml` (bundle prefix `com.roonsage`, product `RoonSage`) — never hand-edit the `.xcodeproj`. Simulator build via `xcodebuild -project RoonSageiOS.xcodeproj -scheme RoonSageiOS`.
-
-**Release DMGs & signing** (`native/SIGNING.md`, `native/scripts/`):
-- `native/scripts/build-release.sh [version]` → signed+notarized `RoonSage.app` + DMG (bundle id `com.roonsage.native`); ad-hoc fallback when Apple creds absent. `native/scripts/build-analyzer-release.sh [version]` → `RoonSage Analyzer.app`.
-- **Tag namespaces are interleaved and the scripts filter by prefix**: app `vX.Y.Z`, iOS `ios-vX.Y.Z`, analyzer `analyzer-vX.Y.Z`. An unfiltered `git describe` stamps the wrong version — never remove the `--match` filter.
-
-**Runtime topology** (server-of-record):
-- The **analyzer app is the server of record** — it runs the Roon sync + settings + analyses on the **Mac mini** and exposes two token-gated HTTP servers: **:5767** library share (`RoonSageCore/LibraryShareServer.swift`) and **:5766** analyzer/audio (`AnalyzerCore/HTTPServer.swift`). Mac + iOS apps are thin clients that pull over the network; playback stays per-device.
-- Clients find the mini via Bonjour `_roonsage._tcp` + `/health` (its LAN IP shifts on DHCP, so never hardcode it). Reachable over LAN and ZeroTier.
-- **Local analyzer install must be Developer-ID signed** — an ad-hoc build hangs on a keychain prompt and never binds. A stale client token is the #1 "won't connect" cause (diagnose via `roonsage.log`, fix in-app Settings → Server).
+## Runtime topology
+- `RoonSage Analyzer.app` (macOS) / `roonsage-server` (Linux Docker) runs both servers:
+  - **:5767** (`LibraryShareServer`) — Unified `/api/*`, WebApp (`/`), SSE (`/api/events`), Roon extension.
+  - **:5766** (`AnalyzerCore/HTTPServer`) — Feature/embedding API, audio/artwork/lyrics, `/diagnostics`.
+- Local macOS Analyzer installs must be **Developer-ID signed** (ad-hoc builds hang on Keychain ACL prompts).
+- Clients discover the server via Bonjour `_roonsage._tcp` + `/health`.

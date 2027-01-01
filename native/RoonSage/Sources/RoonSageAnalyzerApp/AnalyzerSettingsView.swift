@@ -741,6 +741,9 @@ struct AnalyzerSettingsView: View {
                     Task { updater.available = await updater.check() }
                 }
                 .disabled(updater.isChecking)
+                if let url = URL(string: "https://github.com/Georgemvp/roonsage/releases") {
+                    Button(LS("analyzer.update.releaseNotes")) { openURL(url) }
+                }
                 if let url = URL(string: "https://github.com/Georgemvp/roonsage") {
                     Button("GitHub") { openURL(url) }
                 }

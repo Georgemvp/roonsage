@@ -136,6 +136,15 @@ public enum LogisticRegression {
         var grad = [Double](repeating: 0.0, count: p)
         var hess = [Double](repeating: 0.0, count: p * p)
         var zWeighted = [Double](repeating: 0.0, count: rows * p)
+        var diagW = [Double](repeating: 0.0, count: rows)
+        var residual = [Double](repeating: 0.0, count: rows)
+        var ztRes = [Double](repeating: 0.0, count: p)
+        // Hoist transpose buffers once outside the Newton loop to eliminate ~37 GB of churn.
+        var zt = [Double](repeating: 0.0, count: p * rows)
+        z.withUnsafeBufferPointer { zp in
+            vDSP_mtransD(zp.baseAddress!, 1, &zt, 1, vDSP_Length(p), vDSP_Length(rows))
+        }
+        var zwT = [Double](repeating: 0.0, count: p * rows)
 
         for _ in 0..<iterations {
             // logits = Z * w
@@ -156,8 +165,6 @@ public enum LogisticRegression {
             for j in 0..<p {
                 grad[j] = (j < cols) ? lambda * w[j] : 0.0
             }
-            var diagW = [Double](repeating: 0.0, count: rows)
-            var residual = [Double](repeating: 0.0, count: rows)
             for r in 0..<rows {
                 let clipped = min(30.0, max(-30.0, logits[r]))
                 let prob = 1.0 / (1.0 + exp(-clipped))
@@ -171,31 +178,33 @@ public enum LogisticRegression {
                 }
             }
 
-            // grad += Z^T * residual
-            var ztRes = [Double](repeating: 0.0, count: p)
-            z.withUnsafeBufferPointer { zp in
+            // grad += Z^T * residual (reusing precomputed Z^T and scratch vector)
+            zt.withUnsafeBufferPointer { ztp in
                 residual.withUnsafeBufferPointer { rp in
-                    var zt = [Double](repeating: 0.0, count: p * rows)
-                    vDSP_mtransD(zp.baseAddress!, 1, &zt, 1, vDSP_Length(p), vDSP_Length(rows))
-                    vDSP_mmulD(zt, 1, rp.baseAddress!, 1, &ztRes, 1, vDSP_Length(p), 1, vDSP_Length(rows))
+                    ztRes.withUnsafeMutableBufferPointer { gp in
+                        vDSP_mmulD(ztp.baseAddress!, 1, rp.baseAddress!, 1, gp.baseAddress!, 1,
+                                   vDSP_Length(p), 1, vDSP_Length(rows))
+                    }
                 }
             }
             for j in 0..<p { grad[j] += ztRes[j] }
 
-            // hess = Z_weighted^T * Z + diag(lambda, ..., lambda, 0)
-            // Compute via mtrans + mmulD using Accelerate
-            var zwT = [Double](repeating: 0.0, count: p * rows)
+            // hess = Z_weighted^T * Z + diag(lambda, ..., lambda, 0) (reusing preallocated zwT)
             zWeighted.withUnsafeBufferPointer { zwp in
-                vDSP_mtransD(zwp.baseAddress!, 1, &zwT, 1, vDSP_Length(p), vDSP_Length(rows))
+                zwT.withUnsafeMutableBufferPointer { zwtp in
+                    vDSP_mtransD(zwp.baseAddress!, 1, zwtp.baseAddress!, 1, vDSP_Length(p), vDSP_Length(rows))
+                }
             }
-            z.withUnsafeBufferPointer { zp in
-                hess.withUnsafeMutableBufferPointer { hp in
-                    vDSP_mmulD(
-                        zwT, 1,
-                        zp.baseAddress!, 1,
-                        hp.baseAddress!, 1,
-                        vDSP_Length(p), vDSP_Length(p), vDSP_Length(rows)
-                    )
+            zwT.withUnsafeBufferPointer { zwtp in
+                z.withUnsafeBufferPointer { zp in
+                    hess.withUnsafeMutableBufferPointer { hp in
+                        vDSP_mmulD(
+                            zwtp.baseAddress!, 1,
+                            zp.baseAddress!, 1,
+                            hp.baseAddress!, 1,
+                            vDSP_Length(p), vDSP_Length(p), vDSP_Length(rows)
+                        )
+                    }
                 }
             }
             for j in 0..<cols {

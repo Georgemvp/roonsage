@@ -24,6 +24,8 @@ public enum FilePrefetch {
         }
     }
     private static let gate = Gate()
+    /// Dedicated utility I/O queue so blocking sequential disk reads never starve Swift's cooperative pool.
+    private static let ioQueue = DispatchQueue(label: "nl.roonsage.file-prefetch", qos: .utility)
     /// Larger files (hour-long hi-res recordings) would push the other prefetched files out of the cache.
     static let maxBytes = 512 << 20
 
@@ -31,7 +33,12 @@ public enum FilePrefetch {
     public static func load(_ path: String) async {
         guard path.hasPrefix("/Volumes/") else { return }
         await gate.enter()
-        _ = read(path)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            ioQueue.async {
+                _ = read(path)
+                cont.resume()
+            }
+        }
         await gate.leave()
     }
 

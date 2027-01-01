@@ -1,4 +1,5 @@
 import { apiGet, apiPost, apiDelete } from './api.js';
+import { mountOnboardingCard } from './onboarding.js';
 import { t, lang } from './i18n.js';
 import { streamSSE } from './sse.js';
 import { play, playAlbum } from './roon.js';
@@ -15,6 +16,7 @@ let held = new Set(), out = new Set();
 export function initMixes() {
   root = $('#tab-maken');
   root.innerHTML = `
+    <section id="m-onboarding" class="card onb-card" hidden></section>
     <div class="ai-hero" id="m-hero">
       <div class="hero-clip" aria-hidden="true"><div class="hero-glow" id="m-hero-glow"></div></div>
       <div class="ai-hero-top">
@@ -107,6 +109,7 @@ export function initMixes() {
 
   from = trackPicker($('#m-from'), { label: t('mix.start') });
   to = trackPicker($('#m-to'), { label: t('mix.end') });
+  void mountOnboardingCard($('#m-onboarding', root));
 
   // IME-safe Enter submit (Shift+Enter inserts newline)
   $('#m-prompt').addEventListener('keydown', (e) => {

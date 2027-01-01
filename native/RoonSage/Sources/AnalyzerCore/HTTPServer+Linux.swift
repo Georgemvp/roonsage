@@ -38,6 +38,17 @@ extension HTTPServer {
             AnalyzerDiagnostics.shared.recordDuration(category: "http", operation: path, durationMs: ms, isError: code >= 500)
         }
 
+        func withSecHeaders(_ hdrs: [String: String]) -> [String: String] {
+            var out: [String: String] = [
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "DENY",
+                "Referrer-Policy": "no-referrer",
+                "Cross-Origin-Resource-Policy": "same-origin",
+            ]
+            for (k, v) in hdrs { out[k] = v }
+            return out
+        }
+
         if path == "/health", method == "GET" || method == "HEAD" {
             let data = Self.healthBody(
                 tracks: store.fastCount(),
@@ -46,17 +57,23 @@ extension HTTPServer {
                 alerts: AnalyzerDiagnostics.shared.activeAlertCount()
             )
             record("200 OK")
-            return ("200 OK", ["Content-Type": "application/json", "Cache-Control": "no-store"], data, headOnly)
+            return ("200 OK", withSecHeaders(["Content-Type": "application/json", "Cache-Control": "no-store"]), data, headOnly)
         }
 
         if !exempt {
+            if authThrottler.isThrottled(peerIP) {
+                record("429 Too Many Requests")
+                return ("429 Too Many Requests", withSecHeaders(["Content-Type": "text/plain"]), Data("too many attempts; retry later".utf8), headOnly)
+            }
             let provided = Self.headerValue(Self.tokenHeader, in: head)
                 ?? ((path == "/audio" || path == "/artwork") ? Self.queryValue("token", in: target) : nil)
             if let token {
                 guard let provided, Self.constantTimeEquals(provided, token) || isApprovedToken(provided) else {
+                    authThrottler.recordFailure(peerIP)
                     record("401 Unauthorized")
-                    return ("401 Unauthorized", ["Content-Type": "application/json"], Data("{\"error\":\"unauthorized\"}".utf8), headOnly)
+                    return ("401 Unauthorized", withSecHeaders(["Content-Type": "application/json"]), Data("{\"error\":\"unauthorized\"}".utf8), headOnly)
                 }
+                authThrottler.recordSuccess(peerIP)
             }
         }
 
@@ -137,7 +154,8 @@ extension HTTPServer {
                 record("400 Bad Request")
                 return ("400 Bad Request", ["Content-Type": "application/json"], Data("{\"error\":\"missing matchKey\"}".utf8), headOnly)
             }
-            let size = Int(Self.queryValue("size", in: target) ?? "") ?? 512
+            let rawSize = Int(Self.queryValue("size", in: target) ?? "") ?? 512
+            let size = max(32, min(1200, rawSize))
             guard let img = ArtworkProvider.artwork(matchKey: key, maxPixel: size, store: store) else {
                 record("404 Not Found")
                 return ("404 Not Found", ["Content-Type": "application/json"], Data("{\"error\":\"no artwork\"}".utf8), headOnly)
@@ -209,6 +227,10 @@ private final class AnalyzerNIOHandler: ChannelInboundHandler, @unchecked Sendab
                 let code = Int(status.split(separator: " ", maxSplits: 1).first ?? "200") ?? 200
                 let reason = status.split(separator: " ", maxSplits: 1).dropFirst().first.map(String.init) ?? ""
                 var outHeaders = HTTPHeaders()
+                outHeaders.replaceOrAdd(name: "X-Content-Type-Options", value: "nosniff")
+                outHeaders.replaceOrAdd(name: "X-Frame-Options", value: "DENY")
+                outHeaders.replaceOrAdd(name: "Referrer-Policy", value: "no-referrer")
+                outHeaders.replaceOrAdd(name: "Cross-Origin-Resource-Policy", value: "same-origin")
                 for (k, v) in hdrs { outHeaders.replaceOrAdd(name: k, value: v) }
                 outHeaders.replaceOrAdd(name: "Content-Length", value: String(respBody.count))
                 outHeaders.replaceOrAdd(name: "Connection", value: keepAlive ? "keep-alive" : "close")

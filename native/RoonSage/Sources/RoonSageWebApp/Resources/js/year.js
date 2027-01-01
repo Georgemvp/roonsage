@@ -88,7 +88,7 @@ function showNewest() {
 
 function render() {
   if (!data?.total_plays) {
-    $('#y-body').innerHTML = `<div class="card">${empty(t('year.empty', { year: curYear }))}</div>`;
+    $('#y-body').innerHTML = `<div class="card"><div class="empty-cta"><p class="empty">${esc(t('year.empty', { year: curYear }))}</p><a class="btn sm primary" href="#instellingen">${esc(t('onb.importHistory'))}</a></div></div>`;
     return;
   }
   const hours = Math.round((data.estimated_minutes || 0) / 60);

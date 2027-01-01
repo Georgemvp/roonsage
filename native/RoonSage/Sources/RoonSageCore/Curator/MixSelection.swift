@@ -499,11 +499,23 @@ public enum MixSelection {
                      options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    /// Default tightened candidate count sent to the AI (~6x fewer tokens, 2–4x faster mixes).
+    public static let defaultSmartCandidates = 320
+
     /// How many candidate lines fit the model's context, with room left for the answer.
     static func candidateLimit(config: LLMConfig) -> Int {
         let context = config.provider == .ollama
             ? 8_192
             : ModelCatalog.entries.first { $0.model == config.effectiveModel }?.context ?? 128_000
         return max(60, (context - min(12_000, context * 2 / 5)) / 45)
+    }
+
+    /// Uses a tighter 320-track diverse shortlist by default; honors explicit caller overrides (`!= 2000`).
+    public static func smartCandidateLimit(config: LLMConfig, requested: Int?) -> Int {
+        let cap = candidateLimit(config: config)
+        if let req = requested, req != SmartMixGenerator.maxCandidates {
+            return min(cap, max(100, min(SmartMixGenerator.maxCandidates, req)))
+        }
+        return min(cap, defaultSmartCandidates)
     }
 }

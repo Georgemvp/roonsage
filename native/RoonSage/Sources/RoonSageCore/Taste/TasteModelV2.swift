@@ -112,6 +112,44 @@ public actor TasteModelV2 {
         return (out, state.info)
     }
 
+    /// Context-aware daypart affinity bonuses (`0...1`) for morning/afternoon/evening/night listening.
+    /// Returns `[:]` when fewer than 20 listens exist in the active daypart.
+    public func daypartBonuses(database: DatabaseManager, hour: Int? = nil) async -> [String: Double] {
+        let activeHour = hour ?? Calendar.current.component(.hour, from: Date())
+        let bucket = Self.daypartBucket(for: activeHour)
+        let now = Date().timeIntervalSince1970
+        let listens = await database.combinedListenHistory(since: now - 365 * 86_400, until: now)
+        var trackCounts: [String: Int] = [:]
+        var artistCounts: [String: Int] = [:]
+        var totalInBucket = 0
+        let cal = Calendar.current
+        for l in listens {
+            let h = cal.component(.hour, from: Date(timeIntervalSince1970: l.timestamp))
+            guard Self.daypartBucket(for: h) == bucket else { continue }
+            totalInBucket += 1
+            if let tid = l.trackID, !tid.isEmpty { trackCounts[tid, default: 0] += 1 }
+            let artistKey = TrackIdentity.normalisedPrimaryArtist(l.artist)
+            if !artistKey.isEmpty { artistCounts[artistKey, default: 0] += 1 }
+        }
+        guard totalInBucket >= 20 else { return [:] }
+        let maxTrack = Double(max(1, trackCounts.values.max() ?? 1))
+        var out: [String: Double] = [:]
+        out.reserveCapacity(trackCounts.count)
+        for (tid, cnt) in trackCounts {
+            out[tid] = min(1.0, log1p(Double(cnt)) / log1p(maxTrack))
+        }
+        return out
+    }
+
+    private static func daypartBucket(for hour: Int) -> Int {
+        switch hour {
+        case 5..<12: return 0 // morning
+        case 12..<18: return 1 // afternoon
+        case 18..<22: return 2 // evening
+        default: return 3      // night
+        }
+    }
+
     public func status(database: DatabaseManager) async -> [String: Any] {
         let hist = await database.tasteHistoryV2(limit: 60)
         guard let first = hist.first else {
@@ -140,8 +178,9 @@ public actor TasteModelV2 {
     private func ensureModel(database: DatabaseManager, forceRetrain: Bool = false) async -> CachedState? {
         let now = Date().timeIntervalSince1970
         let listensCount = await database.listenSignalCount()
-        guard let matrix = await database.embeddingsMatrix() else { return nil }
-        let sig = "\(matrix.count)|\(matrix.dim)|\(matrix.keys.first ?? "")|\(matrix.keys.last ?? "")"
+        // Check a 0-MB SQL signature before loading the ~330 MB embedding matrix.
+        guard let embSig = await database.embeddingsSignature() else { return nil }
+        let sig = embSig.tasteSignature
 
         if !forceRetrain {
             if let c = cached, c.vectorSig == sig,
@@ -160,12 +199,14 @@ public actor TasteModelV2 {
             }
         }
 
-        let trained = await train(database: database, matrix: matrix, sig: sig, listensCount: listensCount, now: now)
+        guard let matrix = await database.embeddingsMatrix() else { return nil }
+        let matrixSig = "\(matrix.count)|\(matrix.dim)|\(matrix.keys.first ?? "")|\(matrix.keys.last ?? "")"
+        let trained = await train(database: database, matrix: matrix, sig: matrixSig, listensCount: listensCount, now: now)
         cached = trained
         if let trained, let infoData = try? JSONEncoder().encode(trained.info),
            let infoJSON = String(data: infoData, encoding: .utf8) {
             try? await database.saveTasteModelV2(
-                version: Self.modelVersion, vectorSig: sig, infoJSON: infoJSON,
+                version: Self.modelVersion, vectorSig: matrixSig, infoJSON: infoJSON,
                 listensCount: listensCount, keys: trained.keys, scores: trained.scores
             )
         }
@@ -191,12 +232,34 @@ public actor TasteModelV2 {
                 return (Double(e.startedAt), tid)
             }
         let bans = await database.bannedTrackIDs(for: nil)
+        let feedbackEntries = (try? await database.allFeedback()) ?? []
+        var rowsByMatchKey: [String: [Int]] = [:]
+        rowsByMatchKey.reserveCapacity(matrix.matchKeys.count)
+        for (i, mk) in matrix.matchKeys.enumerated() where !mk.isEmpty {
+            rowsByMatchKey[mk, default: []].append(i)
+        }
+        var likedRows: Set<Int> = []
+        var dislikedRows: Set<Int> = []
+        for fb in feedbackEntries {
+            guard let matched = rowsByMatchKey[fb.matchKey] else { continue }
+            if fb.kind == "like" || fb.kind == "up" {
+                likedRows.formUnion(matched)
+            } else if fb.kind == "dislike" || fb.kind == "down" {
+                dislikedRows.formUnion(matched)
+            }
+        }
 
         func buildExamples(until: Double) -> (played: [Int: Double], skipped: Set<Int>) {
             var pCounts: [Int: Double] = [:]
             for l in listens where l.timestamp <= until {
                 if let tid = l.trackID, let r = index[tid] {
                     pCounts[r, default: 0] += 1
+                }
+            }
+            // Fold explicit library likes/dislikes into taste training so hearts count immediately.
+            if until >= now {
+                for r in likedRows {
+                    pCounts[r, default: 0] = max(pCounts[r, default: 0], 2.0)
                 }
             }
             var sCounts: [Int: Double] = [:]
@@ -207,7 +270,8 @@ public actor TasteModelV2 {
             for tid in bans {
                 if let r = index[tid] { neg.insert(r) }
             }
-            for (r, sc) in sCounts where (pCounts[r] ?? 0) <= 2.0 * sc {
+            neg.formUnion(dislikedRows)
+            for (r, sc) in sCounts where (pCounts[r] ?? 0) <= 2.0 * sc && !likedRows.contains(r) {
                 neg.insert(r)
             }
             return (pCounts, neg)

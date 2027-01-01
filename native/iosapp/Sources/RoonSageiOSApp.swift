@@ -16,6 +16,7 @@ struct RoonSageiOSApp: App {
     @State private var client: RoonClient
     @State private var bgTaskID: UIBackgroundTaskIdentifier = .invalid
     @State private var lastSavedNowPlaying: SharedNowPlaying?
+    @AppStorage("roonsage_ui_mode") private var uiMode = "native"
     @Environment(\.scenePhase) private var scenePhase
     private let liveActivity = NowPlayingActivityController()
     private let nowPlayingCenter = NowPlayingCenter()
@@ -34,11 +35,19 @@ struct RoonSageiOSApp: App {
                 NowPlayingPreviewHost()
                     .tint(.roonGold)
                     .environment(client)
+            } else if ProcessInfo.processInfo.environment["RS_UI_MODE"] == "webapp" || uiMode == "webapp" {
+                RoonSageWebShellView()
+                    .tint(.roonGold)
             } else {
                 mainScene
             }
             #else
-            mainScene
+            if uiMode == "webapp" {
+                RoonSageWebShellView()
+                    .tint(.roonGold)
+            } else {
+                mainScene
+            }
             #endif
         }
         // Lifecycle-safe background refresh: BGTaskScheduler registration happens

@@ -244,8 +244,10 @@ async function change(e) {
   const box = e.target.closest('.switch input');
   if (!box) return;
   const id = box.closest('[data-id]').dataset.id;
+  const prev = !box.checked;
   box.disabled = true;
-  try { await apiPatch(`/api/schedules/${encodeURIComponent(id)}`, { enabled: box.checked }); } catch (err) { toast(err.message, { bad: true }); }
+  try { await apiPatch(`/api/schedules/${encodeURIComponent(id)}`, { enabled: box.checked }); }
+  catch (err) { box.checked = prev; toast(err.message, { bad: true }); }
   loadSchedules();
 }
 
@@ -262,7 +264,7 @@ function more(s) {
   const d = openSheet(`<h3>${esc(s.playlist_title)}</h3>
     <form class="fields"><label class="field wide">${esc(t('sched.name'))}<input id="e-title" value="${esc(s.playlist_title)}"></label>
     <label class="field wide">${esc(t('sched.prompt'))}<textarea id="e-prompt" rows="4">${esc(s.request?.prompt || '')}</textarea></label>
-    <label class="field">${esc(t('mix.trackCount'))}<input id="e-count" type="number" min="5" max="100" value="${s.request?.track_count || 25}"></label>
+    <label class="field">${esc(t('mix.trackCount'))}<input id="e-count" type="number" min="5" max="100" value="${esc(Number(s.request?.track_count) || 25)}"></label>
     ${days ? '' : `<label class="field">${esc(t('mix.howOften'))}<select id="e-often"><option value="daily">${esc(t('mix.daily'))}</option><option value="weekly" ${s.frequency === 'weekly' ? 'selected' : ''}>${esc(t('mix.weekly'))}</option></select></label>
     <label class="field" id="e-day-field" ${s.frequency === 'weekly' ? '' : 'hidden'}>${esc(t('mix.day'))}<select id="e-day">${dayNames().map((n, i) => `<option value="${i}" ${i === s.weekday ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
     <label class="field">${esc(t('mix.hour'))}<select id="e-hour">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === s.hour ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select></label>`}

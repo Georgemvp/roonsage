@@ -1,4 +1,8 @@
 import Foundation
+#if canImport(os)
+import os
+#endif
+import AudioAnalysis
 
 /// Canonical path-traversal-hardened static file server for the bundled `RoonSageWebApp`.
 public enum StaticFileServer {
@@ -8,6 +12,18 @@ public enum StaticFileServer {
         public let data: Data
         public let contentType: String
         public let cacheControl: String
+    }
+
+    private struct CachedAsset: Sendable {
+        let mtime: Date?
+        let response: AssetResponse
+    }
+
+    private static let cache = OSAllocatedUnfairLock<[String: CachedAsset]>(initialState: [:])
+
+    /// Clears the in-memory static asset cache (useful under memory pressure or tests).
+    public static func clearCache() {
+        cache.withLock { $0.removeAll() }
     }
 
     /// Resolves `requestPath` strictly inside `rootURL`. Returns `nil` for path traversal or missing files.
@@ -34,12 +50,18 @@ public enum StaticFileServer {
         guard FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDir), !isDir.boolValue else {
             return nil
         }
+        let mtime = (try? FileManager.default.attributesOfItem(atPath: candidate.path)[.modificationDate]) as? Date
+        if let hit = cache.withLock({ $0[candidate.path] }), hit.mtime == mtime {
+            return hit.response
+        }
         guard let data = try? Data(contentsOf: candidate) else { return nil }
 
         let ext = candidate.pathExtension.lowercased()
         let ctype = mimeType(for: ext)
-        let cache = (ext == "html") ? "no-cache" : "public, max-age=3600"
-        return AssetResponse(status: "200 OK", data: data, contentType: ctype, cacheControl: cache)
+        let cacheHeader = (ext == "html") ? "no-cache" : "public, max-age=3600"
+        let response = AssetResponse(status: "200 OK", data: data, contentType: ctype, cacheControl: cacheHeader)
+        cache.withLock { $0[candidate.path] = CachedAsset(mtime: mtime, response: response) }
+        return response
     }
 
     public static func mimeType(for ext: String) -> String {

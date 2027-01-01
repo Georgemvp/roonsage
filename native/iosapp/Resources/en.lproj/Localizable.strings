@@ -1,0 +1,23 @@
+/* iOS App & Widget localizations (English) */
+"widget.zone.name" = "Roon Zone";
+"widget.zone.description" = "See what is playing and control your Roon zone.";
+"widget.zone.empty" = "Open RoonSage to connect";
+"widget.zone.pause" = "Pause";
+"widget.zone.play" = "Play";
+"widget.zone.next" = "Next track";
+"widget.zone.previous" = "Previous track";
+"widget.live.paused" = "Paused";
+"intent.playPause.title" = "Play / Pause";
+"intent.playPause.description" = "Plays or pauses the current Roon zone.";
+"intent.next.title" = "Next track";
+"intent.next.description" = "Skips to the next track in the current Roon zone.";
+"intent.previous.title" = "Previous track";
+"intent.previous.description" = "Goes back to the previous track in the current Roon zone.";
+"shell.title" = "Connect to RoonSage";
+"shell.subtitle" = "Choose a RoonSage server on your network or enter its address (LAN or Tailscale).";
+"shell.scanning" = "Searching for RoonSage servers…";
+"shell.urlPlaceholder" = "http://192.168.1.10:5767";
+"shell.fallbackPlaceholder" = "Optional remote/Tailscale fallback URL";
+"shell.connect" = "Connect";
+"shell.useNative" = "Switch to native app UI";
+"shell.switchServer" = "Server";

@@ -1,5 +1,7 @@
+import AudioAnalysis
 import Foundation
 #if canImport(FoundationNetworking)
+import AudioAnalysis
 import FoundationNetworking
 #endif
 // MARK: - Config
@@ -456,10 +458,13 @@ public actor LLMClient {
             return (text, .init(), "stop")
         case .anthropic:
             guard let url = URL(string: "https://api.anthropic.com/v1/messages") else { throw LLMError.badURL }
+            let sysValue: Any = system.count >= 1024
+                ? [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]]
+                : system
             var body: [String: Any] = [
                 "model": config.effectiveModel,
                 "max_tokens": max(maxTokens, 1),
-                "system": system,
+                "system": sysValue,
                 "messages": [["role": "user", "content": user]],
             ]
             if let temperature { body["temperature"] = temperature }
@@ -475,7 +480,7 @@ public actor LLMClient {
             return (stripReasoning(text), LLMUsage.tokens(in: data) ?? .init(),
                     json["stop_reason"] as? String)
         case .openai, .custom, .gemini, .mistral:
-            guard let url = URL(string: Self.openAIEndpoint(for: config)) else { throw LLMError.badURL }
+            guard let url = URLSafety.validateOutboundURL(Self.openAIEndpoint(for: config), allowPrivateLAN: true) else { throw LLMError.badURL }
             var body: [String: Any] = [
                 "model": config.effectiveModel,
                 "messages": [
@@ -536,7 +541,7 @@ public actor LLMClient {
         system: String, user: String, config: LLMConfig,
         jsonMode: Bool, temperature: Double?, maxTokens: Int
     ) async throws -> String {
-        guard let url = URL(string: "\(config.baseURL)/api/chat") else { throw LLMError.badURL }
+        guard let url = URLSafety.validateOutboundURL("\(config.baseURL)/api/chat", allowPrivateLAN: true) else { throw LLMError.badURL }
         var options: [String: Any] = ["num_ctx": 8192]
         if maxTokens > 0 { options["num_predict"] = maxTokens }
         if let temperature { options["temperature"] = temperature }
@@ -568,10 +573,13 @@ public actor LLMClient {
         temperature: Double?, maxTokens: Int, purpose: LLMUsage.Purpose
     ) async throws -> String {
         guard let url = URL(string: "https://api.anthropic.com/v1/messages") else { throw LLMError.badURL }
+        let sysValue: Any = system.count >= 1024
+            ? [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]]
+            : system
         var body: [String: Any] = [
             "model": config.effectiveModel,
             "max_tokens": max(maxTokens, 1),
-            "system": system,
+            "system": sysValue,
             "messages": [["role": "user", "content": user]]
         ]
         if let temperature { body["temperature"] = temperature }
@@ -608,7 +616,7 @@ public actor LLMClient {
         system: String, user: String, config: LLMConfig,
         jsonMode: Bool, temperature: Double?, maxTokens: Int, purpose: LLMUsage.Purpose
     ) async throws -> String {
-        guard let url = URL(string: Self.openAIEndpoint(for: config)) else { throw LLMError.badURL }
+        guard let url = URLSafety.validateOutboundURL(Self.openAIEndpoint(for: config), allowPrivateLAN: true) else { throw LLMError.badURL }
         var body: [String: Any] = [
             "model": config.effectiveModel,
             "messages": [

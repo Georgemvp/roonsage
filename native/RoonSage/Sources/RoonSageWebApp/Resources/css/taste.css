@@ -30,7 +30,7 @@
   .weights-axis { grid-template-columns: minmax(0, 1fr); font-family: var(--font); font-size: 12.5px; letter-spacing: 0; text-transform: none; }
   .weights-axis > span:first-child { display: none; }
   .taste-period { display: grid; grid-template-columns: minmax(0, 1fr); }
-  .excl-x { min-width: 32px; min-height: 36px; margin-right: -10px; font-size: 19px; }
+  .excl-x { min-width: 44px; min-height: 44px; margin-right: -10px; font-size: 19px; }
 }
 
 .taste-story {

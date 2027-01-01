@@ -102,8 +102,10 @@ struct NowPlayingLiveActivity: Widget {
             Text(timerInterval: start...start.addingTimeInterval(
                 state.length > 0 ? TimeInterval(state.length) : 6 * 3600
             ), countsDown: false)
+        } else if state.isPlaying {
+            Text(verbatim: "")
         } else {
-            Text(state.isPlaying ? "" : "Gepauzeerd")
+            Text("widget.live.paused")
         }
     }
 }

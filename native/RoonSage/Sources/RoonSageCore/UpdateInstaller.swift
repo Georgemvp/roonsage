@@ -1,5 +1,7 @@
+import CryptoKit
 import Foundation
 #if canImport(FoundationNetworking)
+import CryptoKit
 import FoundationNetworking
 #endif
 import Observation
@@ -34,12 +36,22 @@ public final class UpdateInstaller {
 
     // MARK: - Download
 
-    public func download(from urlString: String) {
-        guard let url = URL(string: urlString) else {
-            state = .error("Ongeldige download-URL.")
+    private static let allowedDownloadHosts: Set<String> = [
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+    ]
+
+    public func download(from urlString: String, expectedSHA256: String? = nil) {
+        guard let url = URL(string: urlString),
+              url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased(),
+              Self.allowedDownloadHosts.contains(host) else {
+            state = .error("Ongeldige of niet-vertrouwde download-URL.")
             return
         }
         state = .downloading(progress: 0)
+        let normalizedSHA = expectedSHA256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         // Use the completion-handler variant so we get the temp file URL
         let task = URLSession.shared.downloadTask(with: url) { [weak self] location, _, error in
@@ -65,6 +77,14 @@ public final class UpdateInstaller {
                 try? FileManager.default.removeItem(at: dest)
                 do {
                     try FileManager.default.moveItem(at: location, to: dest)
+                    if let expected = normalizedSHA, !expected.isEmpty {
+                        let actual = try Self.sha256Hex(of: dest)
+                        guard actual == expected else {
+                            try? FileManager.default.removeItem(at: dest)
+                            self.state = .error("Controlegetal (SHA-256) komt niet overeen — update afgebroken.")
+                            return
+                        }
+                    }
                     self.state = .readyToInstall(dmgURL: dest)
                 } catch {
                     self.state = .error("Kon de download niet opslaan: \(error.localizedDescription)")
@@ -127,6 +147,16 @@ public final class UpdateInstaller {
         let dir = base.appendingPathComponent("Logs/RoonSage", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("update.log").path
+    }
+
+    private static func sha256Hex(of url: URL) throws -> String {
+        let fh = try FileHandle(forReadingFrom: url)
+        defer { try? fh.close() }
+        var hasher = SHA256()
+        while let chunk = try fh.read(upToCount: 1024 * 1024), !chunk.isEmpty {
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     private func launchInstallerScript(dmgURL: URL) throws {

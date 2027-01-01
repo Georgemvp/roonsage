@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.RoonSage" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">#13121a</item>
+        <item name="android:statusBarColor">#13121a</item>
+        <item name="android:navigationBarColor">#13121a</item>
+    </style>
+</resources>
