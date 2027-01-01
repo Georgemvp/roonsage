@@ -1,6 +1,6 @@
 try {
   const BAR_COLORS = { donker: '#13121a', koper: '#141110', amber: '#1c1512', aurora: '#0d151c', oled: '#000000', licht: '#f5f1fc', zilver: '#eceef3' };
-  const s = localStorage.getItem('roonsage_theme') || 'donker';
+  const s = localStorage.getItem('roonsage_theme') || 'auto';
   const dark = s === 'auto' ? matchMedia('(prefers-color-scheme: dark)').matches : !['licht', 'zilver'].includes(s);
   const t = s === 'auto' ? (dark ? 'donker' : 'licht') : s;
   const r = document.documentElement;

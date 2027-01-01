@@ -22,6 +22,8 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2027-01-01: derde, diepere audit op branch `feat/audit-4` (bovenop `feat/audit-3`, zelfde worktree). "Doe nogmaals een diepere een audit van Roonsage … een leek moet dit kunnen gebruiken" (Casper).** 67 bevindingen van vier auditors; eerst bouwen (server, snelheid, webpagina, mobiel en onderhoud), dan nakijken. 3.24.0 uit PR #67 draait sinds 06:05 op de mini. Nieuwe ronde niet uitrollen zonder akkoord.
+
 **2027-01-01: tweede volledige audit op branch `feat/audit-3` in de worktree `~/roonsage-audit3` (gepusht, concept-PR). "Nee merg die vorige en doe dit nu weer" (Casper): PR #65 is samengevoegd; PR #66 (`feat/audit-2`) is van de Gemini-sessie in `~/roonsage` en zit ook in deze branch.**
 - Beveiliging: `ClientOrigin` (wie zit er achter een proxy), oplopende wachttijd bij foute toegangscodes, Linux-limieten gelijk aan de Mac, `ROONSAGE_SHARE_TOKEN` minstens 16 tekens, koppellink in het Docker-log (`FirstRunPairing`).
 - Mixen zonder AI komen uit de bibliotheek met `ai: false` en `note`; maandlimiet via `/api/ai/budget` en Instellingen.

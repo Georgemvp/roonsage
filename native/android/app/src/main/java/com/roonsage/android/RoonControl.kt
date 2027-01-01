@@ -70,6 +70,35 @@ object RoonControl {
         return false
     }
 
+    /**
+     * Blocking; never call it on the main thread. The body of `GET /api/roon/now`, or null when no
+     * saved address answered (the caller keeps what it shows and tries again later).
+     */
+    fun fetchNow(context: Context): String? {
+        val store = SecureStore(context)
+        val token = store.deviceToken
+        for (origin in ControlRequest.origins(store.activeOrigin, store.primaryOrigin, store.fallbackOrigin)) {
+            val url = ControlRequest.nowUrl(origin) ?: continue
+            try {
+                val conn = URL(url).openConnection() as HttpURLConnection
+                try {
+                    conn.requestMethod = "GET"
+                    conn.connectTimeout = 4000
+                    conn.readTimeout = 5000
+                    conn.instanceFollowRedirects = false // a redirect would carry the token elsewhere
+                    if (token.isNotEmpty()) conn.setRequestProperty("X-RoonSage-Token", token)
+                    if (conn.responseCode !in 200..299) return null
+                    return conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (_: IOException) {
+                continue
+            }
+        }
+        return null
+    }
+
     private fun post(url: String, token: String, body: String): Int {
         val conn = URL(url).openConnection() as HttpURLConnection
         try {

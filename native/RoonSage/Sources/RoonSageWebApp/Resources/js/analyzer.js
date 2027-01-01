@@ -808,8 +808,8 @@ function renderDevices() {
     : (devices.pending || []).map(d => `
       <div class="an-device-row">
         <div>
-          <b>${esc(d.name)}</b>
-          <small class="mono">${esc(d.ip)} · ${esc(d.token_preview)} · ${esc(when(d.first_seen))}</small>
+          <b>${esc(d.name)}</b>${d.code ? ` <span class="pair-code-chip mono" title="${esc(t('an.pendingCodeHint'))}">${esc(d.code)}</span>` : ''}
+          <small class="mono">${esc(d.ip)}${['direct', 'tailscale', 'proxy'].includes(d.via) ? ` · ${esc(t(`an.via.${d.via}`))}` : ''} · ${esc(d.token_preview)} · ${esc(when(d.first_seen))}</small>
         </div>
         <div class="row">
           <button type="button" class="btn sm" data-dev-reject="${esc(d.token_hash)}">${esc(t('an.reject'))}</button>

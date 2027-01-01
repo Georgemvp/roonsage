@@ -472,12 +472,32 @@ public final class LibraryShareServer: @unchecked Sendable {
     /// callers it is the client address the proxy reported. Any other peer is counted under its own address, because
     /// a client can write whatever it likes in `X-Forwarded-For`.
     static func throttleKey(header: String, peerIP: String) -> String {
-        let verdict = ClientOrigin.classify(rawHeader: header, peerIP: peerIP,
-                                            peerIsLoopback: ClientOrigin.isLoopbackAddress(peerIP),
+        caller(header: header, peerIP: peerIP).key
+    }
+
+    /// Who is knocking: the key the throttle counts, the address to show, and the way it reached us.
+    struct Caller { let key: String; let ip: String; let via: String }
+
+    static func caller(header: String, peerIP: String) -> Caller {
+        let loopback = ClientOrigin.isLoopbackAddress(peerIP)
+        let verdict = ClientOrigin.classify(rawHeader: header, peerIP: peerIP, peerIsLoopback: loopback,
                                             trustedProxies: trustedProxies)
+        return caller(verdict: verdict, peerIP: peerIP, peerIsLoopback: loopback)
+    }
+
+    /// A proxy on this Mac that gives no client address hides everybody behind 127.0.0.1. Those callers get a key of
+    /// their own ("proxy:" prefix, a higher threshold in `AuthThrottler`), so they neither share a bucket with the
+    /// Mac's own page nor lock each other out.
+    static func caller(verdict: ClientOrigin.Verdict, peerIP: String, peerIsLoopback: Bool) -> Caller {
         switch verdict.kind {
-        case .tailscaleServe, .trustedProxy: return verdict.clientIP ?? peerIP
-        default: return peerIP
+        case .tailscaleServe:
+            return Caller(key: verdict.clientIP ?? "proxy:\(peerIP)", ip: verdict.clientIP ?? peerIP, via: "tailscale")
+        case .trustedProxy:
+            return Caller(key: verdict.clientIP ?? "proxy:\(peerIP)", ip: verdict.clientIP ?? peerIP, via: "proxy")
+        case .needsToken:
+            return Caller(key: peerIsLoopback ? "proxy:\(peerIP)" : peerIP, ip: peerIP, via: "proxy")
+        case .directLoopback, .ordinary:
+            return Caller(key: peerIP, ip: peerIP, via: "direct")
         }
     }
 
@@ -562,14 +582,25 @@ public final class LibraryShareServer: @unchecked Sendable {
         public var ip: String
         public var firstSeen: Date
         public var lastSeen: Date
+        /// How the request reached us: "direct", "tailscale" (Tailscale Serve) or "proxy" (any other proxy).
+        public var via: String
 
-        public init(token: String, name: String, ip: String, firstSeen: Date, lastSeen: Date) {
+        public init(token: String, name: String, ip: String, firstSeen: Date, lastSeen: Date, via: String = "direct") {
             self.token = token
             self.name = name
             self.ip = ip
             self.firstSeen = firstSeen
             self.lastSeen = lastSeen
+            self.via = via
         }
+
+        /// The short code the waiting device shows and the owner's list shows, so the two can be matched.
+        public var code: String { LibraryShareServer.confirmationCode(token: token) }
+    }
+
+    /// Last 6 characters of the key, upper case. Not a secret: the key itself never leaves the device.
+    public static func confirmationCode(token: String) -> String {
+        String(token.suffix(6)).uppercased()
     }
 
     private static let deviceLock = NSLock()
@@ -645,33 +676,69 @@ public final class LibraryShareServer: @unchecked Sendable {
     /// Hard cap on the pending-approval queue so an attacker rotating tokens/IPs
     /// can't grow it without bound (memory + a flooded "Apparaten" list).
     private static let maxPending = 50
+    /// One address can keep this many devices waiting; more would let a stranger bury the real ones.
+    static let maxPendingPerAddress = 5
+    /// A waiting device that has not asked again for this long is forgotten (stale rows from reinstalls).
+    static let pendingLifetime: TimeInterval = 3600
+    static let maxDeviceNameLength = 60
+
+    enum PendingOutcome: Equatable {
+        /// The key was not known before: this is the first knock.
+        case added
+        /// The key was already waiting: a poll, not a new guess.
+        case existing
+        /// Not queued: the address already has the maximum waiting.
+        case refused
+    }
+
+    /// A name a device gives itself is untrusted text that the owner reads before approving: no control or invisible
+    /// characters, at most 60 characters.
+    static func sanitizedDeviceName(_ raw: String) -> String {
+        let bad: Set<Unicode.GeneralCategory> = [.control, .format, .lineSeparator, .paragraphSeparator,
+                                                 .unassigned, .privateUse, .surrogate]
+        var scalars = String.UnicodeScalarView()
+        scalars.append(contentsOf: raw.unicodeScalars.filter { !bad.contains($0.properties.generalCategory) })
+        let cleaned = String(scalars).trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(cleaned.prefix(maxDeviceNameLength)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func prunePendingLocked(now: Date) {
+        _pending = _pending.filter { now.timeIntervalSince($0.value.lastSeen) < pendingLifetime }
+    }
 
     /// File (or refresh) an unknown-token client in the pending queue.
-    static func recordPending(token: String, name: String, ip: String) {
+    @discardableResult
+    static func recordPending(token: String, name: String, ip: String, via: String = "direct", now: Date = Date()) -> PendingOutcome {
         deviceLock.lock(); defer { deviceLock.unlock() }
-        if loadApprovedLocked()[SecretsEnvelope.tokenHash(token)] != nil { return }
-        let now = Date()
-        let display = name.isEmpty ? "Onbekend apparaat" : name
+        if loadApprovedLocked()[SecretsEnvelope.tokenHash(token)] != nil { return .existing }
+        prunePendingLocked(now: now)
+        let cleaned = sanitizedDeviceName(name)
+        let display = cleaned.isEmpty ? "Onbekend apparaat" : cleaned
         if var p = _pending[token] {
             p.lastSeen = now
-            if !name.isEmpty { p.name = name }
+            if !cleaned.isEmpty { p.name = cleaned }
             if !ip.isEmpty { p.ip = ip }
+            p.via = via
             _pending[token] = p
-        } else {
-            // Evict the stalest entry when full (like AuthThrottler.maxEntries) so
-            // the queue can't be flooded past a bounded size.
-            if _pending.count >= Self.maxPending,
-               let stalest = _pending.min(by: { $0.value.lastSeen < $1.value.lastSeen })?.key {
-                _pending.removeValue(forKey: stalest)
-            }
-            _pending[token] = PendingDevice(token: token, name: display, ip: ip,
-                                            firstSeen: now, lastSeen: now)
+            return .existing
         }
+        if !ip.isEmpty, _pending.values.filter({ $0.ip == ip && $0.via == via }).count >= maxPendingPerAddress {
+            return .refused
+        }
+        // Evict the stalest entry when full (like AuthThrottler.maxEntries) so
+        // the queue can't be flooded past a bounded size.
+        if _pending.count >= Self.maxPending,
+           let stalest = _pending.min(by: { $0.value.lastSeen < $1.value.lastSeen })?.key {
+            _pending.removeValue(forKey: stalest)
+        }
+        _pending[token] = PendingDevice(token: token, name: display, ip: ip, firstSeen: now, lastSeen: now, via: via)
+        return .added
     }
 
     /// Clients awaiting approval, oldest first.
     public static func pendingDevices() -> [PendingDevice] {
         deviceLock.lock(); defer { deviceLock.unlock() }
+        prunePendingLocked(now: Date())
         return _pending.values.sorted { $0.firstSeen < $1.firstSeen }
     }
 
@@ -722,7 +789,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         let hash = SecretsEnvelope.tokenHash(deviceToken)
         let label = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
         var map = loadApprovedLocked()
-        map[hash] = ApprovedDevice(tokenHash: hash, name: label.isEmpty ? "QR Device" : String(label.prefix(80)), approvedAt: now)
+        map[hash] = ApprovedDevice(tokenHash: hash, name: sanitizedDeviceName(label).isEmpty ? "QR Device" : sanitizedDeviceName(label), approvedAt: now)
         persistApprovedLocked(map)
         return deviceToken
     }
@@ -733,6 +800,7 @@ public final class LibraryShareServer: @unchecked Sendable {
     @discardableResult
     public static func approveDevice(token: String) -> Bool {
         deviceLock.lock(); defer { deviceLock.unlock() }
+        prunePendingLocked(now: Date())
         guard let p = _pending[token] else { return false }
         let hash = SecretsEnvelope.tokenHash(token)
         var map = loadApprovedLocked()
@@ -942,22 +1010,41 @@ public final class LibraryShareServer: @unchecked Sendable {
 
     /// Strict credential verification ignoring `TrustedNetwork` and loopback exemptions.
     static func verifyCredential(header: String, peerIP: String) -> (ok: Bool, token: String?, status: String, body: Data, ctype: String) {
-        let peerIP = throttleKey(header: header, peerIP: peerIP)
-        if authThrottler.isThrottled(peerIP) {
+        let who = caller(header: header, peerIP: peerIP)
+        let provided = headerValue(tokenHeader, in: header).flatMap { $0.isEmpty ? nil : $0 }
+        // The key of an approved device is 24 random bytes that nobody guesses, and a key that is already waiting
+        // is a poll, not a guess: neither is stopped by a throttle that other callers of this address have run up.
+        let approved = provided.map { isApprovedDevice($0) } ?? false
+        let waiting = provided.map { isPending($0) } ?? false
+        if !approved, !waiting, authThrottler.isThrottled(who.key) {
             return (false, nil, "429 Too Many Requests", Data("{\"error\":\"rate limited\"}".utf8), "application/json")
         }
-        guard let provided = headerValue(tokenHeader, in: header), !provided.isEmpty else {
+        guard let provided else {
             return (false, nil, "401 Unauthorized", Data("{\"error\":\"unauthorized\"}".utf8), "application/json")
         }
-        let valid = constantTimeEquals(provided, currentToken()) || isApprovedDevice(provided)
+        let valid = constantTimeEquals(provided, currentToken()) || approved
         if !valid {
-            authThrottler.recordFailure(peerIP)
             let deviceName = headerValue(deviceHeader, in: header) ?? ""
-            recordPending(token: provided, name: deviceName, ip: peerIP)
-            return (false, nil, "401 Unauthorized", Data("{\"error\":\"unauthorized; awaiting approval\"}".utf8), "application/json")
+            let outcome = recordPending(token: provided, name: deviceName, ip: who.ip, via: who.via)
+            // Asking again with the same key is not a failed login; only a new key is a new guess.
+            if outcome != .existing { authThrottler.recordFailure(who.key) }
+            if outcome == .refused {
+                return (false, nil, "401 Unauthorized",
+                        Data("{\"error\":\"unauthorized; too many devices are waiting\",\"pending\":false}".utf8), "application/json")
+            }
+            let code = confirmationCode(token: provided)
+            return (false, nil, "401 Unauthorized",
+                    Data("{\"error\":\"unauthorized; awaiting approval\",\"pending\":true,\"code\":\"\(code)\"}".utf8), "application/json")
         }
-        authThrottler.recordSuccess(peerIP)
+        authThrottler.recordSuccess(who.key)
         return (true, provided, "200 OK", Data("{\"ok\":true}".utf8), "application/json")
+    }
+
+    /// True while `token` waits for approval (and has not expired).
+    static func isPending(_ token: String) -> Bool {
+        deviceLock.lock(); defer { deviceLock.unlock() }
+        guard let p = _pending[token] else { return false }
+        return Date().timeIntervalSince(p.lastSeen) < pendingLifetime
     }
 
     static let webAppContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
@@ -1743,7 +1830,18 @@ public final class LibraryShareServer: @unchecked Sendable {
         if ["/api/schedules", "/api/history/import", "/api/analyzer/health-fix", "/api/genres/groups"].contains(path) { return true }
         if path.hasPrefix("/api/analyzer/") && path != "/api/analyzer/pause" && path != "/api/analyzer/resume" { return true }
         if path.hasPrefix("/api/schedules/") { return !path.hasSuffix("/run") }
-        return method == "DELETE" && path.hasPrefix("/api/")
+        // The AI cost limit, the connection test (it makes the server call an address that the caller names) and
+        // switching a provider back on belong to the owner, not to a guest on the wifi.
+        if path.hasPrefix("/api/ai/") || path.hasPrefix("/api/providers/") { return true }
+        // Every DELETE, also the older routes without /api (/playlists, /radio-configs).
+        return method == "DELETE"
+    }
+
+    /// The owner clicked a link to the page from somewhere else: a top-level navigation to the page shell.
+    static func isTopLevelNavigationToShell(method: String, path: String, header: String) -> Bool {
+        guard method == "GET" || method == "HEAD", isAppShell(path) else { return false }
+        return headerValue("Sec-Fetch-Mode", in: header)?.lowercased() == "navigate"
+            && headerValue("Sec-Fetch-Dest", in: header)?.lowercased() == "document"
     }
 
     /// The bundled web page itself: the same public code for everybody, without a byte of the library.
@@ -1765,21 +1863,23 @@ public final class LibraryShareServer: @unchecked Sendable {
         let readOnly = method == "GET" || method == "HEAD"
         let sensitive = path.hasPrefix("/settings") || path.hasPrefix("/system/notifications") || !readOnly
 
-        // CSRF hardening (matching MacStatus nginx policy): reject cross-site mutating
-        // browser requests immediately, even from loopback or trusted home networks.
-        // Non-browser clients (curl, native apps) do not send Sec-Fetch-Site.
-        if !readOnly {
-            if let sfs = headerValue("Sec-Fetch-Site", in: header)?.lowercased() {
-                if sfs == "cross-site" {
-                    Log.warning("share-server: rejected cross-site \(method) \(path) from \(peerIP)", category: .network)
-                    return ("403 Forbidden", Data("{\"error\":\"cross-site request denied\"}".utf8), "application/json")
-                }
-                if sfs == "same-site" {
-                    let origin = headerValue("Origin", in: header)
-                    if !HostHeader.isLocal(host: headerValue("Host", in: header), origin: origin) {
-                        Log.warning("share-server: rejected same-site mismatched origin \(method) \(path) from \(peerIP)", category: .network)
-                        return ("403 Forbidden", Data("{\"error\":\"origin mismatch denied\"}".utf8), "application/json")
-                    }
+        // CSRF hardening (matching MacStatus nginx policy): a browser tells us where a request came from (Sec-Fetch-*).
+        // A page on another site may not reach this server at all, not even with a GET: an <img> or <script> tag sends
+        // one with no Origin, and a GET can cost money (stories, the DJ host) or load the Mac. The only cross-site
+        // request that is fine is the owner following a link to the page itself (a top-level navigation to the page
+        // shell). Native clients and curl send no Sec-Fetch headers and are not affected; the app's own web view and the
+        // installed web app ask for their own server ("same-origin", or "none" when opened from the home screen).
+        if let sfs = headerValue("Sec-Fetch-Site", in: header)?.lowercased() {
+            let origin = headerValue("Origin", in: header)
+            if sfs == "cross-site", !isTopLevelNavigationToShell(method: method, path: path, header: header),
+               !(origin.map { nativeCORSOrigins.contains($0.trimmingCharacters(in: .whitespaces).lowercased()) } ?? false) {
+                Log.warning("share-server: rejected cross-site \(method) \(path) from \(peerIP)", category: .network)
+                return ("403 Forbidden", Data("{\"error\":\"cross-site request denied\"}".utf8), "application/json")
+            }
+            if sfs == "same-site", !readOnly || origin != nil {
+                if !HostHeader.isLocal(host: headerValue("Host", in: header), origin: origin) {
+                    Log.warning("share-server: rejected same-site mismatched origin \(method) \(path) from \(peerIP)", category: .network)
+                    return ("403 Forbidden", Data("{\"error\":\"origin mismatch denied\"}".utf8), "application/json")
                 }
             }
         }
@@ -1827,8 +1927,10 @@ public final class LibraryShareServer: @unchecked Sendable {
            !isManagement(method: method, path: path),
            let client = verdict.clientIP, TrustedNetwork.isTrusted(client) { return nil }
         let viaProxy = verdict.kind == .needsToken || verdict.kind == .trustedProxy || verdict.kind == .tailscaleServe
-        // The throttle counts a Serve or listed-proxy client under its own address, any other caller under its peer.
-        let peerIP = verdict.clientIP ?? peerIP
+        // The throttle counts a Serve or listed-proxy client under its own address, a proxy that names no client under a
+        // key of its own, any other caller under its peer.
+        let who = caller(verdict: verdict, peerIP: peerIP, peerIsLoopback: loopback)
+        let peerIP = who.ip
 
         // Read-only non-secret requests (notably <img> /api/art/* and <audio> /api/audio/*) may authenticate
         // with a signed HttpOnly SameSite=Strict session cookie exchanged via POST /api/auth/session.
@@ -1836,9 +1938,14 @@ public final class LibraryShareServer: @unchecked Sendable {
 
         // Brute-force throttle: after 5 consecutive bad tokens an IP gets
         // 429s for a few seconds — no token comparison, no oracle.
-        if authThrottler.isThrottled(peerIP) {
+        // A key of an approved device (24 random bytes) and a key that is already waiting for approval get through the
+        // throttle: the first cannot be guessed, the second is a poll. The typed access code stays throttled.
+        let provided = headerValue(tokenHeader, in: header)
+        let approvedKey = provided.map { isApprovedDevice($0) } ?? false
+        if !approvedKey, !(provided.map { isPending($0) } ?? false), authThrottler.isThrottled(who.key) {
+            let wait = authThrottler.retryAfter(who.key)
             Log.warning("share-server: throttled \(method) \(path) from \(peerIP) (too many bad tokens)", category: .network)
-            return ("429 Too Many Requests", Data("too many attempts; retry later".utf8), "text/plain")
+            return ("429 Too Many Requests", Data("too many attempts; retry in \(wait) s".utf8), "text/plain")
         }
         // Grace mode NEVER applies to a sensitive request. Read-only GETs keep the
         // grace window only until the first device is paired, after which
@@ -1846,17 +1953,19 @@ public final class LibraryShareServer: @unchecked Sendable {
         // read PII. `enforceToken` defaults to true, so the window is opt-in rather
         // than the starting state.
         let enforcing = enforceToken || hasApprovedDevices() || !local || viaProxy
-        let provided = headerValue(tokenHeader, in: header)
-        let deviceName = headerValue(deviceHeader, in: header) ?? ""
+        let deviceName = sanitizedDeviceName(headerValue(deviceHeader, in: header) ?? "")
         if let provided {
-            let valid = constantTimeEquals(provided, currentToken()) || isApprovedDevice(provided)
+            let valid = constantTimeEquals(provided, currentToken()) || approvedKey
             if !valid {
-                authThrottler.recordFailure(peerIP)
-                recordPending(token: provided, name: deviceName, ip: peerIP)
-                Log.warning("share-server: rejected \(method) \(path) — unapproved device ‘\(deviceName.isEmpty ? "?" : deviceName)’ (\(peerIP)); approve it under Apparaten", category: .network)
+                let outcome = recordPending(token: provided, name: deviceName, ip: peerIP, via: who.via)
+                // The same waiting key asking again (a poll) is not a failed login; a new key is a new guess.
+                if outcome != .existing {
+                    authThrottler.recordFailure(who.key)
+                    Log.warning("share-server: rejected \(method) \(path) — unapproved device ‘\(deviceName.isEmpty ? "?" : deviceName)’ (\(peerIP)); approve it under Apparaten", category: .network)
+                }
                 return ("401 Unauthorized", Data("unauthorized; awaiting approval".utf8), "text/plain")
             }
-            authThrottler.recordSuccess(peerIP)
+            authThrottler.recordSuccess(who.key)
         } else if enforcing || sensitive {
             let why = sensitive ? "secrets/mutation endpoint requires a token" : "pair this client via Apparaten"
             Log.warning("share-server: rejected \(method) \(path) — no token; \(why)", category: .network)

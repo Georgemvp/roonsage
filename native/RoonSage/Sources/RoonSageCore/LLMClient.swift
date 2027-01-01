@@ -65,19 +65,32 @@ public struct LLMConfig: Sendable {
     public var model: String
     public var apiKey: String
 
-    /// True when the provider needs no API key (Ollama, Apple Intelligence) or has one configured.
-    public var isConfigured: Bool { !provider.needsAPIKey || !apiKey.isEmpty }
+    /// False only for the Ollama that a fresh install falls back to: nobody chose it, and nothing says that an Ollama
+    /// runs at that address. A config built by hand (tests, per-feature overrides) is an explicit choice.
+    public var explicitlyChosen: Bool
+
+    /// True when the AI can be used: a provider with a key, Apple Intelligence, or Ollama that the user saved.
+    /// (Apple Intelligence may still be unavailable on this Mac; `LLMConfigStore.isUsable` checks that too.)
+    public var isConfigured: Bool {
+        switch provider {
+        case .ollama: return explicitlyChosen
+        case .appleIntelligence: return true
+        default: return !apiKey.isEmpty
+        }
+    }
 
     public init(
         provider: Provider = .ollama,
         baseURL: String   = "http://localhost:11434",
         model: String   = "qwen3:8b",
-        apiKey: String   = ""
+        apiKey: String   = "",
+        explicitlyChosen: Bool = true
     ) {
         self.provider = provider
         self.baseURL  = baseURL
         self.model    = model
         self.apiKey   = apiKey
+        self.explicitlyChosen = explicitlyChosen
     }
 
     /// The model id to send: the configured one, else the provider default.
@@ -93,13 +106,21 @@ public enum LLMConfigStore {
 
     public static func load() -> LLMConfig {
         let d = UserDefaults.standard
-        let p = LLMConfig.Provider(rawValue: d.string(forKey: "llm_provider") ?? "") ?? .ollama
+        let saved = LLMConfig.Provider(rawValue: d.string(forKey: "llm_provider") ?? "")
+        let p = saved ?? .ollama
         return LLMConfig(
             provider: p,
             baseURL: d.string(forKey: "llm_base_url") ?? "http://localhost:11434",
             model: d.string(forKey: "llm_model")    ?? "qwen3:8b",
-            apiKey: KeychainStore.load(key: "llm_apikey_\(p.rawValue)") ?? ""
+            apiKey: KeychainStore.load(key: "llm_apikey_\(p.rawValue)") ?? "",
+            explicitlyChosen: saved != nil
         )
+    }
+
+    /// Whether the AI can really be used now. What `llm_configured` in `/api/config` and `/api/health` reports.
+    public static func isUsable(_ config: LLMConfig = load()) -> Bool {
+        guard config.isConfigured else { return false }
+        return config.provider != .appleIntelligence || EditorialTranslator.isAppleIntelligenceAvailable
     }
 
     public static func save(_ c: LLMConfig) {
@@ -116,10 +137,12 @@ public enum LLMConfigStore {
     }
 
     /// Save an API key for a specific provider (only writes when non-empty).
-    public static func saveAPIKey(_ apiKey: String, for provider: LLMConfig.Provider) {
+    /// Returns false when the key could not be stored (full disk, read-only folder), so that the caller can say so.
+    @discardableResult
+    public static func saveAPIKey(_ apiKey: String, for provider: LLMConfig.Provider) -> Bool {
         let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        KeychainStore.save(key: "llm_apikey_\(provider.rawValue)", value: trimmed)
+        guard !trimmed.isEmpty else { return true }
+        return KeychainStore.save(key: "llm_apikey_\(provider.rawValue)", value: trimmed)
     }
 
     public static func hasAPIKey(for provider: LLMConfig.Provider) -> Bool {
@@ -367,6 +390,16 @@ public actor LLMClient {
     /// `session` is only given in tests; the app always uses the one that guards redirects.
     init(session: URLSession = LLMRedirectGuard.session) { self.session = session }
 
+    /// True when the owner's monthly limit is used up. A test replaces it, so no test reads the real usage log.
+    nonisolated(unsafe) static var budgetExhausted: @Sendable () -> Bool = { LLMBudget.isExhausted() }
+
+    /// One place that keeps every AI feature within the monthly limit. Only a provider that is paid per call counts:
+    /// a local model costs nothing, and the connection test must keep working so that a key can be checked.
+    static func checkBudget(provider: LLMConfig.Provider, purpose: LLMUsage.Purpose) throws {
+        guard purpose != .test, provider.needsAPIKey, budgetExhausted() else { return }
+        throw LLMError.overBudget
+    }
+
     /// Counts the tokens of every answer from here on, for `GET /api/usage`. Off until the server turns it on.
     public func logUsage(to store: RunLogStore?) { usageLog = store }
 
@@ -386,6 +419,7 @@ public actor LLMClient {
         guard LLMConfigStore.isEnabled(for: purpose) else {
             throw LLMError.featureDisabled(LLMFeature.from(purpose: purpose)?.rawValue ?? purpose.rawValue)
         }
+        try Self.checkBudget(provider: config.provider, purpose: purpose)
         switch config.provider {
         case .ollama:
             return try await ollamaChat(system: system, user: user, config: config,
@@ -428,6 +462,7 @@ public actor LLMClient {
         guard LLMConfigStore.isEnabled(for: purpose) else {
             throw LLMError.featureDisabled(LLMFeature.from(purpose: purpose)?.rawValue ?? purpose.rawValue)
         }
+        try Self.checkBudget(provider: config.provider, purpose: purpose)
         var totalPrompt = 0
         var totalCached = 0
         var totalCompletion = 0
@@ -692,6 +727,7 @@ public actor LLMClient {
         guard LLMConfigStore.isEnabled(for: purpose) else {
             throw LLMError.featureDisabled(LLMFeature.from(purpose: purpose)?.rawValue ?? purpose.rawValue)
         }
+        try Self.checkBudget(provider: config.provider, purpose: purpose)
         guard config.provider != .anthropic && config.provider != .appleIntelligence else {
             throw LLMError.toolsUnsupported(config.provider.rawValue)
         }
@@ -910,9 +946,14 @@ public enum LLMError: LocalizedError {
     /// The model hit its output cap twice; the answer is incomplete.
     case truncated
     case featureDisabled(String)
+    /// The monthly AI limit that the owner set is used up.
+    case overBudget
 
     public var errorDescription: String? {
         switch self {
+        case .overBudget:
+            ServerText.say("De AI-limiet van deze maand is bereikt. Pas het bedrag aan bij Instellingen om door te gaan.",
+                           "This month's AI limit is used up. Change the amount in Settings to continue.")
         case .featureDisabled(let name):
             "AI is uitgeschakeld voor deze functie (\(name)) in Instellingen."
         case .badURL:

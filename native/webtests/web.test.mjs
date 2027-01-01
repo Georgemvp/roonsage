@@ -9,7 +9,7 @@ import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PORT = 4183, BASE = `http://127.0.0.1:${PORT}`;
+const PORT = Number(process.env.WEBTEST_PORT || 4183), BASE = `http://127.0.0.1:${PORT}`;
 const SCREENS = ['maken', 'ontdekken', 'automatisch', 'zoeken', 'smaak', 'jaar', 'verrijking', 'analyzer', 'instellingen', 'speelt'];
 const DESKTOP = { viewport: { width: 1440, height: 900 } };
 const PHONE = { viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true };

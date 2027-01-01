@@ -99,7 +99,7 @@ extension DatabaseManager {
                af.bpm, af.bpm_confidence, af.camelot, af.energy, af.attributes, af.popularity,
                af.loudness, af.recording_mbid, af.duration, af.tags, af.moods, te.kind AS ending
         FROM tracks t
-        LEFT JOIN track_audio_features af ON af.match_key = t.match_key
+        LEFT JOIN track_audio_features af INDEXED BY idx_taf_meta ON af.match_key = t.match_key
         LEFT JOIN track_original_year oy ON oy.match_key = t.match_key
         LEFT JOIN track_ending te ON te.match_key = t.match_key
         """
@@ -235,21 +235,27 @@ extension DatabaseManager {
         public var moodsSyncedAt: String?
     }
 
+    /// The SQL condition (on `tracks` aliased as `alias`) for the rows a mix can use, or nil when every row counts.
+    /// Same rule as `MixSelection.playable`: the Plex rows (or, in Roon-only mode, the others), unless there are none.
+    static func playableCondition(_ db: Database, roonOnly: Bool, alias: String = "t") throws -> String? {
+        if roonOnly {
+            let nonPlex = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tracks WHERE id NOT LIKE 'plex::%'") ?? 0
+            return nonPlex > 0 ? "\(alias).id NOT LIKE 'plex::%'" : nil
+        }
+        let plex = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tracks WHERE id LIKE 'plex::%'") ?? 0
+        return plex > 0 ? "\(alias).id LIKE 'plex::%'" : nil
+    }
+
     /// Counts over the tracks a mix can use.
     public func libraryNumbers() async -> LibraryNumbers {
         let roonOnly = LibraryMode.explicit == .roonOnly
         return (try? await pool.read { db in
             var n = LibraryNumbers()
-            let filter: String
-            if roonOnly {
-                let nonPlex = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tracks WHERE id NOT LIKE 'plex::%'") ?? 0
-                filter = nonPlex > 0 ? "WHERE t.id NOT LIKE 'plex::%'" : ""
-            } else {
-                let plex = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tracks WHERE id LIKE 'plex::%'") ?? 0
-                filter = plex > 0 ? "WHERE t.id LIKE 'plex::%'" : ""
-            }
+            let filter = try Self.playableCondition(db, roonOnly: roonOnly).map { "WHERE " + $0 } ?? ""
             if let r = try Row.fetchOne(db, sql: """
-                SELECT COUNT(*) AS n, COUNT(af.match_key) AS sound, COUNT(af.embedding) AS vec
+                SELECT COUNT(*) AS n, COUNT(af.match_key) AS sound,
+                       COALESCE(SUM(EXISTS (SELECT 1 FROM track_audio_features e INDEXED BY idx_taf_embedded
+                                            WHERE e.match_key = t.match_key AND e.embedding IS NOT NULL)), 0) AS vec
                 FROM tracks t LEFT JOIN track_audio_features af ON af.match_key = t.match_key \(filter)
                 """) {
                 n.plexTracks = r["n"]
@@ -324,8 +330,8 @@ extension DatabaseManager {
                    SUM(LENGTH(mk)) AS mk_len, MAX(synced) AS synced
             FROM (
                 SELECT t.id AS id, t.match_key AS mk, af.synced_at AS synced
-                FROM tracks t
-                JOIN track_audio_features af ON af.match_key = t.match_key
+                FROM track_audio_features af INDEXED BY idx_taf_embedded
+                CROSS JOIN tracks t ON t.match_key = af.match_key
                 WHERE af.embedding IS NOT NULL AND LENGTH(af.embedding) = ?
                 GROUP BY t.id
                 ORDER BY t.id

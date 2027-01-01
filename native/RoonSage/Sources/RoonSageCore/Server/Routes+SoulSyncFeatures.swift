@@ -443,7 +443,13 @@ extension UnifiedAPIRouter {
 
         // 11. Library Health Inbox
         if method == "GET", path == "/api/analyzer/health-inbox" {
-            return Self.jsonResponse(await database.libraryHealthInbox())
+            // The count takes 0.2 s on a big library and the page asks on every visit: remember it for a minute,
+            // and answer from the old one while a new one is made. A fix that was started clears it.
+            let db = self.database
+            let data = await cache.value("health-inbox.\(LibraryMode.explicit?.rawValue ?? "-")", seconds: 60, stale: 600) {
+                (try? JSONSerialization.data(withJSONObject: await db.libraryHealthInbox())) ?? Data("{}".utf8)
+            }
+            return ("200 OK", data, "application/json")
         }
         if method == "POST", path == "/api/analyzer/health-fix" {
             let d = Self.parseJSONBody(body)
@@ -452,6 +458,7 @@ extension UnifiedAPIRouter {
                 return Self.errorResponse("400 Bad Request", "Unsupported health fix action")
             }
             let started = await TaskScheduler.shared.runNow(action)
+            await cache.forget(prefix: "health-inbox.")
             return Self.jsonResponse(["ok": true, "action": action, "started": started])
         }
 

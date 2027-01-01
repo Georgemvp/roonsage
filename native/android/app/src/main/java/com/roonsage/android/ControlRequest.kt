@@ -19,6 +19,13 @@ object ControlRequest {
         return "$clean/api/roon/control"
     }
 
+    /** The address of the playing songs on a server origin, or null if the origin is not one the app may talk to. */
+    fun nowUrl(origin: String?): String? {
+        val clean = ServerUrlResolver.normalizeOrigin(origin) ?: return null
+        if (!ServerUrlResolver.isAcceptableServer(clean)) return null
+        return "$clean/api/roon/now"
+    }
+
     /** Origins to try, in order and without repeats: the one that worked last, then the saved ones. */
     fun origins(active: String?, primary: String?, fallback: String?): List<String> {
         val out = mutableListOf<String>()

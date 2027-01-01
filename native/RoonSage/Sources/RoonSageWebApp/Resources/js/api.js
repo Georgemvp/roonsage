@@ -214,7 +214,20 @@ const withBody = (method) => async (path, body = {}) => (await send(path, {
   method, headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
 })).json();
 
-export const apiGet = async (path) => (await send(path, { headers: { Accept: 'application/json' } })).json();
+// Screens ask for the same thing at the same moment (config and health at start-up, for example). Asking twice
+// while the first answer is on its way shares that answer; everybody gets a copy, so nobody changes another's data.
+const inFlight = new Map();
+export const apiGet = (path) => {
+  const key = `${getServerOrigin()}|${lang()}|${token()}|${path}`;
+  let shared = inFlight.get(key);
+  if (!shared) {
+    shared = send(path, { headers: { Accept: 'application/json' } }).then(res => res.json());
+    inFlight.set(key, shared);
+    const drop = () => { if (inFlight.get(key) === shared) inFlight.delete(key); };
+    shared.then(drop, drop);
+  }
+  return shared.then(data => (data !== null && typeof data === 'object' ? structuredClone(data) : data));
+};
 export const apiPost = withBody('POST');
 export const apiPut = withBody('PUT');
 export const apiPatch = withBody('PATCH');

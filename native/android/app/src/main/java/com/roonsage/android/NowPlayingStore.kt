@@ -20,6 +20,11 @@ object NowPlayingStore {
             .apply()
     }
 
+    /** Nothing plays any more: the widget and the lock-screen buttons must not act on the old song. */
+    fun clear(context: Context) {
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+
     fun load(context: Context): NowPlayingSnapshot? {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         return NowPlayingSnapshot.of(

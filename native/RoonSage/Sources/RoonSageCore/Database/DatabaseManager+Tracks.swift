@@ -41,6 +41,12 @@ extension DatabaseManager {
                       -- Roon-walk de jaartallen die applyTrackYears net invulde.
                       year=COALESCE(excluded.year, year),
                       match_key=excluded.match_key, image_key=excluded.image_key
+                    -- Only rows that really changed (see the Plex ingest).
+                    WHERE tracks.title IS NOT excluded.title OR tracks.artist IS NOT excluded.artist
+                       OR tracks.album IS NOT excluded.album OR tracks.album_key IS NOT excluded.album_key
+                       OR tracks.year IS NOT COALESCE(excluded.year, tracks.year)
+                       OR tracks.is_live IS NOT excluded.is_live OR tracks.match_key IS NOT excluded.match_key
+                       OR tracks.image_key IS NOT excluded.image_key
                 """
                 var args: [DatabaseValueConvertible?] = []
                 args.reserveCapacity(slice.count * 9)
