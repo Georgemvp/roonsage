@@ -425,7 +425,7 @@ test('an upgrade runs the new code on the first reload, and an open tab is told'
     assert.equal(await page.locator('#update-bar').count(), 0);
 
     // The new release: another version in the page, other code in a module the page imports.
-    await edit('index.html', (x) => x.replaceAll('?v=3.23.0', '?v=3.99.0'));
+    await edit('index.html', (x) => x.replace(/\?v=\d+\.\d+\.\d+/g, '?v=3.99.0'));
     await edit('js/i18n.js', (x) => x.replace("window.__build = 'one'", "window.__build = 'two'"));
 
     // The tab that stays open hears about it when it is looked at again.
