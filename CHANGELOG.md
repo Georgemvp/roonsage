@@ -48,10 +48,17 @@ history.
 - Tests no longer touch the library, run log or settings folder of the person who runs them (`PlatformPaths.dataRoot` is temporary under XCTest).
 - New guards: `native/scripts/check-pr-notes.sh` (a user-visible change needs a note) and `native/scripts/test-guards.sh`. New: `docs/PRIVACY.md` and `docs/STORE_LISTING.md`.
 
-### iOS v1.10.0 — Saving files and easier pairing (2027-01-01)
+### iOS v1.10.0 — Mixes in the app itself and a calmer start (2027-01-01)
 
 #### For users
 
+- Make a mix in the app itself: type your wish, pick a mood or let RoonSage surprise you.
+- You see what happens while a mix is made and how long it takes, and it goes on while your phone is locked.
+- Keep the songs you like, leave out the rest, and change a mix with one sentence.
+- The first start has three short pages and finds your server by itself.
+- Album pages have a large cover and clear buttons, and covers load sooner.
+- Search remembers what you looked for, and the library has a strip with letters to jump along.
+- The player fills the whole screen, and the queue has its own buttons to change, save and shuffle it.
 - Saving a file from the web version opens the share sheet.
 - Paste the pairing link of your server in the server field to connect.
 - The web version loads again by itself when iOS stopped it in the background.
@@ -59,6 +66,9 @@ history.
 #### For maintainers
 
 - The app has its own bundle ID `com.roonsage.app` and app group `group.com.roonsage.app`: another app uses `com.roonsage.ios`.
+- `SSEParser` in `UnifiedServerClient.swift` reads the mix stream byte by byte: `URLSession` `bytes.lines` drops the empty lines that end an event, so a mix never arrived in the native app.
+- `MixStudio.swift` holds a mix in progress (steps, usual time, recovery through `/api/mix/status`); the screens are in `RoonSageUI/Mixes/`. `ServerPairing.swift` parses addresses and pairing links and finds servers with Bonjour.
+- `native/scripts/ui-verify.sh` photographs the app against the made-up server `native/webtests/app-demo.mjs`.
 - `WebAppBridgeView.swift`: `saveFile` in the bridge, `webViewWebContentProcessDidTerminate` reloads, `PairHandoff` passes a pairing code once to the next load.
 
 ### Android v1.1.0 — A lock screen that keeps up (2027-01-01)

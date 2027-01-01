@@ -10,9 +10,53 @@ public enum UnifiedServerError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .notConfigured: return CoreStrings.s("core.error.noServer", "Geen verbinding met de RoonSage-server.")
-        case .badStatus(let code, let body): return body.isEmpty ? "HTTP \(code)" : "HTTP \(code): \(body)"
+        case .badStatus(let code, let body): return Self.message(status: code, body: body)
         case .invalidResponse: return CoreStrings.s("core.error.badResponse", "Het antwoord van de server kon niet worden gelezen.")
         }
+    }
+
+    /// What the server says is meant for people, so it is shown as it is. Only without such a sentence does the code matter.
+    static func message(status: Int, body: String) -> String {
+        if status == 401 || status == 403 {
+            return CoreStrings.s("core.error.notApproved", "Dit toestel is nog niet goedgekeurd. Keur het goed in RoonSage op je Mac of server.")
+        }
+        if let obj = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
+           let text = (obj["error"] as? String) ?? (obj["detail"] as? String), !text.isEmpty {
+            return text
+        }
+        if status == 429 {
+            return CoreStrings.s("core.error.tooMany", "Even te veel verzoeken. Probeer het over een minuut opnieuw.")
+        }
+        return String(format: CoreStrings.s("core.error.serverStatus", "De server antwoordde met een fout (%d). Probeer het zo opnieuw."), status)
+    }
+}
+
+/// Cuts a byte stream into Server-Sent Events. Not built on `bytes.lines`: that skips empty lines, and the empty line is
+/// what ends an event.
+struct SSEParser {
+    private var line: [UInt8] = []
+    private var event = "message"
+    private var data: [String] = []
+
+    mutating func feed(_ byte: UInt8) -> UnifiedServerClient.SSEEvent? {
+        guard byte == 0x0A else { line.append(byte); return nil }
+        if line.last == 0x0D { line.removeLast() }
+        let text = String(decoding: line, as: UTF8.self)
+        line.removeAll(keepingCapacity: true)
+        if text.isEmpty { return finish() }
+        if text.hasPrefix("event:") {
+            event = text.dropFirst(6).trimmingCharacters(in: .whitespaces)
+        } else if text.hasPrefix("data:") {
+            data.append(text.dropFirst(5).trimmingCharacters(in: .whitespaces))
+        }
+        return nil
+    }
+
+    /// The event that is complete now; also called once when the stream ends.
+    mutating func finish() -> UnifiedServerClient.SSEEvent? {
+        defer { event = "message"; data.removeAll(keepingCapacity: true) }
+        guard !data.isEmpty else { return nil }
+        return .init(event: event, json: Data(data.joined(separator: "\n").utf8))
     }
 }
 
@@ -36,6 +80,28 @@ public final class UnifiedServerClient: Sendable {
     }
 
     public var isConfigured: Bool { baseURL != nil }
+
+    // MARK: - Covers
+
+    /// An image key with this prefix is fetched through the server (`/api/art`), which knows the cover of every track,
+    /// album and mix. `RoonClient.imageURL(forKey:size:)` understands it, so every cover view does.
+    public static let artKeyPrefix = "server-art::"
+
+    public func artURL(_ key: String, size: Int) -> URL? {
+        guard let base = baseURL, !key.isEmpty,
+              let encoded = key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
+        return URL(string: "/api/art/\(encoded)?size=\(size)&width=\(size)", relativeTo: base)?.absoluteURL
+    }
+
+    /// The request for a picture. Only the own server gets this device's token, and never in the address.
+    public func imageRequest(for url: URL) -> URLRequest {
+        var request = URLRequest(url: url)
+        if url.path.hasPrefix("/api/art/"), let base = baseURL,
+           url.scheme == base.scheme, url.host == base.host, url.port == base.port {
+            request.setValue(LibraryShareServer.ensureDeviceToken(), forHTTPHeaderField: LibraryShareServer.tokenHeader)
+        }
+        return request
+    }
 
     // MARK: - DTOs
 
@@ -61,6 +127,9 @@ public final class UnifiedServerClient: Sendable {
             case durationMs = "duration_ms"
             case imageKey = "image_key"
         }
+
+        /// The cover through the server: a track's own picture is often missing, its id finds the album.
+        public var coverKey: String { UnifiedServerClient.artKeyPrefix + ratingKey }
 
         public var asTrackRecord: TrackRecord {
             TrackRecord(id: ratingKey, title: title, artist: artist, album: album, imageKey: imageKey)
@@ -96,9 +165,13 @@ public final class UnifiedServerClient: Sendable {
         public let trackCount: Int
         public let snapshotJSON: String
         public let createdAt: String
+        public let artKey: String?
+        public let requestJSON: String?
 
         enum CodingKeys: String, CodingKey {
             case id, title, subtitle, prompt
+            case artKey = "art_key"
+            case requestJSON = "request_json"
             case resultType = "result_type"
             case trackCount = "track_count"
             case snapshotJSON = "snapshot_json"
@@ -136,6 +209,70 @@ public final class UnifiedServerClient: Sendable {
         public let totalPlays: Int
     }
 
+    /// A mood of the library ("Sounds of your library"): a group of tracks that sound alike.
+    public struct SceneDTO: Sendable, Codable, Identifiable, Hashable {
+        public let id: String
+        public let title: String
+        public let tagline: String?
+        public let trackCount: Int
+        public let bpm: Int
+        public let artKeys: [String]
+
+        enum CodingKeys: String, CodingKey {
+            case id, title, tagline
+            case trackCount = "track_count"
+            case bpm = "avg_bpm"
+            case artKeys = "art_keys"
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            title = try c.decode(String.self, forKey: .title)
+            tagline = try? c.decodeIfPresent(String.self, forKey: .tagline)
+            trackCount = (try? c.decode(Int.self, forKey: .trackCount)) ?? 0
+            bpm = (try? c.decode(Double.self, forKey: .bpm)).map { Int($0.rounded()) } ?? 0
+            artKeys = (try? c.decode([String].self, forKey: .artKeys)) ?? []
+        }
+    }
+
+    /// Artists and genres to start a wish from, out of the listening history.
+    public struct IdeasDTO: Sendable, Codable {
+        public var moment: [String]?
+        public var lately: [String]?
+        public var missed: [String]?
+        public var genres: [String]?
+    }
+
+    /// How a mix that is being made is doing (`GET /api/mix/status`).
+    public struct MixStatusDTO: Sendable, Codable, Equatable {
+        public var state: String
+        public var step: String?
+        public var resultID: String?
+        public var message: String?
+
+        enum CodingKeys: String, CodingKey {
+            case state, step, message
+            case resultID = "result_id"
+        }
+
+        public init(state: String, step: String? = nil, resultID: String? = nil, message: String? = nil) {
+            self.state = state; self.step = step; self.resultID = resultID; self.message = message
+        }
+    }
+
+    /// Where a saved mix went to.
+    public struct SavedPlaylist: Sendable, Equatable {
+        public var playlistID: String?
+        public var inPlex: Bool
+        public var inRoon: Bool
+        public var error: String?
+
+        public init(playlistID: String? = nil, inPlex: Bool, inRoon: Bool, error: String? = nil) {
+            self.playlistID = playlistID; self.inPlex = inPlex; self.inRoon = inRoon; self.error = error
+        }
+    }
+
     public struct SSEEvent: Sendable {
         public let event: String
         public let json: Data
@@ -167,7 +304,7 @@ public final class UnifiedServerClient: Sendable {
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else { throw UnifiedServerError.invalidResponse }
         guard (200...299).contains(http.statusCode) else {
-            throw UnifiedServerError.badStatus(http.statusCode, String(decoding: data.prefix(200), as: UTF8.self))
+            throw UnifiedServerError.badStatus(http.statusCode, String(decoding: data.prefix(2000), as: UTF8.self))
         }
         return data
     }
@@ -217,11 +354,53 @@ public final class UnifiedServerClient: Sendable {
         _ = try await sendJSON(path: "/api/feedback", method: "POST", payload: payload)
     }
 
-    public func savePlaylist(title: String, narrative: String, trackKeys: [String]) async throws -> Bool {
-        let data = try await sendJSON(path: "/api/playlist", method: "POST",
-                                      payload: ["title": title, "narrative": narrative, "track_keys": trackKeys])
-        let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-        return (obj["success"] as? Bool) ?? false
+    /// Saves the mix in Plex and for Roon. With `playlistID` the earlier playlist is updated instead of made again.
+    public func savePlaylist(title: String, narrative: String, trackKeys: [String], playlistID: String? = nil) async throws -> SavedPlaylist {
+        var payload: [String: Any] = ["title": title, "narrative": narrative, "track_keys": trackKeys]
+        if let playlistID { payload["playlist_id"] = playlistID }
+        let data = try await sendJSON(path: playlistID == nil ? "/api/playlist" : "/api/playlist/update", method: "POST", payload: payload)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw UnifiedServerError.invalidResponse }
+        let roon = obj["roon"] as? [String: Any]
+        return SavedPlaylist(
+            playlistID: obj["playlist_id"] as? String, inPlex: ((obj["plex"] as? [String: Any])?["saved"] as? Bool) ?? false,
+            inRoon: (roon?["written"] as? Bool) ?? false,
+            error: (obj["error"] as? String) ?? (roon?["error"] as? String))
+    }
+
+    public func fetchMixStatus(runKey: String) async throws -> MixStatusDTO {
+        try JSONDecoder().decode(MixStatusDTO.self, from: await sendJSON(path: "/api/mix/status?run=\(runKey)"))
+    }
+
+    public func fetchScenes(dutch: Bool) async throws -> [SceneDTO] {
+        struct Wrapper: Codable { let scenes: [SceneDTO] }
+        return try JSONDecoder().decode(Wrapper.self, from: await sendJSON(path: "/api/sonic/scenes?lang=\(dutch ? "nl" : "en")")).scenes
+    }
+
+    /// Another mix from the scene on every call.
+    public func fetchSceneMix(id: String) async throws -> [TrackDTO] {
+        struct Wrapper: Codable { let tracks: [TrackDTO] }
+        return try JSONDecoder().decode(Wrapper.self, from: await sendJSON(path: "/api/sonic/scenes/mix", method: "POST", payload: ["id": id])).tracks
+    }
+
+    public func fetchIdeas() async throws -> IdeasDTO {
+        try JSONDecoder().decode(IdeasDTO.self, from: await sendJSON(path: "/api/listening/ideas"))
+    }
+
+    /// The daily mix with an occasion out of today ("Smart-AI Mixes").
+    public func createSmartAIMix(hour: Int = 6, trackCount: Int = 25) async throws {
+        _ = try await sendJSON(path: "/api/today/playlist", method: "POST",
+                               payload: ["hour": hour, "track_count": trackCount, "timezone": TimeZone.current.identifier])
+    }
+
+    public func deleteResult(id: String) async throws {
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        _ = try await sendJSON(path: "/api/results/\(encoded)", method: "DELETE")
+    }
+
+    /// True when an AI is set up; without one the server picks by taste and sound.
+    public func fetchAIReady() async throws -> Bool {
+        let obj = try JSONSerialization.jsonObject(with: await sendJSON(path: "/api/config")) as? [String: Any]
+        return (obj?["llm_configured"] as? Bool) ?? false
     }
 
     public func playOnRoon(zoneID: String, title: String) async throws {
@@ -279,78 +458,33 @@ public final class UnifiedServerClient: Sendable {
         )
     }
 
-    /// Streams SSE frames from `POST /api/generate/stream`.
+    /// Makes a mix (`POST /api/generate/stream`) and hands over every event the moment it arrives.
+    /// `runKey` lets `fetchMixStatus` find the mix back when the connection is lost.
     public func streamGenerate(
-        prompt: String,
-        trackCount: Int = 25,
-        seasonal: String = "auto",
-        energyArc: String = "auto",
+        _ request: SmartMixGenerator.GenerateRequest, runKey: String,
         onEvent: @escaping @Sendable (SSEEvent) async -> Void
     ) async throws {
-        let payload: [String: Any] = [
-            "prompt": prompt,
-            "track_count": trackCount,
-            "seasonal": seasonal,
-            "energy_arc": energyArc,
-        ]
-        let body = try JSONSerialization.data(withJSONObject: payload)
-        let req = try makeRequest(path: "/api/generate/stream", method: "POST", body: body, accept: "text/event-stream")
+        var payload = (try JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any]) ?? [:]
+        payload["run_key"] = runKey
+        var req = try makeRequest(path: "/api/generate/stream", method: "POST",
+                                  body: JSONSerialization.data(withJSONObject: payload), accept: "text/event-stream")
+        // Choosing with AI can be silent for minutes. A connection that is really gone is noticed through the status.
+        req.timeoutInterval = 600
+        var parser = SSEParser()
         #if os(Linux)
         let (data, response) = try await session.data(for: req)
-        guard let http = response as? HTTPURLResponse else { throw UnifiedServerError.invalidResponse }
-        guard (200...299).contains(http.statusCode) else {
-            throw UnifiedServerError.badStatus(http.statusCode, "")
-        }
-
-        var currentEvent = "message"
-        var dataLines: [String] = []
-        let text = String(decoding: data, as: UTF8.self)
-        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let line = rawLine.hasSuffix("\r") ? String(rawLine.dropLast()) : String(rawLine)
-            if line.isEmpty {
-                if !dataLines.isEmpty {
-                    let joined = dataLines.joined(separator: "\n")
-                    await onEvent(SSEEvent(event: currentEvent, json: Data(joined.utf8)))
-                }
-                currentEvent = "message"
-                dataLines.removeAll(keepingCapacity: true)
-            } else if line.hasPrefix("event:") {
-                currentEvent = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
-            } else if line.hasPrefix("data:") {
-                dataLines.append(line.dropFirst(5).trimmingCharacters(in: .whitespaces))
-            }
-        }
-        if !dataLines.isEmpty {
-            let joined = dataLines.joined(separator: "\n")
-            await onEvent(SSEEvent(event: currentEvent, json: Data(joined.utf8)))
-        }
+        try Self.check(response)
+        for byte in data { if let event = parser.feed(byte) { await onEvent(event) } }
         #else
         let (bytes, response) = try await session.bytes(for: req)
-        guard let http = response as? HTTPURLResponse else { throw UnifiedServerError.invalidResponse }
-        guard (200...299).contains(http.statusCode) else {
-            throw UnifiedServerError.badStatus(http.statusCode, "")
-        }
-
-        var currentEvent = "message"
-        var dataLines: [String] = []
-        for try await line in bytes.lines {
-            if line.isEmpty {
-                if !dataLines.isEmpty {
-                    let joined = dataLines.joined(separator: "\n")
-                    await onEvent(SSEEvent(event: currentEvent, json: Data(joined.utf8)))
-                }
-                currentEvent = "message"
-                dataLines.removeAll(keepingCapacity: true)
-            } else if line.hasPrefix("event:") {
-                currentEvent = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
-            } else if line.hasPrefix("data:") {
-                dataLines.append(line.dropFirst(5).trimmingCharacters(in: .whitespaces))
-            }
-        }
-        if !dataLines.isEmpty {
-            let joined = dataLines.joined(separator: "\n")
-            await onEvent(SSEEvent(event: currentEvent, json: Data(joined.utf8)))
-        }
+        try Self.check(response)
+        for try await byte in bytes { if let event = parser.feed(byte) { await onEvent(event) } }
         #endif
+        if let event = parser.finish() { await onEvent(event) }
+    }
+
+    private static func check(_ response: URLResponse) throws {
+        guard let http = response as? HTTPURLResponse else { throw UnifiedServerError.invalidResponse }
+        guard (200...299).contains(http.statusCode) else { throw UnifiedServerError.badStatus(http.statusCode, "") }
     }
 }

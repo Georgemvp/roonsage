@@ -23,7 +23,9 @@ final class UXSnapshotTests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication()
         // The first-run choice between the app and the web version would cover the walk.
-        app.launchArguments += ["-roonsage_ui_choice_seen", "YES"]
+        // And only ever the made-up server (native/webtests/app-demo.mjs): a real one on this network would be found by
+        // itself, and a tap could then start a paid mix.
+        app.launchArguments += ["-roonsage_ui_choice_seen", "YES", "-library_import_url", "http://127.0.0.1:4175"]
         app.launch()
     }
 
@@ -39,8 +41,8 @@ final class UXSnapshotTests: XCTestCase {
         // gebruiken" on an English device. Position is the stable thing here,
         // and the count is the actual claim of batch 3.
         let tabs = app.tabBars.buttons
-        XCTAssertEqual(tabs.count, 3,
-                       "Verwacht drie tabs (Bibliotheek · Zoek · Meer)")
+        XCTAssertEqual(tabs.count, 4,
+                       "Verwacht vier tabs (Bibliotheek · Mixen · Zoek · Meer)")
 
         for index in 1..<tabs.count {
             let tab = tabs.element(boundBy: index)
@@ -56,6 +58,48 @@ final class UXSnapshotTests: XCTestCase {
         snap("05-bibliotheek-terug")
 
         try openSettings()
+    }
+
+    /// A mix from wish to result, against the made-up server.
+    func testMakeAMix() throws {
+        try enterOfflineMode()
+        app.tabBars.buttons.element(boundBy: 1).tap()
+        let wish = app.textFields["mix.wish"].exists ? app.textFields["mix.wish"] : app.textViews["mix.wish"]
+        XCTAssertTrue(wish.waitForExistence(timeout: 10), "Het wensveld ontbreekt")
+        sleep(2)   // covers load
+        snap("80-mixen")
+        app.swipeUp()
+        sleep(1)
+        snap("81-mixen-onder")
+        app.swipeUp()
+        sleep(1)
+        snap("82-mixen-onderaan")
+        app.swipeDown(); app.swipeDown(); app.swipeDown()
+        wish.tap()
+        wish.typeText("calm sunday")
+        app.buttons["mix.make"].tap()
+        sleep(4)
+        snap("83-mix-bezig")
+        XCTAssertTrue(app.buttons["mix.play"].waitForExistence(timeout: 30), "De mix kwam niet binnen")
+        sleep(2)
+        snap("84-mix-klaar")
+        app.swipeUp()
+        sleep(1)
+        snap("85-mix-nummers")
+    }
+
+    /// The first start, as a new user sees it.
+    func testFirstStart() throws {
+        app.terminate()
+        app.launchArguments += ["-plex_onboarding_done", "NO", "-library_import_url", ""]
+        app.launch()
+        sleep(3)
+        snap("90-welkom")
+        let next = app.buttons["onboarding.start"]
+        guard next.waitForExistence(timeout: 5) else { return XCTFail("De welkomstpagina heeft geen knop") }
+        next.tap()
+        sleep(1)
+        snap("91-waar-is-je-muziek")
     }
 
     /// The player, which the shell exists to serve — and which no batch had ever
@@ -115,7 +159,7 @@ final class UXSnapshotTests: XCTestCase {
     func testStationsSegments() throws {
         try enterOfflineMode()
 
-        try openFromMore(row: 1)                // Stations
+        try openFromMore("stationsHub")
 
         let segments = app.segmentedControls.firstMatch
         guard segments.waitForExistence(timeout: 10) else {
@@ -182,8 +226,8 @@ final class UXSnapshotTests: XCTestCase {
         try enterOfflineMode()
         let tabs = app.tabBars.buttons
 
-        tabs.element(boundBy: 1).tap()          // Zoek
-        XCTAssertTrue(tabs.element(boundBy: 1).wait(for: \.isSelected, toEqual: true, timeout: 5))
+        tabs.element(boundBy: 2).tap()          // Zoek
+        XCTAssertTrue(tabs.element(boundBy: 2).wait(for: \.isSelected, toEqual: true, timeout: 5))
         snap("40-zoek-leeg")
         let field = app.searchFields.firstMatch
         if field.waitForExistence(timeout: 5) {
@@ -197,7 +241,7 @@ final class UXSnapshotTests: XCTestCase {
             if submit.exists { submit.tap() }
         }
 
-        try openFromMore(row: 2)                // Ontdekken
+        try openFromMore("discovery")
         try photographSegments(prefix: 50, screen: "ontdek")
     }
 
@@ -290,17 +334,17 @@ final class UXSnapshotTests: XCTestCase {
                       "Kon niet op Bibliotheek starten")
     }
 
-    /// Open one of the rows under "Meer" (the third tab). By index: the labels
-    /// are localised. Rows: 0 Playlists · 1 Stations · 2 Ontdekken · …
-    private func openFromMore(row: Int) throws {
+    /// Open one of the rows under "Meer" (the last tab). By identifier: the
+    /// labels are localised and the order of the rows changes.
+    private func openFromMore(_ item: String) throws {
         let tabs = app.tabBars.buttons
-        guard tabs.count == 3 else { return XCTFail("Verwacht drie tabs, kreeg \(tabs.count)") }
-        tabs.element(boundBy: 2).tap()
-        XCTAssertTrue(tabs.element(boundBy: 2).wait(for: \.isSelected, toEqual: true, timeout: 5))
-        let cell = app.cells.element(boundBy: row)
+        guard tabs.count == 4 else { return XCTFail("Verwacht vier tabs, kreeg \(tabs.count)") }
+        tabs.element(boundBy: 3).tap()
+        XCTAssertTrue(tabs.element(boundBy: 3).wait(for: \.isSelected, toEqual: true, timeout: 5))
+        let cell = app.buttons["more.\(item)"]
         guard cell.waitForExistence(timeout: 5) else {
-            snap("meer-geen-rij-\(row)")
-            return XCTFail("Meer heeft geen rij \(row)")
+            snap("meer-geen-rij-\(item)")
+            return XCTFail("Meer heeft geen rij \(item)")
         }
         cell.tap()
         _ = app.navigationBars.firstMatch.waitForExistence(timeout: 5)

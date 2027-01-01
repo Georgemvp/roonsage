@@ -26,7 +26,17 @@ struct ShowQueueKey: EnvironmentKey {
     static let defaultValue: (@MainActor () -> Void)? = nil
 }
 
+/// True when whoever shows the player already draws the backdrop behind it.
+struct PlayerBackdropDrawnKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
+    var playerBackdropDrawn: Bool {
+        get { self[PlayerBackdropDrawnKey.self] }
+        set { self[PlayerBackdropDrawnKey.self] = newValue }
+    }
+
     var showQueue: (@MainActor () -> Void)? {
         get { self[ShowQueueKey.self] }
         set { self[ShowQueueKey.self] = newValue }
@@ -35,21 +45,20 @@ extension EnvironmentValues {
 
 @MainActor
 struct PlayerScreen: View {
+    @Environment(\.playerBackdropDrawn) private var backdropDrawn
     let surface: any NowPlayingSurface
 
     var body: some View {
         ZStack {
-            PlayerBackdrop(imageKey: surface.imageKey)
+            if !backdropDrawn { PlayerBackdrop(imageKey: surface.imageKey) }
             VStack(spacing: 0) {
                 // iOS hides the nav bar on this screen, so the body carries the
                 // output switcher. A Menu (not a scrolling strip) never clips and
                 // is immune to window/scene resizing. On macOS the toolbar
                 // already provides the picker, so no in-body duplicate.
                 #if os(iOS)
-                HStack(spacing: Spacing.xs) {
-                    OutputSelector()
-                    AirPlayRouteButton()
-                }
+                // The AirPlay button is part of it, while this device plays.
+                OutputSelector()
                 // Room for the sheet's drag indicator: on the phone this screen
                 // is presented as a card you pull down, and the grabber is drawn
                 // over the top of the content. 8pt put the output pill right
@@ -75,6 +84,74 @@ struct PlayerScreen: View {
         .id(surface.surfaceID)
     }
 }
+
+// MARK: - Player and queue, one swipe apart
+
+#if os(iOS)
+/// The two pages of the player sheet: the player, and the queue one swipe away.
+///
+/// Both app layouts show this same sheet. A paged `TabView` stops at the home
+/// indicator, which left a white strip under the dark player; so the backdrop is
+/// drawn here, behind both pages, and the player leaves its own out.
+///
+/// The player has no bar of its own. The queue does: it carries the buttons to
+/// edit, save, shuffle and repeat, and the way back.
+@MainActor
+struct PlayerPager: View {
+    @Environment(RoonClient.self) private var client
+    @Binding var page: Int
+
+    /// What the player shows, or nil while it asks you to pick a zone — that
+    /// page is a plain one and keeps the plain background.
+    private var surface: (any NowPlayingSurface)? {
+        if client.localOutputSelected { return LocalNowPlayingSurface(client: client) }
+        guard !client.zones.isEmpty, let zone = client.selectedZone else { return nil }
+        return ZoneNowPlayingSurface(client: client, zone: zone)
+    }
+
+    var body: some View {
+        NavigationStack {
+            TabView(selection: $page) {
+                NowPlayingView()
+                    .environment(\.playerBackdropDrawn, true)
+                    .tag(0)
+                QueueView()
+                    .navigationBarTitleDisplayMode(.inline)
+                    .tag(1)
+            }
+            // No page dots. The index view renders as a capsule pinned to the
+            // bottom centre — right on top of the feedback row — so it swallowed
+            // taps meant for the thumbs and the «…» menu and paged to the queue
+            // instead. A control that blocks the controls beneath it is worse
+            // than an undiscoverable gesture.
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .toolbar(page == 0 ? .hidden : .visible, for: .navigationBar)
+            .toolbar {
+                if page == 1 {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { withAnimation(Motion.standard) { page = 0 } } label: {
+                            Image(systemName: "chevron.left")
+                        }
+                        .accessibilityLabel(LS("nav.nowPlaying"))
+                        .accessibilityIdentifier("queue.back")
+                    }
+                }
+            }
+            .background {
+                if page == 0, let surface {
+                    PlayerBackdrop(imageKey: surface.imageKey)
+                        .environment(\.colorScheme, .dark)
+                        .transition(.opacity)
+                }
+            }
+            .ignoresSafeArea(.keyboard)
+        }
+        .environment(\.showQueue, { withAnimation(Motion.standard) { page = 1 } })
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+    }
+}
+#endif
 
 // MARK: - Backdrop
 
@@ -564,7 +641,27 @@ private struct PlayerHero: View {
             let artist = surface.artist
             let album = surface.album
             let current = client.feedbackFor(title: title, artist: artist, album: album)
-            HStack(spacing: Spacing.lg) {
+            let buttons = footerButtons(title: title, artist: artist, album: album, current: current)
+            // The "up next" pill only where it fits whole: squeezed beside five
+            // buttons on a phone it was a cover cut off at the edge.
+            ViewThatFits(in: .horizontal) {
+                if let next = surface.upNext {
+                    HStack(spacing: Spacing.lg) {
+                        buttons
+                        Spacer(minLength: Spacing.sm)
+                        nextUpPill(next).frame(maxWidth: 200, alignment: .trailing)
+                    }
+                }
+                HStack(spacing: 0) {
+                    Group { buttons }.frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func footerButtons(title: String, artist: String?, album: String?,
+                               current: TrackFeedbackKind?) -> some View {
                 Button {
                     Haptics.tap()
                     Task { await client.setFeedback(.like, title: title, artist: artist, album: album) }
@@ -624,17 +721,6 @@ private struct PlayerHero: View {
                 // Everything you might want but rarely mid-song, behind one
                 // glyph. Four icons on the screen became one; nothing was lost.
                 overflowMenu(title: title, artist: artist, album: album)
-
-                if let next = surface.upNext {
-                    Spacer(minLength: Spacing.sm)
-                    // Lower layout priority so a long "up next" title never
-                    // squeezes the like/dislike buttons off the leading edge.
-                    nextUpPill(next).layoutPriority(-1)
-                } else {
-                    Spacer(minLength: 0)
-                }
-            }
-        }
     }
 
     private func overflowMenu(title: String, artist: String?, album: String?) -> some View {

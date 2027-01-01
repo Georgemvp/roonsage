@@ -1,341 +1,309 @@
 import SwiftUI
 import RoonSageCore
 
-/// First-run welcome shown to brand-new users *before* the connect screen.
+/// First start: three calm pages.
 ///
-/// Gating (see `WelcomeGate` in RootView): it appears whenever the app has
-/// never successfully connected to a Roon Core (`client.savedHost == nil`) — so
-/// it keeps showing on each launch *until the user is actually connected*, then
-/// never nags a returning user again. The final step hands off to `ConnectView`.
+/// 1. Welcome, one sentence.
+/// 2. "Where is your music?": a Plex account, or RoonSage on a Mac or server.
+/// 3. Connecting to the server (search, found, waiting for approval, connected).
 ///
-/// Goals: explain what RoonSage is, offer the **Plex sign-in** as the primary
-/// way in, and preview the headline features — all in Dutch, matching the rest
-/// of the app.
+/// Plex first, server second (user, 2026-08-23: the app asks for Plex on first start and then works; the analyzer is
+/// optional). Signing in to Plex flips `plexStandalone`, which lets `ContentView` through; the server only adds
+/// features, and the screens that need it show a connect notice instead.
 ///
-/// Plex first, server second (user, 2026-08-23: *"als je de ios client start,
-/// moet je de eerste keer worden gevraagd in te loggen op plex en dan moet de app
-/// werkende zijn … de analyzer is dus optioneel"*). Signing in to Plex flips
-/// `plexStandalone`, which lets `WelcomeGate` through to the app; connecting to a
-/// RoonSage server stays available for everything the analyser adds.
+/// Gating lives in `ContentView` (`plexOnboardingDone`), so anybody who has been through this never sees it again.
 @MainActor
 struct OnboardingView: View {
-    /// Called when the user is ready to connect (taps "Verbinden" or "Overslaan").
+    /// Called when the server is connected. On a Mac talking to Roon directly it is called right after the choice.
     let onContinue: () -> Void
 
+    private enum Page { case welcome, choice, connect }
+
     @Environment(RoonClient.self) private var client
-    @State private var step = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var page = Page.welcome
     @State private var plexCode: String?
     @State private var plexBusy = false
     @State private var plexError: String?
+    @State private var plexTask: Task<Void, Never>?
 
-    private let steps = OnboardingStep.all
-
-    private var backButton: some View {
-        Button {
-            withAnimation(Motion.standard) { step -= 1 }
-        } label: {
-            Label(LS("onboarding.back"), systemImage: "chevron.left").frame(minWidth: 120)
+    private var pageNumber: Int {
+        switch page {
+        case .welcome: 1
+        case .choice: 2
+        case .connect: 3
         }
-        .buttonStyle(.bordered)
-        .controlSize(.large)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            // Skip — for users who already know RoonSage and just want to connect.
-            HStack {
-                Spacer()
-                if step < steps.count - 1 {
-                    Button(LS("onboarding.skip")) { onContinue() }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        .font(.callout)
+            Group {
+                switch page {
+                case .welcome: welcome
+                case .choice: choice
+                case .connect:
+                    ServerConnectFlow(followSaved: false, onDone: { onContinue() },
+                                      onCancel: { go(.choice) })
                 }
             }
-            .padding(.horizontal, Spacing.xl)
-            .padding(.top, Spacing.lg)
-            .frame(height: 44)
+            .transition(.opacity.combined(with: .move(edge: .trailing)))
+            .id(page)
 
-            // Current step
-            ScrollView {
-                stepContent(steps[step])
-                    .padding(.horizontal, Spacing.xl)
-                    .padding(.top, Spacing.lg)
-                    .frame(maxWidth: 560)
-                    .frame(maxWidth: .infinity)
-            }
-            .id(step) // restart entrance animation per step
-
-            Spacer(minLength: 0)
-
-            // Page dots
-            HStack(spacing: 8) {
-                ForEach(steps.indices, id: \.self) { i in
-                    Capsule()
-                        .fill(i == step ? Color.roonGold : Color.secondary.opacity(0.3))
-                        .frame(width: i == step ? 22 : 8, height: 8)
-                        .animation(Motion.quick, value: step)
-                }
-            }
-            .padding(.bottom, Spacing.lg)
-            .accessibilityHidden(true)
-
-            // Navigation.
-            //
-            // The last step stacks vertically: three buttons of minWidth 160-200
-            // in one HStack ran off BOTH edges of an iPhone (measured on the
-            // simulator — "Back" was cut on the left, "Koppel met Plex" on the
-            // right). Only the last step has three, so only it needs the change.
-            let lastStep = step == steps.count - 1
-            let layout = lastStep
-                ? AnyLayout(VStackLayout(spacing: Spacing.sm))
-                : AnyLayout(HStackLayout(spacing: Spacing.md))
-            layout {
-                // Op de laatste stap staat "Terug" ONDERAAN: gestapeld boven de
-                // hoofdactie leest een terug-knop als de primaire keuze.
-                if step > 0 && !lastStep { backButton }
-
-                if step < steps.count - 1 {
-                    Button {
-                        withAnimation(Motion.standard) { step += 1 }
-                    } label: {
-                        HStack(spacing: 6) {
-                            LT("onboarding.next")
-                            Image(systemName: "chevron.right")
-                        }
-                        .frame(minWidth: 160)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                } else {
-                    VStack(spacing: Spacing.sm) {
-                        if let plexCode {
-                            Text(plexCode)
-                                .font(.system(.largeTitle, design: .monospaced).weight(.bold))
-                                .tracking(6)
-                            Text(LS("onboarding.plexEnterCode"))
-                                .font(.callout).foregroundStyle(.secondary)
-                            ProgressView()
-                        } else {
-                            Button {
-                                plexBusy = true
-                                plexError = nil
-                                Task {
-                                    defer { plexBusy = false; plexCode = nil }
-                                    do {
-                                        let token = try await PlexAuth.signIn { pin in
-                                            Task { @MainActor in plexCode = pin.code }
-                                        }
-                                        if token != nil {
-                                            // Flipt plexStandalone → WelcomeGate laat door.
-                                            client.refreshPlexLinkState()
-                                            client.completeOnboarding()
-                                        } else {
-                                            plexError = LS("onboarding.plexCodeExpired")
-                                        }
-                                    } catch {
-                                        plexError = String(format: LS("onboarding.plexLinkFailed"), error.localizedDescription)
-                                    }
-                                }
-                            } label: {
-                                Label(LS("onboarding.plexLink"), systemImage: "link").frame(minWidth: 200)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.large)
-                            .disabled(plexBusy)
-
-                            Button { onContinue() } label: {
-                                Label(LS("onboarding.connect"), systemImage: "music.note.house.fill")
-                                    .frame(minWidth: 200)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.large)
-
-                            Text(LS("onboarding.plexVsServer"))
-                                .font(.caption).foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                        }
-                        if let plexError {
-                            Text(plexError).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    if step > 0 { backButton }
-                }
-            }
-            .padding(.horizontal, Spacing.xl)
-            .padding(.bottom, Spacing.xxl)
+            dots
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onDisappear { plexTask?.cancel() }
     }
 
-    // MARK: - Step content
+    private func go(_ next: Page) {
+        withAnimation(reduceMotion ? nil : Motion.standard) { page = next }
+    }
 
-    @ViewBuilder
-    private func stepContent(_ s: OnboardingStep) -> some View {
+    private var dots: some View {
+        HStack(spacing: Spacing.sm) {
+            ForEach(1...3, id: \.self) { i in
+                Capsule()
+                    .fill(i == pageNumber ? Color.roonGold : Color.secondary.opacity(0.3))
+                    .frame(width: i == pageNumber ? 22 : 8, height: 8)
+            }
+        }
+        .animation(reduceMotion ? nil : Motion.quick, value: pageNumber)
+        .padding(.vertical, Spacing.lg)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(String(format: LS("onboarding.pageOf"), pageNumber, 3))
+    }
+
+    // MARK: - Page 1
+
+    private var welcome: some View {
         VStack(spacing: Spacing.xl) {
-            VStack(spacing: Spacing.lg) {
-                Image(systemName: s.icon)
-                    .font(.system(size: 60))
-                    .foregroundStyle(Color.roonGold)
-                    .symbolRenderingMode(.hierarchical)
-                    .accessibilityHidden(true)
-
-                Text(s.title)
+            Spacer(minLength: Spacing.xl)
+            WelcomeArt()
+            VStack(spacing: Spacing.md) {
+                Text(LS("onboarding.stepIntroTitle"))
                     .font(.largeTitle.bold())
                     .multilineTextAlignment(.center)
-
-                Text(s.subtitle)
+                    .accessibilityAddTraits(.isHeader)
+                Text(LS("onboarding.welcome.sentence"))
                     .font(.title3)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-
-            switch s.kind {
-            case .intro:
-                introBody
-            case .server:
-                serverBody
-            case .features:
-                featuresBody
-            case .connect:
-                connectBody
+            Spacer(minLength: Spacing.xl)
+            Button {
+                Haptics.tap()
+                go(.choice)
+            } label: {
+                Text(LS("onboarding.start")).frame(maxWidth: .infinity)
             }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .accessibilityIdentifier("onboarding.start")
         }
-        .transition(.opacity.combined(with: .move(edge: .trailing)))
+        .padding(.horizontal, Spacing.xl)
+        .frame(maxWidth: 520)
+        .frame(maxWidth: .infinity)
     }
 
-    // Step 1 — what RoonSage is
-    private var introBody: some View {
-        VStack(spacing: Spacing.md) {
-            LT("onboarding.introBody1")
-            LT("onboarding.introBody2")
-        }
-        .font(.body)
-        .foregroundStyle(.secondary)
-        .multilineTextAlignment(.center)
-    }
+    // MARK: - Page 2
 
-    // Step 2 — the Analyzer/server requirement (the part the user emphasised)
-    private var serverBody: some View {
-        VStack(spacing: Spacing.lg) {
-            LT("onboarding.serverIntro")
-                .font(.body)
+    private var choice: some View {
+        ScrollView {
+            VStack(spacing: Spacing.xl) {
+                Text(LS("onboarding.where.title"))
+                    .font(.largeTitle.bold())
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.top, Spacing.xl)
+
+                if let plexCode {
+                    plexCodeCard(plexCode)
+                } else {
+                    VStack(spacing: Spacing.md) {
+                        ChoiceCard(icon: "person.crop.circle.badge.checkmark",
+                                   title: LS("onboarding.where.plex.title"),
+                                   text: LS("onboarding.where.plex.text"),
+                                   busy: plexBusy) { startPlex() }
+                        ChoiceCard(icon: "server.rack",
+                                   title: LS("onboarding.where.server.title"),
+                                   text: LS("onboarding.where.server.text"),
+                                   busy: false) { chooseServer() }
+                    }
+                    if let plexError {
+                        VStack(spacing: Spacing.sm) {
+                            Label(plexError, systemImage: "exclamationmark.triangle.fill")
+                                .font(.callout)
+                                .foregroundStyle(Color.roonDanger)
+                                .multilineTextAlignment(.center)
+                            Button(LS("state.retry")) { startPlex() }
+                                .buttonStyle(.bordered)
+                                .controlSize(.large)
+                        }
+                    }
+                    Text(LS("onboarding.where.footnote"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+
+                Button {
+                    plexTask?.cancel()
+                    plexCode = nil
+                    go(.welcome)
+                } label: {
+                    Label(LS("onboarding.back"), systemImage: "chevron.left")
+                }
+                .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-
-            VStack(alignment: .leading, spacing: Spacing.md) {
-                OnboardingBullet(icon: "waveform", title: LS("onboarding.bulletAudioTitle"),
-                                 text: LS("onboarding.bulletAudioText"))
-                OnboardingBullet(icon: "arrow.triangle.2.circlepath", title: LS("onboarding.bulletSyncTitle"),
-                                 text: LS("onboarding.bulletSyncText"))
-                OnboardingBullet(icon: "gearshape.2", title: LS("onboarding.bulletSettingsTitle"),
-                                 text: LS("onboarding.bulletSettingsText"))
+                .tappable44()
             }
+            .padding(.horizontal, Spacing.xl)
+            .padding(.bottom, Spacing.lg)
+            .frame(maxWidth: 520)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
 
-            LT("onboarding.serverFootnote")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
+    private func plexCodeCard(_ code: String) -> some View {
+        Card {
+            VStack(spacing: Spacing.md) {
+                Text(LS("onboarding.plexEnterCode"))
+                    .font(.callout)
+                    .multilineTextAlignment(.center)
+                Text(code)
+                    .font(.system(.largeTitle, design: .monospaced).weight(.bold))
+                    .tracking(6)
+                    .textSelection(.enabled)
+                    .accessibilityLabel(code.map(String.init).joined(separator: " "))
+                Link(destination: PlexAuth.linkURL) {
+                    Label(LS("onboarding.plex.open"), systemImage: "safari").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                HStack(spacing: Spacing.sm) {
+                    ProgressView().controlSize(.small)
+                    Text(LS("onboarding.plex.waiting")).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity)
         }
     }
 
-    // Step 3 — feature highlights
-    private var featuresBody: some View {
-        VStack(spacing: Spacing.md) {
-            OnboardingBullet(icon: "wand.and.stars", title: LS("onboarding.featPlaylistsTitle"),
-                             text: LS("onboarding.featPlaylistsText"))
-            OnboardingBullet(icon: "waveform.path.ecg", title: "Sonic DNA & Music Map",
-                             text: LS("onboarding.featDnaText"))
-            OnboardingBullet(icon: "slider.horizontal.3", title: "DJ Set & Live DJ",
-                             text: LS("onboarding.featDjText"))
-            OnboardingBullet(icon: "sparkles", title: LS("onboarding.featDiscoverTitle"),
-                             text: LS("onboarding.featDiscoverText"))
+    private func chooseServer() {
+        Haptics.tap()
+        if client.controlMode == .server {
+            go(.connect)
+        } else {
+            // The Mac talking to Roon directly has no pairing: the connect screen handles it.
+            client.completeOnboarding()
+            onContinue()
         }
     }
 
-    // Step 4 — how to connect.
-    //
-    // These three rows showed their RAW KEYS on screen ("onboarding.connectStep1")
-    // — the keys were never in either .strings file. The localisation gate did not
-    // catch it because it scans `LS()` calls, and these were `LocalizedStringKey`
-    // literals handed to a subview. Now they are `LS()` like everything else.
-    private var connectBody: some View {
-        VStack(alignment: .leading, spacing: Spacing.md) {
-            OnboardingStepRow(number: 1, text: LS("onboarding.connectStep1"))
-            OnboardingStepRow(number: 2, text: LS("onboarding.connectStep2"))
-            OnboardingStepRow(number: 3, text: LS("onboarding.connectStep3"))
+    private func startPlex() {
+        Haptics.tap()
+        plexBusy = true
+        plexError = nil
+        plexTask?.cancel()
+        plexTask = Task {
+            defer { plexBusy = false; plexCode = nil }
+            do {
+                let token = try await PlexAuth.signIn { pin in
+                    Task { @MainActor in plexCode = pin.code }
+                }
+                if Task.isCancelled { return }
+                if token != nil {
+                    Haptics.success()
+                    // Flips plexStandalone, so ContentView lets the person through to a working app.
+                    client.refreshPlexLinkState()
+                    client.completeOnboarding()
+                } else {
+                    plexError = LS("onboarding.plex.expired")
+                }
+            } catch {
+                if Task.isCancelled { return }
+                plexError = LS("onboarding.plex.failed")
+            }
         }
-        .padding(Spacing.lg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: Radius.lg))
     }
 }
 
-// MARK: - Step model
+// MARK: - Pieces
 
-private struct OnboardingStep: Identifiable {
-    enum Kind { case intro, server, features, connect }
-    let id = UUID()
-    let kind: Kind
-    let icon: String
-    let title: String
-    let subtitle: String
+/// Soft rings that breathe around the logo. Still when Reduce Motion is on.
+private struct WelcomeArt: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric private var size: CGFloat = 150
 
-    static let all: [OnboardingStep] = [
-        .init(kind: .intro, icon: "music.note.house.fill",
-              title: LS("onboarding.stepIntroTitle"),
-              subtitle: LS("onboarding.stepIntroSubtitle")),
-        .init(kind: .server, icon: "server.rack",
-              title: LS("onboarding.stepServerTitle"),
-              subtitle: LS("onboarding.stepServerSubtitle")),
-        .init(kind: .features, icon: "sparkles",
-              title: LS("onboarding.stepFeaturesTitle"),
-              subtitle: LS("onboarding.stepFeaturesSubtitle")),
-        .init(kind: .connect, icon: "link",
-              title: LS("onboarding.stepConnectTitle"),
-              subtitle: LS("onboarding.stepConnectSubtitle")),
-    ]
+    var body: some View {
+        ZStack {
+            if reduceMotion {
+                rings(on: false)
+            } else {
+                PhaseAnimator([false, true]) { on in
+                    rings(on: on)
+                } animation: { _ in
+                    .easeInOut(duration: 2.2)
+                }
+            }
+            Image(systemName: "music.note.house.fill")
+                .font(.system(size: size * 0.42))
+                .foregroundStyle(Color.roonGold)
+        }
+        .frame(width: size * 1.4, height: size * 1.4)
+        .accessibilityHidden(true)
+    }
+
+    private func rings(on: Bool) -> some View {
+        ZStack {
+            ForEach(0..<3, id: \.self) { i in
+                Circle()
+                    .stroke(Color.roonGold.opacity(0.25 - Double(i) * 0.06), lineWidth: 2)
+                    .frame(width: size * (0.8 + CGFloat(i) * 0.25))
+                    .scaleEffect(on ? 1.06 + CGFloat(i) * 0.02 : 0.96)
+            }
+        }
+    }
 }
 
-// MARK: - Reusable rows
-
-private struct OnboardingBullet: View {
+/// One of the two big choices on page 2.
+private struct ChoiceCard: View {
     let icon: String
     let title: String
     let text: String
+    let busy: Bool
+    let action: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: Spacing.md) {
-            Image(systemName: icon)
-                .font(.title3)
-                .foregroundStyle(Color.roonGold)
-                .frame(width: 32)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline)
-                Text(text).font(.callout).foregroundStyle(.secondary)
+        Button(action: action) {
+            HStack(spacing: Spacing.lg) {
+                Image(systemName: icon)
+                    .font(.title)
+                    .foregroundStyle(Color.roonGold)
+                    .frame(width: 44)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    Text(title).font(.headline)
+                    Text(text).font(.callout).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 0)
+                if busy {
+                    ProgressView()
+                } else {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
             }
-            Spacer(minLength: 0)
+            .padding(Spacing.lg)
+            .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
+            .background(.background.secondary, in: RoundedRectangle(cornerRadius: Radius.lg))
+            .contentShape(RoundedRectangle(cornerRadius: Radius.lg))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private struct OnboardingStepRow: View {
-    let number: Int
-    let text: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: Spacing.md) {
-            Text("\(number)")
-                .font(.callout.weight(.bold))
-                .foregroundStyle(Color.roonGold)
-                .frame(width: 26, height: 26)
-                .background(Color.roonGold.opacity(0.15), in: Circle())
-                .accessibilityHidden(true)
-            Text(text)
-                .font(.callout)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
+        .buttonStyle(.plain)
+        .disabled(busy)
     }
 }

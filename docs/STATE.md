@@ -22,7 +22,9 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
-**2027-01-01: derde, diepere audit op branch `feat/audit-4` (bovenop `feat/audit-3` = PR #67, zelfde worktree `~/roonsage-audit3`), versie 3.25.0 / iOS 1.10.0 / Android 1.1.0. "Doe nogmaals een diepere een audit van Roonsage … een leek moet dit kunnen gebruiken" (Casper).** Gebouwd, nagekeken (11 vondsten van de tegenlezers hersteld) en lokaal gecommit. Niet gepusht en niet uitgerold: beide wachten op akkoord van Casper. 3.24.0 draait op de mini.
+**2027-01-01: derde, diepere audit op branch `feat/audit-4` (bovenop `feat/audit-3` = PR #67, zelfde worktree `~/roonsage-audit3`), versie 3.25.0 / iOS 1.10.0 / Android 1.1.0. "Doe nogmaals een diepere een audit van Roonsage … een leek moet dit kunnen gebruiken" (Casper).** Gepusht met een concept-PR (basis `feat/audit-3`); 3.25.0 komt op de mini zodra de GitHub-controles groen zijn ("Ja", Casper). 3.24.0 draait op de mini.
+- **Gewone iPhone-app beter dan de webversie** ("deze moet dus beter worden dan de webapp van ios omdat hij native is", Casper): mixen maken werkte in de gewone app nooit, want `URLSession` `bytes.lines` slaat lege regels over en daarop knipte `UnifiedServerClient` zijn berichten. Nu `SSEParser` en `RoonSageCore/MixStudio.swift` (voortgang, herstel via `/api/mix/status`); schermen in `RoonSageUI/Mixes/`.
+- Op de iPhone van Casper staat MacStatus onder `com.roonsage.ios`. RoonSage heet daarom `com.roonsage.app` (app-groep `group.com.roonsage.app`) en komt ernaast. Nooit iets met `com.roonsage.ios` installeren.
 - Server: `bodyGate` beslist vóór het lezen van een verzoek, koppelcode, `CallerStanding`, `openOrRecover`, `listenProblem`, standaardmap voor playlists.
 - Snelheid: migratie `v66_covering_indexes`, `TrackFacts`, AI-vraag start samen met het laden.
 - Webpagina: teksten in `js/lang/en.js` en `js/lang/nl.js`, `css/flow.css`, nieuwe beginnersgids. Mac-gids: vier stappen, haalt het geluidsmodel zelf op.
@@ -72,7 +74,8 @@ en een gebundelde EN+NL ES6-webapp.
 **2026-12-30: "Fix alles" (Casper) — `SETUP.md` opnieuw geschreven op basis van de code, `native/ROADMAP.md` weg (staat in git), `CONTRIBUTING.md`, `SECURITY.md` en `docs/DOCKER.md` bijgewerkt via `docs/setup-guide`. Daarna 3.19.2 op de mini voor de songtekstreparatie, zonder openbare release.**
 
 ## Next
-0. `feat/audit-4`: pushen en concept-PR (na akkoord), CI voor Docker en Android nalopen, daarna uitrollen op de mini (na akkoord).
+0. `feat/audit-4`: GitHub-controles groen krijgen, dan 3.25.0 op de mini zetten (akkoord gegeven).
+0. RoonSage op de iPhone van Casper: app-ID `com.roonsage.app` en de app in App Store Connect heeft hij zelf gemaakt ("Gedaan"). Uploaden naar TestFlight mag zodra de app getest is ("Ja maar kan jij dat niet voor mij doen?"): `gh workflow run release-ios.yml --ref feat/audit-4 -f version=1.10.0 -f runner=macos-26 -f upload=true`. Daarna voegt hij zichzelf toe als interne tester in App Store Connect en installeert hij via de TestFlight-app.
 0. De Docker-, Android- en iOS-controles van de concept-PR van `feat/audit-3` nalopen. De Docker-rooktest faalde op #66 omdat ffmpeg als uid 10001 niet in de tijdelijke map mocht schrijven; `native/scripts/smoke-docker.sh` gebruikt nu de eigen uid.
 **Navidrome-audit 2026-12-29:** kandidaten en afgewezen ideeën staan in `docs/NAVIDROME_AUDIT.md`; de eerste is een OpenSubsonic-API. Navidrome is GPL-3.0: geen code overnemen zolang RoonSage MIT is.
 
@@ -104,6 +107,8 @@ en een gebundelde EN+NL ES6-webapp.
    vereiste naar uitbreiding).
 
 ## Constraints
+- "1 wil ik en deze moet dus beter worden dan de webapp van ios omdat hij native is" — RoonSage naast MacStatus op de iPhone, met een eigen app-ID (user, 2027-01-01)
+- "Ik zit nu niet op mijn Mac, maar op de iPhone dus kan niet bij xcode" (user, 2027-01-01)
 - "Ik wil de music control wel op de now playing screen houden" (user, 2026-12-30)
 - "Geen Apple TV / tvOS (scope is strikt macOS 14+ en iOS 17+)" (user, 2026-08-23)
 - "Alle UI-teksten/labels zijn in het Nederlands, code/symbolen/commentaren/APIs in het Engels" (user, 2026-08-23)
@@ -158,6 +163,7 @@ en een gebundelde EN+NL ES6-webapp.
 - CSS: een regel hoort in het bestand van zijn scherm; gebruiken meer schermen hem, dan in `css/base.css`. Dat wordt eerst geladen, `themes.css` als laatste.
 
 ## Done
+- Gewone iPhone-app op beeld getest (2027-01-01) — RESULT: `native/scripts/ui-verify.sh` tegen de verzonnen server: 9 tests, 0 fouten, met een mix van wens tot resultaat. Proefbouw met ondertekening op GitHub (run 53110473000) geslaagd.
 - Audit 4 op `feat/audit-4` (2027-01-01) — RESULT: `swift test` 1667 uitgevoerd, 10 overgeslagen, 0 fouten; browsertests 73/73.
 - Audit 3 op `feat/audit-3` (2027-01-01) — RESULT: `swift test` 1590 uitgevoerd, 10 overgeslagen, 0 fouten; browsertests 47/47; strikte release-build, iOS-simulatorbuild en swiftlint exit 0.
 - Audit Waves 1–3 on `feat/audit-wave1` (2027-01-01) — RESULT: `node --check` OK; `sync-release-notes.sh` 12 entries; `check-localization.sh --strict` 0 missing/1671 keys, 0 orphaned; `RoonProtocol` 12/12; `RoonSage` 1523 executed, 10 skipped, 0 failures; `RoonSageAnalyzerApp` release build (`-strict-concurrency=complete`) complete (exit 0); `RoonSageiOS` simulator `xcodebuild` `BUILD SUCCEEDED`; Playwright `webtests` 24/24 pass, 0 fail. Android Gradle build niet uitgevoerd (geen Android SDK op deze Mac).
@@ -166,6 +172,9 @@ en een gebundelde EN+NL ES6-webapp.
 - Geschiedenis van 3.6.0 t/m 3.19.0 — RESULT: staat volledig in `docs/STATE-archief-2026-12-30.md`.
 
 ## Open items
+- Vaste Nederlandse teksten in de gewone app (niet vertaald in de Engelse versie): `SonicFingerprintView`, `TasteProfileView`, `TrackInfoSheet`, `SonicRadioView`, `SonicSearchView` (2027-01-01).
+- `AutomaticMixesSection.kind(of:)` herkent een zelfgemaakte wekelijkse ontdekkingsmix niet, want `/api/schedules` stuurt geen soort mee; aanzetten maakt geen tweede aan (`MixScheduler` hergebruikt de bestaande) (2027-01-01).
+- De simulator van `ui-verify.sh` is rechtstreeks gekoppeld met de echte Roon Core en heeft de echte bibliotheek: beelden uit `/tmp/roonsage-ui` nooit publiceren, en geen test op een Roon-zone laten afspelen (2027-01-01).
 - UNVERIFIED: het herstarten van een lopende ronde zodra het geluidsmodel binnen is (`AnalyzerModel.restartWalkWithCLAP`) is gebouwd maar niet met een echte download doorlopen; er is geen test voor het app-doel (2027-01-01).
 - Uit audit 4 niet gedaan: mDNS-aankondiging op Linux, iPhone-widget in de juiste zone bij de webversie, Android targetSdk 36, weigeren van een database die nieuwer is dan het programma (S17), adrescontrole op het moment van verbinden (S11), "Geavanceerd" op het AI-tabblad van Instellingen (2027-01-01).
 - Keuzes voor Casper: sneller AI-model (`mistral-small-latest`, kost een paar cent om te vergelijken), GitHub-instellingen (branch protection, secret scanning), winkelaccounts en Android-sleutels (2027-01-01).

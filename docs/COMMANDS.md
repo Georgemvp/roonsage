@@ -50,6 +50,8 @@ cd native/iosapp && xcodebuild -project RoonSageiOS.xcodeproj -scheme RoonSageiO
 
 `check-shell-policy.sh` compiles `native/iosapp/Sources/WebShellPolicy.swift` with `native/scripts/shell-policy-selftest.swift` and runs it. Never edit the generated `RoonSageiOS.xcodeproj`; change `native/iosapp/project.yml`.
 
+`native/scripts/ui-verify.sh [folder]` photographs every screen in a simulator. The app then talks to the made-up server `native/webtests/app-demo.mjs`, never to a real one: a tap on a real one could start a paid mix.
+
 ## Android app
 
 ```bash

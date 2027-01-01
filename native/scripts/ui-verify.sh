@@ -69,6 +69,15 @@ db="$container/Library/Application Support/RoonSage/client-library.db"
 python3 "$(dirname "${BASH_SOURCE[0]}")/seed-demo-library.py" "$db" \
     --downloads "$container/Library/Application Support/RoonSageDownloads"
 
+# The app talks to a made-up server, never to a real one on this network: a tap
+# on a real one could start a paid mix.
+echo "── verzonnen server starten"
+node "$ROOT/native/webtests/app-demo.mjs" >/tmp/roonsage-ui-demo.log 2>&1 &
+demo=$!
+trap 'kill "$demo" 2>/dev/null || true' EXIT
+sleep 1
+kill -0 "$demo" 2>/dev/null || { cat /tmp/roonsage-ui-demo.log >&2; exit 1; }
+
 echo "── de app fotograferen"
 rm -rf "$DERIVED/result.xcresult"
 set +e

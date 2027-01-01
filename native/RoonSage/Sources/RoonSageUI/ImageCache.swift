@@ -79,7 +79,7 @@ public actor ImageCache {
                let decoded = Self.decodeDownsampled(data, maxPixel: maxPixel) {
                 return decoded
             }
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
+            guard let (data, _) = try? await URLSession.shared.data(for: UnifiedServerClient.shared.imageRequest(for: url)),
                   let decoded = Self.decodeDownsampled(data, maxPixel: maxPixel) else { return nil }
             DiskImageCache.store(data, for: url)
             return decoded

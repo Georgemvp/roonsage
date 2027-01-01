@@ -28,12 +28,12 @@ public final class RoonClient {
 
         public var label: String {
             switch self {
-            case .disconnected:              "Niet verbonden"
-            case .discovering:               "Zoeken naar Roon Core…"
-            case .connecting(let host):      "Verbinden met \(host)…"
-            case .awaitingAuthorization:     "Wacht op goedkeuring in Roon…"
-            case .connected(let name):       "Verbonden met \(name)"
-            case .failed(let msg):           "Fout: \(msg)"
+            case .disconnected:              CoreStrings.s("core.connection.disconnected", "Niet verbonden")
+            case .discovering:               CoreStrings.s("core.connection.discovering", "Zoeken naar Roon Core…")
+            case .connecting(let host):      String(format: CoreStrings.s("core.connection.connecting", "Verbinden met %@…"), host)
+            case .awaitingAuthorization:     CoreStrings.s("core.connection.awaiting", "Wacht op goedkeuring in Roon…")
+            case .connected(let name):       String(format: CoreStrings.s("core.connection.connected", "Verbonden met %@"), name)
+            case .failed(let msg):           String(format: CoreStrings.s("core.connection.failed", "Fout: %@"), msg)
             }
         }
 
