@@ -1176,11 +1176,13 @@ final class AnalyzerModel {
         loadCLAPIfNeeded(forceReload: true)
     }
 
+    private var clapDownload: Task<Void, Never>?
+
     func downloadCLAPModel() {
         if case .downloading = clapLoadState { return }
         clapLoadState = .downloading(0)
         status = LS("analyzer.clap.searching")
-        Task { [weak self] in
+        clapDownload = Task { [weak self] in
             do {
                 guard let release = try await CLAPModelDownloader.fetchLatestRelease() else {
                     guard let self else { return }
@@ -1199,11 +1201,18 @@ final class AnalyzerModel {
                 self.loadCLAPIfNeeded(forceReload: true)
             } catch {
                 guard let self else { return }
+                if Task.isCancelled {
+                    self.clapLoadState = .missing
+                    self.status = ""
+                    return
+                }
                 self.clapLoadState = .failed(error.localizedDescription)
                 self.status = error.localizedDescription
             }
         }
     }
+
+    func cancelCLAPDownload() { clapDownload?.cancel() }
 
     // MARK: - Maintenance & Dataset
 

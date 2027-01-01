@@ -27,6 +27,11 @@ docker run --rm --user "$(id -u):$(id -g)" --entrypoint ffmpeg -v "$MUSIC:/out" 
   -metadata artist=Smoke -metadata title=Test -metadata album=Smoke /out/test.flac
 chmod a+r "$MUSIC/test.flac"
 
+# A data folder of root is what most people get on their first start: the image must say so in plain words.
+refused="$(docker run --rm --tmpfs /data:uid=0,gid=0,mode=0755 "$IMAGE" 2>&1)" && die "starts with a data folder it cannot write to"
+grep -q 'cannot write to its data folder' <<<"$refused" || die "no clear message about the data folder: $refused"
+ok "explains a data folder that belongs to root"
+
 docker run -d --name "$NAME" -p "$WEB:$WEB" -p "$API:$API" -v "$MUSIC:/music:ro" \
   -e ROONSAGE_PORT="$WEB" -e ROONSAGE_ANALYZER_PORT="$API" -e ROONSAGE_SHARE_TOKEN="$TOKEN" \
   -e ROONSAGE_ROON_HOST=127.0.0.1 -e ROONSAGE_AUTO_START=false "$IMAGE" >/dev/null

@@ -18,7 +18,14 @@ The Docker image bundles:
 ## Quick Start (`docker compose`)
 
 1. Edit `docker-compose.yml` to mount your music library (`/music:ro`) and Roon playlist folder (`/playlists`).
-2. Start the container:
+2. On Linux, give the folders on this machine to the user that RoonSage runs as (number 10001). Without this step Docker creates them for root and RoonSage cannot write:
+
+```bash
+mkdir -p data && sudo chown -R 10001:10001 data /path/to/roon/playlists
+```
+
+   Is the playlist folder shared with other programs? Leave its owner alone and add `user: "<uid>:<gid>"` of that owner to `docker-compose.yml` instead (then `data` needs the same owner). If this goes wrong, the log says which folder it is.
+3. Start the container:
 
 ```bash
 docker compose up -d
@@ -26,7 +33,7 @@ docker compose up -d
 
 This builds the image from source. To use the published image instead, replace `build: .` in `docker-compose.yml` with `image: ghcr.io/georgemvp/roonsage:latest`.
 
-3. Look at the log: `docker compose logs roonsage`. On the first start, when no device is paired yet and you did not set a token of your own, the log shows a block with a link such as `http://192.168.1.4:5767/#pair=...`. Open that link in your browser. It pairs that browser (it can be used once and works for 15 minutes; a fresh link is shown when it has expired) and you finish the setup there: configure your AI provider in **Settings** and authorize **RoonSage** in **Roon → Settings → Extensions**. The link never contains the master token.
+4. Look at the log: `docker compose logs roonsage`. On the first start, when no device is paired yet and you did not set a token of your own, the log shows a block with a link such as `http://192.168.1.4:5767/#pair=...`. Open that link in your browser. It pairs that browser (it can be used once and works for 15 minutes; a fresh link is shown when it has expired) and you finish the setup there: configure your AI provider in **Settings** and authorize **RoonSage** in **Roon → Settings → Extensions**. The link never contains the master token.
 
 Without a token or a pairing, even the container itself gets no access to settings: a request from `localhost` is only let in for plain reading (and, when you trust your home network, for the dashboard calls under `/api/`). Changing settings and managing devices always need a token or a paired browser.
 

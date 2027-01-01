@@ -42,10 +42,10 @@ This document is the single source of truth for **human contributors, Claude, an
 
 ## Key Invariants
 
-1. **Library-first:** Every suggested track exists in the user's library or Qobuz — never hallucinated.
+1. **Library-first:** Every track in a mix or playlist exists in the user's library or on Qobuz — never hallucinated. Discover may show music that is not there yet, and then marks it (`available: false`).
 2. **EN + NL Parity:**
    - Swift `LS("...")` keys must exist in both `en.lproj` and `nl.lproj` (`native/scripts/check-localization.sh --strict`).
-   - WebApp keys must exist in both `EN` and `NL` inside `js/i18n.js` (keep `const NL = {` marker intact — `web.test.mjs` splits on it).
+   - WebApp keys must exist in both `js/lang/en.js` and `js/lang/nl.js` (`web.test.mjs` compares the two; `js/i18n.js` loads only the language in use).
 3. **Browser-test Fixtures:** Any new `GET /api/...` called on page load must be added to `native/webtests/fixtures.json`.
 4. **Release Notes:** Every user-visible change adds a short plain line under `### Unreleased` in `CHANGELOG.md` ("For users"), then runs `native/scripts/sync-release-notes.sh` to regenerate `release-notes.json`. `native/scripts/check-release-notes.sh` runs on every pull request.
 5. **Security:** Remote clients authenticate via `X-RoonSage-Token` (mutations & `/settings`) or signed `HttpOnly; SameSite=Strict` `roonsage_session` cookie (read-only media `/api/art/*`, `/api/audio/*`). Management routes never bypass auth on loopback or `TrustedNetwork`.

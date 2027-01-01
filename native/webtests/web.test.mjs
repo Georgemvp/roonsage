@@ -1055,10 +1055,10 @@ test('the bug report does not claim a copy that failed, and shows what it would 
   await page.addInitScript(noClipboard);
   await page.addInitScript(() => { document.execCommand = () => false; });
   const dialog = await openBug(page);
-  await dialog.locator('#bug-what').fill('it broke at /Users/casper/Music on 192.168.1.20');
+  await dialog.locator('#bug-what').fill('it broke at /Users/sample/Music on 192.168.1.20');
   await until('the preview is the redacted text', async () => (await dialog.locator('#bug-preview').innerText()).includes('/Users/<user>/Music'));
   const shown = await dialog.locator('#bug-preview').innerText();
-  assert.ok(!shown.includes('casper') && !shown.includes('192.168.1.20'), shown);
+  assert.ok(!shown.includes('sample') && !shown.includes('192.168.1.20'), shown);
   await dialog.locator('#bug-copy').click();
   await dialog.locator('#bug-note.bad').waitFor();
   assert.ok(!(await dialog.locator('#bug-note').innerText()).includes('copied.'));

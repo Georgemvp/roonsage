@@ -10,12 +10,22 @@ struct OnboardingWizardView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var step = 0
     @State private var showFolderPicker = false
-    @State private var aiProvider: LLMConfig.Provider = LLMConfigStore.load().provider
+    private enum AIChoice: Hashable { case apple, key, none }
+    @State private var aiChoice: AIChoice = EditorialTranslator.isAppleIntelligenceAvailable ? .apple : .none
+    @State private var aiProvider: LLMConfig.Provider = .gemini
     @State private var aiAPIKey = ""
-    @State private var aiModel = LLMConfigStore.load().model
     @State private var aiTesting = false
     @State private var aiTestResult: (ok: Bool, text: String)?
-    private let totalSteps = 5
+    @State private var phoneTicket: String?
+    private let totalSteps = 4
+
+    /// The Music folder of this Mac, as a proposal: most people only have to press Next.
+    private let suggestedFolder: String? = {
+        guard let url = FileManager.default.urls(for: .musicDirectory, in: .userDomainMask).first,
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url.path
+    }()
+    private var chosenFolder: String { model.musicPath.isEmpty ? (suggestedFolder ?? "") : model.musicPath }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -27,7 +37,7 @@ struct OnboardingWizardView: View {
             Divider()
             footer
         }
-        .frame(width: 560, height: 500)
+        .frame(width: 560, height: 540)
         .fileImporter(isPresented: $showFolderPicker, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result {
                 model.musicPath = url.path
@@ -57,109 +67,106 @@ struct OnboardingWizardView: View {
     private var content: some View {
         switch step {
         case 0:
-            VStack(alignment: .leading, spacing: 14) {
-                Text(LS("analyzer.onboarding.folderTitle"))
-                    .font(.title3.bold())
-                Text(LS("analyzer.onboarding.folderBody"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-
-                @Bindable var model = model
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(LS("analyzer.mode.title"))
-                        .font(.subheadline.weight(.semibold))
-                    Picker(LS("analyzer.mode.title"), selection: $model.libraryMode) {
-                        Text(LS("analyzer.mode.roonOnly")).tag(LibraryMode.roonOnly)
-                        Text(LS("analyzer.mode.plexAndRoon")).tag(LibraryMode.plexAndRoon)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    Text(model.libraryMode == .roonOnly ? LS("analyzer.mode.roonHelp") : LS("analyzer.mode.plexHelp"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(12)
-                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                HStack(spacing: 10) {
-                    Image(systemName: "folder.fill")
-                        .foregroundStyle(model.musicPath.isEmpty ? Color.secondary : Color.accentColor)
-                    Text(model.musicPath.isEmpty ? LS("analyzer.library.noFolder") : model.musicPath)
-                        .font(.callout)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                        .foregroundStyle(model.musicPath.isEmpty ? .secondary : .primary)
-                    Spacer()
-                    Button(LS("analyzer.library.choose")) { showFolderPicker = true }
-                        .buttonStyle(.borderedProminent)
-                }
-                .padding(12)
-                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
+            folderStepView
         case 1:
             roonStepView
         case 2:
             aiStepView
-        case 3:
-            VStack(alignment: .leading, spacing: 14) {
-                Text(LS("analyzer.onboarding.clapTitle"))
-                    .font(.title3.bold())
-                Text(LS("analyzer.onboarding.clapBody"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-
-                clapStatusBox
-            }
         default:
-            VStack(alignment: .leading, spacing: 14) {
-                Text(LS("analyzer.onboarding.readyTitle"))
-                    .font(.title3.bold())
-                Text(LS("analyzer.onboarding.readyBody"))
+            ScrollView { readyStepView }
+        }
+    }
+
+    private var folderStepView: some View {
+        @Bindable var model = model
+        return VStack(alignment: .leading, spacing: 14) {
+            stepTitle(LS("analyzer.onboarding.folderTitle"), LS("analyzer.onboarding.folderBody"))
+            HStack(spacing: 10) {
+                Image(systemName: "folder.fill")
+                    .foregroundStyle(chosenFolder.isEmpty ? Color.secondary : Color.accentColor)
+                    .accessibilityHidden(true)
+                Text(chosenFolder.isEmpty ? LS("analyzer.library.noFolder") : chosenFolder)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .foregroundStyle(chosenFolder.isEmpty ? .secondary : .primary)
+                Spacer()
+                Button(LS("analyzer.library.choose")) { showFolderPicker = true }
+                    .buttonStyle(.bordered)
+            }
+            .wizardBox()
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(LS("analyzer.onboarding.plexToggle"), isOn: Binding(
+                    get: { model.libraryMode == .plexAndRoon },
+                    set: { model.libraryMode = $0 ? .plexAndRoon : .roonOnly }
+                ))
+                caption(LS("analyzer.onboarding.plexHelp"))
+            }
+            .wizardBox()
+        }
+    }
 
-                @Bindable var model = model
-                VStack(alignment: .leading, spacing: 4) {
-                    Toggle(LS("analyzer.onboarding.lookups"), isOn: Binding(
-                        get: { model.autoEnrich || model.autoDeezerGenre || model.autoPopularity },
-                        set: { model.autoEnrich = $0; model.autoDeezerGenre = $0; model.autoPopularity = $0 }
-                    ))
-                    Text(LS("analyzer.onboarding.lookupsHelp"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Toggle(LS("analyzer.devices.trustHome"), isOn: $model.trustHomeNetwork)
-                    Text(LS("analyzer.onboarding.trustHomeHelp"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+    private var readyStepView: some View {
+        @Bindable var model = model
+        return VStack(alignment: .leading, spacing: 14) {
+            stepTitle(LS("analyzer.onboarding.readyTitle"), LS("analyzer.onboarding.readyBody"))
+            HStack(alignment: .top, spacing: 16) {
+                if let phoneLink {
+                    QRCodeView(string: phoneLink, size: 120)
+                        .accessibilityLabel(LS("analyzer.onboarding.phoneTitle"))
                 }
-
                 VStack(alignment: .leading, spacing: 8) {
-                    LabeledContent(LS("analyzer.network.featureAPI"), value: "http://\(model.localAddresses.first ?? "127.0.0.1"):\(model.port)")
-                    LabeledContent(LS("analyzer.network.shareServer"), value: "http://\(model.localAddresses.first ?? "127.0.0.1"):5767")
-                }
-                .padding(12)
-                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                Button {
-                    let token = model.isDemoMode ? model.demoAccessToken : LibraryShareServer.currentToken()
-                    let encoded = token.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? token
-                    let rawURL = encoded.isEmpty ? "http://127.0.0.1:5767" : "http://127.0.0.1:5767/#token=\(encoded)"
-                    if let url = URL(string: rawURL) {
-                        NSWorkspace.shared.open(url)
+                    Text(LS("analyzer.onboarding.phoneTitle")).font(.subheadline.weight(.semibold))
+                    caption(LS("analyzer.onboarding.phoneBody"))
+                    Button(action: openWebPage) {
+                        Label(LS("analyzer.onboarding.openWebapp"), systemImage: "safari")
                     }
-                } label: {
-                    Label(LS("analyzer.onboarding.openWebapp"), systemImage: "safari")
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.bordered)
-
-                Text(LS("analyzer.onboarding.hint"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            }
+            .wizardBox()
+            soundModelBox
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(LS("analyzer.onboarding.lookups"), isOn: Binding(
+                    get: { model.autoEnrich || model.autoDeezerGenre || model.autoPopularity },
+                    set: { model.autoEnrich = $0; model.autoDeezerGenre = $0; model.autoPopularity = $0 }
+                ))
+                caption(LS("analyzer.onboarding.lookupsHelp"))
+            }
+            caption(LS("analyzer.onboarding.hint"))
+        }
+        .task {
+            if case .missing = model.clapLoadState, !model.isDemoMode { model.downloadCLAPModel() }
+            // A code works once and for five minutes; a new one is ready before the old one ends.
+            while !Task.isCancelled {
+                phoneTicket = model.isDemoMode ? "demo" : LibraryShareServer.issuePairingTicket(ttl: 300)
+                try? await Task.sleep(for: .seconds(280))
             }
         }
+    }
+
+    /// Nil without a network address: a code for 127.0.0.1 would open the phone itself.
+    private var phoneLink: String? {
+        guard let phoneTicket, let host = model.localAddresses.first(where: { $0 != "127.0.0.1" }) else { return nil }
+        return "http://\(host):\(LibraryShareServer.defaultPort)/#pair=\(phoneTicket)"
+    }
+
+    private func openWebPage() {
+        let token = model.isDemoMode ? model.demoAccessToken : LibraryShareServer.currentToken()
+        let encoded = token.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? token
+        let base = "http://127.0.0.1:\(LibraryShareServer.defaultPort)"
+        if let url = URL(string: encoded.isEmpty ? base : "\(base)/#token=\(encoded)") { NSWorkspace.shared.open(url) }
+    }
+
+    private func stepTitle(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
     private var roonStepView: some View {
@@ -170,11 +177,7 @@ struct OnboardingWizardView: View {
             return false
         }()
         return VStack(alignment: .leading, spacing: 14) {
-            Text(LS("analyzer.onboarding.roonTitle"))
-                .font(.title3.bold())
-            Text(LS("analyzer.onboarding.roonBody"))
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            stepTitle(LS("analyzer.onboarding.roonTitle"), LS("analyzer.onboarding.roonBody"))
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Image(systemName: isConnected ? "checkmark.circle.fill" : (isAwaiting ? "exclamationmark.circle.fill" : "antenna.radiowaves.left.and.right"))
@@ -182,98 +185,94 @@ struct OnboardingWizardView: View {
                     Text(isConnected ? LS("analyzer.onboarding.roonConnected") : (isAwaiting ? LS("analyzer.onboarding.roonAwaiting") : LS("analyzer.onboarding.roonSearching")))
                         .font(.subheadline.weight(.medium))
                 }
-                Text(LS("analyzer.onboarding.roonSteps"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button(LS("analyzer.onboarding.roonRetry")) {
-                    RoonClient.shared.reconnectOnForeground()
+                if !isConnected {
+                    caption(LS("analyzer.onboarding.roonSteps"))
+                    Button(LS("analyzer.onboarding.roonRetry")) {
+                        RoonClient.shared.reconnectOnForeground()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .wizardBox()
         }
     }
 
     private var aiStepView: some View {
-        let hasApple = EditorialTranslator.isAppleIntelligenceAvailable
-        return VStack(alignment: .leading, spacing: 12) {
-            Text(LS("analyzer.onboarding.aiTitle"))
-                .font(.title3.bold())
-            Text(LS("analyzer.onboarding.aiBody"))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            if hasApple {
-                Button {
-                    aiProvider = .appleIntelligence
-                    aiModel = "on-device"
-                    saveWizardAI()
-                    aiTestResult = (true, LS("analyzer.onboarding.aiSavedLocal"))
-                } label: {
-                    Label(LS("analyzer.onboarding.aiUseApple"), systemImage: "sparkles")
+        VStack(alignment: .leading, spacing: 12) {
+            stepTitle(LS("analyzer.onboarding.aiTitle"), LS("analyzer.onboarding.aiBody"))
+            Picker(LS("analyzer.onboarding.aiTitle"), selection: $aiChoice) {
+                if EditorialTranslator.isAppleIntelligenceAvailable {
+                    Text(LS("analyzer.onboarding.aiUseApple")).tag(AIChoice.apple)
                 }
-                .buttonStyle(.borderedProminent)
+                Text(LS("analyzer.onboarding.aiUseKey")).tag(AIChoice.key)
+                Text(LS("analyzer.onboarding.aiUseNone")).tag(AIChoice.none)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                Picker(LS("analyzer.onboarding.aiProvider"), selection: $aiProvider) {
-                    ForEach(LLMConfig.Provider.allCases, id: \.self) { prov in
-                        Text(prov.rawValue).tag(prov)
-                    }
-                }
-                .onChange(of: aiProvider) { _, next in
-                    aiModel = next.defaultModel
-                    aiTestResult = nil
-                }
-                if aiProvider.needsAPIKey {
-                    SecureField(LS("analyzer.onboarding.aiKeyPlaceholder"), text: $aiAPIKey)
-                        .textFieldStyle(.roundedBorder)
-                }
-                TextField(LS("analyzer.onboarding.aiModelPlaceholder"), text: $aiModel)
-                    .textFieldStyle(.roundedBorder)
-                HStack(spacing: 10) {
-                    Button {
-                        testWizardAI()
-                    } label: {
-                        if aiTesting {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text(LS("analyzer.onboarding.aiTestSave"))
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(aiTesting)
-                    if let res = aiTestResult {
-                        Text(res.text)
-                            .font(.caption)
-                            .foregroundStyle(res.ok ? .green : .orange)
-                            .lineLimit(2)
-                    }
-                }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+            switch aiChoice {
+            case .apple: caption(LS("analyzer.onboarding.aiAppleHelp"))
+            case .none: caption(LS("analyzer.onboarding.aiNoneHelp"))
+            case .key: aiKeyBox
             }
-            .padding(12)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }
 
-    private func saveWizardAI() {
-        var cfg = LLMConfigStore.load()
-        cfg.provider = aiProvider
-        cfg.model = aiModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? aiProvider.defaultModel : aiModel
-        if !aiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            cfg.apiKey = aiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        } else {
-            cfg.apiKey = KeychainStore.load(key: "llm_apikey_\(aiProvider.rawValue)") ?? ""
+    private var aiKeyBox: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker(LS("analyzer.onboarding.aiProvider"), selection: $aiProvider) {
+                ForEach([LLMConfig.Provider.gemini, .mistral, .openai, .anthropic], id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .onChange(of: aiProvider) { aiTestResult = nil }
+            SecureField(LS("analyzer.onboarding.aiKeyPlaceholder"), text: $aiAPIKey)
+                .textFieldStyle(.roundedBorder)
+            caption(LS("analyzer.onboarding.aiKeyHelp"))
+            HStack(spacing: 10) {
+                Button(action: testWizardAI) {
+                    if aiTesting { ProgressView().controlSize(.small) } else { Text(LS("analyzer.onboarding.aiTestSave")) }
+                }
+                .buttonStyle(.bordered)
+                .disabled(aiTesting || trimmedKey.isEmpty)
+                if let res = aiTestResult {
+                    Text(res.text)
+                        .font(.caption)
+                        .foregroundStyle(res.ok ? .green : .orange)
+                        .lineLimit(3)
+                }
+            }
         }
+        .wizardBox()
+    }
+
+    private var trimmedKey: String { aiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func saveWizardAI(_ provider: LLMConfig.Provider, key: String = "") {
+        guard !model.isDemoMode else { return }
+        var cfg = LLMConfigStore.load()
+        cfg.provider = provider
+        cfg.model = provider.defaultModel
+        cfg.apiKey = key
         LLMConfigStore.save(cfg)
+    }
+
+    /// What Next means on each step: the proposal on screen is what gets used.
+    private func accept(_ step: Int) {
+        switch step {
+        case 0 where model.musicPath.isEmpty:
+            model.musicPath = chosenFolder
+        case 2 where aiChoice == .apple:
+            saveWizardAI(.appleIntelligence)
+        case 2 where aiChoice == .key && !trimmedKey.isEmpty:
+            saveWizardAI(aiProvider, key: trimmedKey)
+        default:
+            break
+        }
     }
 
     private func testWizardAI() {
         aiTesting = true
         aiTestResult = nil
-        saveWizardAI()
+        saveWizardAI(aiProvider, key: trimmedKey)
         let candidate = LLMConfigStore.load()
         Task {
             let err = await LLMClient.shared.test(config: candidate)
@@ -288,44 +287,33 @@ struct OnboardingWizardView: View {
         }
     }
 
-    @ViewBuilder
-    private var clapStatusBox: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private var soundModelBox: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(LS("analyzer.onboarding.soundTitle")).font(.subheadline.weight(.semibold))
             switch model.clapLoadState {
-            case .ready(let version, _):
-                Label(String(format: LS("analyzer.clap.ready"), version), systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+            case .ready:
+                Label(LS("analyzer.onboarding.soundReady"), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             case .loading:
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(LS("analyzer.clap.loading"))
-                }
+                HStack(spacing: 8) { ProgressView().controlSize(.small); caption(LS("analyzer.onboarding.soundBusy")) }
             case .downloading(let progress):
-                VStack(alignment: .leading, spacing: 6) {
+                caption(LS("analyzer.onboarding.soundBody"))
+                HStack(spacing: 10) {
                     ProgressView(value: progress)
-                    Text(String(format: LS("analyzer.clap.downloading"), Int((progress * 100).rounded())))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    Text("\(Int((progress * 100).rounded()))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Button(LS("analyzer.onboarding.soundCancel")) { model.cancelCLAPDownload() }
+                        .controlSize(.small)
                 }
             case .missing, .idle:
-                Label(LS("analyzer.clap.missing"), systemImage: "arrow.down.circle")
-                    .foregroundStyle(.orange)
-                Button(LS("analyzer.clap.downloadButton")) {
-                    model.downloadCLAPModel()
-                }
-                .buttonStyle(.borderedProminent)
+                caption(LS("analyzer.onboarding.soundBody"))
+                Button(LS("analyzer.onboarding.soundDownload")) { model.downloadCLAPModel() }
+                    .buttonStyle(.bordered)
             case .failed(let message):
-                Label(message, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                Button(LS("analyzer.clap.retry")) {
-                    model.downloadCLAPModel()
-                }
-                .buttonStyle(.bordered)
+                Label(message, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+                Button(LS("analyzer.clap.retry")) { model.downloadCLAPModel() }
+                    .buttonStyle(.bordered)
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .wizardBox()
     }
 
     private var footer: some View {
@@ -342,8 +330,10 @@ struct OnboardingWizardView: View {
             .foregroundStyle(.secondary)
 
             if step < totalSteps - 1 {
-                Button(LS("analyzer.onboarding.next")) { step += 1 }
+                Button(LS("analyzer.onboarding.next")) { accept(step); step += 1 }
                     .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(step == 0 && chosenFolder.isEmpty)
             } else {
                 Button(LS("analyzer.onboarding.start")) {
                     model.onboardingDismissed = true
@@ -353,9 +343,18 @@ struct OnboardingWizardView: View {
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
             }
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 14)
+    }
+}
+
+private extension View {
+    func wizardBox() -> some View {
+        padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }

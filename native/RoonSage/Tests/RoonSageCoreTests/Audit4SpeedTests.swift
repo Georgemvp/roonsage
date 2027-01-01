@@ -396,3 +396,22 @@ private final class Counter: @unchecked Sendable {
     func bump() { lock.lock(); n += 1; lock.unlock() }
     var value: Int { lock.lock(); defer { lock.unlock() }; return n }
 }
+
+/// A test run must stay away from the real library, and a backup must leave room on the disk.
+final class Audit4DataSafetyTests: XCTestCase {
+    func testTestsNeverUseTheRealDataFolders() {
+        let temp = FileManager.default.temporaryDirectory.path
+        XCTAssertTrue(PlatformPaths.dataRoot.path.hasPrefix(temp), PlatformPaths.dataRoot.path)
+        XCTAssertTrue(RunLogStore().directoryURL.path.hasPrefix(temp))
+    }
+
+    @MainActor func testLibraryOfATestIsTemporary() {
+        XCTAssertTrue(RoonClient.databaseURL.path.hasPrefix(FileManager.default.temporaryDirectory.path))
+    }
+
+    func testBackupNeedsRoomForTheCopyAndSomeMore() {
+        let gb: Int64 = 1 << 30
+        XCTAssertTrue(DatabaseManager.hasRoomForBackup(databaseBytes: gb, freeBytes: 2 * gb))
+        XCTAssertFalse(DatabaseManager.hasRoomForBackup(databaseBytes: gb, freeBytes: gb + gb / 4))
+    }
+}

@@ -224,8 +224,10 @@ function loadHome() {
 async function checkSoundModel() {
   const box = $('#z-clap');
   if (!box) return;
+  let manual = false;
   const ready = async () => {
     const h = await apiGet('/api/health').catch(() => null);
+    manual = h?.analyzer?.clap_downloadable === false;
     // Only a clear "not ready" counts; an unknown answer leaves the search alone.
     return !(h?.analyzer && h.analyzer.clap_ready === false);
   };
@@ -233,8 +235,8 @@ async function checkSoundModel() {
   const draw = (downloading) => {
     box.hidden = false;
     box.classList.add('card', 'z-clap');
-    box.innerHTML = `<b>${esc(t('search.clapTitle'))}</b><p class="muted">${esc(t(downloading ? 'search.clapBusy' : 'search.clapBody'))}</p>
-      ${downloading ? '' : `<div class="row"><button type="button" class="btn primary sm" data-clap-go>${esc(t('search.clapBtn'))}</button></div>`}`;
+    box.innerHTML = `<b>${esc(t('search.clapTitle'))}</b><p class="muted">${esc(t(downloading ? 'search.clapBusy' : manual ? 'an.clapManual' : 'search.clapBody'))}</p>
+      ${downloading || manual ? '' : `<div class="row"><button type="button" class="btn primary sm" data-clap-go>${esc(t('search.clapBtn'))}</button></div>`}`;
     $('[data-clap-go]', box)?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
       await apiPost('/api/analyzer/action', { action: 'download_clap' });
       draw(true);

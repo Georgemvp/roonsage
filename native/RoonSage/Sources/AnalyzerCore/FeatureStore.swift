@@ -218,7 +218,11 @@ public final class FeatureStore {
         let dir = PlatformPaths.isUsingExplicitDataDir
             ? PlatformPaths.dataRoot
             : PlatformPaths.dataRoot.appendingPathComponent("RoonSageAnalyzer", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if PlatformPaths.isUsingExplicitDataDir {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        } else {
+            PlatformPaths.makePrivate(dir)
+        }
         return dir.appendingPathComponent("analyzer.db").path
     }
 

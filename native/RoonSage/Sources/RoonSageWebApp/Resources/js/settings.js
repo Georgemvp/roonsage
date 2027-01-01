@@ -400,7 +400,8 @@ function form() {
     <h2>${esc(t('set.sectionMixes'))}</h2><div class="fields">
     <label class="field">${esc(t('set.libraryMode'))}<select name="library_mode">${opt('roon', t('set.modeRoon'), mode)}${opt('plex_roon', t('set.modePlexRoon'), mode)}</select></label>
     <label class="field">${esc(t('set.lbUser'))}<input name="listenbrainz_user" value="${esc(c.listenbrainz_user)}" autocapitalize="off" autocomplete="off"></label>
-    <label class="field wide">${esc(t('set.roonDir'))}<input name="roon_playlist_dir" value="${esc(c.roon_playlist_dir)}" placeholder="${esc(t('set.roonDirHint'))}" autocapitalize="off"></label></div>
+    <label class="field wide">${esc(t('set.roonDir'))}<input name="roon_playlist_dir" value="${esc(c.roon_playlist_dir)}" placeholder="${esc(t('set.roonDirHint'))}" autocapitalize="off">
+      ${c.roon_playlist_dir_is_default ? `<small class="muted">${esc(t('set.roonDirDefault', { dir: c.roon_playlist_dir_in_use }))}</small>` : c.roon_playlist_dir_in_use === '' ? `<small class="muted">${esc(t('set.roonDirNone'))}</small>` : ''}</label></div>
     <h2>${esc(t('set.holidayTitle'))}</h2><div class="fields">
     <label class="check wide"><input type="checkbox" name="holiday_filter_enabled" ${c.holiday_filter_enabled !== false ? 'checked' : ''}> ${esc(t('set.holidayOn'))}</label>
     <label class="field">${esc(t('set.holidayStart'))}<input name="holiday_start_mmdd" maxlength="5" placeholder="11-15" value="${esc(c.holiday_start_mmdd || '11-15')}"></label>

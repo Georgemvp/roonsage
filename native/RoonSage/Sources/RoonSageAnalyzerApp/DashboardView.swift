@@ -10,6 +10,8 @@ struct DashboardView: View {
     @Environment(AnalyzerUpdater.self) private var updater
     var navigateTo: (AnalyzerRootView.Section) -> Void = { _ in }
     @State private var confirmRestore = false
+    /// Why the web page cannot be reached; `listenProblem` is not observable, so this view looks every few seconds.
+    @State private var serverProblem: String?
 
     private let columns = [
         GridItem(.adaptive(minimum: 320), spacing: 16)
@@ -27,6 +29,15 @@ struct DashboardView: View {
                 if let failure = updater.installFailure {
                     warningBanner(icon: "arrow.down.circle.dotted", color: .orange,
                                   title: failure, message: LS("analyzer.update.installFailedHelp"))
+                }
+
+                if !model.isDemoMode, client.database == nil {
+                    warningBanner(icon: "externaldrive.badge.xmark", color: .red,
+                                  title: LS("analyzer.banner.libraryTitle"), message: LS("analyzer.banner.libraryBody"))
+                }
+                if let serverProblem {
+                    warningBanner(icon: "network.slash", color: .red,
+                                  title: LS("analyzer.banner.serverTitle"), message: serverProblem)
                 }
 
                 if let problem = model.databaseProblem {
@@ -95,6 +106,12 @@ struct DashboardView: View {
             .padding(24)
         }
         .navigationTitle(LS("analyzer.nav.overview"))
+        .task {
+            while !Task.isCancelled {
+                serverProblem = model.isDemoMode ? nil : LibraryShareServer.listenProblem
+                try? await Task.sleep(for: .seconds(4))
+            }
+        }
         .confirmationDialog(LS("analyzer.banner.restoreBackup"), isPresented: $confirmRestore) {
             Button(LS("analyzer.banner.restoreBackup"), role: .destructive) { model.restoreBackupAndRelaunch() }
         } message: {

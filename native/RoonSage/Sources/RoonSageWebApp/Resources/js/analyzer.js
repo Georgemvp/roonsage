@@ -364,9 +364,9 @@ function renderPipeline() {
       return `<p class="muted"><span class="spin"></span>${esc(t('an.clapLoading'))}</p>`;
     }
     return `
-      <p class="muted" style="font-size:13px">${esc(clap.error || t('an.clapMissingDesc'))}</p>
+      <p class="muted" style="font-size:13px">${esc(clap.error || t(clap.downloadable === false ? 'an.clapManual' : 'an.clapMissingDesc'))}</p>
       <div class="row">
-        <button type="button" class="btn primary sm" data-action="download_clap">${esc(t('an.clapDownload'))}</button>
+        ${clap.downloadable === false ? '' : `<button type="button" class="btn primary sm" data-action="download_clap">${esc(t('an.clapDownload'))}</button>`}
         <button type="button" class="btn sm" data-action="reload_clap">${esc(t('an.clapReload'))}</button>
       </div>`;
   })();

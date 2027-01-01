@@ -212,6 +212,7 @@ actor HeadlessAnalyzerService {
                     "total": st.total,
                     "embedded": st.embedded,
                     "clap_ready": clapBoxRef.get() != nil,
+                    "clap_downloadable": false,   // on Linux the model is exported once by hand, see docs/DOCKER.md
                     "tagged": st.tagged,
                     "loudness": st.loudness,
                 ]
@@ -413,7 +414,7 @@ actor HeadlessAnalyzerService {
         let s = snapshotBox.withLock { $0 }
         let clapInfo: [String: Any] = s.clapReady
             ? ["state": "ready", "ready": true, "version": s.clapVersion ?? "clap-onnx", "can_embed_text": s.clapCanEmbedText]
-            : ["state": "missing", "ready": false, "can_embed_text": false]
+            : ["state": "missing", "ready": false, "can_embed_text": false, "downloadable": false]
         let stages: [[String: Any]] = [
             ["id": "audio", "done": s.walkDone, "total": s.walkTotal, "active": s.isAnalyzing, "runnable": true, "disabled": s.musicPath.isEmpty, "rate": s.walkRate, "eta_seconds": s.walkEta, "failed": s.walkFailed],
             ["id": "embeddings", "done": s.clapV3, "total": s.total, "active": s.isAnalyzing && s.clapReady, "runnable": false, "disabled": !s.clapReady],

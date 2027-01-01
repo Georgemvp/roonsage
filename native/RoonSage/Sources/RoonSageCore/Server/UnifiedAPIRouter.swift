@@ -306,7 +306,7 @@ public final class UnifiedAPIRouter: Sendable {
             #else
             let archName = "other"
             #endif
-            return Self.jsonResponse([
+            var bundle: [String: Any] = [
                 "version": Self.appVersion,
                 "os": osName,
                 "arch": archName,
@@ -321,7 +321,9 @@ public final class UnifiedAPIRouter: Sendable {
                 "active_alerts": activeAlerts,
                 "top_errors": topErrors,
                 "issues_url": "https://github.com/Georgemvp/roonsage/issues/new?template=bug_report.yml",
-            ])
+            ]
+            bundle.merge(DiagnosticsExtras.fields()) { existing, _ in existing }
+            return Self.jsonResponse(bundle)
         }
         if path == "/api/config" {
             if method == "GET" {

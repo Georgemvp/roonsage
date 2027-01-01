@@ -279,10 +279,13 @@ final class UnifiedAPITests: XCTestCase {
         // Everything the page asks for is there, and the scripts import only what exists.
         let html = String(decoding: index.data, as: UTF8.self)
         var wanted = html.matches(of: #/(?:src|href)="(/[^"]+)"/#).map { String($0.1) }
-        let scripts = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("js").path)
+        let scripts = try FileManager.default.subpathsOfDirectory(atPath: root.appendingPathComponent("js").path)
+            .filter { $0.hasSuffix(".js") }
+        XCTAssertTrue(scripts.contains("lang/en.js") && scripts.contains("lang/nl.js"))
         for name in scripts {
             let code = try String(contentsOf: root.appendingPathComponent("js/\(name)"), encoding: .utf8)
-            wanted += code.matches(of: #/from '\./([^']+)'/#).map { "/js/" + String($0.1) }
+            let folder = "/js/" + name.split(separator: "/").dropLast().map { $0 + "/" }.joined()
+            wanted += code.matches(of: #/(?:from |import\()'\./([^']+)'/#).map { folder + String($0.1) }
         }
         XCTAssertGreaterThan(wanted.count, 15)
         for path in Set(wanted) { XCTAssertNotNil(StaticFileServer.serve(requestPath: path, rootURL: root), path) }

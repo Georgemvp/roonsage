@@ -626,6 +626,9 @@ struct AnalyzerSettingsView: View {
                 Text("English").tag("english")
             }
             TextField(LS("analyzer.unified.m3uDir"), text: $roonPlaylistDir)
+            if roonPlaylistDir.trimmingCharacters(in: .whitespaces).isEmpty, let folder = RoonM3U8Exporter.defaultDirectory {
+                Text(String(format: LS("analyzer.unified.m3uDefault"), folder)).font(.caption).foregroundStyle(.secondary)
+            }
             TextField(LS("analyzer.unified.lbUser"), text: $listenBrainzUser)
             Toggle(LS("analyzer.unified.weather"), isOn: $weatherEnabled)
             if weatherEnabled {

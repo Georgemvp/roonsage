@@ -39,5 +39,8 @@ These services do get requests, and therefore see your IP address:
 | LRCLIB | Artist, title, album and length | Lyrics of songs that have none in the file, in the background for the whole library |
 | Wikipedia, MusicBrainz, Deezer, TheAudioDB | Names of artists, albums and songs | Facts about what plays. Each has a switch under Settings → Enrichment |
 | Deezer, MusicBrainz, ListenBrainz | Names of artists that you play | Discover |
+| Cover Art Archive | The MusicBrainz number of an album | Covers in Discover |
+| song.link | The link you paste | Only when you ask RoonSage to look up a music link |
+| Pitchfork, NME, Stereogum, Resident Advisor | Nothing about you or your library | Music news, only after you turn it on in Settings |
 | Open-Meteo | Your coordinates | Only after you enter them for the weather |
 | Plex, Last.fm, ListenBrainz, Discogs, Genius, an AI provider | What that feature needs, such as listens or a playlist request | Only after you connect the account or enter a key |
