@@ -80,25 +80,14 @@ public final class UnifiedAPIRouter: Sendable {
         return obj
     }
 
-    /// Privacy-safe redactor for bug report bundles (strips home/volume paths, tokens, keys, and private IPs).
+    /// Privacy-safe redactor for bug report bundles (paths, e-mail, tokens, keys, private addresses, host names).
+    /// The one list of rules is `ShareRedactor`, shared with the analyzer's diagnostics.
     public static func redactForSharing(_ text: String) -> String {
-        var s = text
-        let patterns: [(String, String)] = [
-            (#"/Users/[^/\s:,\)\"]+"#, "/Users/<user>"),
-            (#"/Volumes/[^/\s:,\)\"]+"#, "/Volumes/<vol>"),
-            (#"(?i)(token|x-plex-token|api_key|apikey|key)=([^&\s]+)"#, "$1=<redacted>"),
-            (#"(?i)bearer\s+\S+"#, "Bearer <redacted>"),
-            (#"\bsk-[A-Za-z0-9_-]{8,}\b"#, "sk-<redacted>"),
-            (#"\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}\b"#, "<private-ip>"),
-        ]
-        for (pattern, template) in patterns {
-            if let regex = try? NSRegularExpression(pattern: pattern) {
-                let range = NSRange(s.startIndex..<s.endIndex, in: s)
-                s = regex.stringByReplacingMatches(in: s, range: range, withTemplate: template)
-            }
-        }
-        return s
+        ShareRedactor.redact(text)
     }
+
+    /// The most that `POST /api/diagnostics/redact` takes.
+    static let maxRedactBodyBytes = 64 * 1024
 
     public static let fallbackVersion = "3.23.0"
 
@@ -254,6 +243,16 @@ public final class UnifiedAPIRouter: Sendable {
             }
             return Self.jsonResponse(["version": Self.appVersion, "releases_url": releasesURL, "entries": []])
         }
+        // The web page redacts its own text (alerts, client errors) here before it is shown for copying.
+        if method == "POST", path == "/api/diagnostics/redact" {
+            guard body.count <= Self.maxRedactBodyBytes else {
+                return Self.errorResponse("413 Payload Too Large", "Text to redact is limited to 64 KB.")
+            }
+            guard let text = Self.parseJSONBody(body)["text"] as? String else {
+                return Self.errorResponse("400 Bad Request", "Send {\"text\": \"…\"}.")
+            }
+            return Self.jsonResponse(["text": Self.redactForSharing(text)])
+        }
         if method == "GET", path == "/api/diagnostics/bundle" {
             let numbers = await numbers()
             let llm = LLMConfigStore.load()
@@ -320,7 +319,7 @@ public final class UnifiedAPIRouter: Sendable {
                 "library_tracks": numbers.plexTracks,
                 "active_alerts": activeAlerts,
                 "top_errors": topErrors,
-                "issues_url": "https://github.com/Georgemvp/roonsage/issues/new?template=bug_report.md",
+                "issues_url": "https://github.com/Georgemvp/roonsage/issues/new?template=bug_report.yml",
             ])
         }
         if path == "/api/config" {

@@ -14,6 +14,16 @@ public enum KeychainStore {
     public static var serviceOverride: String?
     private static var service: String { serviceOverride ?? "com.roonsage.native" }
 
+    /// A token that the owner sets in `ROONSAGE_SHARE_TOKEN` must be at least this long. A short one ("change-me")
+    /// can be guessed over the network in hours; a generated token is 48 characters.
+    public static let minimumShareTokenLength = 16
+
+    /// The owner's `ROONSAGE_SHARE_TOKEN`, or nil when it is not set or too weak to use.
+    public static func usableShareToken(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
+        return raw.count >= minimumShareTokenLength ? raw : nil
+    }
+
     #if canImport(Security)
     /// Stores `value` under `key`. Returns false if the Keychain write failed
     /// (e.g. permission/disk error) so callers can surface lost-credential state
@@ -75,7 +85,10 @@ public enum KeychainStore {
         let env = ProcessInfo.processInfo.environment
         switch key {
         case "share_token":
-            return env["ROONSAGE_SHARE_TOKEN"].flatMap { $0.isEmpty ? nil : $0 }
+            let raw = env["ROONSAGE_SHARE_TOKEN"]
+            if let token = usableShareToken(raw) { return token }
+            if let raw, !raw.isEmpty { warnAboutWeakShareToken(length: raw.count) }
+            return nil
         case "plex_token":
             return env["ROONSAGE_PLEX_TOKEN"].flatMap { $0.isEmpty ? nil : $0 }
         case "llm_api_key":
@@ -83,6 +96,15 @@ public enum KeychainStore {
         default:
             return nil
         }
+    }
+
+    private static let weakTokenWarned = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+    /// Said once per start, never with the value itself.
+    private static func warnAboutWeakShareToken(length: Int) {
+        guard !weakTokenWarned.withLock({ let was = $0; $0 = true; return was }) else { return }
+        Log.warning("ROONSAGE_SHARE_TOKEN is refused: it has \(length) characters and at least \(minimumShareTokenLength) are needed. "
+                    + "A generated token is used instead. Make a good one with: openssl rand -hex 24", category: .network)
     }
 
     private static func loadStoreLocked() -> [String: String] {

@@ -207,7 +207,7 @@ final class AuditWave1Tests: XCTestCase {
         let bundle = await router.handle(method: "GET", path: "/api/diagnostics/bundle", target: "/api/diagnostics/bundle", body: Data())
         XCTAssertEqual(bundle?.0, "200 OK")
         let bundleJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: bundle!.1) as? [String: Any])
-        XCTAssertEqual(bundleJSON["issues_url"] as? String, "https://github.com/Georgemvp/roonsage/issues/new?template=bug_report.md")
+        XCTAssertEqual(bundleJSON["issues_url"] as? String, "https://github.com/Georgemvp/roonsage/issues/new?template=bug_report.yml")
 
         let roon = await router.handle(method: "GET", path: "/api/roon", target: "/api/roon", body: Data())
         XCTAssertEqual(roon?.0, "200 OK")

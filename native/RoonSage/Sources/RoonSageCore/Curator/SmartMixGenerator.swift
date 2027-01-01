@@ -170,6 +170,35 @@ public enum SmartMixGenerator {
         public let energyArc: String
         public let discoveryCorner: String?
         public let discoveryIDs: [String]?
+        /// False when the AI did not choose the tracks: the mix was made from the library by taste and sound.
+        public let ai: Bool
+        /// Why the AI was not used, in the language of the playlist; nil when it was.
+        public let note: String?
+    }
+
+    /// Why a mix was made without the AI.
+    enum WithoutAI: Sendable, Equatable {
+        case featureOff, noKey, overBudget, failed(String), unusable
+
+        func note(dutch: Bool) -> String {
+            switch self {
+            case .featureOff:
+                return dutch ? "Zonder AI gemaakt: AI staat uit voor mixes. De nummers zijn gekozen op smaak en klank uit je bibliotheek."
+                    : "Made without AI: AI is switched off for mixes. The tracks were chosen by taste and sound from your library."
+            case .noKey:
+                return dutch ? "Zonder AI gemaakt: er is geen AI ingesteld. De nummers zijn gekozen op smaak en klank uit je bibliotheek."
+                    : "Made without AI: no AI is set up. The tracks were chosen by taste and sound from your library."
+            case .overBudget:
+                return dutch ? "Zonder AI gemaakt: het AI-budget van deze maand is op. De nummers zijn gekozen op smaak en klank uit je bibliotheek."
+                    : "Made without AI: this month's AI budget is used up. The tracks were chosen by taste and sound from your library."
+            case .failed(let why):
+                return dutch ? "Zonder AI gemaakt: de AI gaf geen antwoord (\(why)). De nummers zijn gekozen op smaak en klank uit je bibliotheek."
+                    : "Made without AI: the AI did not answer (\(why)). The tracks were chosen by taste and sound from your library."
+            case .unusable:
+                return dutch ? "Zonder AI gemaakt: het antwoord van de AI was niet bruikbaar. De nummers zijn gekozen op smaak en klank uit je bibliotheek."
+                    : "Made without AI: the answer of the AI could not be used. The tracks were chosen by taste and sound from your library."
+            }
+        }
     }
 
     /// The stored value is "dutch" or "Dutch", depending on whether the setting was ever saved.
@@ -198,6 +227,7 @@ public enum SmartMixGenerator {
         llmConfig: LLMConfig = LLMConfigStore.load(),
         textEmbed: (@Sendable (String) -> [Float]?)? = nil,
         askAI: AskAI? = nil,
+        monthlyLimit: Double = LLMBudget.monthlyLimit,
         emit: @escaping @Sendable (String, [String: Any]) -> Void = { _, _ in }
     ) async throws -> MixOutput {
         let runID = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)).lowercased()
@@ -205,23 +235,27 @@ public enum SmartMixGenerator {
         let trace = MixTrace(started: started)
         do {
             let purpose: LLMUsage.Purpose = request.scheduleID == nil ? .mix : .scheduled
-            guard askAI != nil || LLMConfigStore.isEnabled(for: purpose) else {
-                throw LLMError.featureDisabled("mix")
-            }
             let effectiveConfig = LLMConfigStore.resolve(for: purpose, base: llmConfig) ?? llmConfig
-            guard askAI != nil || effectiveConfig.isConfigured else {
-                throw MixError.aiNotConfigured
+            // Without the AI (no key, switched off, budget used up) the mix still comes, from the library.
+            var withoutAI: WithoutAI?
+            if askAI == nil, !LLMConfigStore.isEnabled(for: purpose) {
+                withoutAI = .featureOff
+            } else if askAI == nil, !effectiveConfig.isConfigured {
+                withoutAI = .noKey
+            } else if LLMBudget.isExhausted(limit: monthlyLimit, runLog: runLog, now: started) {
+                withoutAI = .overBudget
             }
+            let ask: AskAI? = withoutAI != nil ? nil : (askAI ?? { system, user, maxTokens in
+                try await LLMClient.shared.completeWithUsage(
+                    system: system, user: user, config: effectiveConfig, jsonMode: true,
+                    temperature: 0.4, maxTokens: maxTokens, timeout: 300,
+                    purpose: purpose
+                )
+            })
             return try await build(
                 request: request, database: database, tasteModel: tasteModel, discoveryEngine: discoveryEngine,
                 runLog: runLog, llmConfig: effectiveConfig, textEmbed: textEmbed,
-                askAI: askAI ?? { system, user, maxTokens in
-                    try await LLMClient.shared.completeWithUsage(
-                        system: system, user: user, config: effectiveConfig, jsonMode: true,
-                        temperature: 0.4, maxTokens: maxTokens, timeout: 300,
-                        purpose: purpose
-                    )
-                },
+                askAI: ask, withoutAI: withoutAI,
                 runID: runID, started: started, trace: trace, emit: emit
             )
         } catch {
@@ -269,7 +303,7 @@ public enum SmartMixGenerator {
     private static func build(
         request: GenerateRequest, database: DatabaseManager, tasteModel: TasteModelV2,
         discoveryEngine: DiscoveryCornerEngine, runLog: RunLogStore, llmConfig: LLMConfig,
-        textEmbed: (@Sendable (String) -> [Float]?)?, askAI: AskAI,
+        textEmbed: (@Sendable (String) -> [Float]?)?, askAI: AskAI?, withoutAI: WithoutAI?,
         runID: String, started: Date, trace: MixTrace,
         emit: @escaping @Sendable (String, [String: Any]) -> Void
     ) async throws -> MixOutput {
@@ -307,25 +341,12 @@ public enum SmartMixGenerator {
 
         let keepSet = Set((request.keepKeys ?? []).map(canonical))
         let seedID = request.seedTrackID.map(canonical)
-        var library = playable
-        if request.excludeLive ?? true {
-            library = library.filter { !$0.isLive || keepSet.contains($0.id) || $0.id == seedID }
-        }
-        if !MixSelection.asksForOuttakes(request.prompt ?? "") {
-            library = library.filter { keepSet.contains($0.id) || $0.id == seedID || !TrackIdentity.looksLikeOuttake(title: $0.title) }
-        }
-        if !MixSelection.asksForRemixes(prompt) {
-            library = library.filter { keepSet.contains($0.id) || $0.id == seedID || !TrackIdentity.looksLikeRemix(title: $0.title) }
-        }
         let banned = Set((await bannedRawTask).map(canonical))
         let avoid = Set((request.leaveOutKeys ?? []).map(canonical)).union(banned).subtracting(keepSet)
         let genresByID = await genresByIDTask
-        if HolidayFilter.isEnabled, !HolidayFilter.isInSeason(date: started), !HolidayFilter.promptAsksForHoliday(prompt) {
-            library = library.filter { t in
-                keepSet.contains(t.id) || t.id == seedID
-                    || !HolidayFilter.looksLikeHoliday(title: t.title, album: t.album, genres: Array(genresByID[t.id] ?? []))
-            }
-        }
+        // The same filters as the "N tracks match" counter on the filter page (see MixPool).
+        let library = MixPool.eligible(
+            rows: playable, request: request, keepSet: keepSet, seedID: seedID, genres: genresByID, now: started)
         let moodsByID = await moodsByIDTask
         var lbBonuses: [String: Double] = [:]
         for (id, bonus) in await lbBonusesRawTask {
@@ -374,7 +395,7 @@ public enum SmartMixGenerator {
         var brief = MixBrief()
         let know = await knowTask
         let themeNames = know.themeNames
-        if request.discovery != true, !context.isEmpty {
+        if let askAI, request.discovery != true, !context.isEmpty {
             emit("progress", ["step": "fetching", "message": isDutch ? "Je wens begrijpen..." : "Understanding your request..."])
             let plexMoodNames = await database.allMoodNames().map(\.mood)
             let moodNames = plexMoodNames.isEmpty ? Self.clapMoodNames : plexMoodNames
@@ -392,59 +413,27 @@ public enum SmartMixGenerator {
                               "artists_named": brief.artists.count, "genres": brief.genres, "themes": brief.themes])
 
         // 3. Discovery corner, or everything that fits the chosen filters
-        let keepSongs = Set(library.lazy.filter { keepSet.contains($0.id) || $0.id == seedID }.map {
-            VarietyEngine.songKey(artist: $0.artist, title: $0.title)
-        })
-        let avoidSongs = Set(library.lazy.filter { avoid.contains($0.id) }.map {
-            VarietyEngine.songKey(artist: $0.artist, title: $0.title)
-        }).subtracting(keepSongs)
-        var pool = library.filter {
-            keepSet.contains($0.id) || $0.id == seedID
-                || (!avoid.contains($0.id) && !avoidSongs.contains(VarietyEngine.songKey(artist: $0.artist, title: $0.title)))
-        }
+        var pool = MixPool.withoutAvoided(library, avoid: avoid, keepSet: keepSet, seedID: seedID)
         let namedArtists = Set((request.artists ?? []).map { TrackIdentity.normalisedPrimaryArtist($0) })
         let artistsAreFilter = !namedArtists.isEmpty
         let wantedGenres = Set((request.genres ?? []).map { $0.lowercased() })
-        func hasGenre(_ t: UnifiedTrackMeta, _ wanted: Set<String>) -> Bool {
-            genresByID[t.id]?.contains { wanted.contains($0.lowercased()) } ?? false
-        }
+        func hasGenre(_ t: UnifiedTrackMeta, _ wanted: Set<String>) -> Bool { MixPool.hasGenre(t, wanted, genresByID) }
         var genresAreFilter = false
         var discoveryCornerLabel: String?
         var discoveryRememberedIDs: [String]?
+        // The listen history is read once for the whole mix: the discovery corner, recent plays, daypart and the profile share it.
+        let listens = await listensTask
         if request.discovery == true {
-            guard let corner = await discoveryEngine.pickCorner(database: database, pool: pool) else {
+            guard let corner = await discoveryEngine.pickCorner(database: database, pool: pool, listens: listens) else {
                 throw MixError.noDiscoveryCorner
             }
             pool = corner.unplayedTracks
             discoveryCornerLabel = corner.label
             discoveryRememberedIDs = corner.rememberedIDs
         } else {
-            if let decs = request.decades, !decs.isEmpty {
-                let allowed = Set(decs)
-                pool = pool.filter { t in
-                    guard let y = t.year else { return request.includeUntagged ?? false }
-                    return allowed.contains((y / 10) * 10)
-                }
-            }
-            if artistsAreFilter {
-                pool = pool.filter { namedArtists.contains(TrackIdentity.normalisedPrimaryArtist($0.artist)) }
-            }
-            if !wantedGenres.isEmpty {
-                // Tags are patchy: genres guessed from a sentence only narrow the pool when many tracks carry them.
-                let tagged = pool.filter { hasGenre($0, wantedGenres) }
-                if tagged.count >= (request.genreHint == true ? 500 : wantCount) {
-                    pool = tagged
-                    genresAreFilter = true
-                }
-            }
-            if let excl = request.excludeArtists, !excl.isEmpty {
-                let exSet = Set(excl.map { TrackIdentity.normalisedPrimaryArtist($0) })
-                pool = pool.filter { !exSet.contains(TrackIdentity.normalisedPrimaryArtist($0.artist)) }
-            }
-            if VarietyEngine.wantsNoVocals(prompt) {
-                let inst = pool.filter { VarietyEngine.isInstrumental($0) }
-                if inst.count >= wantCount { pool = inst }
-            }
+            let narrowed = MixPool.narrowed(pool, request: request, wantCount: wantCount, genres: genresByID)
+            pool = narrowed.pool
+            genresAreFilter = narrowed.genresApplied
         }
 
         let albumByID = know.albums(of: pool)
@@ -459,11 +448,12 @@ public enum SmartMixGenerator {
         }
 
         // 4. Score: fit with the request first, then taste, recommendations and variety
-        let listens = await listensTask
         let hist = ListenerBalance.historySummary(listens: listens, now: started.timeIntervalSince1970)
         let (tasteRanks, _) = await tasteModel.ranks(database: database)
         let activeHour = resolvedMoment.daypart.flatMap { Dayparts.definitions[$0]?.startHour }
-        let daypartScores = await tasteModel.daypartBonuses(database: database, hour: activeHour)
+        let daypartScores = TasteModelV2.daypartLift(
+            listens: listens, hour: activeHour ?? Calendar.current.component(.hour, from: started),
+            now: started.timeIntervalSince1970, canonical: canonical)
         let recentRefs = runLog.recentTracks(hours: isScheduled ? VarietyEngine.memoryDays * 24 : VarietyEngine.freshHours)
         let skipSongs = VarietyEngine.songsToSkip(
             pool: pool, recent: recentRefs, scheduleID: request.scheduleID,
@@ -604,14 +594,17 @@ public enum SmartMixGenerator {
         }
 
         let groupByID = Dictionary((candidates + pinnedTracks).map { ($0.id, group($0)) }, uniquingKeysWith: { a, _ in a })
-        let profile = await ListenerBalance.buildProfile(database: database, now: started.timeIntervalSince1970)
+        let profile = await ListenerBalance.buildProfile(
+            database: database, now: started.timeIntervalSince1970, listens: listens, rows: allRows, genres: genresByID)
         trace.stage("pool", ["pool": pool.count, "candidates": candidates.count, "dropped_versions": droppedVersions,
                              "groups": Dictionary(grouping: groupByID.values, by: { $0 }).mapValues(\.count),
                              "sound_matched": candidates.filter { sound[$0.id] != nil }.count,
                              "discovery_corner": discoveryCornerLabel ?? ""])
 
         // 5. The AI chooses
-        emit("progress", ["step": "ai_working", "message": isDutch ? "Nummers kiezen met AI..." : "Selecting tracks with AI..."])
+        emit("progress", ["step": "ai_working", "message": isDutch
+            ? (askAI == nil ? "Nummers kiezen op smaak en klank..." : "Nummers kiezen met AI...")
+            : (askAI == nil ? "Choosing tracks by taste and sound..." : "Selecting tracks with AI...")])
         var quota: [String: Int]?
         if request.discovery != true, !artistsAreFilter, isScheduled || request.adventurousness != nil {
             var shares = ListenerBalance.sampleShares(
@@ -666,29 +659,49 @@ public enum SmartMixGenerator {
 
         var best = MixSelection.Outcome()
         var received = 0
-        for attempt in 1...2 {
-            let reply: LLMClient.CompletionWithUsage
-            do {
-                reply = try await askAI(system, user, room)
-            } catch {
-                throw MixError.aiFailed(error.localizedDescription)
+        var failure: String?
+        if let askAI {
+            for attempt in 1...2 {
+                let reply: LLMClient.CompletionWithUsage
+                do {
+                    reply = try await askAI(system, user, room)
+                } catch {
+                    failure = error.localizedDescription
+                    break
+                }
+                trace.spent(reply, config: llmConfig)
+                let picks = MixSelection.parsePicks(reply.text)
+                received = max(received, picks.count)
+                let outcome = MixSelection.choose(
+                    picks: picks, candidates: candidates, count: wantCount, keep: pinnedTracks,
+                    tasteRanks: tasteRanks, groups: groupByID, quota: quota,
+                    namedArtists: namedInPrompt, onePerArtist: !artistsAreFilter
+                )
+                if outcome.tracks.count > best.tracks.count || attempt == 1 { best = outcome }
+                // Enough to call it the AI's mix; a handful of gaps is filled below and counted.
+                if best.tracks.count * 5 >= wantCount * 3 { break }
+                trace.stage("retry", ["picks": picks.count, "matched": outcome.matched])
             }
-            trace.spent(reply, config: llmConfig)
-            let picks = MixSelection.parsePicks(reply.text)
-            received = max(received, picks.count)
-            let outcome = MixSelection.choose(
-                picks: picks, candidates: candidates, count: wantCount, keep: pinnedTracks,
+        }
+        var missingAI = withoutAI
+        if askAI != nil, best.tracks.count * 2 < min(wantCount, candidates.count) {
+            missingAI = failure.map { .failed($0) } ?? .unusable
+        }
+        if let missingAI {
+            // No AI, or nothing usable from it: the library's own ranking (taste, sound, mood, variety) chooses.
+            let ranked = candidates.sorted { order($0.id) > order($1.id) }
+            let reason = isDutch ? "Gekozen op smaak en klank." : "Selected by taste and sound."
+            best = MixSelection.choose(
+                picks: ranked.indices.map { MixSelection.Pick(number: $0 + 1, reason: reason) },
+                candidates: ranked, count: wantCount, keep: pinnedTracks,
                 tasteRanks: tasteRanks, groups: groupByID, quota: quota,
                 namedArtists: namedInPrompt, onePerArtist: !artistsAreFilter
             )
-            if outcome.tracks.count > best.tracks.count || attempt == 1 { best = outcome }
-            // Enough to call it the AI's mix; a handful of gaps is filled below and counted.
-            if best.tracks.count * 5 >= wantCount * 3 { break }
-            trace.stage("retry", ["picks": picks.count, "matched": outcome.matched])
+            guard !best.tracks.isEmpty else { throw MixError.emptyPool }
+            trace.stage("without_ai", ["why": "\(missingAI)", "tracks": best.tracks.count])
         }
-        guard best.tracks.count * 2 >= min(wantCount, candidates.count) else {
-            throw MixError.noUsablePicks(received: received, matched: best.matched)
-        }
+        let aiUsed = missingAI == nil
+        let aiNote = missingAI?.note(dutch: isDutch)
 
         // 6. Fill gaps with what sounds most like the chosen tracks
         emit("progress", ["step": "matching", "message": isDutch ? "Nummers op volgorde zetten..." : "Ordering tracks..."])
@@ -743,20 +756,22 @@ public enum SmartMixGenerator {
         emit("progress", ["step": "narrative", "message": isDutch ? "Het verhaal schrijven..." : "Writing the story..."])
         var baseTitle = ""
         var narrative = ""
-        do {
-            let list = ordered.map { t in
-                "\(t.artist) - '\(t.title)'" + (know.fact(t, album: albumByID[t.id]).map { " (\($0))" } ?? "")
-            }.joined(separator: "\n")
-            let about = discoveryCornerLabel.map { "A discovery mix from a rarely visited corner: \($0)" } ?? ([dayHook.map { "The mix of the day: \($0.about)." }, context].compactMap { $0 }.joined(separator: "\n"))
-            let reply = try await askAI(narrativePrompt(dutch: isDutch), "Request: \(about)\n\nTracks, in order:\n\(list)", 1500)
-            trace.spent(reply, config: llmConfig)
-            let obj = MixSelection.jsonObject(in: reply.text)
-            baseTitle = (obj?["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            narrative = MixKnowledge.withoutInventedYears(
-                (obj?["narrative"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines), given: "\(about)\n\(list)")
-        } catch {
-            // The mix itself is fine; only its text is missing.
-            trace.stage("narrative", ["error": error.localizedDescription])
+        if let askAI, aiUsed {
+            do {
+                let list = ordered.map { t in
+                    "\(t.artist) - '\(t.title)'" + (know.fact(t, album: albumByID[t.id]).map { " (\($0))" } ?? "")
+                }.joined(separator: "\n")
+                let about = discoveryCornerLabel.map { "A discovery mix from a rarely visited corner: \($0)" } ?? ([dayHook.map { "The mix of the day: \($0.about)." }, context].compactMap { $0 }.joined(separator: "\n"))
+                let reply = try await askAI(narrativePrompt(dutch: isDutch), "Request: \(about)\n\nTracks, in order:\n\(list)", 1500)
+                trace.spent(reply, config: llmConfig)
+                let obj = MixSelection.jsonObject(in: reply.text)
+                baseTitle = (obj?["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                narrative = MixKnowledge.withoutInventedYears(
+                    (obj?["narrative"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines), given: "\(about)\n\(list)")
+            } catch {
+                // The mix itself is fine; only its text is missing.
+                trace.stage("narrative", ["error": error.localizedDescription])
+            }
         }
         if baseTitle.isEmpty {
             if let dc = discoveryCornerLabel {
@@ -771,9 +786,12 @@ public enum SmartMixGenerator {
 
         emit("narrative", [
             "playlist_title": baseTitle,
-            "narrative": narrative,
+            // Without the AI there is no story: the note says why, and the page shows it where the story would be.
+            "narrative": narrative.isEmpty ? (aiNote ?? "") : narrative,
             "track_reasons": reasons,
             "user_request": prompt,
+            "ai": aiUsed,
+            "note": aiNote as Any? ?? NSNull(),
         ])
 
         let dtos = ordered.map { t in
@@ -810,7 +828,12 @@ public enum SmartMixGenerator {
             let rid = UUID().uuidString
             resultID = rid
             let snapData = (try? JSONEncoder().encode(dtos)) ?? Data("[]".utf8)
-            let reqData = try? JSONEncoder().encode(request)
+            var reqData = try? JSONEncoder().encode(request)
+            // A saved library mix must still say that it is one when it is opened again.
+            if let aiNote, let data = reqData, var stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                stored["without_ai"] = aiNote
+                reqData = try? JSONSerialization.data(withJSONObject: stored)
+            }
             let record = MixResultRecord(
                 id: rid,
                 resultType: request.seedTrackID != nil ? "seed_playlist" : "prompt_playlist",
@@ -853,6 +876,8 @@ public enum SmartMixGenerator {
             "outcome": "ok",
             "test": isTest,
             "title": baseTitle,
+            "ai": aiUsed,
+            "ai_note": aiNote as Any? ?? NSNull(),
             "duration_s": rounded(Date().timeIntervalSince(started)),
             "cost": trace.cost,
             "tokens": trace.tokens,
@@ -871,6 +896,8 @@ public enum SmartMixGenerator {
             "narrative": narrative,
             "moment_label": momentLabel as Any? ?? NSNull(),
             "track_reasons": reasons,
+            "ai": aiUsed,
+            "note": aiNote as Any? ?? NSNull(),
         ])
         await PlaybackEventHub.shared.publish(event: "mix", payload: [
             "kind": isScheduled ? "schedule" : "mix",
@@ -884,7 +911,8 @@ public enum SmartMixGenerator {
             momentLabel: momentLabel, tracks: dtos, trackReasons: reasons,
             tokenCount: trace.tokens, estimatedCost: trace.cost,
             shape: useWave ? "wave" : "smooth", energyArc: arc,
-            discoveryCorner: discoveryCornerLabel, discoveryIDs: discoveryRememberedIDs
+            discoveryCorner: discoveryCornerLabel, discoveryIDs: discoveryRememberedIDs,
+            ai: aiUsed, note: aiNote
         )
     }
 

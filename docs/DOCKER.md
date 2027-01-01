@@ -26,9 +26,13 @@ docker compose up -d
 
 This builds the image from source. To use the published image instead, replace `build: .` in `docker-compose.yml` with `image: ghcr.io/georgemvp/roonsage:latest`.
 
-3. Open the WebApp at `http://<host-ip>:5767`, configure your AI provider in **Settings**, and authorize **RoonSage** in **Roon → Settings → Extensions**.
+3. Look at the log: `docker compose logs roonsage`. On the first start, when no device is paired yet and you did not set a token of your own, the log shows a block with a link such as `http://192.168.1.4:5767/#pair=...`. Open that link in your browser. It pairs that browser (it can be used once and works for 15 minutes; a fresh link is shown when it has expired) and you finish the setup there: configure your AI provider in **Settings** and authorize **RoonSage** in **Roon → Settings → Extensions**. The link never contains the master token.
 
-The server itself (`localhost`) always has access. Any other device needs an access code the first time: set `ROONSAGE_SHARE_TOKEN` to a code of your own and enter it on the page. After that you can approve new devices under **Analyzer → Devices**.
+Without a token or a pairing, even the container itself gets no access to settings: a request from `localhost` is only let in for plain reading (and, when you trust your home network, for the dashboard calls under `/api/`). Changing settings and managing devices always need a token or a paired browser.
+
+To use a token of your own instead, set `ROONSAGE_SHARE_TOKEN` to at least 16 characters, for example the output of `openssl rand -hex 24`. A shorter value is refused (the log says so) and a generated token is used instead. After the first device is paired you can approve new devices under **Analyzer → Devices**.
+
+Behind a reverse proxy (nginx, Caddy, Traefik, Cloudflare Tunnel): set `ROONSAGE_BEHIND_PROXY=1`, so that a request from the proxy is never taken for a caller on the same machine. Every request through the proxy then needs a token (the page and `/health` stay open). If the proxy forwards the address of the client and you want home-network devices to pass without a token, also list the proxy in `ROONSAGE_TRUSTED_PROXIES`.
 
 Roon has to see the playlist folder and the music in the same position to each other as the container does (`/playlists` next to `/music`), because the `.m3u8` files use relative paths.
 
@@ -45,7 +49,9 @@ Roon has to see the playlist folder and the music in the same position to each o
 | `ROONSAGE_ROON_HOST` | *(auto)* | Optional explicit Roon Core IP (required in bridge networking) |
 | `ROONSAGE_ROON_PORT` | `9330` | Roon Core HTTP/WebSocket port |
 | `ROONSAGE_TRUST_HOME_NETWORK` | `false` | Set `"true"` to allow trusted private LAN / tailnet clients without pairing tokens |
-| `ROONSAGE_SHARE_TOKEN` | *(auto)* | Optional fixed access token |
+| `ROONSAGE_SHARE_TOKEN` | *(generated)* | Optional fixed access token, at least 16 characters (`openssl rand -hex 24`). A shorter one is refused and a generated one is used |
+| `ROONSAGE_BEHIND_PROXY` | *(off)* | Set `1` when a reverse proxy runs on the same machine: a request from `localhost` is then never trusted on its own |
+| `ROONSAGE_TRUSTED_PROXIES` | *(none)* | Comma-separated proxy addresses that may report the client address in `X-Forwarded-For` (the rightmost address that is not a listed proxy is used) |
 | `ROONSAGE_LLM_API_KEY` | *(none)* | Optional AI provider API key |
 | `ROONSAGE_PLEX_TOKEN` | *(none)* | Optional Plex token (when using `plex_roon`) |
 | `TZ` | `UTC` | Time zone of the container, for example `Europe/Amsterdam`. Schedules have their own zone; the hours and days in your listening numbers and Your Year follow this one |

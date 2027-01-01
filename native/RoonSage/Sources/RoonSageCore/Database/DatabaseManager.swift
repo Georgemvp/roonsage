@@ -7,6 +7,9 @@ public final class DatabaseManager: Sendable {
 
     public let pool: DatabasePool
 
+    /// The one shared copy of the sound matrix (see `embeddingsMatrix`).
+    let embeddingCache = EmbeddingMatrixCache()
+
     /// Shared ISO8601 formatter — constructing one per call is expensive and
     /// `logListen` fires on every track change. Thread-safe for formatting.
     static let isoFormatter = ISO8601DateFormatter()

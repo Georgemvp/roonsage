@@ -35,16 +35,25 @@ public actor DiscoveryCornerEngine {
         pool: [UnifiedTrackMeta],
         clusterCount requestedK: Int = DiscoveryCornerEngine.clusterCount,
         minTracksOverride: Int? = nil,
-        now: Double = Date().timeIntervalSince1970
+        now: Double = Date().timeIntervalSince1970,
+        listens knownListens: [CombinedListen]? = nil
     ) async -> CornerChoice? {
         guard let embSig = await database.embeddingsSignature() else { return nil }
         let k = min(requestedK, max(2, embSig.count / 4))
-        let sig = "\(embSig.count)|\(embSig.dim)|\(k)"
+        // Replaced vectors of the same size must make new clusters, so the whole signature is in the key.
+        let sig = "\(embSig.fullSignature)|\(k)"
 
         let assignments: [String: Int]
         let centroids: [Int: [Float]]
         let dim = embSig.dim
-        let listens = await database.combinedListenHistory(since: now - Self.playedDays * 86_400, until: now)
+        // A mix that already holds the history passes it in; otherwise the last year is read here.
+        let since = now - Self.playedDays * 86_400
+        let listens: [CombinedListen]
+        if let knownListens {
+            listens = knownListens.filter { $0.timestamp >= since && $0.timestamp <= now }
+        } else {
+            listens = await database.combinedListenHistory(since: since, until: now)
+        }
         var playCounts: [String: Int] = [:]
         var tasteSum = [Float](repeating: 0, count: dim)
 

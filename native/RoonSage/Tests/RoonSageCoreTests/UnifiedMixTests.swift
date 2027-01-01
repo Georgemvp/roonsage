@@ -215,38 +215,40 @@ final class UnifiedMixTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(line).contains("about vrijheid"))
     }
 
-    func testAIFailureIsAnErrorAndIsLogged() async throws {
+    func testAIFailureGivesALibraryMixThatSaysSoAndIsLogged() async throws {
         try await seed()
         struct Down: LocalizedError { var errorDescription: String? { "Mistral antwoordt niet." } }
-        do {
-            _ = try await generate(request(), ask: { system, _, _ in
-                if system.contains("search terms") { return Self.reply("{}") }
-                throw Down()
-            })
-            XCTFail("a mix without the AI must not look like one")
-        } catch let error as MixError {
-            XCTAssertEqual(error, .aiFailed("Mistral antwoordt niet."))
-        }
+        let out = try await generate(request(), ask: { system, _, _ in
+            if system.contains("search terms") { return Self.reply("{}") }
+            throw Down()
+        })
+        XCTAssertEqual(out.tracks.count, 10)
+        XCTAssertFalse(out.ai, "a mix without the AI must not look like one")
+        XCTAssertTrue(try XCTUnwrap(out.note).contains("Mistral antwoordt niet."))
         let line = try XCTUnwrap(log.read(kind: "runs", limit: 1).first)
-        XCTAssertEqual(line["outcome"] as? String, "error")
+        XCTAssertEqual(line["outcome"] as? String, "ok")
+        XCTAssertEqual(line["ai"] as? Bool, false)
+        XCTAssertEqual(line["ai_note"] as? String, out.note)
     }
 
-    func testTooFewPicksIsAnError() async throws {
+    func testTooFewPicksGivesALibraryMixThatSaysSo() async throws {
         try await seed()
-        do {
-            _ = try await generate(request(), ask: ai(picks: 2))
-            XCTFail("expected an error")
-        } catch let error as MixError {
-            XCTAssertEqual(error, .noUsablePicks(received: 2, matched: 2))
-        }
+        let out = try await generate(request(), ask: ai(picks: 2))
+        XCTAssertEqual(out.tracks.count, 10)
+        XCTAssertFalse(out.ai)
+        XCTAssertEqual(out.note, SmartMixGenerator.WithoutAI.unusable.note(dutch: false))
     }
 
-    func testNoAIConfiguredIsAnError() async throws {
+    func testNoAIConfiguredGivesALibraryMixThatSaysSo() async throws {
         try await seed()
-        do {
-            _ = try await generate(request(), ask: nil, config: LLMConfig(provider: .mistral, baseURL: "", model: "", apiKey: ""))
-            XCTFail("expected an error")
-        } catch let error as MixError { XCTAssertEqual(error, .aiNotConfigured) }
+        let out = try await generate(request(), ask: nil, config: LLMConfig(provider: .mistral, baseURL: "", model: "", apiKey: ""))
+        XCTAssertEqual(out.tracks.count, 10)
+        XCTAssertFalse(out.ai)
+        XCTAssertEqual(out.note, SmartMixGenerator.WithoutAI.noKey.note(dutch: false))
+        let id = try XCTUnwrap(out.resultID)
+        let found = await db.getMixResult(id: id)
+        let saved = try XCTUnwrap(found)
+        XCTAssertTrue(try XCTUnwrap(saved.requestJSON).contains("without_ai"), "the saved mix still says so")
     }
 
     func testAFewMissingTracksAreFilledAndCounted() async throws {

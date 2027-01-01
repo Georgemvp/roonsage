@@ -614,26 +614,23 @@ extension DatabaseManager {
                     ORDER BY artist, year, album LIMIT ? OFFSET ?
                 """
                 args = StatementArguments([limit, offset] as [DatabaseValueConvertible])
-            } else if let match = Self.ftsQuery(query) {
-                sql = """
-                    SELECT t.album_key, t.album, t.artist, t.year, COUNT(*) as track_count, MAX(t.image_key) as image_key
-                    FROM tracks t
-                    JOIN tracks_fts ON tracks_fts.rowid = t.rowid
-                    WHERE tracks_fts MATCH ?
-                    GROUP BY t.album_key
-                    ORDER BY MIN(rank), t.artist, t.year, t.album LIMIT ? OFFSET ?
-                """
-                args = StatementArguments([match, limit, offset] as [DatabaseValueConvertible])
             } else {
-                let pattern = "%\(query)%"
+                // The words at the start of a name come from the full-text index, a piece from the middle of a name
+                // from LIKE. Either way the counts are over every track of the album, not only the tracks that matched.
+                let like = Self.likePattern(query)
+                let match = Self.ftsQuery(query, columns: "album artist")
                 sql = """
                     SELECT album_key, album, artist, year, COUNT(*) as track_count, MAX(image_key) as image_key
                     FROM tracks
-                    WHERE LOWER(album) LIKE LOWER(?) OR LOWER(artist) LIKE LOWER(?)
+                    WHERE album_key IN (
+                        SELECT album_key FROM tracks
+                        WHERE LOWER(album) LIKE LOWER(?) ESCAPE '\\' OR LOWER(artist) LIKE LOWER(?) ESCAPE '\\'
+                           \(match == nil ? "" : "OR rowid IN (SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH ?)")
+                    )
                     GROUP BY album_key
                     ORDER BY artist, year, album LIMIT ? OFFSET ?
                 """
-                args = StatementArguments([pattern, pattern, limit, offset] as [DatabaseValueConvertible])
+                args = StatementArguments(([like, like] + (match.map { [$0] } ?? []) + [limit, offset]) as [DatabaseValueConvertible])
             }
             let rows = try Row.fetchAll(db, sql: sql, arguments: args)
             return rows.map {
@@ -707,22 +704,17 @@ extension DatabaseManager {
             if query.isEmpty {
                 sql = base + " GROUP BY artist ORDER BY artist LIMIT ? OFFSET ?"
                 args = StatementArguments([limit, offset] as [DatabaseValueConvertible])
-            } else if let match = Self.ftsQuery(query) {
-                sql = """
-                    SELECT t.artist,
-                           COUNT(*) AS track_count,
-                           COUNT(DISTINCT t.album_key) AS album_count,
-                           MAX(t.image_key) AS image_key
-                    FROM tracks t
-                    JOIN tracks_fts ON tracks_fts.rowid = t.rowid
-                    WHERE t.artist IS NOT NULL AND t.artist != '' AND tracks_fts MATCH ?
-                    GROUP BY t.artist ORDER BY MIN(rank), t.artist LIMIT ? OFFSET ?
-                """
-                args = StatementArguments([match, limit, offset] as [DatabaseValueConvertible])
             } else {
-                let pattern = "%\(query)%"
-                sql = base + " AND LOWER(artist) LIKE LOWER(?) GROUP BY artist ORDER BY artist LIMIT ? OFFSET ?"
-                args = StatementArguments([pattern, limit, offset] as [DatabaseValueConvertible])
+                // A word at the start of the name from the full-text index, a piece from the middle from LIKE. Only the
+                // artist counts: a song title that happens to hold the word must not bring its artist in.
+                let like = Self.likePattern(query)
+                let match = Self.ftsQuery(query, columns: "artist")
+                sql = base + """
+                     AND (LOWER(artist) LIKE LOWER(?) ESCAPE '\\'
+                          \(match == nil ? "" : "OR rowid IN (SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH ?)"))
+                    GROUP BY artist ORDER BY artist LIMIT ? OFFSET ?
+                    """
+                args = StatementArguments(([like] + (match.map { [$0] } ?? []) + [limit, offset]) as [DatabaseValueConvertible])
             }
             let rows = try Row.fetchAll(db, sql: sql, arguments: args)
             return rows.map {

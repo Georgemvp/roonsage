@@ -285,11 +285,13 @@ final class UnifiedAPITests: XCTestCase {
             header: "POST /api/feedback HTTP/1.1\r\nHost: 127.0.0.1:5765\r\n",
             loopback: true, peerIP: "127.0.0.1"
         ))
-        XCTAssertNil(LibraryShareServer.authorize(
+        // A *.ts.net Host from loopback without the Tailscale Serve headers may be Funnel or any proxy: it needs a token
+        // (it used to be let in; Audit4SecurityTests covers the Serve case with its headers).
+        XCTAssertEqual(LibraryShareServer.authorize(
             method: "POST", path: "/api/feedback",
             header: "POST /api/feedback HTTP/1.1\r\nHost: mac-mini.example.ts.net:5765\r\n",
             loopback: true, peerIP: "127.0.0.1"
-        ))
+        )?.0, "401 Unauthorized")
         XCTAssertEqual(LibraryShareServer.authorize(
             method: "POST", path: "/api/feedback",
             header: "POST /api/feedback HTTP/1.1\r\nHost: 127.0.0.1:5765\r\nOrigin: https://evil.example\r\n",

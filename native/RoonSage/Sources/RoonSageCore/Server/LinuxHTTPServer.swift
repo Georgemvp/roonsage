@@ -6,7 +6,9 @@ import NIOHTTP1
 import NIOPosix
 
 /// Reusable SwiftNIO HTTP/1.1 server for Linux (`LibraryShareServer` & `AnalyzerCore.HTTPServer`).
-/// Supports buffered requests (up to 32 MB), open-ended chunked SSE streams, and file streaming.
+/// Supports buffered requests (up to 32 MB), open-ended chunked SSE streams, and file streaming. It keeps the same
+/// limits as the macOS server (`ServerLimits`): 413 for a body that is too large, 431 for a header that is too large,
+/// a time limit per request and a cap on open connections.
 public final class LinuxHTTPServer: @unchecked Sendable {
     public struct Request: Sendable {
         public let method: String
@@ -35,7 +37,7 @@ public final class LinuxHTTPServer: @unchecked Sendable {
     private let lock = NSLock()
     private var channel: (any Channel)?
 
-    public init(host: String = "0.0.0.0", port: UInt16, maxBodyBytes: Int = 32 * 1024 * 1024, handler: @escaping Handler) {
+    public init(host: String = "0.0.0.0", port: UInt16, maxBodyBytes: Int = ServerLimits.maxBodyBytes, handler: @escaping Handler) {
         self.host = host
         self.port = port
         self.maxBodyBytes = maxBodyBytes
@@ -46,11 +48,20 @@ public final class LinuxHTTPServer: @unchecked Sendable {
     public func start() throws {
         let handler = self.handler
         let maxBody = self.maxBodyBytes
+        let openCount = OSAllocatedUnfairLock<Int>(initialState: 0)
         let bootstrap = ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.backlog, value: 256)
             .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
             .childChannelInitializer { channel in
-                channel.pipeline.configureHTTPServerPipeline(withErrorHandling: true).flatMap {
+                // Too many connections open at once: close this one at once, before it costs anything.
+                let admitted = openCount.withLock { count -> Bool in
+                    guard count < ServerLimits.maxConnections else { return false }
+                    count += 1
+                    return true
+                }
+                guard admitted else { return channel.close() }
+                channel.closeFuture.whenComplete { _ in openCount.withLock { $0 -= 1 } }
+                return channel.pipeline.configureHTTPServerPipeline(withErrorHandling: true).flatMap {
                     channel.pipeline.addHandler(NIOBridgeHandler(maxBodyBytes: maxBody, handler: handler))
                 }
             }
@@ -94,25 +105,81 @@ private final class NIOBridgeHandler: ChannelInboundHandler, @unchecked Sendable
     private let handler: LinuxHTTPServer.Handler
     private var currentHead: HTTPRequestHead?
     private var body = Data()
+    /// The request that is being read was refused (413/431); whatever still arrives of it is ignored.
+    private var rejected = false
+    private var deadline: Scheduled<Void>?
 
     init(maxBodyBytes: Int, handler: @escaping LinuxHTTPServer.Handler) {
         self.maxBodyBytes = maxBodyBytes
         self.handler = handler
     }
 
+    /// Closes the connection when the current request has not fully arrived in time (slow-loris). Only the time
+    /// that a request takes to arrive counts: once it is complete the handler may take as long as it needs, and an
+    /// open event stream is never cut off.
+    private func armDeadline(_ channel: Channel) {
+        deadline?.cancel()
+        deadline = channel.eventLoop.scheduleTask(in: .seconds(Int64(ServerLimits.requestTimeoutSeconds))) {
+            channel.close(promise: nil)
+        }
+    }
+
+    private func disarmDeadline() {
+        deadline?.cancel()
+        deadline = nil
+    }
+
+    func handlerAdded(context: ChannelHandlerContext) {
+        armDeadline(context.channel)
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        disarmDeadline()
+        context.fireChannelInactive()
+    }
+
+    /// Answers without a handler and closes: the request is refused and the rest of it is not read.
+    private func reject(_ channel: Channel, status: HTTPResponseStatus) {
+        rejected = true
+        currentHead = nil
+        body.removeAll(keepingCapacity: false)
+        disarmDeadline()
+        var headers = HTTPHeaders()
+        headers.replaceOrAdd(name: "Content-Length", value: "0")
+        headers.replaceOrAdd(name: "Connection", value: "close")
+        channel.write(HTTPServerResponsePart.head(HTTPResponseHead(version: .http1_1, status: status, headers: headers)), promise: nil)
+        channel.writeAndFlush(HTTPServerResponsePart.end(nil)).whenComplete { _ in channel.close(promise: nil) }
+    }
+
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         let part = unwrapInboundIn(data)
         switch part {
         case .head(let head):
+            rejected = false
+            armDeadline(context.channel)
+            var headerBytes = head.uri.utf8.count
+            for h in head.headers { headerBytes += h.name.utf8.count + h.value.utf8.count + 4 }
+            if headerBytes > ServerLimits.maxHeaderBytes {
+                return reject(context.channel, status: .requestHeaderFieldsTooLarge)
+            }
+            if let declared = head.headers.first(name: "Content-Length").flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }),
+               declared > maxBodyBytes {
+                return reject(context.channel, status: .payloadTooLarge)
+            }
             currentHead = head
             body.removeAll(keepingCapacity: false)
         case .body(var buf):
+            guard !rejected else { return }
             if let bytes = buf.readBytes(length: buf.readableBytes) {
-                if body.count + bytes.count <= maxBodyBytes {
-                    body.append(contentsOf: bytes)
+                // A body that is cut off would be handled as if it were complete: refuse it instead.
+                if body.count + bytes.count > maxBodyBytes {
+                    return reject(context.channel, status: .payloadTooLarge)
                 }
+                body.append(contentsOf: bytes)
             }
         case .end:
+            guard !rejected else { return }
+            disarmDeadline()
             guard let head = currentHead else { return }
             let capturedBody = body
             currentHead = nil
@@ -167,7 +234,7 @@ private final class NIOBridgeHandler: ChannelInboundHandler, @unchecked Sendable
                         }
                         let endPromise = channel.eventLoop.makePromise(of: Void.self)
                         endPromise.futureResult.whenComplete { _ in
-                            if !keepAlive { channel.close(promise: nil) }
+                            if !keepAlive { channel.close(promise: nil) } else { self.armDeadline(channel) }
                         }
                         channel.writeAndFlush(HTTPServerResponsePart.end(nil), promise: endPromise)
                     }

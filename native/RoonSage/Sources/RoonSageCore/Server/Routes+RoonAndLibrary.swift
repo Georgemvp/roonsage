@@ -367,9 +367,10 @@ extension UnifiedAPIRouter {
                 guard let np = z.nowPlaying, !np.title.isEmpty else { continue }
                 let track = await database.libraryTrack(artist: np.artist, title: np.title)
                 let roonArtKey: String? = np.imageKey.flatMap { $0.isEmpty ? nil : "roon-img::\($0)" }
-                var upNextDict: Any = NSNull()
-                if queueZone == z.id, queueItems.count > 1 {
-                    let nextItem = queueItems[1]
+                // The next track, and the one after it (the DJ needs it to prepare the next story, see /api/dj/host).
+                var coming: [Any] = [NSNull(), NSNull()]
+                for i in 1...2 where queueZone == z.id && queueItems.count > i {
+                    let nextItem = queueItems[i]
                     let parts = (nextItem.subtitle ?? "")
                         .components(separatedBy: " • ")
                         .flatMap { $0.components(separatedBy: " - ") }
@@ -379,7 +380,7 @@ extension UnifiedAPIRouter {
                     let nextAlbum = parts.count > 1 ? parts[1] : nil
                     let nextTrack = await database.libraryTrack(artist: nextArtist, title: nextItem.title)
                     let nextArtKey = nextTrack?.albumKey ?? nextItem.imageKey.flatMap { $0.isEmpty ? nil : "roon-img::\($0)" }
-                    upNextDict = [
+                    coming[i - 1] = [
                         "title": nextItem.title,
                         "artist": nextArtist ?? "",
                         "album": nextAlbum ?? "",
@@ -395,7 +396,8 @@ extension UnifiedAPIRouter {
                     "image_key": Self.orNull(np.imageKey),
                     "art_key": Self.orNull(track?.albumKey ?? roonArtKey),
                     "volume": Self.volumeDict(z),
-                    "up_next": upNextDict,
+                    "up_next": coming[0],
+                    "after_next": coming[1],
                 ])
             }
             return Self.jsonResponse(["zones": rows])

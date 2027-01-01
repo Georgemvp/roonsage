@@ -135,9 +135,6 @@ public actor MixScheduler {
         var spent = 0.0
 
         do {
-            if askAI == nil, !LLMConfigStore.isEnabled(for: .scheduled) {
-                throw LLMError.featureDisabled("mix")
-            }
             // Before asking the AI: without Plex OR a Roon M3U8 folder, the answer could not be saved anywhere.
             var previous: [String] = []
             if let plexClient {
@@ -248,10 +245,12 @@ public actor MixScheduler {
             return output
         } catch {
             let message = error.localizedDescription
+            let outage = Self.isOutage(error)
             await finish(id: sched.id, database: database) { s in
                 s.failureCount += 1
                 s.lastError = message
-                if s.failureCount >= Self.maxFailures { s.enabled = false }
+                // A provider or Plex that is down for a while is no reason to stop the schedule for good.
+                if s.failureCount >= Self.maxFailures, !outage { s.enabled = false }
             }
             runLog.write(kind: "refreshes", record: [
                 "schedule_id": sched.id, "schedule": sched.playlistTitle, "outcome": "error", "error": message,
@@ -259,6 +258,19 @@ public actor MixScheduler {
             ])
             throw error
         }
+    }
+
+    /// Trouble that is not the schedule's fault: Plex or the AI provider cannot be reached, or the network is down.
+    /// Such a failure is counted and shown, but a schedule is only switched off for the others.
+    static func isOutage(_ error: Error) -> Bool {
+        if error is LLMError || error is URLError { return true }
+        if let mix = error as? MixError {
+            switch mix {
+            case .plexUnavailable, .aiFailed, .aiNotConfigured: return true
+            default: return false
+            }
+        }
+        return false
     }
 
     /// The Roon zone a schedule starts in by itself (`play_zone` in its request: a name or an id), nil when it only refreshes.

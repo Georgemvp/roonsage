@@ -13,7 +13,7 @@ extension UnifiedAPIRouter {
         }
 
         if method == "GET", path == "/api/dj/host" {
-            let keys = [query["key"], query["previous"], query["next"]].map { TrackKey.internalID($0 ?? "") }
+            let keys = [query["key"], query["previous"], query["next"], query["after_next"]].map { TrackKey.internalID($0 ?? "") }
             let byID = await database.unifiedTracks(ids: keys.filter { !$0.isEmpty })
 
             func resolveTrack(keyID: String, titleKey: String, artistKey: String, albumKey: String) async -> UnifiedTrackMeta? {
@@ -53,14 +53,18 @@ extension UnifiedAPIRouter {
                 zoneID: zoneID.isEmpty ? "default" : zoneID,
                 refresh: refresh
             )
-            // Look-ahead prefetch the upcoming track so the next DJ intro answers immediately (0 ms).
-            if let nextTrack {
+            // Look ahead: make the line of the upcoming track now, so it answers at once when that track plays.
+            // The line is kept under the track, the one before it and the one after it, so the page has to say which
+            // track follows the next one (`after_next…`); without it nothing is prefetched, because a line made for
+            // other neighbours would never be asked for.
+            if let nextTrack, style != .facts,
+               let afterNext = await resolveTrack(keyID: keys[3], titleKey: "after_next_title", artistKey: "after_next_artist", albumKey: "after_next_album") {
                 let hostActor = host
                 let db = database
                 let safeZone = zoneID.isEmpty ? "default" : zoneID
                 Task.detached(priority: .utility) {
                     await hostActor.prefetch(
-                        for: nextTrack, after: resolved, before: nil,
+                        for: nextTrack, after: resolved, before: afterNext,
                         style: style, dutch: dutch, database: db, zoneID: safeZone
                     )
                 }

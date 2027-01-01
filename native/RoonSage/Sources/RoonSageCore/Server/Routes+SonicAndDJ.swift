@@ -96,9 +96,16 @@ extension UnifiedAPIRouter {
             let seedID = (d["seed_key"] as? String).map(TrackKey.internalID)
             let targetCount = min(60, max(5, (d["track_count"] as? Int) ?? 20))
             // The start may be any track, a live one too; what follows it are regular recordings.
-            let known = await database.unifiedTrackRows().filter { $0.bpm != nil && $0.camelot != nil }
             // With `track_keys` (an area drawn on the map) the set is made of those songs only, live ones too.
             let pool = (d["track_keys"] as? [String]).map { Set($0.map(TrackKey.internalID)) }
+            // Only the tracks that are needed: the drawn area and the start, or else those with a known tempo and key.
+            let known: [UnifiedTrackMeta]
+            if let pool {
+                known = await database.unifiedTracks(ids: Array(pool.union(seedID.map { [$0] } ?? []))).values
+                    .filter { $0.bpm != nil && $0.camelot != nil }.sorted { $0.id < $1.id }
+            } else {
+                known = await database.unifiedTrackRowsWithTempoAndKey()
+            }
             let rows = MixSelection.playable(known).filter {
                 (pool != nil || !$0.isLive) && !TrackIdentity.looksLikeOuttake(title: $0.title) && pool?.contains($0.id) != false
             }
