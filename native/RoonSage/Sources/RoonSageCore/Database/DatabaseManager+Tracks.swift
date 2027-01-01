@@ -87,10 +87,23 @@ extension DatabaseManager {
     /// double-quoted so user input can never inject FTS operators (AND, OR,
     /// NEAR, '-', column filters). Returns nil when the text holds no
     /// searchable token (then callers skip the text constraint entirely).
-    static func ftsQuery(_ raw: String) -> String? {
+    ///
+    /// With `columns` (names of tracks_fts columns, like "artist") every word has to be found in those columns only.
+    static func ftsQuery(_ raw: String, columns: String? = nil) -> String? {
         let tokens = raw.split { !$0.isLetter && !$0.isNumber }
         guard !tokens.isEmpty else { return nil }
-        return tokens.map { "\"\($0)\"*" }.joined(separator: " ")
+        let words = tokens.map { "\"\($0)\"*" }.joined(separator: " ")
+        guard let columns else { return words }
+        // The column names are ours, never the user's.
+        return "{\(columns)}: (\(words))"
+    }
+
+    /// `%text%` for a LIKE with `ESCAPE '\'`: a % or _ typed by the user is text, not a wildcard.
+    static func likePattern(_ raw: String) -> String {
+        let escaped = raw.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+        return "%\(escaped)%"
     }
 
     /// Cleaned, lower-cased work titles for `FilterOptions.titlesAny`: trimmed,

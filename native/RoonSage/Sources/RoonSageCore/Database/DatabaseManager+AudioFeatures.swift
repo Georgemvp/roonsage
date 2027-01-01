@@ -281,6 +281,13 @@ extension DatabaseManager {
                 try stmt.execute(arguments: [p.embedding, p.matchKey])
                 updated += db.changesCount
             }
+            // New vectors for the same rows and the same keys: this is how readers of the matrix notice it.
+            if updated > 0 {
+                try db.execute(sql: """
+                    INSERT INTO sync_state (key, value) VALUES (?, '1')
+                    ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(COALESCE(value, '0') AS INTEGER) + 1 AS TEXT)
+                    """, arguments: [Self.embeddingsVersionKey])
+            }
             return updated
         }
     }
@@ -302,6 +309,13 @@ extension DatabaseManager {
                     WHERE match_key = ? AND (year IS NULL OR year = 0)
                     """, arguments: [p.year, p.matchKey])
                 updated += db.changesCount
+            }
+            // New vectors for the same rows and the same keys: this is how readers of the matrix notice it.
+            if updated > 0 {
+                try db.execute(sql: """
+                    INSERT INTO sync_state (key, value) VALUES (?, '1')
+                    ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(COALESCE(value, '0') AS INTEGER) + 1 AS TEXT)
+                    """, arguments: [Self.embeddingsVersionKey])
             }
             return updated
         }

@@ -17,7 +17,6 @@
   opacity: .30; filter: blur(52px) saturate(1.45); pointer-events: none;
 }
 .ai-quick-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.ai-steps { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
 
 /* ---- Mix Result Stage ---- */
 #m-result { display: grid; gap: 18px; scroll-margin-top: 76px; grid-template-columns: minmax(0, 1fr); }

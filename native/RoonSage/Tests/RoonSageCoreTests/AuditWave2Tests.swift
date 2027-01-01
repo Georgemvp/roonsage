@@ -217,6 +217,13 @@ final class AuditWave2Tests: XCTestCase {
         let ts = Int(morningDate.timeIntervalSince1970)
         try await db.pool.write { wdb in
             try wdb.execute(sql: "INSERT INTO tracks (id, title, artist, album, match_key) VALUES ('plex::m1', 'Sun', 'Dawn', 'AM', 'mk1')")
+            try wdb.execute(sql: "INSERT INTO tracks (id, title, artist, album, match_key) VALUES ('plex::a1', 'Noon', 'Zenith', 'PM', 'mk2')")
+            for i in 0..<66 {
+                try wdb.execute(sql: """
+                    INSERT INTO roon_play_events (started_at, zone, artist, title, album, length_s, played_s, outcome, track_id)
+                    VALUES (?, 'Living', 'Zenith', 'Noon', 'PM', 200, 200, 'completed', 'plex::a1')
+                """, arguments: [ts + 6 * 3600 - i * 86_400])
+            }
             for i in 0..<22 {
                 try wdb.execute(sql: """
                     INSERT INTO roon_play_events (started_at, zone, artist, title, album, length_s, played_s, outcome, track_id)
@@ -227,6 +234,7 @@ final class AuditWave2Tests: XCTestCase {
         let taste = TasteModelV2()
         let morningBonuses = await taste.daypartBonuses(database: db, hour: 9)
         XCTAssertEqual(morningBonuses["plex::m1"] ?? 0, 1.0, accuracy: 0.001)
+        XCTAssertNil(morningBonuses["plex::a1"])
         let nightBonuses = await taste.daypartBonuses(database: db, hour: 23)
         XCTAssertTrue(nightBonuses.isEmpty)
 

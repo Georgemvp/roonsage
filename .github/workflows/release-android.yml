@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'native/android/**'
+      - 'native/RoonSage/Sources/RoonSageWebApp/Resources/js/native-bridge.js'
+      - '.github/workflows/release-android.yml'
   push:
     tags:
       - 'android-v[0-9]*'
@@ -13,8 +15,27 @@ permissions:
   contents: read
 
 jobs:
+  # First, and cheap: a tag without release notes or with versions that disagree stops here.
+  notes:
+    name: release notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check release notes
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/android-v') }}
+        run: |
+          if [[ "$IS_TAG" == "true" ]]; then
+            native/scripts/check-release-notes.sh --release android "${REF_NAME#android-v}"
+          else
+            native/scripts/check-release-notes.sh
+          fi
+
   build-android:
     name: Unit Tests & APK/AAB Build
+    needs: notes
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -23,49 +44,152 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The version code is the number of commits, which a shallow clone always counts as 1.
+          fetch-depth: 0
+
+      # A release tag must produce a signed app. Stop with a clear message when the signing secrets are missing.
+      - name: Require the signing key on a tag
+        if: startsWith(github.ref, 'refs/tags/android-v')
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=""
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then missing="$missing $name"; fi
+          done
+          if [[ -n "$missing" ]]; then
+            echo "::error::A release tag needs these repository secrets, which are not set:$missing. See docs/MOBILE_RELEASE.md."
+            exit 1
+          fi
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
         with:
           # The action's default also asks for `tools`, which Google has removed.
           packages: platform-tools
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
         with:
           gradle-version: '8.11.1'
 
-      - name: Set version from tag
-        if: startsWith(github.ref, 'refs/tags/android-v')
+      - name: Set version
+        if: github.event_name != 'pull_request'
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/android-v') }}
         run: |
-          echo "ANDROID_VERSION_NAME=${GITHUB_REF_NAME#android-v}" >> "$GITHUB_ENV"
+          if [[ "$IS_TAG" == "true" ]]; then
+            echo "ANDROID_VERSION_NAME=${REF_NAME#android-v}" >> "$GITHUB_ENV"
+          fi
           echo "ANDROID_VERSION_CODE=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
 
       - name: Run unit tests & build debug APK
         run: gradle testDebugUnitTest assembleDebug
 
-      - name: Build release App Bundle (AAB)
-        if: startsWith(github.ref, 'refs/tags/android-v') || github.event_name == 'workflow_dispatch'
+      - name: Decode the signing key
+        if: startsWith(github.ref, 'refs/tags/android-v')
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK and App Bundle (AAB)
+        if: startsWith(github.ref, 'refs/tags/android-v')
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle assembleRelease bundleRelease
+
+      # A manual run builds the bundle for a look at the size and the rules, unsigned.
+      - name: Build release App Bundle (manual run, unsigned)
+        if: github.event_name == 'workflow_dispatch'
         run: gradle bundleRelease
 
+      - name: Check that the release APK is signed
+        if: startsWith(github.ref, 'refs/tags/android-v')
+        run: |
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/*.apk
+
       - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: RoonSage-Android-debug
           path: native/android/app/build/outputs/apk/debug/*.apk
           retention-days: 14
 
-      - name: Upload release AAB
-        if: startsWith(github.ref, 'refs/tags/android-v') || github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
+      - name: Upload release files
+        if: startsWith(github.ref, 'refs/tags/android-v')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: RoonSage-Android-release
+          path: |
+            native/android/app/build/outputs/apk/release/*.apk
+            native/android/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload release AAB (manual run)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: RoonSage-Android-release-unsigned
           path: native/android/app/build/outputs/bundle/release/*.aab
           retention-days: 14
+
+  # The only job that may write to the repository: it publishes the signed files with their notes.
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/android-v')
+    needs: build-android
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Download the build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: RoonSage-Android-release
+          path: release-files
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          VERSION="${REF_NAME#android-v}"
+          mkdir -p out
+          cp "$(find release-files -name '*.apk' | head -1)" "out/RoonSage-Android-${VERSION}.apk"
+          cp "$(find release-files -name '*.aab' | head -1)" "out/RoonSage-Android-${VERSION}.aab"
+          (cd out && sha256sum * > SHA256SUMS.txt)
+          native/scripts/sync-release-notes.sh --extract "$VERSION" android > /tmp/notes.md
+          cat >> /tmp/notes.md << 'FOOTER'
+
+          ---
+          Install the `.apk` on your phone, or upload the `.aab` to Google Play (see docs/MOBILE_RELEASE.md).
+          Check the files against `SHA256SUMS.txt`.
+
+          RoonSage is an independent project. It is not made, approved or supported by Roon Labs.
+          FOOTER
+          gh release create "android-v${VERSION}" \
+            --title "RoonSage for Android v${VERSION}" \
+            --notes-file /tmp/notes.md \
+            "out/RoonSage-Android-${VERSION}.apk" \
+            "out/RoonSage-Android-${VERSION}.aab" \
+            "out/SHA256SUMS.txt"

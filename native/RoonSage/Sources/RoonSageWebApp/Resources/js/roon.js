@@ -39,6 +39,19 @@ export const zoneList = () => [...zones, deviceZone()];
 export const roonZones = () => zones;
 export const upNext = () => (here() ? deviceNextTrack() : (track()?.up_next || null));
 
+/// The next track and the one after it, for /api/dj/host: with both the server prepares the next story ahead of time.
+export function addUpcoming(q) {
+  const put = (name, tr) => {
+    if (!tr?.title) return;
+    if (tr.rating_key) q.set(name, tr.rating_key);
+    for (const field of ['title', 'artist', 'album']) if (tr[field]) q.set(`${name}_${field}`, tr[field]);
+  };
+  const next = upNext();
+  if (!next?.title) return;
+  put('next', next);
+  put('after_next', here() ? deviceNextTrack(2) : track()?.after_next);
+}
+
 const trackKeyOf = (np) => (np ? `${np.zone_id || zoneID}|${np.artist || ''}|${np.title || ''}` : '');
 
 export function setRoonWhisper(text, trackObj = null) {
@@ -75,13 +88,7 @@ function scheduleWhisperFetch(np) {
       if (cur.title) q.set('title', cur.title);
       if (cur.artist) q.set('artist', cur.artist);
       if (cur.album) q.set('album', cur.album);
-      const next = upNext();
-      if (next?.title) {
-        if (next.rating_key) q.set('next', next.rating_key);
-        q.set('next_title', next.title);
-        if (next.artist) q.set('next_artist', next.artist);
-        if (next.album) q.set('next_album', next.album);
-      }
+      addUpcoming(q);
       const d = await apiGet(`/api/dj/host?${q}`);
       if (trackKeyOf(track()) !== key) return;
       const lineText = d?.cards?.[0]?.text || d?.text || '';
@@ -161,8 +168,8 @@ function draw() {
     return;
   }
   drawn = state;
-  if (np?.title) {
-    syncNativeNowPlaying({ title: np.title, artist: np.artist, zoneName: z?.name || '', isPlaying: on, ratingKey: np.rating_key || '' });
+  if (np?.title && !here()) {
+    syncNativeNowPlaying({ title: np.title, artist: np.artist, zoneId: z?.id || np.zone_id || zoneID, zoneName: z?.name || '', isPlaying: on, ratingKey: np.rating_key || '' });
   }
   bar.classList.toggle('playing', Boolean(on));
   bar.classList.toggle('disconnected', !ready() || !z);

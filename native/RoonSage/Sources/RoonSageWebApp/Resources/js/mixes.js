@@ -1,5 +1,5 @@
 import { apiGet, apiPost, apiDelete } from './api.js';
-import { mountOnboardingCard } from './onboarding.js';
+import { mountOnboardingCard, openOnboardingModal } from './onboarding.js';
 import { t, lang } from './i18n.js';
 import { streamSSE } from './sse.js';
 import { play, playAlbum } from './roon.js';
@@ -8,7 +8,6 @@ import {
   foldClass, foldMore, cover, mosaic, albumKey, mixBalanceBar, trackList, trackPicker, segments, energyLine, wireEnergyLine, showFits, momentName, openSheet, closeSheet, dayNames,
 } from './ui.js';
 
-const STEPS = { fetching: 1, ai_working: 3, matching: 4, narrative: 5 };
 let root, setMode, seed = null, from, to, running = false;
 let mix = null;
 let held = new Set(), out = new Set();
@@ -88,13 +87,13 @@ export function initMixes() {
       </form>
     </div>
 
+    <div id="m-busy" class="card ai-busy" hidden></div>
     <div id="m-album-wrap" hidden><div id="m-album-list" class="covers"></div></div>
+    <article id="m-result" hidden></article>
     <div id="m-scenes-wrap" hidden>
       <div class="section-head"><div class="sec-title"><h2>${esc(t('scenes.title'))}</h2></div><small class="muted">${esc(t('scenes.sub'))}</small></div>
       <div id="m-scenes" class="scene-rail"></div>
     </div>
-    <div id="m-busy" class="card ai-busy" role="status" hidden></div>
-    <article id="m-result" hidden></article>
     <div class="section-head"><div class="sec-title"><span class="sec-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg></span><h2>${esc(t('mix.historyHeading'))}</h2></div></div>
     <div id="m-history">${skeletonCards(6)}</div><div id="m-history-more"></div>`;
 
@@ -154,6 +153,7 @@ export function initMixes() {
   loadHistory();
   loadScenes();
   maybeOpenDemoMix();
+  resumeRun();
 }
 
 function updateFilterBadges() {
@@ -206,44 +206,168 @@ export function promptAndRun(text) {
   make(wish());
 }
 
-async function run(path, request) {
-  if (running) { toast(t('mix.alreadyRunning')); return; }
-  running = true;
+// null until the server has said whether an AI is set up. A mix without one comes from the library, and its note offers the setup.
+let aiReady = null;
+
+// The steps of a mix, as the server reports them. Each has a title and an explanation in i18n (`mix.step.*`).
+const STEPS = ['fetching', 'searching', 'ai_working', 'matching', 'narrative'];
+// The run that is being made, kept so the page finds it back after a phone closed or reloaded it.
+const RUN = 'roonsage_mix_run';
+const RUN_KEPT_MS = 3_600_000;
+const newRunKey = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+
+function usualTime(low, high) {
+  if (high < 60) return t('mix.time.short');
+  const half = (s) => Math.max(0.5, Math.round(s / 30) / 2);
+  const to = half(high), from = Math.min(half(low), to - 0.5);
+  return t('mix.time.range', { from: num(from), to: num(to) });
+}
+
+/// The card that says what is happening. `guided` is a mix with its five steps; a journey is ready in seconds.
+function progressCard(guided, started) {
   const box = $('#m-busy');
-  const say = (text, stepNum) => {
-    const segs = Array.from({ length: 6 }, (_, i) => {
-      const idx = i + 1;
-      return `<i class="${idx < stepNum ? 'done' : (idx === stepNum ? 'now' : '')}"></i>`;
-    }).join('');
-    box.innerHTML = `<div class="ai-steps" aria-hidden="true">${segs}</div>
-      <div class="ai-busy-line"><span class="ai-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>${esc(text)}</span></div>`;
+  const eq = '<span class="ai-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>';
+  const about = (step) => t(step === 'ai_working' && aiReady === false ? 'mix.step.ai_working.plain' : `mix.step.${step}.about`);
+  box.innerHTML = `<div class="ai-busy-line">${eq}<b role="status" data-now></b><span class="mono muted" data-clock aria-hidden="true"></span></div>
+    ${guided ? `<p class="muted" data-time></p>
+    <ol class="mix-steps">${STEPS.map(s => `<li data-step="${s}"><b>${esc(t(`mix.step.${s}`))}</b><span>${esc(about(s))}</span></li>`).join('')}</ol>
+    <p class="muted">${esc(t('mix.mayLeave'))}</p>` : ''}`;
+  const now = $('[data-now]', box), clock = $('[data-clock]', box), time = $('[data-time]', box);
+  let slow = 180;
+  if (time) time.textContent = t(aiReady === false ? 'mix.time.short' : 'mix.time.unknown');
+  const say = (text) => { if (now.textContent !== text) now.textContent = text; };
+  const draw = () => {
+    const s = Math.max(0, Math.floor((Date.now() - started) / 1000));
+    clock.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    if (time && s > slow) time.textContent = t('mix.time.slow');
   };
-  $$('form .primary', root).forEach(b => { b.disabled = true; });
-  say(t('mix.starting'), 1);
+  draw();
+  const timer = setInterval(draw, 1000);
+  say(t('mix.starting'));
   box.hidden = false;
   box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  return {
+    say,
+    step: (name) => {
+      const at = STEPS.indexOf(name);
+      if (!guided || at < 0) return;
+      $$('[data-step]', box).forEach((li, i) => {
+        li.className = i < at ? 'done' : (i === at ? 'now' : '');
+        if (i === at) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+      });
+      say(t('mix.stepOf', { n: at + 1, total: STEPS.length, what: t(`mix.step.${name}`) }));
+    },
+    usual: (low, high) => {
+      if (!time || aiReady === false) return;
+      slow = Math.max(60, high * 1.25);
+      time.textContent = usualTime(low, high);
+    },
+    close: () => { clearInterval(timer); box.hidden = true; },
+    fail: (message, again) => {
+      clearInterval(timer);
+      box.innerHTML = `<p class="bad" role="alert"><b>${esc(t('mix.failed'))}</b> ${esc(message)}</p>
+        ${again ? `<div class="row"><button type="button" class="btn sm" data-again>${esc(t('err.retry'))}</button></div>` : ''}`;
+      $('[data-again]', box)?.addEventListener('click', again);
+    },
+  };
+}
+
+/// Asks the server how a run is doing, until it is ready. Every 4 seconds once the connection is lost, and now and
+/// then before that: a phone that changes network can keep a dead connection open without noticing.
+async function follow(key, link, card) {
+  let wasDone = false, misses = 0;
+  for (let tick = 1; !link.over; tick++) {
+    if (!link.lost || tick > 1) await new Promise((ok) => { link.wake = ok; setTimeout(ok, 4000); });
+    if (link.over) return null;
+    if (!link.lost && tick % 4) continue;
+    let run;
+    try {
+      run = await apiGet(`/api/mix/status?run=${key}`);
+      misses = 0;
+    } catch (e) {
+      if (link.lost && ++misses > 150) throw e;
+      continue;
+    }
+    if (run.state === 'failed') throw new Error(run.message || t('sse.failed'));
+    if (run.state === 'unknown' && link.lost) throw new Error(t('mix.gone'));
+    if (run.state === 'running' && link.lost) card.step(run.step);
+    if (run.state === 'done') {
+      // While the connection works, the stream brings the mix itself: give it one more round.
+      if (link.lost || wasDone) return run;
+      wasDone = true;
+    }
+  }
+  return null;
+}
+
+/// Makes a mix or a journey and shows it. `kept` is a run from before the page was closed: only its outcome is fetched.
+async function run(path, request, kept = null) {
+  if (running) { toast(t('mix.alreadyRunning')); return; }
+  running = true;
+  const guided = kept !== null || path === '/api/generate/stream';
+  const key = kept?.key ?? (guided ? newRunKey() : null);
+  const started = kept?.started ?? Date.now();
+  const card = progressCard(guided, started);
+  const link = { lost: kept !== null, over: false, wake: null };
+  $$('form .primary', root).forEach(b => { b.disabled = true; });
   const next = { title: '', story: '', tracks: [], request };
   let reasons = {};
+  const stream = async () => {
+    if (kept) return new Promise(() => {});
+    try {
+      await streamSSE(path, key ? { ...request, run_key: key } : request, {
+        estimate: (d) => card.usual(d.low_s, d.high_s),
+        progress: (d) => { if (guided) card.step(d.step); else card.say(d.message || t('mix.working')); },
+        narrative: (d) => { next.title = d.playlist_title; next.note = d.ai === false ? d.note || '' : ''; next.story = next.note ? '' : d.narrative || ''; reasons = d.track_reasons || {}; },
+        tracks: (d) => { next.tracks.push(...(d.batch || [])); },
+        complete: (d) => { next.resultID = d.result_id; next.cost = d.estimated_cost; next.filled = d.backfilled; },
+      });
+      return null;
+    } catch (e) {
+      if (!key || !e.lost) throw e;
+      link.lost = true;
+      card.say(t('mix.stillWorking'));
+      link.wake?.();
+      return new Promise(() => {});
+    }
+  };
   try {
-    await streamSSE(path, request, {
-      progress: (d) => say(d.message || t('mix.working'), STEPS[d.step] || 2),
-      narrative: (d) => { next.title = d.playlist_title; next.story = d.narrative || ''; reasons = d.track_reasons || {}; say(t('mix.stepFinishing'), 5); },
-      tracks: (d) => { next.tracks.push(...(d.batch || [])); },
-      complete: (d) => { next.resultID = d.result_id; next.cost = d.estimated_cost; next.filled = d.backfilled; say(t('mix.stepDone'), 6); },
-    });
-    if (!next.tracks.length) throw new Error(t('mix.noTracks'));
-    next.tracks.forEach((tr) => { tr.reason ||= reasons[tr.rating_key]; });
-    box.hidden = true;
-    const keys = new Set(next.tracks.map(tr => tr.rating_key));
-    held = new Set([...held].filter(k => keys.has(k)));
-    show(next);
-    loadHistory();
+    if (key) store(RUN, JSON.stringify({ key, started }));
+    const fetched = await Promise.race([stream(), ...(key ? [follow(key, link, card)] : [])]);
+    if (fetched) {
+      if (!fetched.result_id) throw new Error(t('mix.noTracks'));
+      await openResult(fetched.result_id);
+    } else {
+      if (!next.tracks.length) throw new Error(t('mix.noTracks'));
+      next.tracks.forEach((tr) => { tr.reason ||= reasons[tr.rating_key]; });
+      const keys = new Set(next.tracks.map(tr => tr.rating_key));
+      held = new Set([...held].filter(k => keys.has(k)));
+      show(next);
+    }
+    card.close();
   } catch (e) {
-    box.innerHTML = `<p class="bad"><b>${esc(t('mix.failed'))}</b> ${esc(e.message)}</p>`;
+    card.fail(e.message, kept ? null : () => run(path, request));
   } finally {
+    link.over = true;
+    link.wake?.();
+    if (key) store(RUN, null);
     running = false;
     $$('form .primary', root).forEach(b => { b.disabled = false; });
+    loadHistory();
   }
+}
+
+// Private browsing can refuse storage; the mix is then still under the earlier mixes.
+function store(name, value) {
+  try { if (value === null) localStorage.removeItem(name); else localStorage.setItem(name, value); } catch (_) { /* see above */ }
+}
+
+function resumeRun() {
+  let kept = null;
+  try { kept = JSON.parse(localStorage.getItem(RUN) || 'null'); } catch (_) { /* unreadable: nothing to resume */ }
+  if (!/^[0-9a-f]{24}$/.test(kept?.key ?? '')) return;
+  if (!(Date.now() - kept.started < RUN_KEPT_MS)) { store(RUN, null); return; }
+  void run(null, null, kept);
 }
 
 function updateHeroGlow(tracks) {
@@ -255,6 +379,7 @@ function updateHeroGlow(tracks) {
 
 export function show(next, { scroll = true } = {}) {
   mix = next;
+  if (!running) $('#m-busy').hidden = true;
   if (!mix.request?.keep_keys && !mix.request?.leave_out_keys) { held = new Set(); out = new Set(); }
   updateHeroGlow(mix.tracks);
   const el = $('#m-result');
@@ -266,13 +391,14 @@ export function show(next, { scroll = true } = {}) {
   el.className = 'mix-stage';
   el.innerHTML = `
     <header class="mix-head">${mosaic(mix.tracks, 'huge')}<div>
-      ${mix.request ? `<span class="pill accent" style="justify-self:start">✦ ${esc(t('mix.aiCurated'))}</span>` : ''}
+      ${mix.request && !mix.note ? `<span class="pill accent" style="justify-self:start">✦ ${esc(t('mix.aiCurated'))}</span>` : ''}
       <div class="title-edit-wrap">
         <label class="sr" for="r-title">${esc(t('mix.nameLabel'))}</label>
         <input id="r-title" class="title" aria-label="${esc(t('mix.editTitleAria'))}" value="${esc(mix.title || t('mix.defaultTitle'))}">
         <svg class="ico title-edit-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
       </div>
       ${mix.story ? `<div class="ai-note"><span>${esc(mix.story)}</span></div>` : ''}
+      ${mix.note ? `<div class="ai-note" id="r-without-ai"><span>${esc(mix.note)}</span>${aiReady === false ? `<button type="button" class="btn sm" data-setup-ai>${esc(t('mix.needAiBtn'))}</button>` : ''}</div>` : ''}
       <p class="muted mono" style="font-size:12px">${esc(facts.join(' · '))}</p>
       <div class="row">
         <button class="btn primary" data-do="save">${esc(mix.playlistID ? t('mix.updatePlaylist') : t('mix.savePlaylist'))}</button>
@@ -296,6 +422,7 @@ export function show(next, { scroll = true } = {}) {
   el.onclick = (e) => {
     const adj = e.target.closest('[data-adj]');
     if (adj && $('#r-more')) { $('#r-more').value = adj.dataset.adj; $('#r-change').requestSubmit(); return; }
+    if (e.target.closest('[data-setup-ai]')) { void openOnboardingModal({ step: 2, onConfigured: loadContext }); return; }
     const b = e.target.closest('[data-do]');
     if (b) busy(b, { save, play: playMix, plan, del: deleteOpenMix }[b.dataset.do]);
   };
@@ -395,6 +522,7 @@ async function loadContext() {
   const get = (p) => apiGet(p).catch(() => null);
   const [cfg, day, health] = await Promise.all([get('/api/config'), get('/api/dayparts'), get('/api/health')]);
   const pills = [];
+  if (cfg) aiReady = Boolean(cfg.llm_configured);
   if (cfg?.llm_configured) pills.push(`<span class="pill ok"><span class="pill-dot"></span>${esc(cfg.llm_model || cfg.llm_provider)}</span>`);
   else if (cfg) pills.push(`<span class="pill bad">${esc(t('set.notConfigured'))}</span>`);
   if (day?.now) {
@@ -478,8 +606,8 @@ async function openResult(id, scroll = true) {
   if (!tracks.length) throw new Error(t('mix.noSnapshot'));
   let request = {};
   try { request = JSON.parse(d.request_json || '{}'); } catch (_) { /* older mixes have none */ }
-  const { keep_keys: _k, leave_out_keys: _l, ...rest } = request;
-  show({ title: d.title, story: d.subtitle && !d.subtitle.startsWith(d.prompt || '\n') ? d.subtitle : '', tracks, request: { ...rest, prompt: d.prompt || rest.prompt || '' }, resultID: d.id }, { scroll });
+  const { keep_keys: _k, leave_out_keys: _l, without_ai: note = '', ...rest } = request;
+  show({ title: d.title, story: d.subtitle && !d.subtitle.startsWith(d.prompt || '\n') ? d.subtitle : '', note, tracks, request: { ...rest, prompt: d.prompt || rest.prompt || '' }, resultID: d.id }, { scroll });
 }
 
 export async function loadHistory() {

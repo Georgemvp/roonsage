@@ -7,4 +7,11 @@
     <string name="picker_fallback_hint">Optional Tailscale / HTTPS fallback URL</string>
     <string name="picker_connect">Connect</string>
     <string name="widget_empty">Open RoonSage to connect</string>
+    <string name="picker_error_cleartext">Plain http only works for addresses on your home network, Tailscale or .local names. Use https for other servers.</string>
+    <string name="picker_cancel">Cancel</string>
+    <string name="error_title">Can\'t reach your RoonSage server</string>
+    <string name="error_body">Check that the server is running and that this phone is on the same Wi-Fi or on Tailscale.</string>
+    <string name="error_retry">Retry</string>
+    <string name="error_change_server">Change server</string>
+    <string name="control_failed">RoonSage could not reach the server</string>
 </resources>

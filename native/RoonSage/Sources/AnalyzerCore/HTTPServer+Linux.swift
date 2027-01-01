@@ -10,11 +10,20 @@ extension HTTPServer {
     func startLinuxNIO() throws {
         let group = MultiThreadedEventLoopGroup(numberOfThreads: max(2, min(4, ProcessInfo.processInfo.activeProcessorCount)))
         let server = self
+        let openCount = OSAllocatedUnfairLock<Int>(initialState: 0)
         let bootstrap = ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.backlog, value: 128)
             .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
             .childChannelInitializer { channel in
-                channel.pipeline.configureHTTPServerPipeline(withErrorHandling: true).flatMap {
+                // Too many connections open at once: close this one at once, so a flood of connections cannot use up the file descriptors.
+                let admitted = openCount.withLock { count -> Bool in
+                    guard count < ServerLimits.maxConnections else { return false }
+                    count += 1
+                    return true
+                }
+                guard admitted else { return channel.close() }
+                channel.closeFuture.whenComplete { _ in openCount.withLock { $0 -= 1 } }
+                return channel.pipeline.configureHTTPServerPipeline(withErrorHandling: true).flatMap {
                     channel.pipeline.addHandler(AnalyzerNIOHandler(server: server))
                 }
             }
@@ -28,8 +37,7 @@ extension HTTPServer {
         let path = target.split(separator: "?", maxSplits: 1).first.map(String.init) ?? target
         let headOnly = method == "HEAD"
         let startedAt = ContinuousClock.now
-        let exempt = (loopback || isTrustedPeer(peerIP))
-            && HostHeader.isLocal(host: Self.headerValue("Host", in: head), origin: Self.headerValue("Origin", in: head))
+        let (exempt, peerIP) = peerStanding(head: head, loopback: loopback, peerIP: peerIP)
 
         func record(_ status: String) {
             let d = startedAt.duration(to: .now)
@@ -193,19 +201,76 @@ private final class AnalyzerNIOHandler: ChannelInboundHandler, @unchecked Sendab
     private weak var server: HTTPServer?
     private var currentHead: HTTPRequestHead?
     private var body = Data()
+    /// The request that is being read was refused (413/431); whatever still arrives of it is ignored.
+    private var rejected = false
+    private var deadline: Scheduled<Void>?
 
     init(server: HTTPServer) { self.server = server }
+
+    /// Closes the connection when a request has not fully arrived in time: `idleTimeoutSeconds` to start one,
+    /// `requestTimeoutSeconds` to finish it. Once it is complete the handler may take as long as it needs.
+    private func armDeadline(_ channel: Channel, seconds: TimeInterval) {
+        deadline?.cancel()
+        deadline = channel.eventLoop.scheduleTask(in: .seconds(Int64(seconds))) {
+            channel.close(promise: nil)
+        }
+    }
+
+    private func disarmDeadline() {
+        deadline?.cancel()
+        deadline = nil
+    }
+
+    func handlerAdded(context: ChannelHandlerContext) {
+        armDeadline(context.channel, seconds: HTTPServer.idleTimeoutSeconds)
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        disarmDeadline()
+        context.fireChannelInactive()
+    }
+
+    /// Answers without a handler and closes: the request is refused and the rest of it is not read.
+    private func reject(_ channel: Channel, status: HTTPResponseStatus) {
+        rejected = true
+        currentHead = nil
+        body.removeAll(keepingCapacity: false)
+        disarmDeadline()
+        var headers = HTTPHeaders()
+        headers.replaceOrAdd(name: "Content-Length", value: "0")
+        headers.replaceOrAdd(name: "Connection", value: "close")
+        channel.write(HTTPServerResponsePart.head(HTTPResponseHead(version: .http1_1, status: status, headers: headers)), promise: nil)
+        channel.writeAndFlush(HTTPServerResponsePart.end(nil)).whenComplete { _ in channel.close(promise: nil) }
+    }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         switch unwrapInboundIn(data) {
         case .head(let head):
+            rejected = false
+            armDeadline(context.channel, seconds: ServerLimits.requestTimeoutSeconds)
+            var headerBytes = head.uri.utf8.count
+            for h in head.headers { headerBytes += h.name.utf8.count + h.value.utf8.count + 4 }
+            if headerBytes > ServerLimits.maxHeaderBytes {
+                return reject(context.channel, status: .requestHeaderFieldsTooLarge)
+            }
+            if let declared = head.headers.first(name: "Content-Length").flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }),
+               declared > ServerLimits.maxBodyBytes {
+                return reject(context.channel, status: .payloadTooLarge)
+            }
             currentHead = head
             body.removeAll(keepingCapacity: false)
         case .body(var buf):
-            if let bytes = buf.readBytes(length: buf.readableBytes), body.count + bytes.count <= 32 * 1024 * 1024 {
+            guard !rejected else { return }
+            if let bytes = buf.readBytes(length: buf.readableBytes) {
+                // A body that is cut off would be handled as if it were complete: refuse it instead.
+                if body.count + bytes.count > ServerLimits.maxBodyBytes {
+                    return reject(context.channel, status: .payloadTooLarge)
+                }
                 body.append(contentsOf: bytes)
             }
         case .end:
+            guard !rejected else { return }
+            disarmDeadline()
             guard let head = currentHead, let server else { return }
             let captured = body
             currentHead = nil
@@ -244,7 +309,7 @@ private final class AnalyzerNIOHandler: ChannelInboundHandler, @unchecked Sendab
                     }
                     let p = channel.eventLoop.makePromise(of: Void.self)
                     p.futureResult.whenComplete { _ in
-                        if !keepAlive { channel.close(promise: nil) }
+                        if !keepAlive { channel.close(promise: nil) } else { self.armDeadline(channel, seconds: HTTPServer.idleTimeoutSeconds) }
                     }
                     channel.writeAndFlush(HTTPServerResponsePart.end(nil), promise: p)
                 }

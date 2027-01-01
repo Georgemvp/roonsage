@@ -16,7 +16,7 @@ import Security
 final class AnalyzerUpdater {
 
     static var currentVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.23.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.24.0"
     }
 
     struct UpdateInfo: Equatable, Sendable {
@@ -123,8 +123,18 @@ final class AnalyzerUpdater {
         return best
     }
 
+    /// Only an app that is signed by a developer may replace itself. Without a team in its own signature there is
+    /// nothing to hold the update to (`codesign --verify` accepts any app that was signed without a certificate), so
+    /// a local build gets the new version from the release page instead.
+    static var canInstallAutomatically: Bool { runningTeamID() != nil }
+
     func installUpdate() async {
         guard let info = available, !isInstalling else { return }
+        guard Self.canInstallAutomatically else {
+            statusMessage = LS("analyzer.update.installFailedHelp")
+            AnalyzerIssues.shared.record("update", "automatic update refused: the running app has no signing team")
+            return
+        }
         isInstalling = true
         statusMessage = LS("analyzer.update.downloading")
         guard let url = URL(string: info.dmgURL),
@@ -174,8 +184,10 @@ final class AnalyzerUpdater {
         let relaunch = managedByLaunchd
             ? "launchctl kickstart -k gui/$UID/\(SingleInstance.launchAgentLabel) 2>/dev/null || open \"$DEST\""
             : "open \"$DEST\""
-        // Without a developer signature of its own (a local build) the app can only check that the update is intact.
-        let requirement = UpdateInstallScript.requirement(team: Self.runningTeamID())
+        // `installUpdate` refuses an app without a signing team, so there is always a requirement here.
+        guard let requirement = UpdateInstallScript.requirement(team: Self.runningTeamID()) else {
+            throw CocoaError(.featureUnsupported)
+        }
         try UpdateInstallScript.make(requirement: requirement, relaunch: relaunch)
             .write(to: scriptURL, atomically: true, encoding: .utf8)
         let launcher = Process()

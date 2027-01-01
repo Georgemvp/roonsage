@@ -34,18 +34,15 @@ Row matched: write `TRIGGER: <event> -> <doc>`; your next tool call is Read on t
 ## Project
 <!-- Project-specific commands, ports, paths, and constraints go below this line. Cap: 40 lines. -->
 starting work / unsure where something lives -> Read ARCHITECTURE.md (and docs/guardrails/PROJECT.md)
-AI bug triage & prompt template -> Read docs/BUG_TRIAGE_AI.md (also mirrored in GEMINI.md / AGENTS.md)
+which check to run -> Read docs/COMMANDS.md (the only list of checks; never copy its commands into other files)
+AI bug triage & prompt template -> Read docs/BUG_TRIAGE_AI.md (GEMINI.md and AGENTS.md only point to ARCHITECTURE.md and docs/COMMANDS.md)
 working with Roon browse/search/playback semantics -> Read docs/guardrails/PROJECT.md#roon-api-constraints
 Library-first (product constitution): every suggested track must exist either in the user's Roon library or on Qobuz — nothing is hallucinated.
-Primary product: native Swift package native/RoonSage (macOS 14 / iOS 17 / Linux) + native/RoonProtocol + bundled ES6 WebApp (RoonSageWebApp) + Docker roonsage-server.
-test -> DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --package-path native/RoonProtocol && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ROONSAGE_CLAP_CPU_ONLY=1 swift test --package-path native/RoonSage
-release sanity (CI strict) -> DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build --package-path native/RoonSage -c release -Xswiftc -strict-concurrency=complete --product RoonSageAnalyzerApp
-lint & i18n gate -> swiftlint lint --config .swiftlint.yml --lenient && ./native/scripts/check-localization.sh --strict
-browser tests -> cd native/webtests && CHROMIUM="$(find ~/Library/Caches/ms-playwright -name chrome-headless-shell -type f 2>/dev/null | head -n 1)" npm test
-all local checks -> native/scripts/check-local.sh HEAD --no-report
-release notes sync -> native/scripts/sync-release-notes.sh (and native/scripts/sync-version.sh X.Y.Z)
-iOS build -> cd native/iosapp && xcodegen generate (regenerates RoonSageiOS.xcodeproj — never hand-edit it)
-release DMG -> native/scripts/build-analyzer-release.sh [version] (tags: analyzer-vX.Y.Z · ios-vX.Y.Z)
+Primary product: native Swift package native/RoonSage (macOS 14 / iOS 17 / Linux) + native/RoonProtocol + bundled ES6 WebApp (RoonSageWebApp) + Docker roonsage-server; mobile shells in native/iosapp and native/android.
+iOS project is generated: change native/iosapp/project.yml and run xcodegen (never hand-edit RoonSageiOS.xcodeproj).
+release notes -> CHANGELOG.md sections have "For users" (short, plain) and "For maintainers"; native/scripts/check-release-notes.sh guards them.
+releases -> tags analyzer-vX.Y.Z, ios-vX.Y.Z, android-vX.Y.Z (details in docs/COMMANDS.md and docs/MOBILE_RELEASE.md)
+RoonSage is independent of Roon Labs: keep the non-affiliation sentence in README and store texts.
 
 <!-- BEGIN KIT FOOTER v1.0 -->
 ## Hard stops

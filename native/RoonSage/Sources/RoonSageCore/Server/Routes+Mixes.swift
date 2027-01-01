@@ -33,13 +33,32 @@ extension UnifiedAPIRouter {
         if method == "POST", path == "/api/filter/preview" {
             let req = (try? JSONDecoder().decode(SmartMixGenerator.GenerateRequest.self, from: body))
                 ?? SmartMixGenerator.GenerateRequest()
-            let result = await database.filterPreviewCounts(
-                excludeLive: req.excludeLive ?? true,
-                decades: req.decades,
-                includeUntagged: req.includeUntagged ?? false,
-                genres: req.genres
-            )
-            return Self.jsonResponse(["count": result.count, "total": result.total])
+            // The same filters as the mix itself, so the counter shows what the mix will work with.
+            let result = await MixPool.preview(request: req, database: database)
+            var answer: [String: Any] = ["count": result.count, "total": result.total]
+            // false: too few tracks carry the chosen genres, so the mix does not narrow by them.
+            if let applied = result.genresApplied { answer["genre_applied"] = applied }
+            return Self.jsonResponse(answer)
+        }
+
+        // What the AI may cost per month (0 = no limit) and what this month has cost.
+        if path == "/api/ai/budget" {
+            if method == "POST" {
+                let d = Self.parseJSONBody(body)
+                guard let limit = (d["monthly_limit"] as? NSNumber)?.doubleValue, limit.isFinite, limit >= 0, limit < 1_000_000 else {
+                    return Self.errorResponse("400 Bad Request", "monthly_limit (a number, 0 for no limit) required")
+                }
+                LLMBudget.monthlyLimit = limit
+                LLMBudget.forgetSpent()
+            }
+            if method == "GET" || method == "POST" {
+                let limit = LLMBudget.monthlyLimit
+                let spent = LLMBudget.spentThisMonth(runLog: runLog)
+                return Self.jsonResponse([
+                    "monthly_limit": limit, "spent": spent, "currency": "USD",
+                    "exhausted": limit > 0 && spent >= limit,
+                ])
+            }
         }
 
         // Save / update Plex playlist + Roon M3U8 export
@@ -120,6 +139,14 @@ extension UnifiedAPIRouter {
                     tasteRanks: await tasteRanks(), textEmbed: bridge.textEmbed)
                 return Self.encodableResponse(["albums": list])
             } catch { return Self.errorResponse("502 Bad Gateway", error.localizedDescription) }
+        }
+
+        // Not under /api/generate: that prefix has the tight budget of starting a mix.
+        if method == "GET", path == "/api/mix/status" {
+            guard let key = MixProgress.validKey(query["run"]) else {
+                return Self.errorResponse("400 Bad Request", "run is required")
+            }
+            return Self.jsonResponse(MixProgress.shared.status(key))
         }
 
         // Results

@@ -22,6 +22,14 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2027-01-01: tweede volledige audit op branch `feat/audit-3` in de worktree `~/roonsage-audit3` (gepusht, concept-PR). "Nee merg die vorige en doe dit nu weer" (Casper): PR #65 is samengevoegd; PR #66 (`feat/audit-2`) is van de Gemini-sessie in `~/roonsage` en zit ook in deze branch.**
+- Beveiliging: `ClientOrigin` (wie zit er achter een proxy), oplopende wachttijd bij foute toegangscodes, Linux-limieten gelijk aan de Mac, `ROONSAGE_SHARE_TOKEN` minstens 16 tekens, koppellink in het Docker-log (`FirstRunPairing`).
+- Mixen zonder AI komen uit de bibliotheek met `ai: false` en `note`; maandlimiet via `/api/ai/budget` en Instellingen.
+- Mobiel: Android- en iOS-schil met origin-beleid en bediening in de juiste zone; winkelstappen in `docs/MOBILE_RELEASE.md`.
+- Onderhoud: `docs/COMMANDS.md` is de enige lijst met controles; bugformulier `.github/ISSUE_TEMPLATE/bug_report.yml`.
+- Voortgang van een mix (2027-01-01, Casper: "dit moet verder omhoog staan … meer uitleg wat hij precies doet en hoelang het ongeveer gaat duren"): kaart direct onder de wens, vijf uitgelegde stappen, tijd uit `runs.jsonl`. `MixProgress.swift` en `GET /api/mix/status` halen een mix terug als de telefoon de verbinding verliest. Nog niet op de mini uitgerold.
+- UNVERIFIED: Android-code en Linux-code zijn hier niet gebouwd (alleen in CI te controleren).
+
 **2027-01-01: Volledige audit + Wave 1, Wave 2 en Wave 3 afgerond op branch `feat/audit-wave1` (lokaal gecommit, niet gepusht).**
 - **Wave 1 (`47c7b16`):** `roonsage_session` cookie (media-auth fix), `HostHeader.isLocal` publieke IP-blokkade, HTTP-smuggling guards, `LogisticRegression.fit` churn-fix, `embeddingsSignature()`, `FeatureStore` PRAGMA's/`COALESCE`-fix, `TasteModelV2` likes/dislikes, 4-staps WebApp setup-assistent, GPU `scaleX/Y` animaties, `sw.js`, `sync-release-notes.sh`/`sync-version.sh`, What's New & privacy-geschoonde Bug Reporter, `ARCHITECTURE.md`/`GEMINI.md`/`AGENTS.md`.
 - **Wave 2:** `URLSafety` (SSRF + dir containment) in `NotificationService`, `LLMClient`, `POST /api/config`; `ROONSAGE_TRUSTED_PROXIES`, opt-in `ROONSAGE_REQUIRE_LOOPBACK_TOKEN`, eenmalige QR pairing tickets (`POST /api/auth/pair-ticket` + `/api/auth/redeem`); `RoonM3U8Exporter` newline-sanitization; `UpdateInstaller` HTTPS + SHA-256; `APPLE_TEAM_ID` secret fallback; `THIRD_PARTY_NOTICES.md`. DB/geheugen: `v65_performance_indexes`, SQL-level `/api/filter/preview` & `/api/dj/live`, FTS5 album/artist search, 0-MB `DiscoveryCornerEngine` via `embeddingsForTracks()`, zero-copy `rankByVector`, `FeatureStore` single-query `json_group_array` + partial indexes, `FilePrefetch` eigen I/O-queue, Linux gzip, macOS `HTTPServer` keep-alive, idle CLAP unload bij kritieke geheugendruk. AI: parallel `SmartMixGenerator`, 320-kandidaten shortlist, `MixKnowledgeCache` per `pool.path`, Anthropic prompt caching, `DJHost.prefetch`, multi-prototype `RadioEngine`, `TasteModelV2.daypartBonuses`. UX: 5-staps Mac `OnboardingWizardView`, eenmalige login-QR in `DevicesNetworkView`, `GET /api/geocode` stad-zoeker in Instellingen, lazy-loaded WebApp tabs, veilige maskable PWA-iconen.
@@ -56,6 +64,7 @@ en een gebundelde EN+NL ES6-webapp.
 **2026-12-30: "Fix alles" (Casper) — `SETUP.md` opnieuw geschreven op basis van de code, `native/ROADMAP.md` weg (staat in git), `CONTRIBUTING.md`, `SECURITY.md` en `docs/DOCKER.md` bijgewerkt via `docs/setup-guide`. Daarna 3.19.2 op de mini voor de songtekstreparatie, zonder openbare release.**
 
 ## Next
+0. De Docker-, Android- en iOS-controles van de concept-PR van `feat/audit-3` nalopen. De Docker-rooktest faalde op #66 omdat ffmpeg als uid 10001 niet in de tijdelijke map mocht schrijven; `native/scripts/smoke-docker.sh` gebruikt nu de eigen uid.
 **Navidrome-audit 2026-12-29:** kandidaten en afgewezen ideeën staan in `docs/NAVIDROME_AUDIT.md`; de eerste is een OpenSubsonic-API. Navidrome is GPL-3.0: geen code overnemen zolang RoonSage MIT is.
 
 **Audit 2026-12-29, wat nog open staat:**
@@ -104,6 +113,7 @@ en een gebundelde EN+NL ES6-webapp.
 - CLAPEngine mag NOOIT een dependency van RoonSageCore/RoonSageUI worden: dat blaast elke client weer op met ~746 MB
 
 ## Decisions
+- DECISION: `UpdateInstaller.swift` (ongebruikt) en het oude `bug_report.md` verwijderd; `feat/audit-3` gepusht met een concept-PR (user: "Ja doe alles", 2027-01-01).
 - DECISION: de dagelijkse playlist met een aanleiding van vandaag heet "Smart-AI Mixes", in beide talen (user: "Deze laatste functie wil ik smart-ai mixes noemen", 2026-12-31).
 - DECISION: `TrackIdentity.actName` (vaste lijst van bandnamen) is voor opzoeken en tonen, `primaryArtist` blijft voor `match_key` — een andere `match_key` verliest de koppeling met de analyse (2026-12-31).
 - DECISION: 3 extra optionele verrijkingsbronnen toegevoegd — Deezer (gratis, geen API-sleutel; vervangt Last.fm Pro voor fans & verwante artiesten), TheAudioDB (gratis met publieke sleutel `"123"` of eigen sleutel voor NL/EN-bio, albumbeschrijving, stijl/sfeer/label) en Genius (optionele gratis token voor nummer-verhalen, schrijvers/producers en samples), allemaal per bron schakelbaar (user: "Ja", 2026-12-29).
@@ -139,12 +149,15 @@ en een gebundelde EN+NL ES6-webapp.
 - CSS: een regel hoort in het bestand van zijn scherm; gebruiken meer schermen hem, dan in `css/base.css`. Dat wordt eerst geladen, `themes.css` als laatste.
 
 ## Done
+- Audit 3 op `feat/audit-3` (2027-01-01) — RESULT: `swift test` 1590 uitgevoerd, 10 overgeslagen, 0 fouten; browsertests 47/47; strikte release-build, iOS-simulatorbuild en swiftlint exit 0.
 - Audit Waves 1–3 on `feat/audit-wave1` (2027-01-01) — RESULT: `node --check` OK; `sync-release-notes.sh` 12 entries; `check-localization.sh --strict` 0 missing/1671 keys, 0 orphaned; `RoonProtocol` 12/12; `RoonSage` 1523 executed, 10 skipped, 0 failures; `RoonSageAnalyzerApp` release build (`-strict-concurrency=complete`) complete (exit 0); `RoonSageiOS` simulator `xcodebuild` `BUILD SUCCEEDED`; Playwright `webtests` 24/24 pass, 0 fail. Android Gradle build niet uitgevoerd (geen Android SDK op deze Mac).
 - Release `analyzer-v3.19.1` (2026-12-30) — RESULT: CI op PR #59 en `main` groen (ook de browsertests), controlegetallen van DMG en CLI kloppen, app getekend met Developer ID, Docker-image `3.19.1` en `latest` voor amd64 en arm64. De browsertests draaien op `ubuntu-24.04`: Playwright 1.59 kent Ubuntu 26.04 niet.
 - Audit in 3.19.1 uitgerold (2026-12-30) — RESULT: `check-local.sh` groen op `b7d67f4` (1480 tests, 10 overgeslagen, 0 fouten; 11 browsertests), CSS-splitsing gelijk op 350.430 elementen, live: sterrenkaart 0,11 s kort na herstart (was 3,9 s), Jouw Jaar 0,20 s en daarna 0,001 s, artiestpagina 0,28 s en daarna 0,002 s, sferen met 32 verschillende hoezen, diagnostiek `healthy`. Vorige app: `.bak-3.19.0-20261230161353`.
 - Geschiedenis van 3.6.0 t/m 3.19.0 — RESULT: staat volledig in `docs/STATE-archief-2026-12-30.md`.
 
 ## Open items
+- `AlbumRecommender.swift:91` heeft nog geen terugval zonder AI, `RoonSageAnalyzer/main.swift:85` controleert de lengte van `ROONSAGE_SHARE_TOKEN` niet, en er is geen Gradle-wrapper (2027-01-01).
+- Tailscale Serve is alleen met nagebootste headers getest: controleer na uitrol of de webpagina via `:5765` nog zonder code opent (2027-01-01).
 - De openbare geschiedenis bevat in `1082d8a` nog de oude `fixtures.json` met echte tellingen (aantal nummers, keer gespeeld per dag, AI-kosten; geen namen of adressen). Alleen weg te halen door de geschiedenis te herschrijven; keuze aan Casper (2026-12-30).
 - 3.19.1 met de hand proberen: play/pauze/volgende in een echte Roon-zone (er speelde niets tijdens de controle) en het koppelscherm op een telefoon die niet vertrouwd is; beide zijn alleen met tests gecontroleerd (2026-12-30).
 - Klanksferen: de titels van Apple Intelligence zijn soms krom ("Zachte klanken zacht"); overweeg een controle op herhaalde woorden in `EditorialTranslator` (2026-12-30).

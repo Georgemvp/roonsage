@@ -2,6 +2,7 @@ import { apiGet, apiPost, apiDelete } from './api.js';
 import { openWhatsNew } from './whatsnew.js';
 import { openBugReport } from './bugreport.js';
 import { openOnboardingModal } from './onboarding.js';
+import { isNativeApp, changeNativeServer } from './native-bridge.js';
 import { t, lang, setLang, locale } from './i18n.js';
 import { renderThemeGrid, applyTheme, storedTheme, OPTIONAL_TABS, loadHiddenTabs, setTabVisible, getCustomAccent, applyCustomAccent } from './theme.js';
 import { $, esc, toast, busy, loading, num, tokens, money, when, problem } from './ui.js';
@@ -53,6 +54,7 @@ export function initSettings(opts = {}) {
             </div>
           </div>
           <div id="i-usage">${loading()}</div>
+          <div id="i-budget" class="fields" hidden></div>
         </section>
         <section class="card" id="i-ai-card">${loading()}</section>
       </div>
@@ -159,10 +161,11 @@ export async function loadSettings() {
   loadImports();
   renderSidebarToggles();
   try {
-    const [cfg, modelRes, usage] = await Promise.all([
+    const [cfg, modelRes, usage, budget] = await Promise.all([
       apiGet('/api/config'),
       apiGet('/api/models').then(d => d.providers || {}),
       apiGet('/api/usage?days=31').catch(() => null),
+      apiGet('/api/ai/budget').catch(() => null),
     ]);
     config = cfg;
     models = modelRes;
@@ -171,6 +174,7 @@ export async function loadSettings() {
     $('#i-save-bar').hidden = true;
     form();
     renderUsage(usage);
+    renderBudget(budget);
   } catch (e) { $('#i-general-card').innerHTML = problem(e); }
 }
 
@@ -268,6 +272,26 @@ async function status() {
   if (lib?.is_syncing || enrich?.running) poll = setTimeout(status, 5000);
 }
 
+/// The most the AI may cost in a month. Empty or 0 is no limit; above it mixes come from the library.
+function renderBudget(budget) {
+  const el = $('#i-budget');
+  if (!el) return;
+  el.hidden = !budget;
+  if (!budget) return;
+  const limit = Number(budget.monthly_limit ?? 0);
+  el.innerHTML = `<label class="field">${esc(t('budget.label'))}<input id="i-budget-limit" type="number" inputmode="decimal" min="0" max="999999" step="0.01" value="${limit > 0 ? limit : ''}" placeholder="${esc(t('budget.none'))}"></label>
+    <div class="row"><button type="button" class="btn sm">${esc(t('common.save'))}</button></div>
+    <small class="wide ${budget.exhausted ? 'bad' : 'muted'}" role="status">${esc(budget.exhausted ? t('budget.used') : limit > 0 ? t('budget.left', { spent: money(budget.spent), limit: money(limit) }) : t('budget.hint'))}</small>`;
+  const keep = () => busy($('button', el), async () => {
+    renderBudget(await apiPost('/api/ai/budget', { monthly_limit: Number($('#i-budget-limit').value || 0) }));
+    toast(t('budget.saved'));
+  });
+  $('button', el).onclick = keep;
+  // This sits inside the settings form but is saved by itself.
+  el.oninput = el.onchange = (e) => e.stopPropagation();
+  el.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); void keep(); } };
+}
+
 function renderUsage(data) {
   const el = $('#i-usage');
   if (!el) return;
@@ -358,12 +382,9 @@ function form() {
   const mode = c.library_mode || (c.plex_connected ? 'plex_roon' : 'roon');
   const zeroCoords = !c.weather_lat && !c.weather_lon;
 
-  $('#i-general-card').innerHTML = `<h2>${esc(t('set.sectionMixes'))}</h2><div class="fields">
+  $('#i-general-card').innerHTML = `<h2>${esc(t('set.sectionLanguage'))}</h2><div class="fields">
     <label class="field">${esc(t('set.uiLang'))}<select id="i-ui-lang">${opt('en', 'English', lang())}${opt('nl', 'Nederlands', lang())}</select></label>
-    <label class="field">${esc(t('set.libraryMode'))}<select name="library_mode">${opt('roon', t('set.modeRoon'), mode)}${opt('plex_roon', t('set.modePlexRoon'), mode)}</select></label>
-    <label class="field">${esc(t('set.playlistLang'))}<select name="playlist_language">${opt('english', t('set.english'), c.playlist_language)}${opt('dutch', t('set.dutch'), c.playlist_language)}</select></label>
-    <label class="field">${esc(t('set.lbUser'))}<input name="listenbrainz_user" value="${esc(c.listenbrainz_user)}" autocapitalize="off" autocomplete="off"></label>
-    <label class="field wide">${esc(t('set.roonDir'))}<input name="roon_playlist_dir" value="${esc(c.roon_playlist_dir)}" placeholder="${esc(t('set.roonDirHint'))}" autocapitalize="off"></label></div>
+    <label class="field">${esc(t('set.playlistLang'))}<select name="playlist_language">${opt('english', t('set.english'), c.playlist_language)}${opt('dutch', t('set.dutch'), c.playlist_language)}</select></label></div>
     <h2>${esc(t('set.sectionWeather'))}</h2><div class="fields"><label class="check wide"><input type="checkbox" name="weather_enabled" ${c.weather_enabled ? 'checked' : ''}> ${esc(t('set.weatherOn'))}</label>
     <div class="field wide"><label class="field-lbl" for="i-city-query">${esc(t('set.citySearch'))}</label>
       <div class="row" style="gap:8px;flex-wrap:wrap">
@@ -374,12 +395,21 @@ function form() {
     </div>
     <label class="field">${esc(t('set.lat'))}<input name="weather_lat" inputmode="decimal" placeholder="52.37" value="${zeroCoords ? '' : coord(c.weather_lat)}"></label>
     <label class="field">${esc(t('set.lon'))}<input name="weather_lon" inputmode="decimal" placeholder="4.90" value="${zeroCoords ? '' : coord(c.weather_lon)}"></label></div>
+    <details class="set-adv"><summary>${esc(t('set.advanced'))}</summary>
+    <p class="muted" style="font-size:13px">${esc(t('set.advancedHint'))}</p>
+    <h2>${esc(t('set.sectionMixes'))}</h2><div class="fields">
+    <label class="field">${esc(t('set.libraryMode'))}<select name="library_mode">${opt('roon', t('set.modeRoon'), mode)}${opt('plex_roon', t('set.modePlexRoon'), mode)}</select></label>
+    <label class="field">${esc(t('set.lbUser'))}<input name="listenbrainz_user" value="${esc(c.listenbrainz_user)}" autocapitalize="off" autocomplete="off"></label>
+    <label class="field wide">${esc(t('set.roonDir'))}<input name="roon_playlist_dir" value="${esc(c.roon_playlist_dir)}" placeholder="${esc(t('set.roonDirHint'))}" autocapitalize="off"></label></div>
     <h2>${esc(t('set.holidayTitle'))}</h2><div class="fields">
     <label class="check wide"><input type="checkbox" name="holiday_filter_enabled" ${c.holiday_filter_enabled !== false ? 'checked' : ''}> ${esc(t('set.holidayOn'))}</label>
     <label class="field">${esc(t('set.holidayStart'))}<input name="holiday_start_mmdd" maxlength="5" placeholder="11-15" value="${esc(c.holiday_start_mmdd || '11-15')}"></label>
     <label class="field">${esc(t('set.holidayEnd'))}<input name="holiday_end_mmdd" maxlength="5" placeholder="01-06" value="${esc(c.holiday_end_mmdd || '01-06')}"></label>
     <label class="field">${esc(t('set.concertsCity'))}<input name="concerts_city" placeholder="Amsterdam" value="${esc(c.concerts_city || '')}"></label>
-    <label class="check"><input type="checkbox" name="news_feeds_enabled" ${c.news_feeds_enabled ? 'checked' : ''}> ${esc(t('set.newsOn'))}</label></div>`;
+    <label class="check"><input type="checkbox" name="news_feeds_enabled" ${c.news_feeds_enabled ? 'checked' : ''}> ${esc(t('set.newsOn'))}</label></div>
+    ${isNativeApp() ? `<h2>${esc(t('set.serverTitle'))}</h2><div class="row"><button type="button" class="btn sm" id="i-change-server">${esc(t('err.changeServer'))}</button></div>` : ''}
+    </details>`;
+  $('#i-change-server')?.addEventListener('click', changeNativeServer);
 
   $('#i-enrich-card').innerHTML = `<h2>${esc(t('set.sectionEnrich'))}</h2><div class="fields">
     <label class="field wide">${esc(t('set.enrichMode'))}<select name="enrichment_mode">

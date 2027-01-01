@@ -1,0 +1,3 @@
+/* Permission texts (English, the default). */
+"NSMicrophoneUsageDescription" = "RoonSage listens for 15 seconds to find similar music in your library (Listen along).";
+"NSLocalNetworkUsageDescription" = "RoonSage connects to your RoonSage server on the local network to show and control your music.";

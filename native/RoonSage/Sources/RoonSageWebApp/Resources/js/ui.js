@@ -1,5 +1,6 @@
 import { apiGet, apiPost } from './api.js';
 import { t, locale, lang } from './i18n.js';
+import { isNativeApp, changeNativeServer } from './native-bridge.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -56,7 +57,24 @@ export const skeletonCards = (n = 4) => `<div class="skel-grid" aria-hidden="tru
 export const skeletonKpis = (n = 4) => `<div class="skel-kpis" aria-hidden="true">${'<div class="skel-kpi"><span class="skel-line short"></span><span class="skel-line tall"></span></div>'.repeat(n)}</div>`;
 export const skeletonTracks = (n = 6) => `<div class="skel-tracks" aria-hidden="true">${'<div class="skel-track"><span class="skel-thumb"></span><div style="display:grid;gap:6px"><span class="skel-line med"></span><span class="skel-line short"></span></div></div>'.repeat(n)}</div>`;
 export const empty = (text) => `<p class="empty">${esc(text)}</p>`;
-export const problem = (e) => `<p class="empty bad">${esc(e.message || e)}</p>`;
+/// The one error state of the app: plain words, a Try again button, and (when the server is not answering)
+/// the app keeps trying by itself. `e` is the error of a failed request, or a sentence.
+export function problem(e) {
+  const down = Boolean(e?.unreachable);
+  if (down) document.dispatchEvent(new Event('roonsage:down'));
+  const title = down ? t('err.downTitle') : t('err.title');
+  const body = down ? t('err.downBody') : String(e?.message || e || t('err.generic'));
+  return `<div class="err-state" role="alert"${down ? ' data-down' : ''}>
+    <svg class="ico err-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.5 20h19z"/><path d="M12 10v4.5M12 17.5v.01"/></svg>
+    <div class="err-text"><b>${esc(title)}</b><p>${esc(body)}</p>${down ? `<small>${esc(t('err.autoRetry'))}</small>` : ''}</div>
+    <div class="err-actions"><button type="button" class="btn primary sm" data-err-retry>${esc(t('err.retry'))}</button>${down && isNativeApp() ? `<button type="button" class="btn sm" data-err-server>${esc(t('err.changeServer'))}</button>` : ''}</div>
+  </div>`;
+}
+
+document.addEventListener('click', (e) => {
+  if (e.target.closest?.('[data-err-retry]')) document.dispatchEvent(new Event('roonsage:retry'));
+  else if (e.target.closest?.('[data-err-server]')) changeNativeServer();
+});
 
 // MARK: top-layer dialog helpers (Modern Web Guidance)
 

@@ -111,7 +111,8 @@ Served by `LibraryShareServer` + `UnifiedAPIRouter` inside `RoonSage Analyzer.ap
 | `GET` | `/api/health` | Unified backend health (library, Taste v2, calibration, analyzer, Roon plays) |
 | `GET`/`POST` | `/api/config`, `/api/models` | Configuration & model catalog |
 | `GET` | `/api/usage?days=62` | What the AI calls used: one row per day, model and purpose with calls, input, cached and output tokens and cost in USD at the list price. `since` is the first call that was counted; `unpriced_calls` have no known price; `limits` holds the provider's latest rate-limit headers |
-| `POST` | `/api/generate/stream`, `/api/journey/stream` | SSE-streaming smart mix & Journey SLERP generation |
+| `POST` | `/api/generate/stream`, `/api/journey/stream` | SSE-streaming smart mix & Journey SLERP generation. A mix first sends `estimate` (`low_s`, `high_s`: how long recent mixes took) and accepts `run_key` (16-64 letters and digits, made by the client) |
+| `GET` | `/api/mix/status?run=<run_key>` | How that mix is doing: `state` is `running`, `done`, `failed` or `unknown` (also after a restart), with `step`, `result_id` and `message`. For a client that lost the stream; the mix itself is finished |
 | `POST` | `/api/analyze/prompt`, `/api/analyze/track`, `/api/filter/preview` | Prompt/track analysis & filter preview |
 | `POST` | `/api/playlist`, `/api/playlist/update` | Save/update Plex playlist + optional Roon M3U8 export |
 | `GET`/`POST`/`PATCH`/`DELETE` | `/api/schedules`, `/api/schedules/{id}`, `/api/schedules/{id}/run` | Scheduled mixes CRUD & manual trigger |

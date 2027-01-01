@@ -169,6 +169,12 @@ public actor DJHost {
     private var lines: [String: Line] = [:]
     private var asking: [String: Task<Line?, Never>] = [:]
     private var sessionMemory: [String: [SessionNote]] = [:]
+    /// Lines made ahead of time for a track that has not played yet, by key. They are not in the session memory until
+    /// the track asks for them, so a bio that was not said yet is not counted as said.
+    private var prefetched: [String: (zoneID: String, repeatedArtist: Bool, repeatedAlbum: Bool)] = [:]
+    /// Keys a real request joined while their prefetch was still running: that line counts as said as soon as it is done.
+    private var claimed: Set<String> = []
+    private let overBudget: @Sendable () -> Bool
     private static let wikiURLCache = WikiURLCache()
 
     private actor WikiURLCache {
@@ -188,19 +194,29 @@ public actor DJHost {
     public func clearCache() {
         lines.removeAll()
         sessionMemory.removeAll()
+        prefetched.removeAll()
+        claimed.removeAll()
     }
 
     /// Quietly warms the cache for the next track in the queue so transitions feel instant (0 ms).
+    ///
+    /// `next` has to be the track that will follow `track` when it really plays: the line is kept under a key made of
+    /// the track, the one before and the one after, and a line made for other neighbours is never asked for. With
+    /// `next` unknown, nothing is made (that would cost an AI call for nothing). A style without AI is not prefetched
+    /// either: its lines come from the library at once.
     public func prefetch(for track: UnifiedTrackMeta, after previous: UnifiedTrackMeta? = nil,
                          before next: UnifiedTrackMeta? = nil, style: Style = .facts, dutch: Bool = false,
                          database: DatabaseManager, zoneID: String = "default", now: Date = Date()) async {
+        guard next != nil, style != .facts else { return }
         _ = await line(for: track, after: previous, before: next, style: style, dutch: dutch,
-                       database: database, zoneID: zoneID, refresh: false, now: now)
+                       database: database, zoneID: zoneID, refresh: false, now: now, prefetch: true)
     }
 
-    init(ask: @escaping Ask = DJHost.askLLM, fetchContext: @escaping FetchContext = DJHost.noContext) {
+    init(ask: @escaping Ask = DJHost.askLLM, fetchContext: @escaping FetchContext = DJHost.noContext,
+         overBudget: @escaping @Sendable () -> Bool = { LLMBudget.isExhausted() }) {
         self.ask = ask
         self.fetchContext = fetchContext
+        self.overBudget = overBudget
     }
 
     func setTranslate(_ translate: @escaping Translate) {
@@ -520,7 +536,7 @@ public actor DJHost {
 
     public func line(for track: UnifiedTrackMeta, after previous: UnifiedTrackMeta?, before next: UnifiedTrackMeta? = nil,
                      style: Style, dutch: Bool, database: DatabaseManager,
-                     zoneID: String = "default", refresh: Bool = false, now: Date = Date()) async -> Line? {
+                     zoneID: String = "default", refresh: Bool = false, now: Date = Date(), prefetch: Bool = false) async -> Line? {
         let day = Int(now.timeIntervalSince1970 / 86_400)
         let tag = EnrichmentConfig.load().cacheTag
         let hostCfgTag = (LLMConfigStore.loadFeatureSettings()[.host] ?? LLMFeatureSetting()).cacheTag
@@ -532,8 +548,17 @@ public actor DJHost {
         ].joined(separator: "|")
         let previousText = lines[key]?.text
         if !refresh {
-            if let known = lines[key] { return known }
-            if let running = asking[key] { return await running.value }
+            if let known = lines[key] {
+                // The track this line was made for is playing now: only from here on it counts as said.
+                if !prefetch, let early = prefetched.removeValue(forKey: key) {
+                    remember(known, of: track, zoneID: early.zoneID, repeatedArtist: early.repeatedArtist, repeatedAlbum: early.repeatedAlbum)
+                }
+                return known
+            }
+            if let running = asking[key] {
+                if !prefetch { claimed.insert(key) }
+                return await running.value
+            }
         }
         let recent = Array((sessionMemory[zoneID] ?? []).suffix(4))
         let artistKey = TrackIdentity.actName(track.artist).lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -544,6 +569,7 @@ public actor DJHost {
         let fetchContext = self.fetchContext
         let translate = self.translate
         let avoidLine = refresh ? previousText : nil
+        let overBudget = self.overBudget()
         let task = Task<Line?, Never> {
             let heard = await database.timesHeard(track, before: now.addingTimeInterval(-3600))
             let owned = await database.trackCount(artist: track.artist)
@@ -572,7 +598,8 @@ public actor DJHost {
             let effectiveStyle = Style.resolve(style: style, plays: heard.count, listeners: ctx.listeners, now: now)
             guard !facts.sentences.isEmpty || !facts.notes.isEmpty || !ctx.factSentences.isEmpty || !ctx.factCards.isEmpty || !audioMoods.isEmpty || next != nil else { return nil }
             var aiLine: String?
-            if effectiveStyle != .facts {
+            // A month's AI budget that is used up leaves the facts: the same line, without the model.
+            if effectiveStyle != .facts, !overBudget {
                 let prompt = Self.prompt(
                     facts, track: track, style: effectiveStyle, dutch: dutch,
                     customPersona: personaTag,
@@ -609,19 +636,30 @@ public actor DJHost {
         if let line {
             if lines.count > 500 { lines.removeAll() }
             lines[key] = line
-            var log = sessionMemory[zoneID] ?? []
-            log.removeAll { $0.trackID == track.id }
-            log.append(SessionNote(
-                artistKey: artistKey,
-                albumKey: albumKey,
-                trackID: track.id,
-                toldArtist: ctxIncludes(line.cards, kind: "biography") || ctxIncludes(line.cards, kind: "artist") || (line.ai && !repeatedArtist),
-                toldAlbum: ctxIncludes(line.cards, kind: "album") || (line.ai && !repeatedAlbum)
-            ))
-            if log.count > 10 { log.removeFirst(log.count - 10) }
-            sessionMemory[zoneID] = log
+            if prefetch, !claimed.contains(key) {
+                prefetched[key] = (zoneID, repeatedArtist, repeatedAlbum)
+            } else {
+                prefetched[key] = nil
+                claimed.remove(key)
+                remember(line, of: track, zoneID: zoneID, repeatedArtist: repeatedArtist, repeatedAlbum: repeatedAlbum)
+            }
         }
         return line
+    }
+
+    /// Notes what the host has told about this track's artist and album, so the next lines do not repeat it.
+    private func remember(_ line: Line, of track: UnifiedTrackMeta, zoneID: String, repeatedArtist: Bool, repeatedAlbum: Bool) {
+        var log = sessionMemory[zoneID] ?? []
+        log.removeAll { $0.trackID == track.id }
+        log.append(SessionNote(
+            artistKey: TrackIdentity.actName(track.artist).lowercased().trimmingCharacters(in: .whitespacesAndNewlines),
+            albumKey: TrackIdentity.cleanTitle(track.album).lowercased().trimmingCharacters(in: .whitespacesAndNewlines),
+            trackID: track.id,
+            toldArtist: ctxIncludes(line.cards, kind: "biography") || ctxIncludes(line.cards, kind: "artist") || (line.ai && !repeatedArtist),
+            toldAlbum: ctxIncludes(line.cards, kind: "album") || (line.ai && !repeatedAlbum)
+        ))
+        if log.count > 10 { log.removeFirst(log.count - 10) }
+        sessionMemory[zoneID] = log
     }
 
     private func ctxIncludes(_ cards: [Card], kind: String) -> Bool {

@@ -99,6 +99,11 @@ http.createServer(async (req, res) => {
       all.zones.forEach((z, i) => { z.state = state.zones.zones[i].state; });
       return json(res, all);
     }
+    if (p === '/api/config' && !proxy) {
+      // The server's version is the one index.html is stamped with, as on the real server; a test that upgrades the page changes both.
+      const page = await readFile(path.join(root, 'index.html'), 'utf8');
+      return json(res, { ...fixtures[p], version: /\?v=(\d+\.\d+\.\d+)/.exec(page)?.[1] ?? fixtures[p]?.version });
+    }
     const known = fixtures[p] ?? fixtures[Object.keys(fixtures).find(k => k.endsWith('/*') && p.startsWith(k.slice(0, -1)))];
     if (known === undefined) state.missing.push(p);
     return known === undefined ? json(res, { detail: `no fixture for ${p}` }, 404) : json(res, known);

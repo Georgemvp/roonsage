@@ -138,6 +138,27 @@ extension DatabaseManager {
         }) ?? []
     }
 
+    /// The tracks whose tempo and key are known, and only those: what a DJ set is made of.
+    public func unifiedTrackRowsWithTempoAndKey() async -> [UnifiedTrackMeta] {
+        (try? await pool.read { db in
+            try Row.fetchAll(db, sql: Self.trackMetaSelect + " WHERE af.bpm IS NOT NULL AND af.camelot IS NOT NULL").map(Self.trackMeta)
+        }) ?? []
+    }
+
+    /// The library with only what the filters of a mix look at (names, year, live): a fraction of `unifiedTrackRows`.
+    func previewTrackRows() async -> [UnifiedTrackMeta] {
+        (try? await pool.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT t.id, t.title, t.artist, t.album, COALESCE(oy.year, t.year) AS year, t.is_live, t.match_key
+                FROM tracks t
+                LEFT JOIN track_original_year oy ON oy.match_key = t.match_key
+                """).map { r in
+                UnifiedTrackMeta(id: r["id"], title: r["title"], artist: r["artist"] ?? "", album: r["album"] ?? "",
+                                 year: r["year"], isLive: r["is_live"] ?? false, matchKey: r["match_key"])
+            }
+        }) ?? []
+    }
+
     /// Just these tracks, by library id.
     public func unifiedTracks(ids: [String]) async -> [String: UnifiedTrackMeta] {
         (try? await pool.read { db in
@@ -272,73 +293,112 @@ extension DatabaseManager {
         public let dim: Int
         public let firstKey: String
         public let lastKey: String
+        /// What the first four cannot see: which recordings the rows belong to, when features were last synced and
+        /// how often the analyser replaced vectors (see `applyEmbeddingsBatch`).
+        public let fingerprint: String
+        public init(count: Int, dim: Int, firstKey: String, lastKey: String, fingerprint: String = "") {
+            self.count = count; self.dim = dim; self.firstKey = firstKey; self.lastKey = lastKey
+            self.fingerprint = fingerprint
+        }
         public var tasteSignature: String { "\(count)|\(dim)|\(firstKey)|\(lastKey)" }
+        /// For caches: changes when vectors are replaced by others of the same size, too.
+        public var fullSignature: String { "\(tasteSignature)|\(fingerprint)" }
+    }
+
+    static let embeddingsVersionKey = "embeddings_version"
+
+    /// The signature inside an open read, so the matrix can be read from the same snapshot.
+    static func readEmbeddingsSignature(_ db: Database, maxTracks: Int) throws -> EmbeddingSignature? {
+        let first = try Row.fetchOne(db, sql: """
+            SELECT t.id, LENGTH(af.embedding) AS blen
+            FROM tracks t
+            JOIN track_audio_features af ON af.match_key = t.match_key
+            WHERE af.embedding IS NOT NULL
+            ORDER BY t.id
+            LIMIT 1
+        """)
+        guard let blen = first?["blen"] as Int?, blen >= 16, blen % 4 == 0 else { return nil }
+        let dim = blen / 4
+        let agg = try Row.fetchOne(db, sql: """
+            SELECT COUNT(*) AS cnt, MIN(id) AS first_id, MAX(id) AS last_id,
+                   SUM(LENGTH(mk)) AS mk_len, MAX(synced) AS synced
+            FROM (
+                SELECT t.id AS id, t.match_key AS mk, af.synced_at AS synced
+                FROM tracks t
+                JOIN track_audio_features af ON af.match_key = t.match_key
+                WHERE af.embedding IS NOT NULL AND LENGTH(af.embedding) = ?
+                GROUP BY t.id
+                ORDER BY t.id
+                LIMIT ?
+            )
+        """, arguments: [blen, maxTracks])
+        guard let cnt = agg?["cnt"] as Int?, cnt > 0,
+              let firstKey = agg?["first_id"] as String?,
+              let lastKey = agg?["last_id"] as String? else { return nil }
+        let version = try String.fetchOne(db, sql: "SELECT value FROM sync_state WHERE key = ?",
+                                          arguments: [embeddingsVersionKey]) ?? ""
+        let fingerprint = "\(agg?["mk_len"] as Int? ?? 0)|\(agg?["synced"] as String? ?? "")|\(version)"
+        return EmbeddingSignature(count: cnt, dim: dim, firstKey: firstKey, lastKey: lastKey, fingerprint: fingerprint)
     }
 
     /// Lightweight SQL signature matching `embeddingsMatrix(maxTracks:)` without reading 165–330 MB of BLOBs.
     public func embeddingsSignature(maxTracks: Int = 100_000) async -> EmbeddingSignature? {
+        try? await pool.read { db in try Self.readEmbeddingsSignature(db, maxTracks: maxTracks) }
+    }
+
+    /// The sound matrix. Read once and shared: a later call gets the same copy as long as the signature is the same.
+    public func embeddingsMatrix(maxTracks: Int = 100_000) async -> EmbeddingMatrix? {
+        guard let sig = await embeddingsSignature(maxTracks: maxTracks) else { return nil }
+        return await embeddingCache.matrix(key: "\(sig.fullSignature)|\(maxTracks)") { [self] in
+            await readEmbeddingMatrix(maxTracks: maxTracks)
+        }
+    }
+
+    /// Lets go of the shared copy (the next call reads it again).
+    public func dropEmbeddingMatrixCache() { embeddingCache.drop() }
+
+    /// Whether the shared copy is in memory.
+    public var holdsEmbeddingMatrix: Bool { embeddingCache.isHolding }
+
+    /// Reads the vectors straight into one array of the right size, so the peak is one copy, not two.
+    private func readEmbeddingMatrix(maxTracks: Int) async -> EmbeddingMatrix? {
         try? await pool.read { db in
-            let first = try Row.fetchOne(db, sql: """
-                SELECT t.id, LENGTH(af.embedding) AS blen
-                FROM tracks t
-                JOIN track_audio_features af ON af.match_key = t.match_key
-                WHERE af.embedding IS NOT NULL
-                ORDER BY t.id
-                LIMIT 1
-            """)
-            guard let blen = first?["blen"] as Int?, blen >= 16, blen % 4 == 0 else { return nil }
-            let dim = blen / 4
-            let agg = try Row.fetchOne(db, sql: """
-                SELECT COUNT(*) AS cnt, MIN(id) AS first_id, MAX(id) AS last_id FROM (
-                    SELECT t.id
+            // Signature and rows come from one snapshot, so they agree.
+            guard let sig = try Self.readEmbeddingsSignature(db, maxTracks: maxTracks) else { return nil }
+            let dim = sig.dim
+            let total = sig.count
+            var keys: [String] = []
+            var matchKeys: [String] = []
+            keys.reserveCapacity(total)
+            matchKeys.reserveCapacity(total)
+            let flat = try [Float](unsafeUninitializedCapacity: total * dim) { buffer, initialized in
+                initialized = 0
+                guard let base = buffer.baseAddress else { return }
+                let cursor = try Row.fetchCursor(db, sql: """
+                    SELECT t.id, t.match_key, af.embedding
                     FROM tracks t
                     JOIN track_audio_features af ON af.match_key = t.match_key
                     WHERE af.embedding IS NOT NULL AND LENGTH(af.embedding) = ?
                     GROUP BY t.id
                     ORDER BY t.id
                     LIMIT ?
-                )
-            """, arguments: [blen, maxTracks])
-            guard let cnt = agg?["cnt"] as Int?, cnt > 0,
-                  let firstKey = agg?["first_id"] as String?,
-                  let lastKey = agg?["last_id"] as String? else { return nil }
-            return EmbeddingSignature(count: cnt, dim: dim, firstKey: firstKey, lastKey: lastKey)
-        }
-    }
-
-    public func embeddingsMatrix(maxTracks: Int = 100_000) async -> EmbeddingMatrix? {
-        try? await pool.read { db in
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT t.id, t.match_key, af.embedding
-                FROM tracks t
-                JOIN track_audio_features af ON af.match_key = t.match_key
-                WHERE af.embedding IS NOT NULL
-                GROUP BY t.id
-                ORDER BY t.id
-                LIMIT ?
-            """, arguments: [maxTracks])
-            guard let firstData = rows.first?["embedding"] as Data?,
-                  firstData.count >= 16, firstData.count % 4 == 0 else { return nil }
-            let dim = firstData.count / 4
-            var keys: [String] = []
-            var matchKeys: [String] = []
-            var flat: [Float] = []
-            keys.reserveCapacity(rows.count)
-            matchKeys.reserveCapacity(rows.count)
-            flat.reserveCapacity(rows.count * dim)
-            for r in rows {
-                guard let tid = r["id"] as String?,
-                      let mk = r["match_key"] as String?,
-                      let data = r["embedding"] as Data?,
-                      data.count == dim * 4 else { continue }
-                keys.append(tid)
-                matchKeys.append(mk)
-                data.withUnsafeBytes { raw in
-                    flat.append(contentsOf: raw.bindMemory(to: Float.self))
+                """, arguments: [dim * 4, maxTracks])
+                var rows = 0
+                while rows < total, let r = try cursor.next() {
+                    guard let tid = r["id"] as String?,
+                          let mk = r["match_key"] as String?,
+                          let data = r["embedding"] as Data?,
+                          data.count == dim * 4 else { continue }
+                    data.copyBytes(to: UnsafeMutableRawBufferPointer(start: base + rows * dim, count: dim * 4))
+                    keys.append(tid)
+                    matchKeys.append(mk)
+                    rows += 1
                 }
+                initialized = rows * dim
             }
             guard !keys.isEmpty else { return nil }
-            return EmbeddingMatrix(keys: keys, matchKeys: matchKeys, dim: dim, rawFlat: flat)
+            return EmbeddingMatrix(keys: keys, matchKeys: matchKeys, dim: dim, rawFlat: flat,
+                                   signature: sig.fullSignature, cacheKey: "\(sig.fullSignature)|\(maxTracks)")
         }
     }
 
@@ -1279,6 +1339,19 @@ public struct EmbeddingMatrix: Sendable {
     public let matchKeys: [String]
     public let dim: Int
     public let rawFlat: [Float]
+    /// `EmbeddingSignature.fullSignature` of the stored vectors this was read from; empty when made by hand.
+    public let signature: String
+    /// What the shared copy is filed under: the signature and the row limit it was read with.
+    let cacheKey: String
+
+    public init(keys: [String], matchKeys: [String], dim: Int, rawFlat: [Float], signature: String = "", cacheKey: String? = nil) {
+        self.keys = keys
+        self.matchKeys = matchKeys
+        self.dim = dim
+        self.rawFlat = rawFlat
+        self.signature = signature
+        self.cacheKey = cacheKey ?? signature
+    }
 
     public var count: Int { keys.count }
 

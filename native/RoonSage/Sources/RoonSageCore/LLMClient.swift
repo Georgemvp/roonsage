@@ -4,6 +4,29 @@ import Foundation
 import AudioAnalysis
 import FoundationNetworking
 #endif
+/// The session for every call to an AI server. A redirect is followed only when it stays on the same host, does not
+/// go from https back to http and passes the same check as the first address. Without this a server (or an address
+/// that redirects) could send the request, and the key in its headers, on to another machine.
+enum LLMRedirectGuard {
+    static func allows(from original: URL?, to target: URL?) -> Bool {
+        guard let original, let target,
+              URLSafety.validateOutboundURL(target.absoluteString, allowPrivateLAN: true) != nil,
+              target.host?.lowercased() == original.host?.lowercased() else { return false }
+        return !(original.scheme?.lowercased() == "https" && target.scheme?.lowercased() != "https")
+    }
+
+    private final class Delegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(LLMRedirectGuard.allows(from: task.originalRequest?.url, to: request.url) ? request : nil)
+        }
+    }
+
+    static let session = URLSession(configuration: .ephemeral, delegate: Delegate(), delegateQueue: nil)
+}
+
 // MARK: - Config
 
 public struct LLMConfig: Sendable {
@@ -176,7 +199,7 @@ public enum LLMConfigStore {
 
     public static func fetchOllamaModels(baseURL: String) async -> [String] {
         guard let url = URL(string: "\(baseURL)/api/tags") else { return [] }
-        guard let (data, _) = try? await URLSession.shared.data(from: url),
+        guard let (data, _) = try? await LLMRedirectGuard.session.data(from: url),
               let json   = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let models = json["models"] as? [[String: Any]]
         else { return [] }
@@ -339,6 +362,10 @@ public actor LLMClient {
     public static let shared = LLMClient()
 
     private var usageLog: RunLogStore?
+    private let session: URLSession
+
+    /// `session` is only given in tests; the app always uses the one that guards redirects.
+    init(session: URLSession = LLMRedirectGuard.session) { self.session = session }
 
     /// Counts the tokens of every answer from here on, for `GET /api/usage`. Off until the server turns it on.
     public func logUsage(to store: RunLogStore?) { usageLog = store }
@@ -517,7 +544,7 @@ public actor LLMClient {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        _ = try? await URLSession.shared.data(for: req)
+        _ = try? await session.data(for: req)
     }
 
     /// Lightweight connectivity/credential probe used by the Settings "Test
@@ -783,7 +810,7 @@ public actor LLMClient {
         while true {
             attempt += 1
             do {
-                let (data, resp) = try await URLSession.shared.data(for: req)
+                let (data, resp) = try await session.data(for: req)
                 let http = resp as? HTTPURLResponse
                 let code = http?.statusCode ?? 0
                 if (200...299).contains(code) {

@@ -76,6 +76,7 @@ Task {
     } else {
         await RoonClient.shared.discoverAndConnect()
     }
+    Task { await FirstRunPairing.run(port: sharePort) }
     Log.info("roonsage-server v\(UnifiedAPIRouter.fallbackVersion) ready on :\(sharePort) (webapp + API) and :\(analyzerPort) (features)", category: .app)
 }
 

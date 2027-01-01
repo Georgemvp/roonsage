@@ -39,6 +39,9 @@ trap 'report error "Interrupted"; exit 130' INT TERM
 
 step "SwiftLint"             swiftlint lint --config .swiftlint.yml --lenient --quiet
 step "Localization keys"     native/scripts/check-localization.sh --strict
+step "Release notes"         native/scripts/check-release-notes.sh
+step "Docs name real files"  native/scripts/check-docs.sh
+step "iOS web shell rules"   native/scripts/check-shell-policy.sh
 step "RoonProtocol tests"    swift test --package-path native/RoonProtocol
 step "RoonSage tests"        swift test --package-path native/RoonSage
 step "Release: RoonSageAnalyzerApp" swift build --package-path native/RoonSage -c release -Xswiftc -strict-concurrency=complete --product RoonSageAnalyzerApp

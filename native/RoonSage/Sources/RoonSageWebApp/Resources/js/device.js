@@ -40,8 +40,8 @@ export function deviceTrack() {
   return { ...loaded, zone_id: DEVICE, art_key: loaded.album_key || loaded.rating_key, length: lengthOf(loaded), position: audio.currentTime };
 }
 
-export function deviceNextTrack() {
-  const next = queue[at + 1];
+export function deviceNextTrack(ahead = 1) {
+  const next = queue[at + ahead];
   if (!next) return null;
   return {
     title: next.title || '',

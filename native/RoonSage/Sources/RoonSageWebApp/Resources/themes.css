@@ -54,7 +54,7 @@
   --tekst-3: rgba(200, 196, 214, .62);
   --glas: rgba(19, 18, 26, .86);
   --glas-rand: rgba(200, 196, 214, .14);
-  --acc: #7b6cf6;
+  --acc: #6b59ea;
   --acc-licht: #9488ff;
   --acc-tekst: #c9c2ff;
   --acc-zacht: color-mix(in oklab, var(--acc) 15%, transparent);
@@ -309,3 +309,6 @@ html.lite .activity-drawer, html.lite .preview-bar, html.lite .i-save-bar, html.
   backdrop-filter: none !important;
 }
 html.lite .glow-aan::before { display: none !important; }
+
+/* White text on the primary button stays above 4.5:1 while hovering, too. */
+:root[data-thema="donker"] .btn.primary:hover:not(:disabled) { background: #705ef0; }

@@ -81,13 +81,12 @@ final class LLMUsageTests: XCTestCase {
 
     /// Large 4 used all its room to think and sent no text. That was reported as "wrong model or provider".
     func testAnswerOfOnlyThinkingIsCutOffAndCounted() async throws {
-        _ = StubProtocol.session { _ in
+        let session = StubProtocol.session { _ in
             .http(200, #"{"choices":[{"finish_reason":"length","message":{"content":[{"type":"thinking","thinking":[]}]}}],"usage":{"prompt_tokens":100,"completion_tokens":20}}"#)
         }
-        URLProtocol.registerClass(StubProtocol.self)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("roonsage-usage-\(UUID().uuidString)")
-        defer { URLProtocol.unregisterClass(StubProtocol.self); try? FileManager.default.removeItem(at: dir) }
-        let log = RunLogStore(directoryURL: dir), client = LLMClient()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = RunLogStore(directoryURL: dir), client = LLMClient(session: session)
         await client.logUsage(to: log)
         do {
             _ = try await client.completeWithUsage(

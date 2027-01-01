@@ -129,3 +129,47 @@ public enum URLSafety {
         return false
     }
 }
+
+/// The one redactor for text that leaves the machine (bug reports, diagnostics bundles, the web page's own text).
+/// It errs on the side of hiding too much: a report that says `<secret>` still helps, one with a key does harm.
+public enum ShareRedactor {
+    /// Applied in this order: a longer, more specific form first, so that a later rule does not cut it in two.
+    private static let rules: [(pattern: String, template: String)] = [
+        // Who and where you are
+        (#"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"#, "<email>"),
+        (#"/Users/[^/\s:,\)\"']+"#, "/Users/<user>"),
+        (#"/Volumes/[^/\s:,\)\"']+"#, "/Volumes/<vol>"),
+        (#"/home/[^/\s:,\)\"']+"#, "/home/<user>"),
+        (#"(?i)\b[a-z]:\\Users\\[^\\\s:,\)\"']+"#, "C:\\Users\\<user>"),
+        (#"(?<![\w.])/(mnt|data|music)(?:/[^\s:,\)\"']*)?"#, "/$1/<path>"),
+        (#"(?i)\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net\b"#, "<tailnet-host>"),
+        (#"(?i)\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.local\b"#, "<local-host>"),
+        // Keys with a well-known start
+        (#"\bsk-[A-Za-z0-9_-]{8,}"#, "sk-<redacted>"),
+        (#"\bAIza[0-9A-Za-z_-]{20,}"#, "<key>"),
+        (#"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}"#, "<key>"),
+        (#"\bgithub_pat_[A-Za-z0-9_]{20,}"#, "<key>"),
+        (#"\bxox[abprs]-[A-Za-z0-9-]{10,}"#, "<key>"),
+        (#"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"#, "<key>"),
+        (#"\b(?:glpat|hf|pk_live|sk_live|rk_live)[_-][A-Za-z0-9_-]{16,}"#, "<key>"),
+        // Tokens and passwords, in a URL, a header or a JSON text
+        (#"(?i)\b(bearer|basic)\s+\S+"#, "$1 <redacted>"),
+        (#"(?i)(token|x-plex-token|api_key|apikey|key|secret|password|passwd)=([^&\s]+)"#, "$1=<redacted>"),
+        (#"(?i)("?(?:token|api[_-]?key|secret|password|authorization)"?\s*[:=]\s*"?)(?!<redacted>)([^"\s,&}]+)"#, "$1<redacted>"),
+        // IPv6 (full, compressed, with a zone), then IPv4 on a private or tailnet network
+        (#"(?i)(?<![\w:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,5})?|::[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})(?:(?:\.\d{1,3}){3})?(?:%\w+)?(?![\w:])"#, "<ipv6>"),
+        (#"\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}\b"#, "<private-ip>"),
+        // Any long run of letters and digits: a key, a hash or a token of a kind that is not known above
+        (#"\b(?=[A-Za-z0-9+_]*\d)(?=[A-Za-z0-9+_]*[A-Za-z])[A-Za-z0-9+_]{32,}={0,2}"#, "<secret>"),
+    ]
+
+    public static func redact(_ text: String) -> String {
+        var s = text
+        for (pattern, template) in rules {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            let range = NSRange(s.startIndex..<s.endIndex, in: s)
+            s = regex.stringByReplacingMatches(in: s, range: range, withTemplate: template)
+        }
+        return s
+    }
+}

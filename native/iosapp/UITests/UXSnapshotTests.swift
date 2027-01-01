@@ -22,6 +22,8 @@ final class UXSnapshotTests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = XCUIApplication()
+        // The first-run choice between the app and the web version would cover the walk.
+        app.launchArguments += ["-roonsage_ui_choice_seen", "YES"]
         app.launch()
     }
 

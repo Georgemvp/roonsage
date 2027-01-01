@@ -20,7 +20,7 @@ This document is the single source of truth for **human contributors, Claude, an
          ▲                           ▲                         ▲
          │ :5766                     │ :5767 (LAN/VPN/TLS)     │ :5767
    [CLI / Diagnostics]     [RoonSageWebApp (PWA)]     [native/iosapp &
-                                                        future Android]
+                                                        native/android]
 ```
 
 ## Swift Package Targets (`native/RoonSage/Package.swift`)
@@ -47,7 +47,7 @@ This document is the single source of truth for **human contributors, Claude, an
    - Swift `LS("...")` keys must exist in both `en.lproj` and `nl.lproj` (`native/scripts/check-localization.sh --strict`).
    - WebApp keys must exist in both `EN` and `NL` inside `js/i18n.js` (keep `const NL = {` marker intact — `web.test.mjs` splits on it).
 3. **Browser-test Fixtures:** Any new `GET /api/...` called on page load must be added to `native/webtests/fixtures.json`.
-4. **Release Notes:** Every user-visible change updates `CHANGELOG.md` and runs `native/scripts/sync-release-notes.sh` to regenerate `release-notes.json`.
+4. **Release Notes:** Every user-visible change adds a short plain line under `### Unreleased` in `CHANGELOG.md` ("For users"), then runs `native/scripts/sync-release-notes.sh` to regenerate `release-notes.json`. `native/scripts/check-release-notes.sh` runs on every pull request.
 5. **Security:** Remote clients authenticate via `X-RoonSage-Token` (mutations & `/settings`) or signed `HttpOnly; SameSite=Strict` `roonsage_session` cookie (read-only media `/api/art/*`, `/api/audio/*`). Management routes never bypass auth on loopback or `TrustedNetwork`.
 
 ## Fast AI Bug-Triage Map (Symptom → Files → Tests)
@@ -68,22 +68,25 @@ This document is the single source of truth for **human contributors, Claude, an
 | **Roon Playback / Live SSE** | `js/roon.js`, `js/live.js` | `RoonClient.swift`, `PlaybackEventHub.swift`, `Server/Routes+RoonAndLibrary.swift` | `ZoneConnectionStabilityTests`, `web.test.mjs` |
 | **Settings / AI Test (`#instellingen`)** | `js/settings.js`, `css/settings.css` | `Server/UnifiedAPIRouter.swift`, `LLMClient.swift` | `LLMKeyBindingTests`, `AuditWave1Tests` |
 | **Release Notes / Bug Reporter** | `js/whatsnew.js`, `js/bugreport.js`, `js/errors.js` | `Server/UnifiedAPIRouter.swift`, `AnalyzerCore/AnalyzerDiagnostics.swift`, `RoonSageAnalyzerApp/AnalyzerUpdater.swift` | `AuditWave1Tests`, `web.test.mjs` |
-| **iOS App (`native/iosapp`)** | `js/native-bridge.js` | `native/iosapp/Sources/WebAppBridgeView.swift`, `native/iosapp/Widgets/*`, `native/iosapp/Resources/*`, `Sources/RoonSageUI/*` | `xcodegen generate && xcodebuild` |
-| **Android App (`native/android`)** | `js/native-bridge.js` | `native/android/app/src/main/java/com/roonsage/android/*`, `.github/workflows/release-android.yml` | `gradle testDebugUnitTest assembleDebug` |
+| **iOS App (`native/iosapp`)** | `js/native-bridge.js` | `native/iosapp/Sources/WebAppBridgeView.swift`, `native/iosapp/Widgets/*`, `native/iosapp/Resources/*`, `Sources/RoonSageUI/*` | iPhone and iPad checks in `docs/COMMANDS.md` |
+| **Android App (`native/android`)** | `js/native-bridge.js` | `native/android/app/src/main/java/com/roonsage/android/*`, `.github/workflows/release-android.yml` | `ServerUrlResolverTest`, `OriginGateTest`, `ControlRequestTest`, `OneAtATimeTest`, `NowPlayingSnapshotTest`; Android checks in `docs/COMMANDS.md` |
 
-## Canonical Verification Commands
+## Native bridge (web page <-> iPhone and Android shells)
 
-```bash
-# Localization parity (Swift EN/NL)
-./native/scripts/check-localization.sh --strict
+`js/native-bridge.js` is the web side. The shells answer only the main frame of the configured server address; every other link opens in the browser.
+Calls: `syncNowPlaying` (`title`, `artist`, `zoneId`, `zoneName`, `isPlaying`, `ratingKey`), `storeToken`, `getToken`, `openExternal`, `changeServer`, plus `haptic` and `discoverServers`.
+iPhone: `native/iosapp/Sources/WebAppBridgeView.swift` (rules in `native/iosapp/Sources/WebShellPolicy.swift`). Android: `native/android/app/src/main/java/com/roonsage/android/RoonSageBridge.kt` (rules in `OriginGate.kt` and `ServerUrlResolver.kt`).
 
-# Swift unit tests
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --package-path native/RoonProtocol
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ROONSAGE_CLAP_CPU_ONLY=1 swift test --package-path native/RoonSage
+## Releases and CI
 
-# Release build (matches CI strict concurrency)
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build --package-path native/RoonSage -c release -Xswiftc -strict-concurrency=complete --product RoonSageAnalyzerApp
+| What | Where |
+|---|---|
+| Checks for every pull request | `.github/workflows/checks.yml`, `.github/workflows/native-tests.yml` |
+| Release notes rules | `native/scripts/check-release-notes.sh`, `native/scripts/sync-release-notes.sh`, `CHANGELOG.md` |
+| Releases | `.github/workflows/release-analyzer.yml`, `.github/workflows/release-ios.yml`, `.github/workflows/release-android.yml`, `.github/workflows/docker.yml` |
+| Bug reports | `.github/ISSUE_TEMPLATE/bug_report.yml`, `.github/workflows/issue-area-label.yml` |
+| Store steps by hand | `docs/MOBILE_RELEASE.md` |
 
-# Browser tests (Playwright)
-cd native/webtests && CHROMIUM="$(find ~/Library/Caches/ms-playwright -name chrome-headless-shell -type f 2>/dev/null | head -n 1)" npm test
-```
+## Checks
+
+All commands and checks are listed in [`docs/COMMANDS.md`](docs/COMMANDS.md). Nothing is repeated here.

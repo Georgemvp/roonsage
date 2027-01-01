@@ -1,5 +1,6 @@
 import { t, lang } from './i18n.js';
 import { recordApiError } from './errors.js';
+import { storeNativeToken, getNativeToken } from './native-bridge.js';
 
 const TOKEN_KEY = 'roonsage_token';
 const ORIGIN_KEY = 'roonsage_server_origin';
@@ -35,6 +36,18 @@ export function mediaUrl(path) {
 let sessionSynced = false;
 let fallbackTried = false;
 
+/// Keeps a device token and tells the native shell (for the widget and lock screen).
+function saveToken(value) {
+  localStorage.setItem(TOKEN_KEY, value);
+  storeNativeToken(value);
+}
+
+/// Drops a token the server no longer accepts; the shell forgets it too.
+function forgetToken() {
+  try { localStorage.removeItem(TOKEN_KEY); } catch (_) { /* ignore */ }
+  storeNativeToken('');
+}
+
 /// Exchanges a valid token header for a signed HttpOnly SameSite=Strict session cookie so
 /// <img> (/api/art/*) and <audio> (/api/audio/*) authenticate seamlessly on paired browsers.
 export async function syncSessionCookie() {
@@ -65,7 +78,7 @@ async function redeemPairTicket(ticket) {
     if (!res.ok) return false;
     const data = await res.json().catch(() => null);
     if (data?.token) {
-      localStorage.setItem(TOKEN_KEY, data.token);
+      saveToken(data.token);
       sessionSynced = true;
       return true;
     }
@@ -87,7 +100,7 @@ async function redeemPairTicket(ticket) {
     // Only seed token from URL hash when none is stored yet (prevents #token= fixation).
     const existing = localStorage.getItem(TOKEN_KEY) || '';
     if (raw && !existing) {
-      localStorage.setItem(TOKEN_KEY, raw);
+      saveToken(raw);
       sessionSynced = false;
     }
     history.replaceState(null, '', window.location.pathname + window.location.search);
@@ -122,7 +135,16 @@ function token() {
   try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (_) { return ''; }
 }
 
-if (token()) { void syncSessionCookie(); }
+/// A shell may hold the token from an earlier visit (the page's storage can be emptied). Asked once, before the
+/// first request goes out, so a paired phone does not see the pairing screen for a moment.
+const restored = token() ? Promise.resolve() : getNativeToken().then((tok) => {
+  if (tok && !token()) {
+    try { localStorage.setItem(TOKEN_KEY, tok); } catch (_) { return; }
+    void syncSessionCookie();
+  }
+}).catch(() => {});
+
+if (token()) { storeNativeToken(token()); void syncSessionCookie(); }
 
 export function authHeaders(extra = {}) {
   const headers = { ...extra, 'X-RoonSage-Lang': lang() };
@@ -137,7 +159,7 @@ function askForAccess(byListener) {
   asked ??= import('./pair.js').then(m => m.pairDevice()).then(async (key) => {
     declined = !key;
     if (key) {
-      try { localStorage.setItem(TOKEN_KEY, key); } catch (_) { return false; }
+      try { saveToken(key); } catch (_) { return false; }
       sessionSynced = false;
       await syncSessionCookie();
     }
@@ -158,7 +180,11 @@ export async function errorText(res) {
   return t('api.error', { status: res.status });
 }
 
+/// No answer at all: the server is off, or this device is not on its network. The page can wait and try again by itself.
+const unreachable = () => Object.assign(new Error(t('api.unreachable')), { unreachable: true });
+
 export async function send(path, options = {}) {
+  await restored;
   const method = options.method || 'GET';
   const attempt = () => fetch(apiUrl(path), { ...options, credentials: 'include', headers: authHeaders(options.headers) });
   let res;
@@ -166,18 +192,19 @@ export async function send(path, options = {}) {
     res = await attempt();
   } catch (_) {
     if (await trySwitchToFallback()) {
-      res = await attempt().catch(() => { throw new Error(t('api.unreachable')); });
+      res = await attempt().catch(() => { throw unreachable(); });
     } else {
-      throw new Error(t('api.unreachable'));
+      throw unreachable();
     }
   }
+  if (res.status === 401 && token()) forgetToken();
   if (res.status === 401 && await askForAccess(method !== 'GET')) {
-    res = await attempt().catch(() => { throw new Error(t('api.unreachable')); });
+    res = await attempt().catch(() => { throw unreachable(); });
   }
   if (!res.ok) {
     const msg = await errorText(res);
     if (res.status !== 401) recordApiError(method, path, res.status, msg);
-    throw new Error(msg);
+    throw Object.assign(new Error(msg), { status: res.status });
   }
   if (!sessionSynced && token()) void syncSessionCookie();
   return res;

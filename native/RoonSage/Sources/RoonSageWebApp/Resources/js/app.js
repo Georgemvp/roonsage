@@ -1,12 +1,13 @@
 import { apiGet, apiPost } from './api.js';
 import { initNativeBridge } from './native-bridge.js';
 import { initErrorCapture } from './errors.js';
+import { initUpdates } from './update.js';
 import { openWhatsNew, maybeShowUpgradeToast } from './whatsnew.js';
 import { openBugReport } from './bugreport.js';
 import { openOnboardingModal } from './onboarding.js';
 import { t, applyStatic } from './i18n.js';
 import { initTheme, applyTabVisibility } from './theme.js';
-import { initMotion, animatePanel, startViewTurn, isLite } from './motion.js';
+import { initMotion, animatePanel, startViewTurn, isLite, moveCover, staggerIn } from './motion.js';
 import { initPalette } from './palette.js';
 import { $, $$, esc, num, toast, isPhone, albumKey, setTrackActions, setTrackPlay } from './ui.js';
 import { initRoon, play, canPlay, zoneName } from './roon.js';
@@ -73,8 +74,8 @@ function setMoreMenuOpen(open) {
 
 function goTo() {
   // A page of its own, so a tablet on the wall can open straight into it.
-  if (location.hash === '#speelt') { if ($('#sheet')?.open) $('#sheet').close(); setMoreMenuOpen(false); void getStage().then((m) => m.openStage()); return; }
-  if (modCache.has('nowplaying')) void modCache.get('nowplaying').then((m) => m.closeStage());
+  if (location.hash === '#speelt') { if ($('#sheet')?.open) $('#sheet').close(); setMoreMenuOpen(false); void getStage().then((m) => moveCover('#roon-bar .np .cover', '.st-art', () => m.openStage())); return; }
+  if (modCache.has('nowplaying')) void modCache.get('nowplaying').then((m) => moveCover('.st-art', '#roon-bar .np .cover', () => m.closeStage()));
   const name = location.hash.slice(1) in pages ? location.hash.slice(1) : 'maken';
   const prevTab = currentTab;
   setMoreMenuOpen(false);
@@ -102,6 +103,7 @@ function goTo() {
       p.classList.toggle('active', on);
       if (on) activePanel = p;
     });
+    if (activePanel) staggerIn(activePanel);
     const topTitle = $('#top-title');
     if (topTitle) topTitle.textContent = t(TITLES[name]);
     if ($('#sheet')?.open) $('#sheet').close();
@@ -114,9 +116,45 @@ function goTo() {
   pages[name]?.();
 }
 
+let offline = false, offlineTimer = 0;
+
+/// A slim bar while the server does not answer; the app asks again every 5 seconds and the pages reload when it is back.
+function setOffline(on) {
+  clearTimeout(offlineTimer);
+  let bar = $('#offline-bar');
+  if (on) {
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'offline-bar';
+      bar.className = 'offline-bar';
+      bar.setAttribute('role', 'status');
+      document.body.append(bar);
+    }
+    bar.textContent = t('err.offlineBar');
+    offlineTimer = setTimeout(refreshChromeStatus, 5000);
+  } else bar?.remove();
+  if (offline && !on) document.dispatchEvent(new Event('roonsage:retry'));
+  offline = on;
+}
+
+document.addEventListener('roonsage:down', () => { if (!offline) setOffline(true); });
+document.addEventListener('roonsage:retry', () => {
+  if (pages[currentTab]) void pages[currentTab]();
+  else if (currentTab === 'maken' && $('#tab-maken .err-state')) location.reload();
+  void refreshChromeStatus();
+});
+
 async function refreshChromeStatus() {
-  const get = (p) => apiGet(p).catch(() => null);
+  let down = false;
+  const get = (p) => apiGet(p).catch((e) => { if (e?.unreachable) down = true; return null; });
   const [cfg, health] = await Promise.all([get('/api/config'), get('/api/health')]);
+  setOffline(down && !cfg && !health);
+  // Without an answer the AI is not "unset": say nothing rather than send people to the wrong page.
+  if (!cfg && !health) {
+    const pill = $('#top-ai-pill');
+    if (pill) { pill.classList.add('off'); $('#top-ai-text').textContent = t('chrome.offline'); const d = pill.querySelector('.sf-dot'); if (d) d.className = 'sf-dot warn'; }
+    return;
+  }
   const ok = Boolean(cfg?.llm_configured);
   const modelLabel = ok ? (cfg.llm_model || cfg.llm_provider || 'AI') : t('set.notConfigured');
   const tracks = health?.library_tracks || 0;
@@ -176,9 +214,7 @@ initErrorCapture();
 applyStatic();
 initTheme();
 initMotion();
-if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('/sw.js').catch(() => {});
-}
+initUpdates();
 
 const SB_KEY = 'roonsage_sidebar_collapsed';
 const sbToggle = $('#sidebar-toggle');

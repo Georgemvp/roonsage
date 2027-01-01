@@ -86,7 +86,7 @@ private actor ResponseCache {
 /// `/artwork`), unless the peer is loopback or on a trusted private/tailnet network.
 public final class HTTPServer: @unchecked Sendable {
     public static let tokenHeader = "X-RoonSage-Token"
-    static let maxHeaderBytes = 32 * 1024
+    static let maxHeaderBytes = ServerLimits.maxHeaderBytes
     static let streamChunkBytes = 512 * 1024
     static let idleTimeoutSeconds: TimeInterval = 30
 
@@ -279,16 +279,15 @@ public final class HTTPServer: @unchecked Sendable {
         let path = target.split(separator: "?", maxSplits: 1).first.map(String.init) ?? target
         let startedAt = ContinuousClock.now
         // This Mac and the home network need no token, but only when addressed as such (see HostHeader).
-        let exempt = (loopback || isTrustedPeer(peerIP))
-            && HostHeader.isLocal(host: Self.headerValue("Host", in: head), origin: Self.headerValue("Origin", in: head))
+        let (exempt, throttleKey) = peerStanding(head: head, loopback: loopback, peerIP: peerIP)
 
         if method == "POST", path == "/audio-embed" {
-            receiveAudioEmbed(conn, head: head, firstBody: firstBody, exempt: exempt, peerIP: peerIP, startedAt: startedAt)
+            receiveAudioEmbed(conn, head: head, firstBody: firstBody, exempt: exempt, peerIP: throttleKey, startedAt: startedAt)
             return
         }
 
         if method == "POST", path == "/calibration" {
-            receiveCalibration(conn, head: head, firstBody: firstBody, exempt: exempt, peerIP: peerIP, startedAt: startedAt)
+            receiveCalibration(conn, head: head, firstBody: firstBody, exempt: exempt, peerIP: throttleKey, startedAt: startedAt)
             return
         }
 
@@ -316,7 +315,7 @@ public final class HTTPServer: @unchecked Sendable {
 
         if path == "/diagnostics" {
             Task.detached {
-                let (status, headers, body) = self.diagnosticsResponse(target: target, request: head, exempt: exempt, peerIP: peerIP)
+                let (status, headers, body) = self.diagnosticsResponse(target: target, request: head, exempt: exempt, peerIP: throttleKey)
                 self.sendRaw(conn, status: status, headers: headers, body: body, headOnly: method == "HEAD")
                 Self.recordHTTP(path: "/diagnostics", status: status, startedAt: startedAt)
             }
@@ -326,7 +325,7 @@ public final class HTTPServer: @unchecked Sendable {
         if path == "/audio" {
             Task {
                 await self.serveAudio(conn, target: target, request: head,
-                                      exempt: exempt, peerIP: peerIP, headOnly: method == "HEAD", startedAt: startedAt)
+                                      exempt: exempt, peerIP: throttleKey, headOnly: method == "HEAD", startedAt: startedAt)
             }
             return
         }
@@ -334,7 +333,7 @@ public final class HTTPServer: @unchecked Sendable {
         if path == "/artwork" {
             Task.detached {
                 let (status, headers, body) = self.artworkResponse(target: target, request: head,
-                                                                   exempt: exempt, peerIP: peerIP)
+                                                                   exempt: exempt, peerIP: throttleKey)
                 self.sendRaw(conn, status: status, headers: headers, body: body, headOnly: method == "HEAD")
                 Self.recordHTTP(path: "/artwork", status: status, startedAt: startedAt)
             }
@@ -344,7 +343,7 @@ public final class HTTPServer: @unchecked Sendable {
         if path == "/features" || path == "/embeddings" {
             Task {
                 await self.serveCorpus(conn, path: path, target: target, request: head,
-                                       exempt: exempt, peerIP: peerIP, headOnly: method == "HEAD", startedAt: startedAt)
+                                       exempt: exempt, peerIP: throttleKey, headOnly: method == "HEAD", startedAt: startedAt)
             }
             return
         }
@@ -352,7 +351,7 @@ public final class HTTPServer: @unchecked Sendable {
         let keep = Self.wantsKeepAlive(head)
         Task.detached {
             let (status, body, ctype) = self.routeSimple(path: path, target: target, request: head,
-                                                         exempt: exempt, peerIP: peerIP)
+                                                         exempt: exempt, peerIP: throttleKey)
             self.sendRaw(conn, status: status, headers: ["Content-Type": ctype], body: body,
                          headOnly: method == "HEAD",
                          keepAlive: keep ? (loopback, peerIP, firstBody) : nil)
@@ -899,6 +898,24 @@ public final class HTTPServer: @unchecked Sendable {
     }
 
     #endif // canImport(Network)
+
+    /// Whether this caller needs no token, and the key that its failed tries are counted under. A loopback peer is
+    /// this machine only when nothing shows a proxy (see `ClientOrigin`); a home or tailnet peer needs the owner's
+    /// trust switch. Behind Tailscale Serve or a proxy the owner listed, the client behind it is judged, and counted.
+    func peerStanding(head: String, loopback: Bool, peerIP: String) -> (exempt: Bool, throttleKey: String) {
+        let host = Self.headerValue("Host", in: head)
+        guard HostHeader.isLocal(host: host, origin: Self.headerValue("Origin", in: head)) else { return (false, peerIP) }
+        let verdict = ClientOrigin.classify(rawHeader: head, peerIP: peerIP, peerIsLoopback: loopback,
+                                            trustedProxies: ClientOrigin.trustedProxiesFromEnvironment)
+        switch verdict.kind {
+        case .directLoopback: return (true, peerIP)
+        case .ordinary: return (isTrustedPeer(peerIP), peerIP)
+        case .tailscaleServe, .trustedProxy:
+            guard let client = verdict.clientIP else { return (false, peerIP) }
+            return (isTrustedPeer(client), client)
+        case .needsToken: return (false, peerIP)
+        }
+    }
 
     // MARK: - Helpers
 

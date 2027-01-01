@@ -1,18 +1,19 @@
-# RoonSage — Shared AI Agent Guide
+# RoonSage — guide for any coding agent
 
-Canonical instructions for **any** coding agent (Claude Code, Gemini, Codex, Cursor).
+Works for Claude Code, Gemini, Codex and Cursor. This file holds the rules. The rest is one step away and not repeated:
 
-- **Architecture & Bug-Triage Map:** [`ARCHITECTURE.md`](ARCHITECTURE.md)
-- **Bug Reporting & AI Debugging Prompts:** [`docs/BUG_TRIAGE_AI.md`](docs/BUG_TRIAGE_AI.md)
-- **Claude Code Guardrails:** [`CLAUDE.md`](CLAUDE.md)
-- **Gemini Instructions:** [`GEMINI.md`](GEMINI.md)
-- **API Reference:** [`docs/API.md`](docs/API.md)
-- **Security Policy:** [`SECURITY.md`](SECURITY.md)
+- Where things live, and the triage map from symptom to files to tests: [`ARCHITECTURE.md`](ARCHITECTURE.md)
+- Which checks to run, and how: [`docs/COMMANDS.md`](docs/COMMANDS.md)
+- Bug reports and the fix prompt: [`docs/BUG_TRIAGE_AI.md`](docs/BUG_TRIAGE_AI.md)
+- API: [`docs/API.md`](docs/API.md). Security policy: [`SECURITY.md`](SECURITY.md)
+- Claude Code has its own guardrails in [`CLAUDE.md`](CLAUDE.md)
 
-## Non-Negotiable Rules
-1. Never weaken, skip, or delete tests to make checks pass.
-2. Never run `git push` unless the user explicitly asks to push.
-3. Never delete files or branches without explicit approval.
-4. Keep EN + NL localization parity (`check-localization.sh --strict` and `js/i18n.js`).
-5. Update `CHANGELOG.md` + run `native/scripts/sync-release-notes.sh` whenever shipping features or fixes.
-6. Run `check-localization.sh --strict`, `swift test` (with `ROONSAGE_CLAP_CPU_ONLY=1`), release build (`-Xswiftc -strict-concurrency=complete`), and `native/webtests` (`npm test`) after changes.
+## Rules
+
+1. Never weaken, skip or delete a test to make a check pass.
+2. Never run `git push` unless the person you work for asks for it. Never delete files or branches without their approval.
+3. Keep English and Dutch in step (the Swift catalogues and both `EN` and `NL` in `js/i18n.js`).
+4. Every user-visible change adds a short plain line under `### Unreleased` in `CHANGELOG.md`, as `docs/COMMANDS.md` says.
+5. Run the checks for the part you changed, and quote the output.
+6. Never log or commit keys, tokens or real library paths. Use the redactors for anything that gets shared.
+7. Change the doc that names a file when you rename the file: `native/scripts/check-docs.sh` checks it.

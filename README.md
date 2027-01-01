@@ -256,6 +256,6 @@ More: [contributing](CONTRIBUTING.md) · [signing](native/SIGNING.md) · [change
 
 ## License and credits
 
-[MIT](LICENSE). Licences of included software are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). RoonSage is not made or endorsed by Roon Labs.
+[MIT](LICENSE). Licences of included software are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). RoonSage is an independent project. It is not made, approved or supported by Roon Labs, and it is not affiliated with them. Roon is a trademark of Roon Labs, LLC, used here only to say which product RoonSage works with.
 
 With thanks to [SUB/WAVE](https://github.com/perminder-klair/subwave) for the ideas behind the star map, the listening room and the DJ, [LAION CLAP](https://github.com/LAION-AI/CLAP) for the sound model, [GRDB.swift](https://github.com/groue/GRDB.swift) for the database, and [MusicBrainz](https://musicbrainz.org), [ListenBrainz](https://listenbrainz.org), [LRCLIB](https://lrclib.net), [Deezer](https://www.deezer.com), [Wikipedia](https://www.wikipedia.org), [TheAudioDB](https://www.theaudiodb.com), [Discogs](https://www.discogs.com), [Last.fm](https://www.last.fm) and [Genius](https://genius.com) for facts about music.

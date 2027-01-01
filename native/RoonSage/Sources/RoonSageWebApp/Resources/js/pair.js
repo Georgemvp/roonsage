@@ -37,9 +37,16 @@ export function pairDevice() {
       <img src="/icons/icon-192.png" alt="" width="56" height="56">
       <h2 id="pair-title">${esc(t('pair.title'))}</h2>
       <p class="muted">${esc(t('pair.lead'))}</p>
+      <div class="pair-how">
+        <b>${esc(t('pair.macTitle'))}</b>
+        <ol><li>${esc(t('pair.mac1'))}</li><li>${esc(t('pair.mac2'))}</li><li>${esc(t('pair.mac3'))}</li></ol>
+        <b>${esc(t('pair.dockerTitle'))}</b>
+        <ol><li>${esc(t('pair.docker1'))}</li><li>${esc(t('pair.docker2'))}</li><li>${esc(t('pair.docker3'))}</li></ol>
+      </div>
       <button type="button" class="btn primary" data-ask>${esc(t('pair.ask'))}</button>
       <p class="pair-state" role="status" hidden></p>
       <details><summary>${esc(t('pair.haveCode'))}</summary>
+        <p class="muted">${esc(t('pair.codeHint'))}</p>
         <form class="change"><label class="sr" for="pair-code">${esc(t('pair.code'))}</label>
         <input id="pair-code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
         <button class="btn">${esc(t('pair.use'))}</button></form></details>

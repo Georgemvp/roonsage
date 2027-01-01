@@ -7,29 +7,19 @@ server in Swift, with a web page in plain JavaScript. The bar for a good contrib
 
 | Path | What |
 |------|------|
-| [`native/`](native/) | All code: the Swift packages, the web page, the browser tests, the scripts and an older iOS app |
+| [`native/`](native/) | All code: the Swift packages, the web page, the browser tests, the scripts, the iPhone app and the Android app |
 | `docs/` | API reference, Docker guide, audits |
 
 ## Build and test
 
 ```bash
 git clone https://github.com/Georgemvp/roonsage.git
-cd roonsage/native
-
-# Swift tests
-(cd RoonProtocol && swift test)
-(cd RoonSage && ROONSAGE_CLAP_CPU_ONLY=1 swift test)
-
-# Release build: stricter than a debug build
-(cd RoonSage && swift build -c release -Xswiftc -strict-concurrency=complete --product RoonSageAnalyzerApp)
-
-# Browser tests, with a made-up library
-(cd webtests && npm ci && npx playwright install chromium && npm test)
+cd roonsage
 ```
 
-`native/scripts/check-local.sh HEAD --no-report` runs every check on a clean
-copy of a commit. `.github/workflows/native-tests.yml` does the same on every
-pull request. The tags `analyzer-v*` and `ios-v*` start a release.
+Every check, with its command, is in [`docs/COMMANDS.md`](docs/COMMANDS.md). `native/scripts/check-local.sh HEAD --no-report`
+runs them on a clean copy of a commit, and the workflows in `.github/workflows` run them on every pull request.
+Where a change belongs is in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ### Code style (Swift)
 
@@ -43,5 +33,6 @@ pull request. The tags `analyzer-v*` and `ios-v*` start a release.
 - Keep PRs focused — one feature or fix per PR.
 - Include a short description of *why* the change is needed, not just what.
 - Screenshots for UI changes.
-- Read [`CLAUDE.md`](CLAUDE.md) for the repository structure and Roon API
+- Add a short plain line under `### Unreleased` in [`CHANGELOG.md`](CHANGELOG.md) for anything a user can see.
+- Read [`AGENTS.md`](AGENTS.md) for the rules and `docs/guardrails/PROJECT.md` for the Roon API
   constraints before working on anything Roon-adjacent.

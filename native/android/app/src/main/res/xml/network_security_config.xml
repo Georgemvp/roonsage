@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Require HTTPS for public internet hosts; allow LAN/local development traffic only where user configures it. -->
+    <!--
+        Plain http has to stay possible here, because a home server is reached by an IP address and this
+        file cannot list IP ranges. The rule is kept in code instead: the app accepts plain http only for
+        private addresses (10.x, 172.16-31.x, 192.168.x, 127.x, 169.254.x), Tailscale (100.64.0.0/10,
+        *.ts.net) and *.local names, and it uses https for everything else. See
+        ServerUrlResolver.isAcceptableServer (checked when a server is saved and before each load) and
+        ServerUrlResolver.isBlockedCleartext (blocks every other plain-http request in the WebView).
+    -->
     <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

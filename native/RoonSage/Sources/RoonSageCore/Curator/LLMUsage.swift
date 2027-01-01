@@ -102,3 +102,58 @@ public enum LLMUsage {
         ]
     }
 }
+
+/// An optional limit on what the AI may cost in one calendar month. Off by default (no limit).
+///
+/// When the month's cost has reached the limit, mixes are made from the library without the AI and the DJ host
+/// keeps to the facts, until the month is over or the limit is raised. The cost is the estimate from the usage log;
+/// calls to a model with no known price count as free.
+public enum LLMBudget {
+
+    public static let defaultsKey = "llm_monthly_budget"
+
+    /// In US dollars, like the usage log. Zero or less: no limit.
+    public static var monthlyLimit: Double {
+        get { UserDefaults.standard.double(forKey: defaultsKey) }
+        set {
+            if newValue > 0 { UserDefaults.standard.set(newValue, forKey: defaultsKey) } else { UserDefaults.standard.removeObject(forKey: defaultsKey) }
+        }
+    }
+
+    /// The cost of the records that fall in the month of `now`.
+    static func spent(records: [[String: Any]], monthOf now: Date = Date(), calendar: Calendar = .current) -> Double {
+        let parser = ISO8601DateFormatter()
+        var total = 0.0
+        for r in records {
+            guard let at = (r["at"] as? String).flatMap(parser.date(from:)),
+                  calendar.isDate(at, equalTo: now, toGranularity: .month),
+                  let cost = (r["cost"] as? NSNumber)?.doubleValue else { continue }
+            total += cost
+        }
+        return total
+    }
+
+    private struct Remembered { var key: String; var at: Date; var value: Double }
+    nonisolated(unsafe) private static var remembered: Remembered?
+    private static let lock = NSLock()
+
+    /// What this month has cost so far. The log is read again at most once a minute: the DJ asks for every track.
+    public static func spentThisMonth(runLog: RunLogStore = .shared, now: Date = Date()) -> Double {
+        let month = Calendar.current.dateComponents([.year, .month], from: now)
+        let key = "\(runLog.directoryURL.path)|\(month.year ?? 0)-\(month.month ?? 0)"
+        if let hit = lock.withLock({ remembered }), hit.key == key, now.timeIntervalSince(hit.at) < 60, now >= hit.at {
+            return hit.value
+        }
+        let value = spent(records: runLog.read(kind: LLMUsage.logKind, limit: .max), monthOf: now)
+        lock.withLock { remembered = Remembered(key: key, at: now, value: value) }
+        return value
+    }
+
+    /// Forgets the amount read a moment ago (after the limit changed, or in tests).
+    public static func forgetSpent() { lock.withLock { remembered = nil } }
+
+    /// Whether the month's limit is used up. Always false when no limit is set.
+    public static func isExhausted(limit: Double = monthlyLimit, runLog: RunLogStore = .shared, now: Date = Date()) -> Bool {
+        limit > 0 && spentThisMonth(runLog: runLog, now: now) >= limit
+    }
+}

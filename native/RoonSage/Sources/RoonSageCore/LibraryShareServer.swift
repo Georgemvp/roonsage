@@ -464,8 +464,22 @@ public final class LibraryShareServer: @unchecked Sendable {
     /// Header a client sends its shared secret in.
     public static let tokenHeader = "X-RoonSage-Token"
 
-    /// Per-IP brute-force throttle (5 consecutive bad tokens → 3 s of 429s).
+    /// Per-client brute-force throttle (5 consecutive bad tokens → 3 s of 429s, then doubling up to 15 minutes).
     static let authThrottler = AuthThrottler()
+
+    /// The key the throttle counts a caller under. Behind Tailscale Serve or a proxy that the owner listed, every
+    /// request comes from the proxy's own address, so that would make one bad guesser lock out everybody. For those
+    /// callers it is the client address the proxy reported. Any other peer is counted under its own address, because
+    /// a client can write whatever it likes in `X-Forwarded-For`.
+    static func throttleKey(header: String, peerIP: String) -> String {
+        let verdict = ClientOrigin.classify(rawHeader: header, peerIP: peerIP,
+                                            peerIsLoopback: ClientOrigin.isLoopbackAddress(peerIP),
+                                            trustedProxies: trustedProxies)
+        switch verdict.kind {
+        case .tailscaleServe, .trustedProxy: return verdict.clientIP ?? peerIP
+        default: return peerIP
+        }
+    }
 
     /// Per-client request budget for callers that DO hold a valid token — the
     /// throttle above only covers guessing. See `RequestLimiter`.
@@ -668,10 +682,7 @@ public final class LibraryShareServer: @unchecked Sendable {
     }
 
     /// Optional comma-separated reverse proxy IPs allowed to forward client addresses (`ROONSAGE_TRUSTED_PROXIES`).
-    public static var trustedProxies: Set<String> = {
-        let raw = ProcessInfo.processInfo.environment["ROONSAGE_TRUSTED_PROXIES"] ?? ""
-        return Set(raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
-    }()
+    public static var trustedProxies: Set<String> = ClientOrigin.trustedProxiesFromEnvironment
 
     /// Opt-in strict mode requiring a token even for unproxied loopback `/api/*` mutations (`ROONSAGE_REQUIRE_LOOPBACK_TOKEN=1`).
     public static var requireLoopbackToken: Bool = {
@@ -866,8 +877,6 @@ public final class LibraryShareServer: @unchecked Sendable {
 
     static let nativeCORSOrigins: Set<String> = [
         "capacitor://localhost",
-        "https://localhost",
-        "http://localhost",
         "app://roonsage",
     ]
 
@@ -933,6 +942,7 @@ public final class LibraryShareServer: @unchecked Sendable {
 
     /// Strict credential verification ignoring `TrustedNetwork` and loopback exemptions.
     static func verifyCredential(header: String, peerIP: String) -> (ok: Bool, token: String?, status: String, body: Data, ctype: String) {
+        let peerIP = throttleKey(header: header, peerIP: peerIP)
         if authThrottler.isThrottled(peerIP) {
             return (false, nil, "429 Too Many Requests", Data("{\"error\":\"rate limited\"}".utf8), "application/json")
         }
@@ -1024,17 +1034,18 @@ public final class LibraryShareServer: @unchecked Sendable {
         if req.method == "POST", req.path == "/api/auth/redeem" {
             var hdrs = withCORS(Self.securityHeaders(forContentType: "application/json"))
             hdrs["Cache-Control"] = "no-store"
-            if Self.authThrottler.isThrottled(req.peerIP) {
+            let client = Self.throttleKey(header: req.rawHeader, peerIP: req.peerIP)
+            if Self.authThrottler.isThrottled(client) {
                 return .response(status: "429 Too Many Requests", contentType: "application/json", headers: hdrs, body: Data("{\"error\":\"rate limited\"}".utf8), headOnly: false)
             }
             let d = UnifiedAPIRouter.parseJSONBody(req.body)
             let ticket = (d["ticket"] as? String) ?? ""
             let name = (d["device_name"] as? String) ?? ""
             guard let minted = Self.redeemPairingTicket(ticket, deviceName: name) else {
-                Self.authThrottler.recordFailure(req.peerIP)
+                Self.authThrottler.recordFailure(client)
                 return .response(status: "401 Unauthorized", contentType: "application/json", headers: hdrs, body: Data("{\"error\":\"invalid or expired pairing ticket\"}".utf8), headOnly: false)
             }
-            Self.authThrottler.recordSuccess(req.peerIP)
+            Self.authThrottler.recordSuccess(client)
             if let sc = Self.setCookieHeader(forToken: minted, requestHeader: req.rawHeader) { hdrs["Set-Cookie"] = sc }
             let resp = (try? JSONSerialization.data(withJSONObject: ["ok": true, "token": minted])) ?? Data("{\"ok\":true}".utf8)
             return .response(status: "200 OK", contentType: "application/json", headers: hdrs, body: resp, headOnly: false)
@@ -1208,9 +1219,9 @@ public final class LibraryShareServer: @unchecked Sendable {
         error == nil && !isComplete && !(data?.isEmpty ?? true)
     }
 
-    static let maxHeaderBytes = 32 * 1024
+    static let maxHeaderBytes = ServerLimits.maxHeaderBytes
     /// How long a connection may take to deliver one whole request, the idle time before it included.
-    static let requestTimeoutSeconds: TimeInterval = 120
+    static let requestTimeoutSeconds: TimeInterval = ServerLimits.requestTimeoutSeconds
 
     /// Accumulate until the full request (headers + any POST body) has arrived,
     /// then route. POST bodies don't always land in the first read.
@@ -1329,7 +1340,8 @@ public final class LibraryShareServer: @unchecked Sendable {
                 return
             }
             if targetInfo.method == "POST", targetInfo.path == "/api/auth/redeem" {
-                if Self.authThrottler.isThrottled(peerIP) {
+                let throttleClient = Self.throttleKey(header: header, peerIP: peerIP)
+                if Self.authThrottler.isThrottled(throttleClient) {
                     self.send(conn, status: "429 Too Many Requests", body: Data("{\"error\":\"rate limited\"}".utf8),
                               ctype: "application/json", requestHeader: header, loopback: loopback, peerIP: peerIP)
                     return
@@ -1338,12 +1350,12 @@ public final class LibraryShareServer: @unchecked Sendable {
                 let ticket = (d["ticket"] as? String) ?? ""
                 let name = (d["device_name"] as? String) ?? ""
                 guard let minted = Self.redeemPairingTicket(ticket, deviceName: name) else {
-                    Self.authThrottler.recordFailure(peerIP)
+                    Self.authThrottler.recordFailure(throttleClient)
                     self.send(conn, status: "401 Unauthorized", body: Data("{\"error\":\"invalid or expired pairing ticket\"}".utf8),
                               ctype: "application/json", requestHeader: header, loopback: loopback, peerIP: peerIP)
                     return
                 }
-                Self.authThrottler.recordSuccess(peerIP)
+                Self.authThrottler.recordSuccess(throttleClient)
                 let sc = Self.setCookieHeader(forToken: minted, requestHeader: header)
                 let resp = (try? JSONSerialization.data(withJSONObject: ["ok": true, "token": minted])) ?? Data("{\"ok\":true}".utf8)
                 self.send(conn, status: "200 OK", body: resp, ctype: "application/json",
@@ -1778,13 +1790,14 @@ public final class LibraryShareServer: @unchecked Sendable {
         // An unknown token isn't a dead-end: it's filed in the pending queue for
         // one-tap approval.
         //
-        // The loopback exemption covers read-only GETs only. It used to cover
-        // everything, which meant any process or user on the server machine could
-        // read `/settings` (API keys, Last.fm session, Qobuz password) and drive
-        // Roon without a token — and that machine also runs Docker, Plex, rclone
-        // and the *arr stack. The client apps never target loopback anyway
-        // (`startServerMode` drops a loopback base URL on purpose), so nothing
-        // legitimate depended on it.
+        // The loopback exemption is for a caller that really is on this machine (`ClientOrigin`): a loopback peer
+        // that names a local address as Host and shows no sign of a proxy. A reverse proxy on this Mac (nginx,
+        // Caddy, cloudflared, Tailscale Funnel) also connects from loopback, so a loopback peer alone proves nothing.
+        // Such a request needs a token, except Tailscale Serve for a tailnet device and a proxy the owner listed
+        // in ROONSAGE_TRUSTED_PROXIES, which are handled below as a trusted device.
+        //
+        // Plain loopback GETs that are not secret stay open, and so do the dashboard's `/api/*` calls when the owner
+        // trusts the home network (LLMKeyBindingTests).
         // Exactly `/health`, not a prefix: `/health/detail` names task failures,
         // disk pressure and host addresses, so it must NOT inherit the open
         // discovery probe's exemption.
@@ -1793,7 +1806,8 @@ public final class LibraryShareServer: @unchecked Sendable {
         if readOnly, isAppShell(path) { return nil }
         // Every exemption below holds only for a caller that used a local address (see HostHeader).
         let local = HostHeader.isLocal(host: headerValue("Host", in: header), origin: headerValue("Origin", in: header))
-        if local, loopback, !sensitive { return nil }
+        let verdict = ClientOrigin.classify(rawHeader: header, peerIP: peerIP, peerIsLoopback: loopback, trustedProxies: trustedProxies)
+        if local, verdict.kind == .directLoopback, !sensitive { return nil }
 
         // Own devices (home LAN, tailnet) need no token and no approval: that pairing
         // step was the hardest part of using RoonSage at home and protected nothing a
@@ -1801,21 +1815,20 @@ public final class LibraryShareServer: @unchecked Sendable {
         // to a caller with a valid token (the route checks that separately).
         // Managing the server (settings, devices, analyzer actions) does ask for one: a guest on the wifi may play
         // music, not let devices in or move files.
-        if local, !loopback, !isManagement(method: method, path: path), TrustedNetwork.isTrusted(peerIP) { return nil }
+        if local, verdict.kind == .ordinary, !isManagement(method: method, path: path), TrustedNetwork.isTrusted(peerIP) { return nil }
 
-        // Allow direct (non-proxied) loopback `/api/*` requests from this Mac when the owner
-        // enabled TrustedNetwork (preserving the local dashboard contract in LLMKeyBindingTests),
-        // unless `ROONSAGE_REQUIRE_LOOPBACK_TOKEN=1` opts into strict loopback tokens.
-        // Reverse-proxied requests (`X-Forwarded-For` or `Forwarded`) never inherit loopback trust
-        // unless the peer is in `ROONSAGE_TRUSTED_PROXIES`, the forwarded IP is trusted, and it is not management.
-        let xff = headerValue("X-Forwarded-For", in: header)
-        let fwd = headerValue("Forwarded", in: header)
-        let isProxied = xff != nil || fwd != nil
-        if local, loopback, !requireLoopbackToken, !isProxied, TrustedNetwork.enabled, path.hasPrefix("/api/") { return nil }
-        if local, isProxied, trustedProxies.contains(peerIP), !isManagement(method: method, path: path), TrustedNetwork.enabled {
-            let forwardedIP = xff?.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
-            if !forwardedIP.isEmpty, TrustedNetwork.isTrusted(forwardedIP) { return nil }
-        }
+        // Direct loopback `/api/*` requests from this Mac when the owner enabled TrustedNetwork (the local dashboard
+        // contract in LLMKeyBindingTests), unless `ROONSAGE_REQUIRE_LOOPBACK_TOKEN=1` opts into strict loopback tokens.
+        if local, verdict.kind == .directLoopback, !requireLoopbackToken, TrustedNetwork.enabled, path.hasPrefix("/api/") { return nil }
+
+        // Through Tailscale Serve (a tailnet device) or a proxy the owner listed: the client behind it counts as
+        // a trusted device, for everything but management. Funnel and every other proxy need a token.
+        if local, verdict.kind == .tailscaleServe || verdict.kind == .trustedProxy,
+           !isManagement(method: method, path: path),
+           let client = verdict.clientIP, TrustedNetwork.isTrusted(client) { return nil }
+        let viaProxy = verdict.kind == .needsToken || verdict.kind == .trustedProxy || verdict.kind == .tailscaleServe
+        // The throttle counts a Serve or listed-proxy client under its own address, any other caller under its peer.
+        let peerIP = verdict.clientIP ?? peerIP
 
         // Read-only non-secret requests (notably <img> /api/art/* and <audio> /api/audio/*) may authenticate
         // with a signed HttpOnly SameSite=Strict session cookie exchanged via POST /api/auth/session.
@@ -1832,7 +1845,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         // enforcement is automatic (hasApprovedDevices), so an un-paired peer can't
         // read PII. `enforceToken` defaults to true, so the window is opt-in rather
         // than the starting state.
-        let enforcing = enforceToken || hasApprovedDevices() || !local
+        let enforcing = enforceToken || hasApprovedDevices() || !local || viaProxy
         let provided = headerValue(tokenHeader, in: header)
         let deviceName = headerValue(deviceHeader, in: header) ?? ""
         if let provided {
@@ -2372,7 +2385,7 @@ public final class LibraryShareServer: @unchecked Sendable {
         case tooLarge
     }
 
-    static let maxRequestBodyBytes = 32 * 1024 * 1024
+    static let maxRequestBodyBytes = ServerLimits.maxBodyBytes
 
     static func parseContentLength(_ header: String) -> ContentLengthResult {
         var found: Int?

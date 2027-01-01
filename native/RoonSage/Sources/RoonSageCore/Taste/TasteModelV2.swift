@@ -114,38 +114,63 @@ public actor TasteModelV2 {
 
     /// Context-aware daypart affinity bonuses (`0...1`) for morning/afternoon/evening/night listening.
     /// Returns `[:]` when fewer than 20 listens exist in the active daypart.
-    public func daypartBonuses(database: DatabaseManager, hour: Int? = nil) async -> [String: Double] {
+    /// A mix that already holds the listen history passes it in (`listens`) instead of reading it again.
+    public func daypartBonuses(
+        database: DatabaseManager, hour: Int? = nil, listens: [CombinedListen]? = nil,
+        canonical: (String) -> String = { $0 }
+    ) async -> [String: Double] {
         let activeHour = hour ?? Calendar.current.component(.hour, from: Date())
-        let bucket = Self.daypartBucket(for: activeHour)
         let now = Date().timeIntervalSince1970
-        let listens = await database.combinedListenHistory(since: now - 365 * 86_400, until: now)
-        var trackCounts: [String: Int] = [:]
-        var artistCounts: [String: Int] = [:]
-        var totalInBucket = 0
-        let cal = Calendar.current
-        for l in listens {
-            let h = cal.component(.hour, from: Date(timeIntervalSince1970: l.timestamp))
-            guard Self.daypartBucket(for: h) == bucket else { continue }
-            totalInBucket += 1
-            if let tid = l.trackID, !tid.isEmpty { trackCounts[tid, default: 0] += 1 }
-            let artistKey = TrackIdentity.normalisedPrimaryArtist(l.artist)
-            if !artistKey.isEmpty { artistCounts[artistKey, default: 0] += 1 }
+        let history: [CombinedListen]
+        if let listens { history = listens } else {
+            history = await database.combinedListenHistory(since: now - 365 * 86_400, until: now)
         }
-        guard totalInBucket >= 20 else { return [:] }
-        let maxTrack = Double(max(1, trackCounts.values.max() ?? 1))
+        return Self.daypartLift(listens: history, hour: activeHour, now: now, canonical: canonical)
+    }
+
+    /// How much more a track is played in this part of the day than its plays over the whole day would give.
+    /// A track that is played at every hour scores 0, however often; one that belongs to this part of the day scores
+    /// towards 1. `canonical` maps the id of a listen to the row that can be played (another row can hold the same recording).
+    static func daypartLift(
+        listens: [CombinedListen], hour: Int, now: Double, canonical: (String) -> String = { $0 },
+        calendar: Calendar = .current
+    ) -> [String: Double] {
+        let bucket = daypartBucket(for: hour)
+        let since = now - 365 * 86_400
+        var inBucket: [String: Int] = [:]
+        var overall: [String: Int] = [:]
+        var bucketTotal = 0
+        var allTotal = 0
+        for l in listens where l.timestamp >= since && l.timestamp <= now {
+            guard let raw = l.trackID, !raw.isEmpty else { continue }
+            let id = canonical(raw)
+            allTotal += 1
+            overall[id, default: 0] += 1
+            let h = calendar.component(.hour, from: Date(timeIntervalSince1970: l.timestamp))
+            guard daypartBucket(for: h) == bucket else { continue }
+            bucketTotal += 1
+            inBucket[id, default: 0] += 1
+        }
+        guard bucketTotal >= 20, allTotal > 0 else { return [:] }
+        let share = Double(bucketTotal) / Double(allTotal)
         var out: [String: Double] = [:]
-        out.reserveCapacity(trackCounts.count)
-        for (tid, cnt) in trackCounts {
-            out[tid] = min(1.0, log1p(Double(cnt)) / log1p(maxTrack))
+        out.reserveCapacity(inBucket.count)
+        for (id, count) in inBucket where count >= 2 {
+            // The plays this track would have here if it were played evenly over the day. One extra play on each
+            // side keeps a track with few plays from jumping to the top.
+            let expected = Double(overall[id] ?? count) * share
+            let lift = log((Double(count) + 1) / (expected + 1)) / log(3)
+            if lift > 0 { out[id] = min(1, lift) }
         }
         return out
     }
 
+    /// The same four parts of the day as `Dayparts.definitions` (ochtend 6-12, middag 12-18, avond 18-24, nacht 0-6).
     private static func daypartBucket(for hour: Int) -> Int {
         switch hour {
-        case 5..<12: return 0 // morning
+        case 6..<12: return 0 // morning
         case 12..<18: return 1 // afternoon
-        case 18..<22: return 2 // evening
+        case 18..<24: return 2 // evening
         default: return 3      // night
         }
     }
@@ -180,7 +205,7 @@ public actor TasteModelV2 {
         let listensCount = await database.listenSignalCount()
         // Check a 0-MB SQL signature before loading the ~330 MB embedding matrix.
         guard let embSig = await database.embeddingsSignature() else { return nil }
-        let sig = embSig.tasteSignature
+        let sig = embSig.fullSignature
 
         if !forceRetrain {
             if let c = cached, c.vectorSig == sig,
@@ -200,7 +225,8 @@ public actor TasteModelV2 {
         }
 
         guard let matrix = await database.embeddingsMatrix() else { return nil }
-        let matrixSig = "\(matrix.count)|\(matrix.dim)|\(matrix.keys.first ?? "")|\(matrix.keys.last ?? "")"
+        // The matrix says which vectors it holds; that can be newer than the signature asked for a moment ago.
+        let matrixSig = matrix.signature.isEmpty ? sig : matrix.signature
         let trained = await train(database: database, matrix: matrix, sig: matrixSig, listensCount: listensCount, now: now)
         cached = trained
         if let trained, let infoData = try? JSONEncoder().encode(trained.info),

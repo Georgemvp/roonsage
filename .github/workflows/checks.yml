@@ -1,0 +1,29 @@
+name: Checks
+
+# Small checks that run on every pull request, whatever files it touches (native-tests.yml only runs for native/**).
+# Release notes and the AI maintenance docs must be right before a change is merged, not after a release is tagged.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  notes-and-docs:
+    name: release notes and docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Release notes
+        run: native/scripts/check-release-notes.sh
+      - name: Docs name only files, scripts and tests that exist
+        run: native/scripts/check-docs.sh

@@ -21,3 +21,13 @@
 "shell.connect" = "Connect";
 "shell.useNative" = "Switch to native app UI";
 "shell.switchServer" = "Server";
+"shell.retry" = "Retry";
+"shell.changeServer" = "Change server";
+"shell.error.title" = "Can't reach your RoonSage server";
+"shell.error.body" = "Check that the server is running and that this device is on the same Wi-Fi or on Tailscale.";
+"shell.error.plainHttp" = "Plain http only works for addresses on your home network, Tailscale or .local names. Use https for other servers.";
+"choice.title" = "How do you want to use RoonSage?";
+"choice.subtitle" = "Both talk to your own RoonSage server.";
+"choice.native" = "Use the app";
+"choice.web" = "Use the web version";
+"choice.footer" = "The app is recommended. The web version shows the same page as your browser, and has a button to switch back.";

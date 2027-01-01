@@ -13,12 +13,79 @@ in-app updater consumes the same feed):
 - **Android (Kotlin/Media3/NSD shell)** — `android-vX.Y.Z` (current: `android-v1.0.0`)
 - **macOS desktop client** — `vX.Y.Z` (retired after `v1.10.301` and removed in v3.4.0)
 
-The per-tag notes on GitHub are authoritative; the themed highlights below
-summarise the major native milestones. RoonSage began as a Docker web app; that
+The per-tag notes on GitHub are authoritative; the sections below summarise them.
+Each release section has a short **For users** list (plain sentences; it feeds the
+in-app What's New window and the store notes) and a **For maintainers** list that stays
+on GitHub. `native/scripts/check-release-notes.sh` enforces this; older sections without
+these parts stay valid. RoonSage began as a Docker web app; that
 source and its changelog were removed on 2026-12-25 and are still in the git
 history.
 
+### Analyzer v3.24.0 — Mixes you can follow, easier setup and safer access (2027-01-01)
+
+#### For users
+
+- Setup is easier: the guide checks everything itself and tells you what is still missing, step by step.
+- Mixes now also work without an AI: RoonSage then picks songs from your library by taste and sound, and says so.
+- Set a monthly limit for AI costs in Settings; when it is reached, mixes are made without AI.
+- While a mix is being made you see each step and how long it takes, and it is kept when your phone loses the connection.
+- The page is calmer and smoother, and says clearly when the server cannot be reached.
+- Safer: guessing an access code gets slower each time, and access through the internet always asks for approval.
+- Docker: the log shows a link to pair your first device.
+- Reporting a bug is a simple form, and personal details are removed before you share it.
+- Android: the lock screen, headset and home-screen widget now play, pause and skip in the right room.
+- Android and iPhone: links to other websites open in your browser, and iPhone lets you choose the app or the web version.
+
+#### For maintainers
+
+- Security: `ClientOrigin.classify` decides who is behind a proxy for both servers (`ROONSAGE_BEHIND_PROXY`, `ROONSAGE_TRUSTED_PROXIES`), `AuthThrottler` backs off up to 15 minutes, `ServerLimits` gives Linux the macOS limits (413, 431, deadline, 256 connections), `LLMRedirectGuard` keeps AI keys on one host. **`ROONSAGE_SHARE_TOKEN` must now be at least 16 characters; a shorter one is refused and a generated token is used.**
+- Mixes: library mix with `ai: false` and `note` when the AI is off, fails or is over budget; `GET`/`POST /api/ai/budget`; `/api/roon/now` has `after_next`, which the page sends to `/api/dj/host` so the next story is prepared in time; `MixPool` gives the counter and the mix the same filters.
+- Mix progress: `MixProgress` remembers each run by the client's `run_key`; `GET /api/mix/status` lets `js/mixes.js` fetch a mix whose stream was lost, also after a reload. The stream sends `estimate` and a new step `searching`.
+- Mobile audit: origin policy for both shells (`OriginGate`, `WebShellPolicy`), Android `zone_id` and token on `/api/roon/control`, `PlaybackService` started through a `MediaController`, one-at-a-time NSD resolving, cleartext rule in code, no backup of the token, privacy manifests, Bonjour resolved through a probe connection.
+- Releases: `native/scripts/check-release-notes.sh` runs on every pull request and first in each release workflow; `native/scripts/check-docs.sh` checks the paths and tests named in the AI docs; release actions are pinned to commit SHAs; the Android release is signed and published on GitHub.
+- Bugs: `.github/ISSUE_TEMPLATE/bug_report.yml` is an issue form and a workflow adds an `area:` label.
+
+### iOS v1.9.0 — The web version on your iPhone (2027-01-01)
+
+#### For users
+
+- Choose between the app and the web version of RoonSage the first time you open it.
+- The web version finds your server on the network and shows a clear screen with Retry if it cannot be reached.
+- Links to other websites open in Safari instead of inside RoonSage.
+- The microphone and local network questions are now in English and Dutch and say what RoonSage really does.
+
+#### For maintainers
+
+- `WebAppBridgeView.swift` has a navigation delegate with the same origin policy as Android; the bridge checks `frameInfo` and builds JavaScript with a JSON-escaped string. `BonjourServerFinder` resolves host and port by opening the service once.
+- `PrivacyInfo.xcprivacy` for the app and the widgets, `InfoPlist.strings` in `en.lproj` and `nl.lproj`.
+
+### Android v1.0.0 — First release (2027-01-01)
+
+#### For users
+
+- RoonSage for Android: your RoonSage server in an app, found automatically on your Wi-Fi or entered by hand.
+- Play, pause and skip from the lock screen, the notification, a headset and a home-screen widget.
+- If the server cannot be reached you see a clear screen with Retry and Change server.
+- Available in English and Dutch.
+
+#### For maintainers
+
+- Kotlin shell with Media3 `MediaSessionService`, `EncryptedSharedPreferences`, NSD discovery and a widget; pure logic is unit-tested (`ServerUrlResolverTest`, `OriginGateTest`, `ControlRequestTest`, `OneAtATimeTest`, `NowPlayingSnapshotTest`).
+- Release: signed APK and AAB from `.github/workflows/release-android.yml`, attached to the GitHub release; versionCode is the commit count.
+
 ### Analyzer v3.23.0 — Full Audit, Speed, Security, Onboarding & Mobile (2027-01-01)
+
+#### For users
+
+- Safer sign-in and pairing: a device without access can no longer get at your music, artwork or settings.
+- Pages and songs open faster, and RoonSage uses less memory while it analyses your library.
+- Smart mixes are smarter: they use your listening history, the time of day and what your library knows about a song.
+- The first-run setup guide now walks you through connecting Roon and testing your AI.
+- A new "What's New" window and a bug reporter that hides personal paths and keys before you share anything.
+- Phone and tablet apps: the Android app is new, and the iPhone app can show the web version.
+- A new Smart-AI mix every morning, a page to look up any artist, album or song, and a better page on a phone.
+
+#### For maintainers
 
 - **Wave 3 — Native Mobile Bridge, iOS Hybrid Shell & Android App:** Added shared `js/native-bridge.js` (`window.RoonSageNative`), `#pair=` one-time QR ticket redemption, and automatic LAN ↔ Tailscale fallback in `js/api.js`. Added `WebAppBridgeView.swift` (opt-in `webapp` mode alongside the native Plex-first UI in `native/iosapp/` with Bonjour discovery, Keychain token storage, haptics, and App Group widget sync) plus EN/NL localization for all iOS widgets and Live Activity intents. Added a full Kotlin/Gradle Android shell in `native/android/` (NSD discovery, `EncryptedSharedPreferences`, Media3 `MediaSessionService`, Home-screen widget, EN/NL strings, unit tests) and `.github/workflows/release-android.yml`.
 - **Wave 2 — Deep Security, DB/Memory Speed, Smarter AI & Beginner Setup:** Added `URLSafety` (SSRF + directory containment checks) wired into `NotificationService`, `LLMClient`, and `POST /api/config`; added `ROONSAGE_TRUSTED_PROXIES`, opt-in `ROONSAGE_REQUIRE_LOOPBACK_TOKEN`, single-use pairing tickets (`POST /api/auth/pair-ticket`, `POST /api/auth/redeem`), M3U8 newline sanitization, HTTPS + optional SHA-256 verification in `UpdateInstaller`, secret-ready `APPLE_TEAM_ID` in `release-ios.yml`, and expanded `THIRD_PARTY_NOTICES.md`. Added `v65_performance_indexes`, SQL-level `/api/filter/preview` and `/api/dj/live`, FTS5 album/artist search, 0-MB `DiscoveryCornerEngine` cached fast path via `embeddingsForTracks()`, zero-copy sonic ranking, single-query `FeatureStore` genre queues with partial indexes, dedicated I/O queue in `FilePrefetch`, Linux gzip, macOS `HTTPServer` keep-alive, and idle CLAP unload under critical memory pressure. Upgraded AI speed and intelligence with parallel `SmartMixGenerator` loads, tighter 320-candidate shortlist, cached `MixKnowledge`, Anthropic prompt caching, 0 ms `DJHost.prefetch`, multi-prototype `RadioEngine` taste islands, and `TasteModelV2` daypart affinity. Expanded Mac `OnboardingWizardView` to 5 steps (with Roon + AI Test), added one-time login QR in `DevicesNetworkView`, added `GET /api/geocode` city search in Settings, lazy-loaded secondary WebApp tabs, and generated safe maskable PWA icons.

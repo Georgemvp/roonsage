@@ -23,7 +23,8 @@ services:
       TZ: Europe/Amsterdam                  # your time zone: hours and days in the listening numbers follow it
       # ROONSAGE_ROON_HOST: "192.168.1.50"
       # ROONSAGE_ROON_PORT: "9330"
-      # ROONSAGE_SHARE_TOKEN: "change-me"
+      # ROONSAGE_SHARE_TOKEN: ""            # optional, at least 16 characters: openssl rand -hex 24 (shorter is refused)
+      # ROONSAGE_BEHIND_PROXY: "1"          # set when a reverse proxy runs on this machine
       # ROONSAGE_LLM_API_KEY: "sk-..."
     volumes:
       - ./data:/data

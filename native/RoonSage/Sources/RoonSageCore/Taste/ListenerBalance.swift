@@ -179,14 +179,25 @@ public enum ListenerBalance {
     }
 
     /// Generates listener profile summary (`lately`, `favourites`, `finds`, `genres`, `years`, `skipped`, `albums`).
+    ///
+    /// A mix has the listen history, the library rows and the genres in memory already and passes them in; without
+    /// them each is read here.
     public static func buildProfile(
         database: DatabaseManager,
-        now: Double = Date().timeIntervalSince1970
+        now: Double = Date().timeIntervalSince1970,
+        listens knownListens: [CombinedListen]? = nil,
+        rows knownRows: [UnifiedTrackMeta]? = nil,
+        genres knownGenres: [String: Set<String>]? = nil
     ) async -> ProfileSummary {
-        let listens = await database.combinedListenHistory(since: 0, until: now)
-        let meta = await database.unifiedTrackRows()
+        let listens: [CombinedListen]
+        if let knownListens { listens = knownListens.filter { $0.timestamp <= now } } else {
+            listens = await database.combinedListenHistory(since: 0, until: now)
+        }
+        let meta: [UnifiedTrackMeta]
+        if let knownRows { meta = knownRows } else { meta = await database.unifiedTrackRows() }
         let metaByID = Dictionary(meta.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let genresByID = await database.trackGenresMap()
+        let genresByID: [String: Set<String>]
+        if let knownGenres { genresByID = knownGenres } else { genresByID = await database.trackGenresMap() }
         let roonSkips = await database.roonPlayEvents(since: Int(now - 180 * 86_400), until: Int(now))
 
         var lately: [String: Int] = [:]

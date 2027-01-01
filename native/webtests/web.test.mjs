@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import os from 'node:os';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -391,4 +393,540 @@ test('one-time #pair= ticket redeems into device token and clears URL hash', () 
   const hash = await page.evaluate(() => location.hash);
   assert.equal(hash, '');
   assert.deepEqual(page.wrong, []);
+}));
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// Upgrades: the first reload after a new version runs the new code, a tab that stays open is told, and the shell works offline.
+
+const ROOT = path.join(here, '../RoonSage/Sources/RoonSageWebApp/Resources');
+
+async function withUpgradeServer(run) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'rs-web-'));
+  const port = 4193, base = `http://127.0.0.1:${port}`;
+  await cp(ROOT, dir, { recursive: true });
+  const edit = async (file, fn) => writeFile(path.join(dir, file), fn(await readFile(path.join(dir, file), 'utf8')));
+  await edit('js/i18n.js', (x) => `${x}\nwindow.__build = 'one';\n`);
+  const proc = spawn(process.execPath, [path.join(here, 'server.mjs')], { env: { ...process.env, PORT: String(port), PROXY: '', WEBROOT: dir }, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((ok, no) => { proc.stdout.once('data', ok); proc.once('exit', () => no(new Error('the upgrade server did not start'))); });
+  try { await run({ base, edit }); } finally { proc.kill(); await rm(dir, { recursive: true, force: true }); }
+}
+
+test('an upgrade runs the new code on the first reload, and an open tab is told', () => withUpgradeServer(async ({ base, edit }) => {
+  await withPage({ ...DESKTOP, locale: 'en-US', serviceWorkers: 'allow' }, async (page) => {
+    await page.goto(base);
+    await page.locator('#roon-bar .np b').waitFor();
+    assert.equal(await page.evaluate(() => window.__build), 'one');
+    await until('the service worker has the shell', () => page.evaluate(async () => {
+      const keys = await caches.keys();
+      const cache = keys.length && await caches.open(keys[0]);
+      return Boolean(cache && await cache.match('/js/i18n.js') && await cache.match('/js/onboarding.js'));
+    }));
+    assert.equal(await page.locator('#update-bar').count(), 0);
+
+    // The new release: another version in the page, other code in a module the page imports.
+    await edit('index.html', (x) => x.replace(/\?v=\d+\.\d+\.\d+/g, '?v=3.99.0'));
+    await edit('js/i18n.js', (x) => x.replace("window.__build = 'one'", "window.__build = 'two'"));
+
+    // The tab that stays open hears about it when it is looked at again.
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.locator('#update-bar button').waitFor();
+
+    // One reload is enough.
+    await page.locator('#update-bar button').click();
+    await page.locator('#roon-bar .np b').waitFor();
+    assert.equal(await page.evaluate(() => window.__build), 'two', 'the first reload still ran the old module');
+    assert.equal(await page.locator('#update-bar').count(), 0);
+
+    // The new version has its own cache and the old one is gone.
+    await until('the new worker took over', () => page.evaluate(async () => (await caches.keys()).join() === 'roonsage-shell-3.99.0'));
+    assert.equal(await page.locator('#update-bar').count(), 0, 'the worker of the new version must not announce an upgrade again');
+
+    // Offline, the shell is still there.
+    await page.context().setOffline(true);
+    await page.reload();
+    await page.locator('.brand-name').first().waitFor();
+    assert.equal(await page.evaluate(() => window.__build), 'two');
+    await page.context().setOffline(false);
+  });
+}));
+
+// ---------------------------------------------------------------------------------------------------------------
+// Errors: one state, plain words, and the page comes back by itself.
+
+test('a failing server shows one error with Try again, and no skeleton is left behind', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await page.route('**/api/taste/**', r => r.fulfill({ status: 500, json: { detail: 'kaput' } }));
+  await page.route('**/api/listening/**', r => r.fulfill({ status: 500, json: { detail: 'kaput' } }));
+  await page.route('**/api/insights**', r => r.fulfill({ status: 500, json: { detail: 'kaput' } }));
+  await page.goto(`${BASE}/#smaak`);
+  const err = page.locator('#tab-smaak .err-state');
+  await err.waitFor();
+  assert.ok((await err.innerText()).includes('kaput'));
+  assert.equal(await page.locator('#tab-smaak .skel-card, #tab-smaak .skel-kpi').count(), 0, 'a skeleton is left behind');
+  await page.unroute('**/api/taste/**');
+  await page.unroute('**/api/listening/**');
+  await page.unroute('**/api/insights**');
+  await err.locator('[data-err-retry]').click();
+  await page.locator('#tab-smaak .taste-hero').waitFor();
+  assert.equal(await page.locator('#tab-smaak .err-state').count(), 0);
+}));
+
+test('when the server is gone the page says so and comes back by itself', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await page.goto(`${BASE}/#maken`);
+  await page.locator('#roon-bar .np b').waitFor();
+  await page.route('**/api/**', r => r.abort());
+  await page.evaluate(() => { location.hash = '#smaak'; });
+  const err = page.locator('#tab-smaak .err-state[data-down]');
+  await err.waitFor();
+  assert.ok((await err.innerText()).includes('Cannot reach RoonSage'));
+  await page.locator('#offline-bar').waitFor();
+  assert.ok(!(await page.locator('#top-ai-text').innerText()).includes('Set up AI'), 'a dead server is not an AI that is not set up');
+  await page.unroute('**/api/**');
+  await page.locator('#tab-smaak .taste-hero').waitFor({ timeout: 15_000 });
+  await page.locator('#offline-bar').waitFor({ state: 'detached' });
+}));
+
+// ---------------------------------------------------------------------------------------------------------------
+// First run
+
+const ROON_OFF = { enabled: true, status: 'disconnected', connection_state: 'awaiting_authorization', hint: 'Open Roon → Settings → Extensions', zones: [] };
+const ROON_ON = { enabled: true, status: 'connected', connection_state: 'connected', core_name: 'Core', zones: [{ id: 'z' }] };
+
+async function firstRun(page, { cfg = {}, roon = ROON_ON, tracks = 100 } = {}) {
+  const live = { cfg: { llm_configured: false, llm_provider: 'Google', llm_providers: ['Google', 'Anthropic', 'OpenAI', 'Mistral', 'Ollama', 'Custom', 'Apple Intelligence'], version: '3.23.0', ...cfg }, roon, tracks };
+  await page.route('**/api/config', r => r.request().method() === 'GET' ? r.fulfill({ json: live.cfg }) : r.fulfill({ json: { ok: true } }));
+  await page.route('**/api/roon', r => r.fulfill({ json: live.roon }));
+  await page.route('**/api/health', r => r.fulfill({ json: { library_tracks: live.tracks, analyzer: { total: 200, embedded: 50 } } }));
+  await page.route('**/api/ai/test', r => r.fulfill({ json: { ok: true, model: 'gemini' } }));
+  return live;
+}
+
+test('the first run checks itself, says what is left, and only says Ready when it is true', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  const live = await firstRun(page);
+  await page.goto(BASE);
+  const card = page.locator('#m-onboarding:not([hidden])');
+  await card.waitFor();
+  // It opens at the first thing that is not done: the AI.
+  await card.locator('[data-onb-ai-save]').waitFor();
+  await card.locator('.onb-tab[data-onb-step="3"]').click();
+  assert.ok((await card.innerText()).includes('One thing left'), await card.innerText());
+  assert.ok(!(await card.innerText()).includes('Ready'), 'Ready is said while the AI is missing');
+  assert.equal(await card.locator('[data-onb-done]').count(), 0);
+  await card.locator('[data-onb-jump]').click();
+  await card.locator('[data-onb-ai-save]').waitFor();
+  // The AI is set up elsewhere; the wizard notices without anyone pressing a button.
+  await card.locator('.onb-tab[data-onb-step="3"]').click();
+  live.cfg.llm_configured = true; live.cfg.llm_model = 'gemini';
+  await until('the wizard sees the AI', async () => (await card.innerText()).includes('Ready') && await card.locator('[data-onb-done]').count() === 1, 15_000);
+  assert.ok(!(await card.innerText()).includes('One thing left'));
+}));
+
+test('the AI step is made for a beginner', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await firstRun(page);
+  await page.goto(BASE);
+  const card = page.locator('#m-onboarding:not([hidden])');
+  await card.locator('[data-onb-ai-save]').waitFor();
+  const text = await card.innerText();
+  assert.ok(text.includes('Recommended') && text.includes('Google Gemini'));
+  assert.equal(await card.locator('input[name="onb-provider"]:checked').getAttribute('value'), 'Google');
+  const link = card.locator('#onb-key-help a');
+  assert.equal(await link.getAttribute('href'), 'https://aistudio.google.com/apikey');
+  assert.equal(await card.locator('.onb-adv[open]').count(), 0, 'expert choices are in the open');
+  assert.ok(await card.locator('.onb-adv').innerText().then(x => x.includes('Advanced')));
+  assert.equal(await card.locator('[data-onb-apple]').count(), 0, 'Apple Intelligence is offered where the server did not say it is there');
+  assert.ok(text.includes('Skip for now'));
+  await card.locator('input[name="onb-provider"][value="Anthropic"]').check();
+  assert.equal(await link.getAttribute('href'), 'https://console.anthropic.com/settings/keys');
+  for (const step of [0, 1, 2, 3]) {
+    await card.locator(`.onb-tab[data-onb-step="${step}"]`).click();
+    assert.ok(!/CLAP|Analyzer/.test(await card.innerText()), `step ${step} uses a word nobody knows`);
+  }
+  // Without a key the test is not even started.
+  await card.locator('.onb-tab[data-onb-step="2"]').click();
+  await card.locator('[data-onb-ai-save]').click();
+  await card.locator('#onb-test-msg.bad').waitFor();
+  assert.equal((await control('state')).posts.filter(x => x.path === '/api/ai/test').length, 0);
+}));
+
+test('Apple Intelligence is offered only when the server says so', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await firstRun(page, { cfg: { apple_intelligence_available: true } });
+  await page.goto(BASE);
+  await page.locator('#m-onboarding [data-onb-apple]').waitFor();
+}));
+
+test('the music step sets the folder in place and says RoonSage works while it analyses', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await firstRun(page, { cfg: { llm_configured: true }, tracks: 0 });
+  await page.goto(BASE);
+  const card = page.locator('#m-onboarding:not([hidden])');
+  await card.locator('[data-onb-folder]').waitFor();
+  const text = await card.innerText();
+  assert.ok(text.includes('already use RoonSage') && text.includes('26,909 of 26,910'), text);
+  await card.locator('#onb-folder').fill('/Music/Mine');
+  await card.locator('[data-onb-folder] button').click();
+  await until('the folder is posted', async () => (await control('state')).posts.some(x => x.path === '/api/analyzer/action' && x.body.music_path === '/Music/Mine' && x.body.action === 'update_settings'));
+}));
+
+test('a mix without an AI comes from the library, says so and offers the setup', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await firstRun(page);
+  const note = 'Made without AI: no AI is set up.';
+  const event = (name, data) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+  await page.route('**/api/generate/stream', r => r.fulfill({
+    contentType: 'text/event-stream',
+    body: event('narrative', { playlist_title: 'Calm', narrative: note, note, ai: false, track_reasons: {} })
+      + event('tracks', { batch: [{ rating_key: 'plex::1', title: 'Lantern Street', artist: 'Noorderzon', album: 'Night Maps' }], index: 0 })
+      + event('complete', { result_id: 'r1', ai: false, note }),
+  }));
+  await page.addInitScript(() => localStorage.setItem('roonsage_onboarding_done', '1'));
+  await page.goto(BASE);
+  await page.locator('#m-prompt').fill('something calm');
+  await page.locator('#m-wish .primary').first().click();
+  await page.locator('#r-without-ai').waitFor();
+  assert.ok((await page.locator('#r-without-ai').innerText()).includes(note));
+  assert.equal(await page.locator('#m-result .mix-head .pill.accent').count(), 0, 'a library mix must not be called AI curated');
+  await page.locator('#r-without-ai button').click();
+  await page.locator('#onboarding-dialog[open] [data-onb-ai-save]').waitFor();
+}));
+
+const sse = (name, data) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+const savedMix = {
+  id: 'r9', title: 'Rain After Midnight', subtitle: '', prompt: 'rain', request_json: '{}',
+  snapshot_json: JSON.stringify([{ rating_key: 'plex::1', title: 'Lantern Street', artist: 'Noorderzon', album: 'Night Maps' }]),
+};
+async function makeMix(page) {
+  await page.addInitScript(() => localStorage.setItem('roonsage_onboarding_done', '1'));
+  await page.goto(BASE);
+  await page.locator('#m-prompt').fill('rain');
+  await page.locator('#m-wish .primary').first().click();
+}
+
+test('a mix that is being made stands above the scenes, explains its steps and how long it takes', () => withPage({ ...PHONE, locale: 'en-US' }, async (page) => {
+  let asked = null;
+  await page.route('**/api/mix/status**', r => r.fulfill({ json: { state: 'running', step: 'ai_working' } }));
+  await page.route('**/api/generate/stream', (r) => {
+    asked = r.request().postDataJSON();
+    return r.fulfill({ contentType: 'text/event-stream', body: sse('estimate', { low_s: 92, high_s: 170 }) + sse('progress', { step: 'searching', message: 'x' }) });
+  });
+  await makeMix(page);
+  const card = page.locator('#m-busy');
+  await card.locator('[data-step="ai_working"].now').waitFor();
+  assert.match(asked.run_key, /^[0-9a-f]{24}$/);
+  const text = await card.innerText();
+  assert.ok(text.includes('1.5 to 3 minutes') && text.includes('You can lock your phone'), text);
+  assert.equal(await card.locator('.mix-steps li').count(), 5);
+  assert.equal(await card.locator('.mix-steps li.done').count(), 2);
+  for (const about of await card.locator('.mix-steps li span').allInnerTexts()) assert.ok(about.length > 20 && !about.startsWith('mix.'), about);
+  const order = await page.evaluate(() => [...document.querySelectorAll('#m-hero, #m-busy, #m-result, #m-scenes-wrap, #m-history')].map(e => e.id));
+  assert.deepEqual(order, ['m-hero', 'm-busy', 'm-result', 'm-scenes-wrap', 'm-history']);
+}));
+
+test('a mix is still shown when the connection is lost on the way', () => withPage({ ...PHONE, locale: 'en-US' }, async (page) => {
+  let polls = 0;
+  await page.route('**/api/mix/status**', r => r.fulfill({ json: ++polls < 2 ? { state: 'running', step: 'ai_working' } : { state: 'done', step: 'narrative', result_id: 'r9' } }));
+  await page.route('**/api/results/r9', r => r.fulfill({ json: savedMix }));
+  await page.route('**/api/generate/stream', r => r.fulfill({ contentType: 'text/event-stream', body: sse('progress', { step: 'fetching', message: 'x' }) }));
+  await makeMix(page);
+  await until('the mix is shown', async () => await page.locator('#m-result #r-title').count() === 1 && await page.locator('#r-title').inputValue() === savedMix.title);
+  assert.equal(await page.locator('#m-busy').isVisible(), false);
+  assert.equal(await page.evaluate(() => localStorage.getItem('roonsage_mix_run')), null);
+}));
+
+test('a mix that was being made is found back after the page was closed', () => withPage({ ...PHONE, locale: 'en-US' }, async (page) => {
+  let ready = false;
+  await page.route('**/api/mix/status**', r => r.fulfill({ json: ready ? { state: 'done', result_id: 'r9' } : { state: 'running', step: 'ai_working' } }));
+  await page.route('**/api/results/r9', r => r.fulfill({ json: savedMix }));
+  await page.route('**/api/generate/stream', r => r.fulfill({ contentType: 'text/event-stream', body: sse('progress', { step: 'fetching', message: 'x' }) }));
+  await makeMix(page);
+  await page.locator('#m-busy [data-step="ai_working"].now').waitFor();
+  ready = true;
+  await page.reload();
+  await until('the mix is shown', async () => await page.locator('#m-result #r-title').count() === 1 && await page.locator('#r-title').inputValue() === savedMix.title);
+}));
+
+test('a mix that the server no longer knows says why and can be tried again', () => withPage({ ...PHONE, locale: 'en-US' }, async (page) => {
+  let tries = 0;
+  await page.route('**/api/mix/status**', r => r.fulfill({ json: { state: 'unknown' } }));
+  await page.route('**/api/generate/stream', (r) => { tries += 1; return r.fulfill({ contentType: 'text/event-stream', body: sse('progress', { step: 'fetching', message: 'x' }) }); });
+  await makeMix(page);
+  await page.locator('#m-busy [role=alert]').waitFor();
+  assert.ok((await page.locator('#m-busy').innerText()).includes('restarted'));
+  await page.locator('#m-busy [data-again]').click();
+  await until('it is tried again', async () => tries === 2);
+}));
+
+test('the AI budget can be set and says what is used', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  let sent = null;
+  await page.route('**/api/ai/budget', (r) => {
+    if (r.request().method() === 'POST') sent = r.request().postDataJSON();
+    return r.fulfill({ json: { monthly_limit: sent?.monthly_limit ?? 0, spent: 1.5, currency: 'USD', exhausted: false } });
+  });
+  await page.goto(`${BASE}/#instellingen`);
+  await page.locator('#i-budget').waitFor({ state: 'attached' });
+  await until('the budget is loaded', () => page.evaluate(() => !document.querySelector('#i-budget').hidden));
+  await page.evaluate(() => { document.querySelector('#i-budget-limit').value = '5'; document.querySelector('#i-budget button').click(); });
+  await until('the limit is sent', async () => sent?.monthly_limit === 5);
+  await until('the page says what is used', () => page.evaluate(() => document.querySelector('#i-budget').textContent.includes('$1.50 of $5.00')));
+}));
+
+test('the DJ hears which track follows the next one', () => withPage(DESKTOP, async (page) => {
+  const coming = (title) => ({ title, artist: 'Noorderzon', album: 'Night Maps', rating_key: `plex::${title}`, art_key: null });
+  const asked = [];
+  const zones = (await (await fetch(`${BASE}/api/roon/now`)).json()).zones;
+  Object.assign(zones[0], { up_next: coming('Second'), after_next: coming('Third') });
+  await page.route('**/api/events**', r => r.abort());
+  await page.route('**/api/roon/now', r => r.fulfill({ json: { zones } }));
+  page.on('request', (r) => { if (r.url().includes('/api/dj/host')) asked.push(new URL(r.url()).searchParams); });
+  await page.goto(BASE);
+  await until('the DJ is asked', async () => asked.length > 0);
+  assert.equal(asked[0].get('next_title'), 'Second');
+  assert.equal(asked[0].get('after_next'), 'plex::Third');
+  assert.equal(asked[0].get('after_next_title'), 'Third');
+}));
+
+test('the pairing screen says where the code is found, for a Mac and for Docker', () => withPage({ ...PHONE, locale: 'en-US' }, async (page) => {
+  await control('token?v=geheim');
+  await page.goto(BASE);
+  const dialog = page.locator('dialog.pair');
+  await dialog.waitFor();
+  assert.equal(await dialog.locator('.pair-how ol').count(), 2);
+  assert.equal(await dialog.locator('.pair-how li').count(), 6);
+  assert.ok((await dialog.innerText()).includes('Devices & Network'));
+}));
+
+// ---------------------------------------------------------------------------------------------------------------
+// Colours and motion
+
+test('text is readable (AA) in every theme', () => withPage(DESKTOP, async (page) => {
+  await page.goto(BASE);
+  await page.locator('#roon-bar .np b').waitFor();
+  const failures = await page.evaluate(() => {
+    const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const rgb = (c) => { canvas.clearRect(0, 0, 1, 1); canvas.fillStyle = '#000'; canvas.fillStyle = c; canvas.fillRect(0, 0, 1, 1); return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+    const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }; return .2126 * f(r) + .7152 * f(g) + .0722 * f(b); };
+    const ratio = (a, b) => { const [x, y] = [lum(rgb(a)), lum(rgb(b))].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+    const out = [];
+    const probe = document.createElement('button');
+    probe.className = 'btn primary';
+    probe.textContent = 'Create';
+    probe.style.transition = 'none';
+    document.body.append(probe);
+    for (const theme of ['donker', 'licht', 'aurora', 'koper', 'oled', 'zilver']) {
+      document.documentElement.setAttribute('data-thema', theme);
+      document.documentElement.setAttribute('data-modus', ['licht', 'zilver'].includes(theme) ? 'licht' : 'donker');
+      const css = getComputedStyle(document.documentElement), body = getComputedStyle(document.body), btn = getComputedStyle(probe);
+      const v = (n) => css.getPropertyValue(n).trim();
+      const pairs = [
+        ['primary button', btn.color, btn.backgroundColor],
+        ['text on page', v('--tekst'), v('--bg')],
+        ['text on card', v('--tekst'), v('--kaart')],
+        ['quiet text on card', v('--tekst-2'), v('--kaart')],
+        ['quiet text on page', v('--tekst-2'), v('--bg')],
+        ['accent text on card', v('--acc-tekst'), v('--kaart')],
+      ];
+      for (const [name, fg, bg] of pairs) { const r = ratio(fg, bg); if (r < 4.5) out.push(`${theme}: ${name} ${r.toFixed(2)}`); }
+    }
+    probe.remove();
+    return out;
+  });
+  assert.deepEqual(failures, []);
+}));
+
+test('busy indicators keep turning with reduced motion, and a page only rises in on its first paint', () => withPage({ ...DESKTOP, reducedMotion: 'reduce' }, async (page) => {
+  await page.goto(BASE);
+  await page.locator('#roon-bar .np b').waitFor();
+  const spin = await page.evaluate(() => {
+    const el = document.createElement('span');
+    el.className = 'spin';
+    document.body.append(el);
+    const s = getComputedStyle(el);
+    const r = { iterations: s.animationIterationCount, duration: s.animationDuration };
+    el.remove();
+    return r;
+  });
+  assert.equal(spin.iterations, 'infinite');
+  assert.notEqual(spin.duration, '0.00001s');
+}));
+
+test('on motion-friendly browsers the cards rise in once and covers fade in', () => withPage({ ...DESKTOP, reducedMotion: 'no-preference' }, async (page) => {
+  await page.goto(`${BASE}/#ontdekken`);
+  await page.locator('#tab-ontdekken .discover-card, #tab-ontdekken .card').first().waitFor();
+  assert.ok(await page.locator('#tab-ontdekken .rs-in').count() > 0, 'no card came in');
+  assert.ok(await page.locator('.cover img').count() > 0, 'the page has no cover to fade in');
+  await until('covers have faded in', async () => await page.evaluate(() => [...document.querySelectorAll('.cover img')].filter(i => i.complete && i.naturalWidth > 0 && !i.classList.contains('in')).length) === 0);
+  // Coming back to the page does not play it again.
+  await page.evaluate(() => { location.hash = '#maken'; });
+  await page.locator('#tab-maken.active').waitFor();
+  await page.waitForTimeout(2200);
+  await page.evaluate(() => { location.hash = '#ontdekken'; });
+  await page.locator('#tab-ontdekken.active').waitFor();
+  assert.equal(await page.locator('#tab-ontdekken .rs-in').count(), 0);
+}));
+
+test('a phone has no control under 44 pixels that a finger must hit', () => withPage({ ...PHONE, locale: 'en-US' }, async (page) => {
+  await page.goto(BASE);
+  await page.locator('#roon-bar .np b').waitFor();
+  const small = await page.evaluate(() => [...document.querySelectorAll('.btn, .chip, .icon-btn, .tool-btn, .top-brand')]
+    .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && e.checkVisibility(); })
+    .map(e => ({ cls: e.className, r: e.getBoundingClientRect() }))
+    .filter(x => x.r.height < 43.5).map(x => `${x.cls} ${Math.round(x.r.width)}x${Math.round(x.r.height)}`));
+  assert.deepEqual(small, []);
+}));
+
+// ---------------------------------------------------------------------------------------------------------------
+// Bug report
+
+const openBug = async (page) => {
+  await page.goto(BASE);
+  await page.locator('[data-sf-bug]').click();
+  const dialog = page.locator('#bugreport-dialog[open]');
+  await dialog.locator('#bug-what').waitFor();
+  return dialog;
+};
+const noClipboard = () => {
+  Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+  window.__opened = [];
+  window.open = (url) => { window.__opened.push(url); return null; };
+};
+
+test('the bug report does not claim a copy that failed, and shows what it would share', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await page.addInitScript(noClipboard);
+  await page.addInitScript(() => { document.execCommand = () => false; });
+  const dialog = await openBug(page);
+  await dialog.locator('#bug-what').fill('it broke at /Users/casper/Music on 192.168.1.20');
+  await until('the preview is the redacted text', async () => (await dialog.locator('#bug-preview').innerText()).includes('/Users/<user>/Music'));
+  const shown = await dialog.locator('#bug-preview').innerText();
+  assert.ok(!shown.includes('casper') && !shown.includes('192.168.1.20'), shown);
+  await dialog.locator('#bug-copy').click();
+  await dialog.locator('#bug-note.bad').waitFor();
+  assert.ok(!(await dialog.locator('#bug-note').innerText()).includes('copied.'));
+  await dialog.locator('#bug-github').click();
+  await until('the form opens', () => page.evaluate(() => window.__opened.length === 1));
+  const note = await dialog.locator('#bug-note').innerText();
+  assert.ok(note.includes('could not be copied'), note);
+  const url = new URL(await page.evaluate(() => window.__opened[0]));
+  assert.equal(url.pathname.endsWith('/issues/new'), true);
+  assert.equal(url.searchParams.get('template'), 'bug_report.yml');
+  for (const field of ['version', 'area', 'what', 'steps', 'report']) assert.ok(url.searchParams.has(field), `missing ${field}`);
+  assert.ok(url.searchParams.get('what').includes('/Users/<user>/Music'));
+  assert.ok(url.href.length < 7500);
+  assert.equal(await dialog.locator('#bug-save').count(), 1);
+  assert.deepEqual(page.wrong, []);
+}));
+
+test('the bug report says it copied only when it did, and goes through the server redactor', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await page.addInitScript(() => {
+    window.__clip = [];
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (x) => { window.__clip.push(x); } }, configurable: true });
+    Object.defineProperty(navigator, 'share', { value: async (d) => { window.__shared = d.text; }, configurable: true });
+  });
+  await page.route('**/api/diagnostics/redact', async (r) => r.fulfill({ json: { text: JSON.parse(r.request().postData()).text.replaceAll('hunter2', '<from-server>') } }));
+  const dialog = await openBug(page);
+  await dialog.locator('#bug-steps').fill('typed hunter2');
+  await until('the server version is shown', async () => (await dialog.locator('#bug-preview').innerText()).includes('<from-server>'));
+  await dialog.locator('#bug-copy').click();
+  await until('copied', async () => (await dialog.locator('#bug-note').innerText()).includes('copied'));
+  assert.equal(await page.evaluate(() => window.__clip[0]), await dialog.locator('#bug-preview').innerText());
+  await dialog.locator('#bug-share').click();
+  await until('shared', () => page.evaluate(() => Boolean(window.__shared)));
+  assert.equal(await page.evaluate(() => window.__shared), await dialog.locator('#bug-preview').innerText());
+}));
+
+test('the bug report still scrubs when the server cannot', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await page.route('**/api/diagnostics/redact', r => r.fulfill({ status: 500, json: { detail: 'no' } }));
+  const dialog = await openBug(page);
+  await dialog.locator('#bug-what').fill('mail me@example.com from mac.tail0abcde.ts.net, /home/bob/x, 100.101.102.103, Bearer abc.def-123, key sk-abcdefghijklmnop');
+  await until('scrubbed', async () => (await dialog.locator('#bug-preview').innerText()).includes('<email>'));
+  const shown = await dialog.locator('#bug-preview').innerText();
+  for (const secret of ['me@example.com', 'tail0abcde', '/home/bob', '100.101.102.103', 'abc.def-123', 'abcdefghijklmnop']) assert.ok(!shown.includes(secret), `${secret} is still there`);
+}));
+
+// ---------------------------------------------------------------------------------------------------------------
+// The bridge with the iOS and Android shells
+
+const stubShell = (platform) => {
+  window.__native = [];
+  const push = (m) => window.__native.push(m);
+  if (platform === 'ios') {
+    window.webkit = { messageHandlers: { roonsage: { postMessage: (m) => {
+      push(m);
+      if (m.action === 'getToken') setTimeout(() => window.__roonsageNativeResolve(m.reqId, window.__nativeToken || ''), 0);
+    } } } };
+  } else {
+    window.RoonSageAndroid = {
+      syncNowPlaying: (json) => push({ action: 'syncNowPlaying', ...JSON.parse(json) }),
+      storeToken: (token) => push({ action: 'storeToken', token }),
+      getToken: () => window.__nativeToken || '',
+      openExternal: (url) => push({ action: 'openExternal', url }),
+      changeServer: () => push({ action: 'changeServer' }),
+      haptic: () => {},
+    };
+  }
+};
+
+for (const platform of ['ios', 'android']) {
+  test(`the bridge speaks the contract with the ${platform} shell`, () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+    await page.addInitScript(stubShell, platform);
+    const calls = (action) => page.evaluate((a) => window.__native.filter(m => m.action === a), action);
+
+    // Now playing: text fields and one boolean, with the zone's id.
+    await page.goto(`${BASE}/#pair=good-ticket`);
+    await until('now playing is synced', async () => (await calls('syncNowPlaying')).length > 0);
+    const sync = (await calls('syncNowPlaying'))[0];
+    assert.deepEqual(Object.keys(sync).sort(), ['action', 'artist', 'isPlaying', 'ratingKey', 'title', 'zoneId', 'zoneName']);
+    assert.equal(typeof sync.isPlaying, 'boolean');
+    for (const k of ['title', 'artist', 'zoneId', 'zoneName', 'ratingKey']) assert.equal(typeof sync[k], 'string', k);
+    assert.equal(sync.zoneId, 'zone-1');
+    assert.equal(sync.zoneName, 'Woonkamer');
+
+    // A token that is accepted is handed to the shell.
+    await until('the token is stored', async () => (await calls('storeToken')).some(m => m.token === 'minted-device-tok'));
+
+    // Links to other sites go to the system browser; anything but http and https does not.
+    await page.evaluate(() => {
+      for (const [id, href] of [['out', 'https://example.org/page'], ['js', 'javascript:alert(1)']]) {
+        const a = document.createElement('a'); a.id = id; a.href = href; a.textContent = id; document.body.append(a);
+      }
+    });
+    await page.locator('#out').click();
+    assert.deepEqual((await calls('openExternal')).map(m => m.url), ['https://example.org/page']);
+    assert.equal(new URL(page.url()).origin, BASE, 'the page left the server');
+    await page.evaluate(() => window.RoonSageNative.openExternal('file:///etc/passwd'));
+    assert.equal((await calls('openExternal')).length, 1);
+
+    // The server picker.
+    await page.evaluate(() => window.RoonSageNative.changeServer());
+    assert.equal((await calls('changeServer')).length, 1);
+    assert.deepEqual(page.wrong, []);
+  }));
+
+  test(`a shell that knows the token spares the ${platform} phone the pairing screen, and a removed token is reported`, () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+    await control('token?v=native-tok');
+    await page.addInitScript(stubShell, platform);
+    await page.addInitScript(() => { window.__nativeToken = 'native-tok'; });
+    await page.goto(BASE);
+    await page.locator('#roon-bar .np b').waitFor();
+    assert.equal(await page.locator('dialog.pair').count(), 0);
+    assert.equal(await page.evaluate(() => localStorage.getItem('roonsage_token')), 'native-tok');
+    // A page that already has the token hands it over again at every start: the shell forgets it when the server changes.
+    await page.reload();
+    await until('the shell gets the token again', () => page.evaluate(() => window.__native.some(m => m.action === 'storeToken' && m.token === 'native-tok')));
+    // The server stops knowing it: the page drops it and tells the shell.
+    await control('token?v=other');
+    // The request waits for a new pairing, so it is not awaited.
+    await page.evaluate(async () => { const m = await import('/js/api.js'); void m.apiGet('/api/roon/now').catch(() => {}); });
+    await until('the shell hears that the token is gone', () => page.evaluate(() => window.__native.some(m => m.action === 'storeToken' && m.token === '')));
+  }));
+}
+
+test('without a shell the bridge is quiet and links open in a new tab', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await page.addInitScript(() => { window.__opened = []; window.open = (u) => { window.__opened.push(u); return null; }; });
+  await page.goto(BASE);
+  await page.locator('#roon-bar .np b').waitFor();
+  const res = await page.evaluate(async () => ({
+    token: await window.RoonSageNative.getToken(),
+    external: window.RoonSageNative.openExternal('https://example.org/'),
+    bad: window.RoonSageNative.openExternal('javascript:alert(1)'),
+    server: window.RoonSageNative.changeServer(),
+    opened: window.__opened,
+  }));
+  assert.deepEqual(res, { token: '', external: true, bad: false, server: false, opened: ['https://example.org/'] });
 }));
