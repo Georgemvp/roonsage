@@ -1,0 +1,77 @@
+name: Bug report
+description: Something does not work, is slow, or gives a wrong result
+labels: [bug, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Easiest way:** open RoonSage, choose **Report a bug** (bottom of the side menu, or press the command key and K). It fills in this form for you and hides personal paths and keys first.
+
+        For a security problem, do not post here. Use a private [security advisory](https://github.com/Georgemvp/roonsage/security/advisories/new).
+  - type: input
+    id: version
+    attributes:
+      label: RoonSage version
+      description: Shown under "What's New", for example 3.23.0.
+      placeholder: "3.23.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it go wrong?
+      description: Pick the closest part. If you do not know, choose Other.
+      options:
+        - AI Studio
+        - Discover
+        - Scheduled
+        - Sonic AI
+        - AI Taste
+        - Your Year
+        - Enrichment
+        - Analyzer
+        - Now playing
+        - Roon playback
+        - Settings
+        - Onboarding and pairing
+        - iOS app
+        - Android app
+        - Docker or Linux server
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: What are you using?
+      options:
+        - Mac app (Analyzer)
+        - Docker or Linux server
+        - iPhone or iPad app
+        - Android app
+        - Web page in a browser
+        - Web page as a home-screen app
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      placeholder: "I pressed ... and saw ... but I expected ..."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it happen?
+      placeholder: |
+        1. Open ...
+        2. Press ...
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report from the app (optional)
+      description: The in-app reporter fills this in. Look it over before you post it.
+      render: text

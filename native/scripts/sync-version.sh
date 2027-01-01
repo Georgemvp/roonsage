@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Keeps fallbackVersion, AnalyzerUpdater default, and index.html CSS cache-busters in sync.
+# Keeps fallbackVersion, AnalyzerUpdater default, and index.html CSS cache-busters in sync (exits 1 if one is missing).
+# Then add the "### Analyzer vX.Y.Z" section to CHANGELOG.md; check-release-notes.sh checks all of it.
 #   native/scripts/sync-version.sh 3.22.1
 set -euo pipefail
 
@@ -9,7 +10,7 @@ if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   exit 1
 fi
 
-ROOT="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 python3 - "$ROOT" "$VER" << 'PY'
 import re, sys
@@ -30,12 +31,18 @@ files = [
      f'?v={ver}'),
 ]
 
+missing = False
 for path, pattern, repl in files:
     src = path.read_text(encoding="utf-8")
     updated, count = re.subn(pattern, repl, src)
     if count == 0:
-        print(f"WARNING: pattern not found in {path}", file=sys.stderr)
+        # A silent miss leaves one file on the old version, so this fails the run.
+        print(f"ERROR: pattern not found in {path}", file=sys.stderr)
+        missing = True
     else:
         path.write_text(updated, encoding="utf-8")
         print(f"Updated {path.relative_to(root)} ({count} replacement{'s' if count != 1 else ''}) -> {ver}")
+
+if missing:
+    sys.exit(1)
 PY

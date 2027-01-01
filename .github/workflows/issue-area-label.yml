@@ -1,0 +1,33 @@
+name: Label bug reports
+
+# Adds an "area:" label to a new bug report, read from the Area dropdown of the issue form.
+# The issue text is untrusted: it only reaches the script through an environment variable, never through the shell command.
+
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # Only the script is needed, and it comes from the default branch, not from the issue.
+          sparse-checkout: native/scripts
+      - name: Add the area label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          label="$(python3 -I native/scripts/issue-area-label.py)"
+          if [[ -z "$label" ]]; then echo "No known area in this issue."; exit 0; fi
+          gh label create "$label" --color 5319e7 --description "Set from the Area of the bug report" --force
+          gh issue edit "$ISSUE_NUMBER" --add-label "$label"

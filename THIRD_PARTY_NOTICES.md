@@ -35,9 +35,9 @@ The mix fit (`MixFit.swift`), the sky, the listening screen and the DJ line foll
 - **swift-nio** (<https://github.com/apple/swift-nio>) — Apache License 2.0 (HTTP server on Linux)
 - **swift-crypto** (<https://github.com/apple/swift-crypto>) — Apache License 2.0 (HKDF/HMAC/AES-GCM on Linux)
 - **ONNX Runtime** (<https://github.com/microsoft/onnxruntime>) — MIT License (optional Linux CLAP inference)
-- **FFmpeg** (<https://ffmpeg.org>) — LGPL 2.1+ / GPL depending on build flags (runtime audio decoding/transcoding in Docker image)
+- **FFmpeg** (<https://ffmpeg.org>) — in the Docker image this is Ubuntu's `ffmpeg` package, which is built with GPL parts (GPL v2 or later). RoonSage starts it as a separate program and does not link it. The source is available from Ubuntu (`apt source ffmpeg`, or <https://packages.ubuntu.com/source/noble/ffmpeg>). The Mac app does not contain FFmpeg.
 - **SQLite** (<https://www.sqlite.org>) — Public Domain (embedded FTS5/snapshot database in Docker image)
 
 ## Data from online services
 
-Genres, metadata, biographies, lyrics context, listening trends, and weather (optional, user-enabled): [MusicBrainz](https://musicbrainz.org), [Deezer](https://www.deezer.com), [Wikipedia](https://www.wikipedia.org), [Discogs](https://www.discogs.com), [TheAudioDB](https://www.theaudiodb.com), [Genius](https://genius.com), [Last.fm](https://www.last.fm), [ListenBrainz](https://listenbrainz.org), and [Open-Meteo](https://open-meteo.com). RoonSage is not made or endorsed by these services, nor by Roon Labs or Plex.
+Genres, metadata, biographies, lyrics context, listening trends, and weather (optional, user-enabled): [MusicBrainz](https://musicbrainz.org), [Deezer](https://www.deezer.com), [Wikipedia](https://www.wikipedia.org), [Discogs](https://www.discogs.com), [TheAudioDB](https://www.theaudiodb.com), [Genius](https://genius.com), [Last.fm](https://www.last.fm), [ListenBrainz](https://listenbrainz.org), and [Open-Meteo](https://open-meteo.com). RoonSage is an independent project. It is not made, approved or supported by these services, nor by Roon Labs or Plex. Roon is a trademark of Roon Labs, LLC.

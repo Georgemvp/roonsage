@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version (e.g. 1.6.2)'
+        description: 'Version (e.g. 1.9.0)'
         required: true
-        default: '1.6.2'
+        default: '1.9.0'
       runner:
         description: 'Op welke GitHub-machine bouwen (Apple silicon, nooit Intel)'
         type: choice
@@ -30,8 +30,34 @@ permissions:
   contents: read
 
 jobs:
+  # First, and cheap: a tag without release notes or with versions that disagree stops here.
+  notes:
+    name: release notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check release notes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          UPLOAD: ${{ github.event.inputs.upload }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            # A trial archive without upload only needs the notes to be in order; an upload needs this version's section.
+            if [[ "$UPLOAD" == "true" ]]; then
+              native/scripts/check-release-notes.sh --release ios "$INPUT_VERSION"
+            else
+              native/scripts/check-release-notes.sh
+            fi
+          else
+            native/scripts/check-release-notes.sh --release ios "${REF_NAME#ios-v}"
+          fi
+
   build-ipa:
     name: Build & Upload to TestFlight
+    needs: notes
     # Standaard op een GitHub-machine (Apple silicon, macos-26: daar staat Xcode 27, sinds
     # april 2027 verplicht voor App Store-uploads). Xcode tekent dan via de App Store
     # Connect-sleutel (cloud-signing), of met APPLE_DISTRIBUTION_CERTIFICATE als dat secret
@@ -41,17 +67,25 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
 
       - name: Set version
         id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            VERSION="${{ github.event.inputs.version }}"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            VERSION="$INPUT_VERSION"
           else
-            VERSION="${GITHUB_REF_NAME#ios-v}"
+            VERSION="${REF_NAME#ios-v}"
+          fi
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$VERSION' is not a version like 1.2.3"
+            exit 1
           fi
           BUILD=$(git rev-list --count HEAD)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -67,9 +101,10 @@ jobs:
       - name: Write App Store Connect API key
         env:
           ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
         run: |
           mkdir -p ~/.private_keys
-          echo "$ASC_KEY_CONTENT" | base64 --decode > ~/.private_keys/AuthKey_${{ secrets.ASC_KEY_ID }}.p8
+          echo "$ASC_KEY_CONTENT" | base64 --decode > ~/.private_keys/AuthKey_${ASC_KEY_ID}.p8
 
       - name: Select Xcode (GitHub-hosted)
         if: runner.environment == 'github-hosted'
@@ -111,6 +146,9 @@ jobs:
           rm -f /tmp/dist.p12
 
       - name: Build archive
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.version.outputs.build }}
         run: |
           cd native/iosapp
           xcodebuild archive \
@@ -119,13 +157,15 @@ jobs:
             -destination 'generic/platform=iOS' \
             -archivePath build/RoonSage.xcarchive \
             CODE_SIGNING_ALLOWED=NO \
-            MARKETING_VERSION="${{ steps.version.outputs.version }}" \
-            CURRENT_PROJECT_VERSION="${{ steps.version.outputs.build }}"
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD"
 
       - name: Export & Upload to TestFlight
         if: github.event_name != 'workflow_dispatch' || inputs.upload
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_ISSUER_ID: ${{ secrets.ASC_KEY_ISSUER_ID }}
         run: |
           TEAM_ID="${APPLE_TEAM_ID:-5W3QDZ94FH}"
           # destination=upload tells xcodebuild to push directly to App Store
@@ -155,14 +195,42 @@ jobs:
             -exportPath build/export \
             -allowProvisioningUpdates \
             -allowProvisioningDeviceRegistration \
-            -authenticationKeyPath "$HOME/.private_keys/AuthKey_${{ secrets.ASC_KEY_ID }}.p8" \
-            -authenticationKeyID "${{ secrets.ASC_KEY_ID }}" \
-            -authenticationKeyIssuerID "${{ secrets.ASC_KEY_ISSUER_ID }}"
+            -authenticationKeyPath "$HOME/.private_keys/AuthKey_${ASC_KEY_ID}.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_KEY_ISSUER_ID"
 
       - name: Upload IPA artifact (workflow_dispatch)
         if: github.event_name == 'workflow_dispatch' && inputs.upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: RoonSage-${{ steps.version.outputs.version }}-ipa
           path: native/iosapp/build/export/RoonSageiOS.ipa
           retention-days: 7
+
+  # The build uploads to TestFlight. This job puts the notes on GitHub, and prints the "What to Test" text to paste in App Store Connect.
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/ios-v')
+    needs: build-ipa
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          VERSION="${REF_NAME#ios-v}"
+          native/scripts/sync-release-notes.sh --extract "$VERSION" ios > /tmp/notes.md
+          {
+            echo
+            echo "---"
+            echo "This version went to TestFlight. RoonSage is an independent project. It is not made, approved or supported by Roon Labs."
+          } >> /tmp/notes.md
+          gh release create "ios-v${VERSION}" --title "RoonSage for iOS v${VERSION}" --notes-file /tmp/notes.md
+          echo "What to Test text for App Store Connect:"
+          native/scripts/sync-release-notes.sh --users "$VERSION" ios

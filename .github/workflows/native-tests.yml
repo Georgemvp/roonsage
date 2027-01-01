@@ -21,6 +21,10 @@ on:
     paths:
       - 'native/**'
       - '.github/workflows/native-tests.yml'
+# Release notes and docs are checked for every pull request by checks.yml.
+
+permissions:
+  contents: read
 
 concurrency:
   group: native-tests-${{ github.ref }}
@@ -33,7 +37,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install SwiftLint
         run: brew install swiftlint
       # Phase 1 — report-only: `--lenient` downgrades every violation to a
@@ -48,6 +52,9 @@ jobs:
       # on 2026-08-11; this is a hard gate from the start so the count stays 0.
       - name: Localization keys
         run: native/scripts/check-localization.sh --strict
+      # The rules of the iOS web shell (origins, plain http, JavaScript text) compiled with a small test.
+      - name: iOS web shell rules
+        run: native/scripts/check-shell-policy.sh
 
   # The web page in a real browser, against made-up answers. Needs no Mac.
   web:
@@ -60,9 +67,9 @@ jobs:
         working-directory: native/webtests
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -81,12 +88,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # Cache resolved SPM deps + the build so GRDB isn't re-fetched/recompiled
       # from scratch every run. Keyed on the committed Package.resolved.
       - name: Cache SPM
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             native/RoonSage/.build
@@ -119,10 +126,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Cache SPM
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             native/RoonSage/.build

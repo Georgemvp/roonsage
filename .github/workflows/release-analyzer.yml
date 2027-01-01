@@ -11,18 +11,39 @@ on:
         required: true
         default: '0.0.0-test'
 
+# Every job starts with read-only rights; only the job that publishes the release gets more.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  # First, and cheap: a tag without release notes or with versions that disagree stops here, not after a 60-minute build.
+  notes:
+    name: release notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check release notes
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
+        run: |
+          if [[ "$IS_TAG" == "true" ]]; then
+            native/scripts/check-release-notes.sh --release analyzer "${REF_NAME#analyzer-v}"
+          else
+            native/scripts/check-release-notes.sh
+          fi
+
   # A tag can sit on a commit that never went through a pull request, so the tests run here too.
   test:
     name: swift test & checks
+    needs: notes
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: native/scripts/check-localization.sh --strict
+      - run: native/scripts/check-docs.sh
       - run: cd native/RoonProtocol && swift test
       - env:
           ROONSAGE_CLAP_CPU_ONLY: "1"
@@ -35,37 +56,66 @@ jobs:
     needs: test
     runs-on: macos-15
     timeout-minutes: 60
-    env:
-      # Exposed at job level so the "Import signing certificate" step's `if:`
-      # can detect whether signing secrets are configured.
-      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
+      # A release for other people must be signed and notarised. Without the secrets a tag build stops here,
+      # instead of publishing an app that macOS calls "damaged". A manual test build may still be signed ad hoc.
+      - name: Require signing and notarisation on a tag
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          missing=""
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD KEYCHAIN_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD; do
+            if [[ -z "${!name}" ]]; then missing="$missing $name"; fi
+          done
+          if [[ -n "$missing" ]]; then
+            echo "::error::A release tag needs these repository secrets, which are not set:$missing. See native/SIGNING.md."
+            exit 1
+          fi
+
       - name: Set version
         id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            VERSION="${{ github.event.inputs.version }}"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            VERSION="$INPUT_VERSION"
           else
-            VERSION="${GITHUB_REF_NAME#analyzer-v}"
+            VERSION="${REF_NAME#analyzer-v}"
+          fi
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::'$VERSION' is not a version like 1.2.3"
+            exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Version: $VERSION"
 
       # Developer ID signing — required so the shared keychain-access-group
       # entitlement applies and the server can read the credentials it serves
-      # without a blocking ACL prompt. Falls back to ad-hoc when no secret.
+      # without a blocking ACL prompt. A manual test build without the secret is signed ad hoc.
       - name: Import signing certificate
-        if: env.APPLE_CERTIFICATE != ''
         env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
         run: |
+          if [[ -z "$APPLE_CERTIFICATE" ]]; then
+            echo "::warning::No APPLE_CERTIFICATE: this build is signed ad hoc and is not fit for release."
+            exit 0
+          fi
           echo "$APPLE_CERTIFICATE" | base64 --decode > /tmp/cert.p12
           security create-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
           security default-keychain -s build.keychain
@@ -95,10 +145,11 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           cd native
           chmod +x scripts/build-analyzer-release.sh
-          ./scripts/build-analyzer-release.sh "${{ steps.version.outputs.version }}"
+          ./scripts/build-analyzer-release.sh "$VERSION"
 
       # Without a signature and Apple's approval macOS refuses to run a downloaded command line tool.
       - name: Build CLI binary & checksums
@@ -107,8 +158,8 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
           cd native/RoonSage
           swift build -c release --product roonsage-analyzer
           cp .build/release/roonsage-analyzer ../build/roonsage-analyzer
@@ -123,13 +174,40 @@ jobs:
           fi
           shasum -a 256 "RoonSage-Analyzer-${VERSION}.dmg" "roonsage-analyzer-cli-${VERSION}.zip" > SHA256SUMS.txt
 
+      - name: Keep the files for the release job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: analyzer-release-files
+          path: |
+            native/build/RoonSage-Analyzer-*.dmg
+            native/build/roonsage-analyzer-cli-*.zip
+            native/build/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  # The only job that may write to the repository: it publishes the files the build job made.
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Download the build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: analyzer-release-files
+          path: release-files
       - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          chmod +x native/scripts/sync-release-notes.sh
+          VERSION="${REF_NAME#analyzer-v}"
           native/scripts/sync-release-notes.sh --extract "$VERSION" > /tmp/notes.md
           cat >> /tmp/notes.md << 'FOOTER'
 
@@ -138,10 +216,12 @@ jobs:
           1. Download `RoonSage-Analyzer-<version>.dmg` (verify against `SHA256SUMS.txt`).
           2. Drag **RoonSage Analyzer** to `/Applications` (requires **macOS 14+ on Apple silicon**).
           3. Open `http://localhost:5767` and follow the guided setup assistant.
+
+          RoonSage is an independent project. It is not made, approved or supported by Roon Labs.
           FOOTER
           gh release create "analyzer-v${VERSION}" \
             --title "RoonSage Analyzer v${VERSION}" \
             --notes-file /tmp/notes.md \
-            "native/build/RoonSage-Analyzer-${VERSION}.dmg" \
-            "native/build/roonsage-analyzer-cli-${VERSION}.zip" \
-            "native/build/SHA256SUMS.txt"
+            "release-files/RoonSage-Analyzer-${VERSION}.dmg" \
+            "release-files/roonsage-analyzer-cli-${VERSION}.zip" \
+            "release-files/SHA256SUMS.txt"

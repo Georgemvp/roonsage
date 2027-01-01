@@ -256,6 +256,6 @@ Meer: [meewerken](CONTRIBUTING.md) · [ondertekenen](native/SIGNING.md) · [chan
 
 ## Licentie en dank
 
-[MIT](LICENSE). De licenties van gebruikte software staan in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). RoonSage is niet gemaakt of goedgekeurd door Roon Labs.
+[MIT](LICENSE). De licenties van gebruikte software staan in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). RoonSage is een onafhankelijk project. Het is niet gemaakt, goedgekeurd of ondersteund door Roon Labs en er is geen verband mee. Roon is een handelsmerk van Roon Labs, LLC, hier alleen genoemd om aan te geven met welk product RoonSage samenwerkt.
 
 Met dank aan [SUB/WAVE](https://github.com/perminder-klair/subwave) voor de ideeën achter de sterrenkaart, de luisterkamer en de DJ, [LAION CLAP](https://github.com/LAION-AI/CLAP) voor het klankmodel, [GRDB.swift](https://github.com/groue/GRDB.swift) voor de database, en [MusicBrainz](https://musicbrainz.org), [ListenBrainz](https://listenbrainz.org), [LRCLIB](https://lrclib.net), [Deezer](https://www.deezer.com), [Wikipedia](https://www.wikipedia.org), [TheAudioDB](https://www.theaudiodb.com), [Discogs](https://www.discogs.com), [Last.fm](https://www.last.fm) en [Genius](https://genius.com) voor feiten over muziek.
