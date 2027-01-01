@@ -66,7 +66,9 @@ public enum KeychainStore {
     private static let fileLock = NSLock()
 
     private static var secretsURL: URL {
-        PlatformPaths.directory("config").appendingPathComponent("secrets.json")
+        let dir = PlatformPaths.directory("config")
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+        return dir.appendingPathComponent("secrets.json")
     }
 
     private static func envOverride(for key: String) -> String? {
@@ -93,11 +95,22 @@ public enum KeychainStore {
     private static func saveStoreLocked(_ dict: [String: String]) -> Bool {
         guard let data = try? JSONEncoder().encode(dict) else { return false }
         let url = secretsURL
+        let tmp = url.deletingLastPathComponent().appendingPathComponent(".secrets-\(UUID().uuidString).tmp")
         do {
-            try data.write(to: url, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            // Create the file with mode 0600 before writing secret bytes (avoids 0644 TOCTOU window).
+            let created = FileManager.default.createFile(
+                atPath: tmp.path,
+                contents: data,
+                attributes: [.posixPermissions: 0o600]
+            )
+            guard created else { return false }
+            if FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.removeItem(at: url)
+            }
+            try FileManager.default.moveItem(at: tmp, to: url)
             return true
         } catch {
+            try? FileManager.default.removeItem(at: tmp)
             return false
         }
     }

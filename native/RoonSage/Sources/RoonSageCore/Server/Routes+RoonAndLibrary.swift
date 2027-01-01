@@ -288,14 +288,69 @@ extension UnifiedAPIRouter {
         guard path == "/api/roon" || path.hasPrefix("/api/roon/") else { return nil }
 
         if method == "GET", path == "/api/roon" || path == "/api/roon/now" {
-            let (zones, connected, queueZone, queueItems) = await MainActor.run {
+            let (zones, connState, queueZone, queueItems) = await MainActor.run {
                 let c = RoonClient.shared
-                return (c.zonesWithLiveSeek, c.connectionState.isConnected, c.queueZoneID, c.queueItems)
+                return (c.zonesWithLiveSeek, c.connectionState, c.queueZoneID, c.queueItems)
             }
             if path == "/api/roon" {
+                let connected = connState.isConnected
+                let stateKey: String
+                let coreName: Any
+                let connectingHost: Any
+                let stateError: Any
+                let hint: Any
+                switch connState {
+                case .connected(let name):
+                    stateKey = "connected"
+                    coreName = name
+                    connectingHost = NSNull()
+                    stateError = NSNull()
+                    hint = NSNull()
+                case .awaitingAuthorization:
+                    stateKey = "awaiting_authorization"
+                    coreName = NSNull()
+                    connectingHost = NSNull()
+                    stateError = NSNull()
+                    hint = ServerText.say(
+                        "Roon Core gevonden! Open Roon → Instellingen → Extensies en klik op Inschakelen bij RoonSage Server.",
+                        "Roon Core found! Open Roon → Settings → Extensions and click Enable next to RoonSage Server."
+                    )
+                case .discovering:
+                    stateKey = "discovering"
+                    coreName = NSNull()
+                    connectingHost = NSNull()
+                    stateError = NSNull()
+                    hint = ServerText.say("Zoeken naar Roon Core op je netwerk…", "Searching for Roon Core on your network…")
+                case .connecting(let host):
+                    stateKey = "connecting"
+                    coreName = NSNull()
+                    connectingHost = host
+                    stateError = NSNull()
+                    hint = ServerText.say("Verbinden met Roon Core…", "Connecting to Roon Core…")
+                case .failed(let msg):
+                    stateKey = "failed"
+                    coreName = NSNull()
+                    connectingHost = NSNull()
+                    stateError = msg
+                    hint = ServerText.say(
+                        "Kan Roon Core niet bereiken. Controleer of Roon draait op hetzelfde netwerk.",
+                        "Cannot reach Roon Core. Make sure Roon is running on the same network."
+                    )
+                case .disconnected:
+                    stateKey = "disconnected"
+                    coreName = NSNull()
+                    connectingHost = NSNull()
+                    stateError = NSNull()
+                    hint = ServerText.say("Geen verbinding met Roon.", "Not connected to Roon.")
+                }
                 return Self.jsonResponse([
-                    "enabled": true, "status": connected ? "connected" : "disconnected",
-                    "error": NSNull(), "hint": connected ? NSNull() : ServerText.say("Geen verbinding met Roon.", "Not connected to Roon.") as Any,
+                    "enabled": true,
+                    "status": connected ? "connected" : "disconnected",
+                    "connection_state": stateKey,
+                    "core_name": coreName,
+                    "connecting_host": connectingHost,
+                    "error": stateError,
+                    "hint": hint,
                     "zones": zones.sorted { $0.displayName.lowercased() < $1.displayName.lowercased() }.map { z in
                         [
                             "id": z.id, "zone_id": z.id, "name": z.displayName, "display_name": z.displayName,
@@ -351,6 +406,11 @@ extension UnifiedAPIRouter {
                 let titles = try await RoonClient.shared.roonPlaylistTitles(query["title"] ?? "")
                 return Self.jsonResponse(["found": titles != nil, "titles": titles ?? []])
             } catch { return Self.roonFailure(error) }
+        }
+
+        if method == "POST", path == "/api/roon/reconnect" {
+            Task { await RoonClient.shared.discoverAndConnect() }
+            return Self.jsonResponse(["ok": true])
         }
 
         guard method == "POST" else { return nil }

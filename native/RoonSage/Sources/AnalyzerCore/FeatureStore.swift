@@ -119,6 +119,8 @@ public final class FeatureStore {
         } else {
             config.prepareDatabase { db in
                 try db.execute(sql: "PRAGMA synchronous=NORMAL")
+                try db.execute(sql: "PRAGMA temp_store=MEMORY")
+                try db.execute(sql: "PRAGMA journal_size_limit=67108864")
             }
             dbWriter = try DatabasePool(path: path, configuration: config)
         }
@@ -401,6 +403,8 @@ public final class FeatureStore {
             if updatedIsNew {
                 try db.execute(sql: "UPDATE track_features SET updated_at = analyzed_at WHERE updated_at IS NULL")
             }
+            // Guarantee updated_at is never NULL so `updated_at > ?` can use idx_tf_updated_at.
+            try db.execute(sql: "UPDATE track_features SET updated_at = analyzed_at WHERE updated_at IS NULL")
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_tf_updated_at ON track_features(updated_at)")
 
             // Duplicate/twin paths that share a `match_key` owned by another file.
@@ -1178,7 +1182,7 @@ public final class FeatureStore {
     public func contentSignature() -> String {
         (try? dbWriter.read { db in
             let r = try Row.fetchOne(db, sql: """
-                SELECT COUNT(*) AS c, COUNT(embedding) AS e, COUNT(tags) AS t, COUNT(attributes) AS a,
+                SELECT COUNT(*) AS c, COUNT(embedding_model) AS e, COUNT(tags) AS t, COUNT(attributes) AS a,
                        COUNT(mb_genres) AS g, COUNT(popularity) AS p, COUNT(deezer_genres) AS dg,
                        SUM(CASE WHEN attributes LIKE '%"arousal"%' THEN 1 ELSE 0 END) AS ar,
                        SUM(CASE WHEN tags_model = ? THEN 1 ELSE 0 END) AS tm,
@@ -2302,7 +2306,7 @@ public final class FeatureStore {
         let sinceFilter = (since?.isEmpty == false) ? since : nil
         let rows: [Row] = (try? dbWriter.read { db -> [Row] in
             let whereClause = sinceFilter != nil
-                ? "WHERE bpm IS NOT NULL AND COALESCE(updated_at, analyzed_at) > ?"
+                ? "WHERE bpm IS NOT NULL AND updated_at > ?"
                 : "WHERE bpm IS NOT NULL"
             let args: StatementArguments = sinceFilter.map { StatementArguments([$0]) } ?? StatementArguments()
             return try Row.fetchAll(db, sql: """
@@ -2383,7 +2387,7 @@ public final class FeatureStore {
         let sinceFilter = (since?.isEmpty == false) ? since : nil
         let rows: [Row] = (try? dbWriter.read { db -> [Row] in
             let whereClause = sinceFilter != nil
-                ? "WHERE embedding IS NOT NULL AND COALESCE(updated_at, analyzed_at) > ?"
+                ? "WHERE embedding IS NOT NULL AND updated_at > ?"
                 : "WHERE embedding IS NOT NULL"
             let args: StatementArguments = sinceFilter.map { StatementArguments([$0]) } ?? StatementArguments()
             return try Row.fetchAll(db, sql: """
@@ -2502,7 +2506,7 @@ public final class FeatureStore {
             )
         }
         let result = try? dbWriter.read { db -> ([SyncFeatureExport], [(String, String?, String?)], String?) in
-            let maxUpdatedAt = try String.fetchOne(db, sql: "SELECT MAX(COALESCE(updated_at, analyzed_at)) FROM track_features")
+            let maxUpdatedAt = try String.fetchOne(db, sql: "SELECT MAX(updated_at) FROM track_features")
             let rows: [Row]
             if let since, !since.isEmpty {
                 rows = try Row.fetchAll(db, sql: """
@@ -2510,7 +2514,7 @@ public final class FeatureStore {
                            energy, duration, tags, moods, attributes, mb_genres, popularity, loudness, isrc,
                            recording_mbid, deezer_bpm, album_upc, label, release_date, explicit, deezer_genres, tags_model
                     FROM track_features
-                    WHERE bpm IS NOT NULL AND COALESCE(updated_at, analyzed_at) > ?
+                    WHERE bpm IS NOT NULL AND updated_at > ?
                     ORDER BY analyzed_at DESC, rowid DESC
                 """, arguments: [since])
             } else {
@@ -2614,7 +2618,7 @@ public final class FeatureStore {
             if let since, !since.isEmpty {
                 rows = try Row.fetchAll(db, sql: """
                     SELECT rowid, artist, album, title, embedding FROM track_features
-                    WHERE rowid > ? AND embedding IS NOT NULL AND COALESCE(updated_at, analyzed_at) > ?
+                    WHERE rowid > ? AND embedding IS NOT NULL AND updated_at > ?
                     ORDER BY rowid LIMIT ?
                 """, arguments: [afterRowid, since, max(100, limit)])
             } else {

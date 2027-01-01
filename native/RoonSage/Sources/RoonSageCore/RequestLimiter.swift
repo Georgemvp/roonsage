@@ -45,7 +45,9 @@ public actor RequestLimiter {
         if path.hasPrefix("/health") || path.hasPrefix("/events") { return nil }
         // Asking how a discovery pass is doing is one database row, not the pass itself.
         if path.hasPrefix("/discovery/run-status") { return defaultBudget }
-        if path.hasPrefix("/generate") || path.hasPrefix("/discovery/run")
+        if path.hasPrefix("/generate") || path.hasPrefix("/api/generate")
+            || path.hasPrefix("/api/journey") || path.hasPrefix("/api/recommend/generate")
+            || path.hasPrefix("/discovery/run")
             || path.hasPrefix("/library") || path.hasPrefix("/discover-weekly/refresh") {
             return heavyBudget
         }

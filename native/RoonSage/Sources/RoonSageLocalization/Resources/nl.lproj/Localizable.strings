@@ -1622,6 +1622,7 @@
 "analyzer.update.checkShort" = "Updates";
 "analyzer.update.installFailed" = "Update niet geïnstalleerd: %@.";
 "analyzer.update.installFailedHelp" = "De vorige versie draait nog. Je kunt de update zelf van GitHub downloaden.";
+"analyzer.update.releaseNotes" = "Release notes";
 "analyzer.menubar.open" = "Open venster";
 "analyzer.menubar.quit" = "Afsluiten";
 "analyzer.settings.producers" = "Bronnen";

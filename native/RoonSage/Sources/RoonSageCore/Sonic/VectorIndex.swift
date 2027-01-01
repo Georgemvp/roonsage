@@ -65,10 +65,15 @@ public struct VectorIndex: Sendable {
     /// the dot product IS the cosine. Allocation-free: this is what lets a path
     /// search walk 58k candidates without duplicating the entire matrix.
     public func dot(_ v: [Float], row r: Int) -> Float {
-        guard r >= 0, (r + 1) * dim <= matrix.count else { return 0 }
+        let n = min(dim, v.count)
+        guard n > 0, r >= 0, (r + 1) * dim <= matrix.count else { return 0 }
         var acc: Float = 0
         let base = r * dim
-        for i in 0..<min(dim, v.count) { acc += v[i] * matrix[base + i] }
+        matrix.withUnsafeBufferPointer { mp in
+            v.withUnsafeBufferPointer { vp in
+                vDSP_dotpr(vp.baseAddress!, 1, mp.baseAddress! + base, 1, &acc, vDSP_Length(n))
+            }
+        }
         return acc
     }
 

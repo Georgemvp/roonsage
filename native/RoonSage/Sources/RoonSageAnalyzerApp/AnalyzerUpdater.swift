@@ -16,7 +16,7 @@ import Security
 final class AnalyzerUpdater {
 
     static var currentVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.1.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.22.1"
     }
 
     struct UpdateInfo: Equatable, Sendable {
@@ -24,6 +24,8 @@ final class AnalyzerUpdater {
         let dmgURL: String
         let dmgName: String
         let sha256URL: String?
+        let releaseNotes: String?
+        let releaseURL: String?
     }
 
     var available: UpdateInfo?
@@ -109,7 +111,13 @@ final class AnalyzerUpdater {
                 return n == "\(dmgName.lowercased()).sha256" || n == "sha256sums.txt"
             })?["browser_download_url"] as? String
             if best == nil || isNewer(ver, than: best!.version) {
-                best = UpdateInfo(version: ver, dmgURL: dmgURL, dmgName: dmgName, sha256URL: shaURL)
+                let notes = (rel["body"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let htmlURL = rel["html_url"] as? String
+                best = UpdateInfo(
+                    version: ver, dmgURL: dmgURL, dmgName: dmgName, sha256URL: shaURL,
+                    releaseNotes: (notes?.isEmpty == false) ? notes : nil,
+                    releaseURL: htmlURL
+                )
             }
         }
         return best

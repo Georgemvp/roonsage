@@ -1,4 +1,8 @@
 import { apiGet, apiPost } from './api.js';
+import { initErrorCapture } from './errors.js';
+import { openWhatsNew, maybeShowUpgradeToast } from './whatsnew.js';
+import { openBugReport } from './bugreport.js';
+import { openOnboardingModal } from './onboarding.js';
 import { t, applyStatic } from './i18n.js';
 import { initTheme, applyTabVisibility } from './theme.js';
 import { initMotion, animatePanel, startViewTurn, isLite } from './motion.js';
@@ -118,6 +122,7 @@ async function refreshChromeStatus() {
 
   const sf = $('#sidebar-ai');
   if (sf) {
+    const ver = cfg?.version ? `v${cfg.version}` : '';
     sf.innerHTML = `
       <div class="sf-row">
         <span class="sf-label">${esc(t('chrome.aiEngine'))}</span>
@@ -127,8 +132,15 @@ async function refreshChromeStatus() {
       <div class="sf-meta">
         <span>${tracks ? esc(t('set.tracks', { n: num(tracks) })) : 'RoonSage'}</span>
         <span class="sf-mode">${esc(modeLabel)}</span>
+      </div>
+      <div class="sf-links">
+        <button type="button" class="sf-link-btn mono" data-sf-whatsnew>${esc(ver || t('wn.openBtn'))}</button>
+        <button type="button" class="sf-link-btn" data-sf-bug>${esc(t('bug.shortBtn'))}</button>
       </div>`;
+    sf.querySelector('[data-sf-whatsnew]')?.addEventListener('click', () => { void openWhatsNew(); });
+    sf.querySelector('[data-sf-bug]')?.addEventListener('click', () => { void openBugReport(); });
   }
+  if (cfg?.version) { void maybeShowUpgradeToast(cfg.version); }
 }
 
 const mixLike = (tr) => { location.hash = '#maken'; startFrom(tr); };
@@ -148,9 +160,13 @@ setTrackActions(tr => [
   ...(tr.rating_key ? [{ label: t('track.excludeTaste'), run: () => apiPost('/api/taste/exclusions', { kind: 'track', value: tr.rating_key, label: `${tr.artist} — ${tr.title}` }).then(() => toast(t('artist.excludedToast', { name: tr.title }))) }] : []),
 ]);
 
+initErrorCapture();
 applyStatic();
 initTheme();
 initMotion();
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
 
 const SB_KEY = 'roonsage_sidebar_collapsed';
 const sbToggle = $('#sidebar-toggle');
@@ -215,6 +231,9 @@ initPalette({
   onNavigate: (tab) => { location.hash = `#${tab}`; },
   onCreateMix: (q) => { location.hash = '#maken'; promptAndRun(q); },
   onSonicSearch: (q) => searchSound(q),
+  onWhatsNew: () => { void openWhatsNew(); },
+  onBugReport: () => { void openBugReport(); },
+  onSetupAssistant: () => { void openOnboardingModal({ onConfigured: refreshChromeStatus }); },
 });
 refreshChromeStatus();
 window.addEventListener('hashchange', goTo);

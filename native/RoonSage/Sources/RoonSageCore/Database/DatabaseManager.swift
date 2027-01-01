@@ -20,6 +20,8 @@ public final class DatabaseManager: Sendable {
             try db.execute(sql: "PRAGMA journal_mode=WAL")
             try db.execute(sql: "PRAGMA foreign_keys=ON")
             try db.execute(sql: "PRAGMA synchronous=NORMAL")
+            try db.execute(sql: "PRAGMA temp_store=MEMORY")
+            try db.execute(sql: "PRAGMA journal_size_limit=67108864")
         }
         let p = try DatabasePool(path: url.path, configuration: config)
         pool = p

@@ -11,6 +11,17 @@ export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+/// Validates an external URL and permits only http: and https: schemes (returns '' otherwise).
+export function safeHttpUrl(raw) {
+  if (!raw) return '';
+  try {
+    const u = new URL(String(raw), window.location.origin);
+    return (u.protocol === 'http:' || u.protocol === 'https:') ? u.href : '';
+  } catch (_) {
+    return '';
+  }
+}
+
 // MARK: messages
 
 let toastTimer;
@@ -417,12 +428,16 @@ export function trackList(el, tracks, { numbered = false, extra = () => [], mark
       return;
     }
     if (button.dataset.act === 'heart') {
-      busy(button, async () => {
-        const on = !tr.favourite;
-        await vote(tr, on ? 'up' : 'clear', schedule);
-        tr.favourite = on;
-        button.classList.toggle('on', on);
-        button.setAttribute('aria-pressed', String(on));
+      const prev = Boolean(tr.favourite);
+      const on = !prev;
+      tr.favourite = on;
+      button.classList.toggle('on', on);
+      button.setAttribute('aria-pressed', String(on));
+      vote(tr, on ? 'up' : 'clear', schedule).catch((err) => {
+        tr.favourite = prev;
+        button.classList.toggle('on', prev);
+        button.setAttribute('aria-pressed', String(prev));
+        failed(err);
       });
       return;
     }

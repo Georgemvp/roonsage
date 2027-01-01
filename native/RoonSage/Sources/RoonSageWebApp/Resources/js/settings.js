@@ -1,4 +1,7 @@
 import { apiGet, apiPost, apiDelete } from './api.js';
+import { openWhatsNew } from './whatsnew.js';
+import { openBugReport } from './bugreport.js';
+import { openOnboardingModal } from './onboarding.js';
 import { t, lang, setLang, locale } from './i18n.js';
 import { renderThemeGrid, applyTheme, storedTheme, OPTIONAL_TABS, loadHiddenTabs, setTabVisible, getCustomAccent, applyCustomAccent } from './theme.js';
 import { $, esc, toast, busy, loading, num, tokens, money, when, problem } from './ui.js';
@@ -32,6 +35,12 @@ export function initSettings(opts = {}) {
           <h2>${esc(t('set.sidebarTitle'))}</h2>
           <p class="muted" style="font-size:13px">${esc(t('set.sidebarDesc'))}</p>
           <div class="chips" id="i-sidebar-toggles" style="margin-top:8px"></div>
+        </section>
+        <section class="card">
+          <div class="row between" style="flex-wrap:wrap;gap:10px">
+            <div><h2>${esc(t('onb.title'))}</h2><p class="muted" style="font-size:13px">${esc(t('onb.subtitle'))}</p></div>
+            <button type="button" class="btn sm" id="i-open-onboarding">${esc(t('onb.openBtn'))}</button>
+          </div>
         </section>
       </div>
       <div role="tabpanel" id="set-panel-ai" class="an-tabpanel"${activeSetTab === 'ai' ? '' : ' hidden'}>
@@ -71,6 +80,15 @@ export function initSettings(opts = {}) {
             <label class="check"><input id="i-import-stats" type="checkbox" checked> ${esc(t('set.importStats'))}</label>
           </div>
           <div id="i-import-list" style="margin-top:10px"></div>
+        </section>
+        <section class="card">
+          <div class="row between" style="flex-wrap:wrap;gap:10px">
+            <div><h2>${esc(t('wn.heading'))}</h2><p class="muted" style="font-size:13px">${esc(t('bug.privacyNote'))}</p></div>
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn sm" id="i-whatsnew-btn">${esc(t('wn.openBtn'))}</button>
+              <button type="button" class="btn sm" id="i-bugreport-btn">${esc(t('bug.heading'))}</button>
+            </div>
+          </div>
         </section>
         <details class="card" id="i-tech"><summary>${esc(t('set.techAlerts'))}</summary><div></div></details>
       </div>
@@ -118,6 +136,9 @@ export function initSettings(opts = {}) {
   $('#i-custom-accent', root).oninput = (e) => applyCustomAccent(e.target.value);
   $('#i-custom-accent-reset', root).onclick = () => { applyCustomAccent(''); $('#i-custom-accent', root).value = '#7b6cf6'; };
   renderSidebarToggles();
+  $('#i-open-onboarding', root)?.addEventListener('click', () => { void openOnboardingModal({ onConfigured: () => { onConfigChanged(); loadSettings(); } }); });
+  $('#i-whatsnew-btn', root)?.addEventListener('click', () => { void openWhatsNew(); });
+  $('#i-bugreport-btn', root)?.addEventListener('click', () => { void openBugReport(); });
   $('#i-import-files', root).onchange = (e) => { if (e.target.files?.length) importHistoryFiles(e.target.files); e.target.value = ''; };
   $('#i-sync').onclick = (e) => busy(e.target, async () => { await apiPost('/api/library/sync'); toast(t('set.syncStarted')); setTimeout(status, 1500); });
   $('#i-moods').onclick = (e) => busy(e.target, async () => { const r = await apiPost('/api/moods/sync'); toast(t('set.moodsFetched', { n: num(r.moods) })); });
@@ -137,6 +158,9 @@ export async function loadSettings() {
   status();
   loadImports();
   renderSidebarToggles();
+  $('#i-open-onboarding', root)?.addEventListener('click', () => { void openOnboardingModal({ onConfigured: () => { onConfigChanged(); loadSettings(); } }); });
+  $('#i-whatsnew-btn', root)?.addEventListener('click', () => { void openWhatsNew(); });
+  $('#i-bugreport-btn', root)?.addEventListener('click', () => { void openBugReport(); });
   try {
     const [cfg, modelRes, usage] = await Promise.all([
       apiGet('/api/config'),
@@ -388,7 +412,8 @@ function form() {
   $('#i-ai-card').innerHTML = `<h2>AI</h2><div class="fields"><label class="field">${esc(t('set.provider'))}<select name="llm_provider">${(c.llm_providers || []).map(p => opt(p, p === 'Custom' ? t('set.custom') : p, c.llm_provider)).join('')}</select></label>
     <label class="field">${esc(t('set.model'))}<input name="llm_model" value="${esc(c.llm_model)}" list="i-models" autocapitalize="off" autocomplete="off"><datalist id="i-models"></datalist></label>
     <label class="field wide" id="i-url">${esc(t('set.baseUrl'))}<input name="llm_base_url" value="${esc(c.llm_base_url)}" inputmode="url" autocapitalize="off"></label>
-    <label class="field wide" id="i-key">${esc(t('set.apiKey'))}<input name="llm_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_api_key ? t('set.keySet') : t('set.keyEmpty'))}"></label></div>
+    <label class="field wide" id="i-key">${esc(t('set.apiKey'))}<input name="llm_api_key" type="password" autocomplete="new-password" placeholder="${esc(c.has_api_key ? t('set.keySet') : t('set.keyEmpty'))}"></label>
+    <div class="row wide" style="gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="btn sm" id="i-ai-test">${esc(t('onb.testBtn'))}</button><span id="i-ai-test-msg" class="muted" role="status" hidden></span></div></div>
     <h2>${esc(t('set.aiFeaturesTitle'))}</h2>
     <p class="ai-features-intro">${esc(t('set.aiFeaturesIntro'))}</p>
     ${c.apple_intelligence_available ? `<div class="ai-apple-banner">
@@ -433,6 +458,21 @@ function form() {
   };
   provider.onchange = () => { $('[name=llm_model]', root).value = ''; suit(); };
   suit();
+  $('#i-ai-test', root)?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const msg = $('#i-ai-test-msg', root);
+    const payload = {
+      llm_provider: provider.value,
+      llm_model: $('[name=llm_model]', root)?.value.trim() || '',
+      llm_base_url: $('[name=llm_base_url]', root)?.value.trim() || '',
+      llm_api_key: $('[name=llm_api_key]', root)?.value.trim() || undefined,
+    };
+    const res = await apiPost('/api/ai/test', payload).catch(err => ({ ok: false, detail: err.message }));
+    if (msg) {
+      msg.hidden = false;
+      msg.classList.toggle('bad', !res?.ok);
+      msg.textContent = res?.ok ? t('onb.testOk', { model: res.model || payload.llm_provider }) : (res?.detail || t('onb.testFail'));
+    }
+  }));
 
   const featuresBox = $('#i-ai-features', root);
   const featureOrder = ['mix', 'host', 'prompt', 'album', 'discovery', 'chat'];

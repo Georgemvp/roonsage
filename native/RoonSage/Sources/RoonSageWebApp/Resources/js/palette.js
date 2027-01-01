@@ -6,7 +6,7 @@ import { looksLikeMusicURL, resolveAndShowLink } from './artist.js';
 import { $, $$, esc, failed, toast, wireDialogDismiss, closeDialog } from './ui.js';
 
 let dialog, input, listEl, rows = [], activeIdx = 0, searchTimer, turn = 0;
-let handlers = { onCreateMix: () => {}, onSonicSearch: () => {}, onNavigate: () => {} };
+let handlers = { onCreateMix: () => {}, onSonicSearch: () => {}, onNavigate: () => {}, onWhatsNew: () => {}, onBugReport: () => {}, onSetupAssistant: () => {} };
 
 export function initPalette(opts) {
   handlers = { ...handlers, ...opts };
@@ -75,6 +75,9 @@ export function openPalette() {
 function baseItems() {
   const quick = [
     { group: t('cmd.groupQuick'), icon: '⤢', label: t('cmd.openStage'), sub: '#speelt', run: () => { location.hash = '#speelt'; } },
+    { group: t('cmd.groupQuick'), icon: '✦', label: t('onb.openBtn'), sub: 'Setup', run: () => handlers.onSetupAssistant() },
+    { group: t('cmd.groupQuick'), icon: '★', label: t('wn.openBtn'), sub: 'Changelog', run: () => handlers.onWhatsNew() },
+    { group: t('cmd.groupQuick'), icon: '⚑', label: t('bug.heading'), sub: 'GitHub / AI', run: () => handlers.onBugReport() },
     { group: t('cmd.groupQuick'), icon: '☾', label: t('cmd.toggleLite'), sub: isLiteMode() ? t('theme.on') : t('theme.off'), run: () => { const on = !isLiteMode(); setLiteMode(on); toast(t(on ? 'cmd.liteNowOn' : 'cmd.liteNowOff')); } },
   ];
   const nav = [

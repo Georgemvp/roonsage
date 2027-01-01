@@ -1622,6 +1622,7 @@
 "analyzer.update.checkShort" = "Updates";
 "analyzer.update.installFailed" = "Update not installed: %@.";
 "analyzer.update.installFailedHelp" = "The previous version is still running. You can download the update from GitHub yourself.";
+"analyzer.update.releaseNotes" = "Release notes";
 "analyzer.menubar.open" = "Open Window";
 "analyzer.menubar.quit" = "Quit";
 "analyzer.settings.producers" = "Sources";

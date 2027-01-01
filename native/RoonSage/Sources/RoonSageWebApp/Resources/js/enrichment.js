@@ -1,7 +1,7 @@
 import { apiGet, apiPost } from './api.js';
 import { t, lang, locale } from './i18n.js';
 import { openArtistModal } from './artist.js';
-import { $, $$, esc, num, toast, busy, loading, empty, problem, skeletonTracks, cover, segments, when, openSheet } from './ui.js';
+import { $, $$, esc, safeHttpUrl, num, toast, busy, loading, empty, problem, skeletonTracks, cover, segments, when, openSheet } from './ui.js';
 
 // What was fetched per artist, album and song: the page, and the window with everything about one of them.
 
@@ -162,7 +162,7 @@ function section(source) {
       ${source.fetched_at ? `<small class="muted">${esc(when(source.fetched_at))}</small>` : ''}</div>
     ${reason ? `<p class="muted">${esc(reason)}</p>` : ''}
     ${source.fields.map(field).join('')}
-    ${source.url ? `<a class="enr-link" href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(t('enr.openAt', { name: sourceName(source.id) }))} ↗</a>` : ''}
+    ${safeHttpUrl(source.url) ? `<a class="enr-link" href="${esc(safeHttpUrl(source.url))}" target="_blank" rel="noopener noreferrer">${esc(t('enr.openAt', { name: sourceName(source.id) }))} ↗</a>` : ''}
   </section>`;
 }
 

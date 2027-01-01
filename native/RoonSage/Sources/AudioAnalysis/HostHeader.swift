@@ -21,16 +21,47 @@ public enum HostHeader {
 
     private static let localSuffixes = [".local", ".localhost", ".localdomain", ".lan", ".internal", ".home.arpa", ".ts.net"]
 
-    /// True for an IP address, a name without dots, and names that only exist on a local network or tailnet. Also
-    /// without a `Host` header: a browser always sends one.
+    /// True for a loopback/private/tailnet IP address, a name without dots, and names that only exist on a local
+    /// network or tailnet. Also without a `Host` header: a browser always sends one. Public IPv4/IPv6 literals return false.
     public static func isLocal(_ value: String?) -> Bool {
         guard var host = value?.trimmingCharacters(in: .whitespaces).lowercased(), !host.isEmpty else { return true }
-        if host.hasPrefix("[") { return host.contains("]") }   // [::1]:5767
+        if host.hasPrefix("[") {
+            guard let close = host.firstIndex(of: "]") else { return false }
+            let ip6 = String(host[host.index(after: host.startIndex)..<close])
+            return isLocalIPv6(ip6)
+        }
         if let colon = host.lastIndex(of: ":") { host = String(host[..<colon]) }
         if host.hasSuffix(".") { host.removeLast() }
         if !host.contains(".") { return !host.isEmpty }
         var address = in_addr()
-        if inet_pton(AF_INET, host, &address) == 1 { return true }
+        if inet_pton(AF_INET, host, &address) == 1 {
+            return isLocalIPv4(host)
+        }
         return localSuffixes.contains { host.hasSuffix($0) }
+    }
+
+    private static func isLocalIPv4(_ ip: String) -> Bool {
+        let octets = ip.split(separator: ".").compactMap { Int($0) }
+        guard octets.count == 4 else { return false }
+        let (a, b) = (octets[0], octets[1])
+        if a == 127 || a == 10 { return true }                      // loopback, RFC1918
+        if a == 172 && (16...31).contains(b) { return true }        // RFC1918
+        if a == 192 && b == 168 { return true }                     // RFC1918
+        if a == 169 && b == 254 { return true }                     // link-local
+        if a == 100 && (64...127).contains(b) { return true }       // CGNAT / Tailscale
+        return false
+    }
+
+    private static func isLocalIPv6(_ raw: String) -> Bool {
+        let ip = raw.split(separator: "%", maxSplits: 1).first.map(String.init) ?? raw
+        if ip == "::1" { return true }
+        if ip.hasPrefix("::ffff:") {
+            let v4 = String(ip.dropFirst(7))
+            return isLocalIPv4(v4)
+        }
+        if ip.hasPrefix("fe80:") || ip.hasPrefix("fc") || ip.hasPrefix("fd") {
+            return true
+        }
+        return false
     }
 }

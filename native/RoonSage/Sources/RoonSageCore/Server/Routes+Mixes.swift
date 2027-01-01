@@ -58,6 +58,9 @@ extension UnifiedAPIRouter {
         if method == "POST", path == "/api/playlist/update" {
             let d = Self.parseJSONBody(body)
             guard let pid = d["playlist_id"] as? String else { return Self.errorResponse("400 Bad Request", "playlist_id required") }
+            guard !pid.isEmpty, pid.allSatisfy({ $0.isASCII && $0.isNumber }) else {
+                return Self.errorResponse("400 Bad Request", "playlist_id must be numeric")
+            }
             return await savePlaylist(id: pid, title: (d["title"] as? String) ?? (d["name"] as? String), d)
         }
 

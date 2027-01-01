@@ -100,36 +100,47 @@ public actor PlaybackEventHub {
         ticker = Task { [weak self] in await self?.tick() }
     }
 
-    private func tick() async {
-        while !Task.isCancelled {
-            if subscribers.isEmpty { ticker = nil; return }
-            let zones = Set(subscribers.values.filter { !$0.nowOnly }.map(\.zoneKey))
+    /// Immediately checks for changed playback / `roon_now` state and pushes it to subscribers.
+    /// Driven by `RoonClient.applyZoneUpdate` / `applyQueue` so changes arrive in milliseconds.
+    public func notifyChange() async {
+        guard !subscribers.isEmpty else { return }
+        await flush()
+    }
 
-            for key in zones {
-                let data = await RoonClient.shared.snapshotData(forZone: key.isEmpty ? nil : key)
-                let digest = HTTPPayload.etag(for: data)
-                guard lastDigest[key] != digest else { continue }
-                lastDigest[key] = digest
-                let payload = Self.frame(event: "playback", data: data)
-                for sub in subscribers.values where sub.zoneKey == key && !sub.nowOnly {
-                    sub.write(payload)
-                }
+    private func flush() async {
+        let zones = Set(subscribers.values.filter { !$0.nowOnly }.map(\.zoneKey))
+
+        for key in zones {
+            let data = await RoonClient.shared.snapshotData(forZone: key.isEmpty ? nil : key)
+            let digest = HTTPPayload.etag(for: data)
+            guard lastDigest[key] != digest else { continue }
+            lastDigest[key] = digest
+            let payload = Self.frame(event: "playback", data: data)
+            for sub in subscribers.values where sub.zoneKey == key && !sub.nowOnly {
+                sub.write(payload)
             }
+        }
 
-            // Broadcast unified `roon_now` event to global subscribers whenever any zone changes state/track/volume.
-            if subscribers.values.contains(where: { $0.zoneKey.isEmpty }) {
-                let nowRows = await Self.currentRoonNowPayload()
-                if let nowData = try? JSONSerialization.data(withJSONObject: nowRows, options: [.sortedKeys]) {
-                    let digest = Self.roonNowDigest(nowRows)
-                    if lastRoonNowDigest != digest {
-                        lastRoonNowDigest = digest
-                        let frame = Self.frame(event: "roon_now", data: nowData)
-                        for sub in subscribers.values where sub.zoneKey.isEmpty {
-                            sub.write(frame)
-                        }
+        // Broadcast unified `roon_now` event to global subscribers whenever any zone changes state/track/volume.
+        if subscribers.values.contains(where: { $0.zoneKey.isEmpty }) {
+            let nowRows = await Self.currentRoonNowPayload()
+            if let nowData = try? JSONSerialization.data(withJSONObject: nowRows, options: [.sortedKeys]) {
+                let digest = Self.roonNowDigest(nowRows)
+                if lastRoonNowDigest != digest {
+                    lastRoonNowDigest = digest
+                    let frame = Self.frame(event: "roon_now", data: nowData)
+                    for sub in subscribers.values where sub.zoneKey.isEmpty {
+                        sub.write(frame)
                     }
                 }
             }
+        }
+    }
+
+    private func tick() async {
+        while !Task.isCancelled {
+            if subscribers.isEmpty { ticker = nil; return }
+            await flush()
 
             if Date().timeIntervalSince(lastKeepalive) >= Self.keepaliveInterval {
                 lastKeepalive = Date()

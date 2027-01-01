@@ -813,6 +813,94 @@ public final class LibraryShareServer: @unchecked Sendable {
         #endif
     }
 
+    static let sessionCookieName = "roonsage_session"
+
+    static let nativeCORSOrigins: Set<String> = [
+        "capacitor://localhost",
+        "https://localhost",
+        "http://localhost",
+        "app://roonsage",
+    ]
+
+    static func corsHeaders(forRequestHeader requestHeader: String) -> [String: String] {
+        guard let origin = headerValue("Origin", in: requestHeader)?.trimmingCharacters(in: .whitespaces).lowercased(),
+              nativeCORSOrigins.contains(origin) else { return [:] }
+        return [
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Credentials": "true",
+            "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type, X-RoonSage-Token, X-RoonSage-Device, X-RoonSage-Lang",
+            "Vary": "Origin",
+        ]
+    }
+
+    static func sessionCookieValue(forToken token: String) -> String? {
+        let secret = currentToken()
+        guard !token.isEmpty, !secret.isEmpty else { return nil }
+        let hash = SecretsEnvelope.tokenHash(token)
+        let mac = SecretsEnvelope.sessionMAC(forTokenHash: hash, secret: secret)
+        guard !mac.isEmpty else { return nil }
+        return "\(hash).\(mac)"
+    }
+
+    static func cookieValue(_ name: String, in header: String) -> String? {
+        guard let raw = headerValue("Cookie", in: header) else { return nil }
+        for part in raw.split(separator: ";") {
+            let kv = part.split(separator: "=", maxSplits: 1)
+            if kv.count == 2, kv[0].trimmingCharacters(in: .whitespaces) == name {
+                return kv[1].trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return nil
+    }
+
+    /// Validates an `HttpOnly; SameSite=Strict` session cookie for read-only media/page requests.
+    /// Revoking a device or rotating the master token invalidates its cookie immediately.
+    static func validSessionCookie(in header: String) -> Bool {
+        guard let cookie = cookieValue(sessionCookieName, in: header) else { return false }
+        let parts = cookie.split(separator: ".", maxSplits: 1)
+        guard parts.count == 2 else { return false }
+        let th = String(parts[0])
+        let providedMAC = String(parts[1])
+        let secret = currentToken()
+        guard !secret.isEmpty else { return false }
+        let expectedMAC = SecretsEnvelope.sessionMAC(forTokenHash: th, secret: secret)
+        guard !expectedMAC.isEmpty, constantTimeEquals(providedMAC, expectedMAC) else { return false }
+        if constantTimeEquals(th, SecretsEnvelope.tokenHash(secret)) { return true }
+        deviceLock.lock(); defer { deviceLock.unlock() }
+        return loadApprovedLocked()[th] != nil
+    }
+
+    static func setCookieHeader(forToken token: String, requestHeader: String) -> String? {
+        guard let val = sessionCookieValue(forToken: token) else { return nil }
+        let isHTTPS = headerValue("X-Forwarded-Proto", in: requestHeader)?.lowercased() == "https"
+        return "\(sessionCookieName)=\(val); Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000\(isHTTPS ? "; Secure" : "")"
+    }
+
+    static func clearCookieHeader(requestHeader: String) -> String {
+        let isHTTPS = headerValue("X-Forwarded-Proto", in: requestHeader)?.lowercased() == "https"
+        return "\(sessionCookieName)=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0\(isHTTPS ? "; Secure" : "")"
+    }
+
+    /// Strict credential verification ignoring `TrustedNetwork` and loopback exemptions.
+    static func verifyCredential(header: String, peerIP: String) -> (ok: Bool, token: String?, status: String, body: Data, ctype: String) {
+        if authThrottler.isThrottled(peerIP) {
+            return (false, nil, "429 Too Many Requests", Data("{\"error\":\"rate limited\"}".utf8), "application/json")
+        }
+        guard let provided = headerValue(tokenHeader, in: header), !provided.isEmpty else {
+            return (false, nil, "401 Unauthorized", Data("{\"error\":\"unauthorized\"}".utf8), "application/json")
+        }
+        let valid = constantTimeEquals(provided, currentToken()) || isApprovedDevice(provided)
+        if !valid {
+            authThrottler.recordFailure(peerIP)
+            let deviceName = headerValue(deviceHeader, in: header) ?? ""
+            recordPending(token: provided, name: deviceName, ip: peerIP)
+            return (false, nil, "401 Unauthorized", Data("{\"error\":\"unauthorized; awaiting approval\"}".utf8), "application/json")
+        }
+        authThrottler.recordSuccess(peerIP)
+        return (true, provided, "200 OK", Data("{\"ok\":true}".utf8), "application/json")
+    }
+
     static let webAppContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
     /// Standard security response headers applied to all HTTP responses, matching MacStatus's nginx policy.
@@ -841,14 +929,46 @@ public final class LibraryShareServer: @unchecked Sendable {
     #if os(Linux)
     private func handleLinuxRequest(_ req: LinuxHTTPServer.Request) async -> LinuxHTTPServer.Action {
         let headOnly = req.method == "HEAD"
+        let cors = Self.corsHeaders(forRequestHeader: req.rawHeader)
+        func withCORS(_ h: [String: String]) -> [String: String] {
+            var out = h
+            for (k, v) in cors { out[k] = v }
+            return out
+        }
+        if req.method == "OPTIONS" {
+            return .response(status: cors.isEmpty ? "403 Forbidden" : "204 No Content",
+                             contentType: "text/plain", headers: withCORS(Self.securityHeaders(forContentType: "text/plain")),
+                             body: Data(), headOnly: true)
+        }
+        if req.method == "GET", req.path == "/api/auth/verify" {
+            let v = Self.verifyCredential(header: req.rawHeader, peerIP: req.peerIP)
+            return .response(status: v.status, contentType: v.ctype,
+                             headers: withCORS(Self.securityHeaders(forContentType: v.ctype).merging(["Cache-Control": "no-store"]) { _, n in n }),
+                             body: v.body, headOnly: false)
+        }
+        if req.method == "POST", req.path == "/api/auth/session" {
+            let v = Self.verifyCredential(header: req.rawHeader, peerIP: req.peerIP)
+            var hdrs = withCORS(Self.securityHeaders(forContentType: v.ctype))
+            hdrs["Cache-Control"] = "no-store"
+            if v.ok, let tok = v.token, let sc = Self.setCookieHeader(forToken: tok, requestHeader: req.rawHeader) {
+                hdrs["Set-Cookie"] = sc
+            }
+            return .response(status: v.status, contentType: v.ctype, headers: hdrs, body: v.body, headOnly: false)
+        }
+        if req.method == "POST", req.path == "/api/auth/logout" {
+            var hdrs = withCORS(Self.securityHeaders(forContentType: "application/json"))
+            hdrs["Cache-Control"] = "no-store"
+            hdrs["Set-Cookie"] = Self.clearCookieHeader(requestHeader: req.rawHeader)
+            return .response(status: "200 OK", contentType: "application/json", headers: hdrs, body: Data("{\"ok\":true}".utf8), headOnly: false)
+        }
         if req.path.hasPrefix("/events") || req.path.hasPrefix("/api/events") {
             if let denial = Self.authorize(method: req.method, path: req.path, header: req.rawHeader,
                                            loopback: req.isLoopback, peerIP: req.peerIP) {
-                return .response(status: denial.0, contentType: denial.2, headers: Self.securityHeaders(forContentType: denial.2), body: denial.1, headOnly: headOnly)
+                return .response(status: denial.0, contentType: denial.2, headers: withCORS(Self.securityHeaders(forContentType: denial.2)), body: denial.1, headOnly: headOnly)
             }
             let zone = Self.queryValue("zone", in: req.target)
             let nowOnly = Self.queryValue("only", in: req.target) == "now"
-            var sseHdrs = Self.securityHeaders(forContentType: "text/event-stream")
+            var sseHdrs = withCORS(Self.securityHeaders(forContentType: "text/event-stream"))
             sseHdrs["Cache-Control"] = "no-store"
             return .sseStream(headers: sseHdrs) { send, _ in
                 let subID = await PlaybackEventHub.shared.subscribe(zone: zone, nowOnly: nowOnly) { frame in
@@ -867,17 +987,25 @@ public final class LibraryShareServer: @unchecked Sendable {
         if req.method == "POST", req.path == "/api/generate/stream" || req.path == "/api/journey/stream" {
             let reqContentType = Self.headerValue("Content-Type", in: req.rawHeader)?.lowercased() ?? ""
             if reqContentType.split(separator: ";").first?.trimmingCharacters(in: .whitespaces) != "application/json" {
-                return .response(status: "415 Unsupported Media Type", contentType: "text/plain", headers: [:], body: Data("json content-type required".utf8), headOnly: false)
+                return .response(status: "415 Unsupported Media Type", contentType: "text/plain", headers: withCORS(Self.securityHeaders(forContentType: "text/plain")), body: Data("json content-type required".utf8), headOnly: false)
             }
             if let denial = Self.authorize(method: "POST", path: req.path, header: req.rawHeader,
                                            loopback: req.isLoopback, peerIP: req.peerIP) {
-                return .response(status: denial.0, contentType: denial.2, headers: [:], body: denial.1, headOnly: false)
+                return .response(status: denial.0, contentType: denial.2, headers: withCORS(Self.securityHeaders(forContentType: denial.2)), body: denial.1, headOnly: false)
+            }
+            let client = Self.headerValue(Self.tokenHeader, in: req.rawHeader).map(SecretsEnvelope.tokenHash) ?? req.peerIP
+            if let wait = await Self.requestLimiter.consume(client: client, path: req.path) {
+                return .response(status: "429 Too Many Requests", contentType: "application/json",
+                                 headers: withCORS(Self.securityHeaders(forContentType: "application/json")),
+                                 body: Data("{\"error\":\"rate limited\",\"retryAfter\":\(Int(wait))}".utf8), headOnly: false)
             }
             let router = self.unifiedRouter
             let path = req.path
             let body = req.body
             let dutch = ServerText.language(of: req.rawHeader)
-            return .sseStream(headers: ["Cache-Control": "no-cache"]) { send, finish in
+            var sseHdrs = withCORS(Self.securityHeaders(forContentType: "text/event-stream"))
+            sseHdrs["Cache-Control"] = "no-cache"
+            return .sseStream(headers: sseHdrs) { send, finish in
                 // Own task: a mix that is being made is finished even if the page is closed, as on macOS.
                 await ServerText.$requestDutch.withValue(dutch) {
                     await Task { _ = await router.streamPOST(path: path, body: body) { chunk in send(chunk) } }.value
@@ -953,6 +1081,13 @@ public final class LibraryShareServer: @unchecked Sendable {
         guard status.hasPrefix("200") || status.hasPrefix("304") else { return "private, no-cache" }
         // The file name of a font holds its hash, so its content never changes.
         if ctype.hasPrefix("font/") { return "public, max-age=31536000, immutable" }
+        let requestLine = requestHeader.split(separator: "\r\n").first.map(String.init) ?? ""
+        let target = requestLine.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+        // Version-busted CSS/JS assets (`?v=...`) are safe to cache immutably.
+        if target.contains("?v=") || target.contains("&v="),
+           ctype.hasPrefix("text/css") || ctype.hasPrefix("application/javascript") {
+            return "public, max-age=31536000, immutable"
+        }
         // An album's cover hardly ever changes; asking again for each of them makes a page slow.
         if ctype.hasPrefix("image/") { return "private, max-age=604800" }
         return "private, no-cache"
@@ -961,7 +1096,15 @@ public final class LibraryShareServer: @unchecked Sendable {
     private static func mustNotStore(_ requestHeader: String) -> Bool {
         let requestLine = requestHeader.split(separator: "\r\n").first.map(String.init) ?? ""
         let target = requestLine.split(separator: " ").dropFirst().first.map(String.init) ?? ""
-        return target.hasPrefix("/settings")
+        let path = target.split(separator: "?", maxSplits: 1).first.map(String.init) ?? target
+        return path.hasPrefix("/settings")
+            || path == "/api/config"
+            || path.hasPrefix("/api/analyzer/devices")
+            || path == "/api/analyzer/diagnostics"
+            || path == "/api/diagnostics/bundle"
+            || path == "/diagnostics"
+            || path.hasPrefix("/system/notifications")
+            || path.hasPrefix("/api/auth/")
     }
 
     #if canImport(Network)
@@ -1022,7 +1165,23 @@ public final class LibraryShareServer: @unchecked Sendable {
             let headerData = buf.subdata(in: buf.startIndex..<headerEnd.lowerBound)
             let header = String(data: headerData, encoding: .utf8) ?? ""
             let bodyStart = headerEnd.upperBound
-            let contentLength = Self.contentLength(header)
+            let contentLength: Int
+            switch Self.parseContentLength(header) {
+            case .ok(let len):
+                contentLength = len
+            case .transferEncodingUnsupported:
+                timeout.cancel()
+                self.send(conn, status: "501 Not Implemented", body: Data("transfer-encoding unsupported".utf8), ctype: "text/plain")
+                return
+            case .invalid:
+                timeout.cancel()
+                self.send(conn, status: "400 Bad Request", body: Data("invalid content-length".utf8), ctype: "text/plain")
+                return
+            case .tooLarge:
+                timeout.cancel()
+                self.send(conn, status: "413 Payload Too Large", body: Data("payload too large".utf8), ctype: "text/plain")
+                return
+            }
             let bodyReceived = buf.count - (bodyStart - buf.startIndex)
             if bodyReceived < contentLength {
                 // Who may not come in is told before the body (up to 32 MB) is kept in memory.
@@ -1052,6 +1211,34 @@ public final class LibraryShareServer: @unchecked Sendable {
             // The event stream never produces a single body, so it cannot go
             // through `route`/`send`; it takes the connection over entirely.
             let targetInfo = Self.requestTarget(header)
+            if targetInfo.method == "OPTIONS" {
+                let cors = Self.corsHeaders(forRequestHeader: header)
+                let extra = cors.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)\r\n" }.joined()
+                let status = cors.isEmpty ? "403 Forbidden" : "204 No Content"
+                var resp = "HTTP/1.1 \(status)\r\nContent-Length: 0\r\n"
+                resp += Self.securityHeaderLines(forContentType: "text/plain")
+                resp += extra + "Connection: close\r\n\r\n"
+                conn.send(content: Data(resp.utf8), completion: .contentProcessed { _ in conn.cancel() })
+                return
+            }
+            if targetInfo.method == "GET", targetInfo.path == "/api/auth/verify" {
+                let v = Self.verifyCredential(header: header, peerIP: peerIP)
+                self.send(conn, status: v.status, body: v.body, ctype: v.ctype, requestHeader: header, loopback: loopback, peerIP: peerIP)
+                return
+            }
+            if targetInfo.method == "POST", targetInfo.path == "/api/auth/session" {
+                let v = Self.verifyCredential(header: header, peerIP: peerIP)
+                let sc = (v.ok && v.token != nil) ? Self.setCookieHeader(forToken: v.token!, requestHeader: header) : nil
+                self.send(conn, status: v.status, body: v.body, ctype: v.ctype, requestHeader: header,
+                          setCookie: sc, loopback: loopback, peerIP: peerIP)
+                return
+            }
+            if targetInfo.method == "POST", targetInfo.path == "/api/auth/logout" {
+                self.send(conn, status: "200 OK", body: Data("{\"ok\":true}".utf8), ctype: "application/json",
+                          requestHeader: header, setCookie: Self.clearCookieHeader(requestHeader: header),
+                          loopback: loopback, peerIP: peerIP)
+                return
+            }
             if targetInfo.path.hasPrefix("/events") || targetInfo.path.hasPrefix("/api/events") {
                 self.startEventStream(conn, header: header, loopback: loopback, peerIP: peerIP)
                 return
@@ -1165,29 +1352,43 @@ public final class LibraryShareServer: @unchecked Sendable {
         }
         if let denial = Self.authorize(method: "POST", path: path, header: header,
                                        loopback: loopback, peerIP: peerIP) {
-            send(conn, status: denial.0, body: denial.1, ctype: denial.2)
+            send(conn, status: denial.0, body: denial.1, ctype: denial.2, requestHeader: header)
             return
         }
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\nConnection: close\r\n\r\n"
-        conn.send(content: Data(head.utf8), completion: .contentProcessed { [weak self] err in
-            guard let self, err == nil else { conn.cancel(); return }
-            Task {
-                _ = await ServerText.$requestDutch.withValue(ServerText.language(of: header)) {
-                    await self.unifiedRouter.streamPOST(path: path, body: body) { chunk in
-                        conn.send(content: chunk, completion: .contentProcessed { _ in })
-                    }
-                }
-                conn.send(content: nil, isComplete: true, completion: .contentProcessed { _ in conn.cancel() })
+        let client = Self.headerValue(Self.tokenHeader, in: header).map(SecretsEnvelope.tokenHash) ?? peerIP
+        Task {
+            if let wait = await Self.requestLimiter.consume(client: client, path: path) {
+                self.send(conn, status: "429 Too Many Requests",
+                          body: Data("{\"error\":\"rate limited\",\"retryAfter\":\(Int(wait))}".utf8),
+                          ctype: "application/json", requestHeader: header)
+                return
             }
-        })
+            var head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\n"
+            head += Self.securityHeaderLines(forContentType: "text/event-stream")
+            head += Self.corsHeaders(forRequestHeader: header).sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)\r\n" }.joined()
+            head += "Connection: close\r\n\r\n"
+            conn.send(content: Data(head.utf8), completion: .contentProcessed { [weak self] err in
+                guard let self, err == nil else { conn.cancel(); return }
+                Task {
+                    _ = await ServerText.$requestDutch.withValue(ServerText.language(of: header)) {
+                        await self.unifiedRouter.streamPOST(path: path, body: body) { chunk in
+                            conn.send(content: chunk, completion: .contentProcessed { _ in })
+                        }
+                    }
+                    conn.send(content: nil, isComplete: true, completion: .contentProcessed { _ in conn.cancel() })
+                }
+            })
+        }
     }
 
     private func send(_ conn: NWConnection, status: String, body: Data, ctype: String,
                       requestHeader: String = "", leftover: Data = Data(),
-                      loopback: Bool = false, peerIP: String = "") {
+                      setCookie: String? = nil, loopback: Bool = false, peerIP: String = "") {
         var payload = body
         var status = status
         var extraHeaders = ""
+        if let setCookie { extraHeaders += "Set-Cookie: \(setCookie)\r\n" }
+        extraHeaders += Self.corsHeaders(forRequestHeader: requestHeader).sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)\r\n" }.joined()
 
         // Conditional GET. `/library` is tens of MB and clients re-pull it on every
         // libraryRevision shift — which moves during analysis while the library
@@ -1220,7 +1421,13 @@ public final class LibraryShareServer: @unchecked Sendable {
         // gzip when the client advertised it and the body is worth compressing.
         // URLSession sends `Accept-Encoding: gzip` and decompresses transparently,
         // so this needs no client change. Skip already-compressed audio payloads.
-        if status.hasPrefix("200"), !isAudio, !payload.isEmpty,
+        // Skip already-compressed payloads (audio, raster images, fonts, video); SVG stays compressible.
+        let lowerCT = ctype.lowercased()
+        let isCompressible = !isAudio
+            && !lowerCT.hasPrefix("font/")
+            && !lowerCT.hasPrefix("video/")
+            && (!lowerCT.hasPrefix("image/") || lowerCT.hasPrefix("image/svg+xml"))
+        if status.hasPrefix("200"), isCompressible, !payload.isEmpty,
            HTTPPayload.clientAcceptsGzip(requestHeader),
            let zipped = HTTPPayload.gzip(payload) {
             payload = zipped
@@ -1415,7 +1622,7 @@ public final class LibraryShareServer: @unchecked Sendable {
 
     /// The bundled web page itself: the same public code for everybody, without a byte of the library.
     static func isAppShell(_ path: String) -> Bool {
-        ["/", "/themes.css", "/favicon.ico"].contains(path)
+        ["/", "/themes.css", "/favicon.ico", "/sw.js", "/release-notes.json"].contains(path)
             || ["/js/", "/css/", "/icons/", "/fonts/"].contains { path.hasPrefix($0) }
     }
 
@@ -1482,11 +1689,16 @@ public final class LibraryShareServer: @unchecked Sendable {
         // music, not let devices in or move files.
         if local, !loopback, !isManagement(method: method, path: path), TrustedNetwork.isTrusted(peerIP) { return nil }
 
-        // Allow loopback /api/* mutations when the owner explicitly enabled TrustedNetwork
-        // (required for local MacStatus dashboard & Tailscale Serve reverse-proxying :5765 -> 127.0.0.1:5765).
-        // CSRF is still blocked by the JSON Content-Type gate + HostHeader.isLocal (Origin/Host check).
-        // Legacy /settings and /command stay strictly token-gated on loopback.
-        if local, loopback, TrustedNetwork.enabled, path.hasPrefix("/api/") { return nil }
+        // Allow direct (non-proxied) loopback `/api/*` requests from this Mac when the owner
+        // enabled TrustedNetwork (preserving the local dashboard contract in LLMKeyBindingTests).
+        // Never allow reverse-proxied requests (`X-Forwarded-For` or `Forwarded`) to inherit loopback trust.
+        let isProxied = headerValue("X-Forwarded-For", in: header) != nil
+            || headerValue("Forwarded", in: header) != nil
+        if local, loopback, !isProxied, TrustedNetwork.enabled, path.hasPrefix("/api/") { return nil }
+
+        // Read-only non-secret requests (notably <img> /api/art/* and <audio> /api/audio/*) may authenticate
+        // with a signed HttpOnly SameSite=Strict session cookie exchanged via POST /api/auth/session.
+        if readOnly, !sensitive, validSessionCookie(in: header) { return nil }
 
         // Brute-force throttle: after 5 consecutive bad tokens an IP gets
         // 429s for a few seconds — no token comparison, no oracle.
@@ -2032,17 +2244,43 @@ public final class LibraryShareServer: @unchecked Sendable {
         return data.range(of: marker)
     }
 
-    static func contentLength(_ header: String) -> Int {
+    enum ContentLengthResult: Equatable {
+        case ok(Int)
+        case transferEncodingUnsupported
+        case invalid
+        case tooLarge
+    }
+
+    static let maxRequestBodyBytes = 32 * 1024 * 1024
+
+    static func parseContentLength(_ header: String) -> ContentLengthResult {
+        var found: Int?
         for line in header.split(separator: "\r\n") {
             let kv = line.split(separator: ":", maxSplits: 1)
-            if kv.count == 2, kv[0].lowercased() == "content-length" {
-                let n = Int(kv[1].trimmingCharacters(in: .whitespaces)) ?? 0
-                // Clamp: a negative or overflowing value would invert the body
-                // slice range and trap. 32 MB is far above any real command body.
-                return max(0, min(n, 32 * 1024 * 1024))
+            guard kv.count == 2 else { continue }
+            let key = kv[0].trimmingCharacters(in: .whitespaces).lowercased()
+            if key == "transfer-encoding" {
+                return .transferEncodingUnsupported
+            }
+            if key == "content-length" {
+                let raw = kv[1].trimmingCharacters(in: .whitespaces)
+                guard !raw.isEmpty, raw.allSatisfy({ $0.isASCII && $0.isNumber }) else {
+                    return .invalid
+                }
+                guard let n = Int(raw), n <= maxRequestBodyBytes else { return .tooLarge }
+                if let prev = found, prev != n { return .invalid }
+                found = n
             }
         }
-        return 0
+        return .ok(found ?? 0)
+    }
+
+    static func contentLength(_ header: String) -> Int {
+        switch parseContentLength(header) {
+        case .ok(let n): return n
+        case .tooLarge: return maxRequestBodyBytes
+        case .invalid, .transferEncodingUnsupported: return 0
+        }
     }
 
     /// Constant-time string compare — plain `==`/`!=` short-circuits on the first

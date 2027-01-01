@@ -46,7 +46,18 @@ http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
       return res.end(data);
     }
-    if (state.token && req.headers['x-roonsage-token'] !== state.token) { res.writeHead(401); return res.end('unauthorized'); }
+    if (state.token && req.headers['x-roonsage-token'] !== state.token && !p.startsWith('/api/auth/')) { res.writeHead(401); return res.end('unauthorized'); }
+    if (p === '/api/auth/verify') {
+      const ok = !state.token || req.headers['x-roonsage-token'] === state.token;
+      return json(res, { ok }, ok ? 200 : 401);
+    }
+    if (p === '/api/auth/session' && req.method === 'POST') {
+      const ok = !state.token || req.headers['x-roonsage-token'] === state.token;
+      return json(res, { ok }, ok ? 200 : 401);
+    }
+    if (p === '/api/auth/logout' && req.method === 'POST') {
+      return json(res, { ok: true }, 200);
+    }
     if (req.method !== 'GET') {
       state.posts.push({ method: req.method, path: p, body: await bodyOf(req) });
       if (p === '/api/roon/control' && state.zones) {

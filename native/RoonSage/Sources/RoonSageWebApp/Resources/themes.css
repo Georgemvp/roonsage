@@ -302,7 +302,9 @@ html.lite *, html.lite *::before, html.lite *::after {
   animation-iteration-count: 1 !important;
   transition-duration: .001ms !important;
 }
-html.lite .topbar, html.lite .roon-bar, html.lite .bottom-nav, html.lite .theme-popover, html.lite .clock-pop {
+html.lite .topbar, html.lite .roon-bar, html.lite .bottom-nav, html.lite .theme-popover, html.lite .clock-pop,
+html.lite dialog, html.lite .st-host, html.lite .st-controls-pop, html.lite .st-booth-drawer, html.lite .st-lyr-tools,
+html.lite .activity-drawer, html.lite .preview-bar, html.lite .i-save-bar, html.lite .mob-more-menu, html.lite .gx-hud {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }

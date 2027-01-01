@@ -89,7 +89,11 @@ ENV HOME=/data \
     ROONSAGE_TRUST_HOME_NETWORK=false \
     ROONSAGE_AUTO_START=true
 
-RUN mkdir -p /data /music /playlists
+RUN groupadd --system --gid 10001 roonsage \
+ && useradd --system --uid 10001 --gid roonsage --home-dir /data --shell /usr/sbin/nologin roonsage \
+ && mkdir -p /data /music /playlists \
+ && chown -R roonsage:roonsage /data /music /playlists
+USER roonsage
 VOLUME ["/data", "/music", "/playlists"]
 EXPOSE 5767 5766
 

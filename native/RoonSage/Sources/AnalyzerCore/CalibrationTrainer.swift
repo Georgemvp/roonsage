@@ -142,11 +142,17 @@ public enum CalibrationTrainer {
         let foldIds = (0..<labelledKeys.count).map { _ in rng.nextInt(upperBound: folds) }
         var aucs: [Double] = []
         var accs: [Double] = []
+        let expectedTest = max(1, labelledKeys.count / max(1, folds) + 1)
+        let expectedTrain = max(1, labelledKeys.count - expectedTest + 1)
         for f in 0..<folds {
             var trainX: [Double] = []
             var trainY: [Double] = []
             var testX: [Double] = []
             var testY: [Double] = []
+            trainX.reserveCapacity(expectedTrain * dim)
+            trainY.reserveCapacity(expectedTrain)
+            testX.reserveCapacity(expectedTest * dim)
+            testY.reserveCapacity(expectedTest)
             for i in 0..<labelledKeys.count {
                 let slice = aFlat[(i * dim)..<((i + 1) * dim)]
                 if foldIds[i] == f {
@@ -203,29 +209,38 @@ public enum CalibrationTrainer {
         embeddingModel: String = defaultEmbeddingModel,
         minLabelled: Int = 200
     ) async -> TrainingReport {
-        // Load all embeddings of matching model
-        let loaded = store.embeddingsForCalibration(model: embeddingModel)
-
-        guard let dim = loaded.first?.vec.count, dim > 0 else {
+        // Scope raw loaded rows so ~328 MB of duplicate arrays release before standardization & training.
+        let prepared: (keys: [String], indexByKey: [String: Int], dim: Int, stdFlat: [Float], mean: [Double], scale: [Double])? = {
+            let loaded = store.embeddingsForCalibration(model: embeddingModel)
+            guard let dim = loaded.first?.vec.count, dim > 0 else { return nil }
+            let filtered = loaded.filter { $0.vec.count == dim }
+            let keys = filtered.map(\.key)
+            var indexByKey: [String: Int] = [:]
+            indexByKey.reserveCapacity(keys.count)
+            var flat = [Float](repeating: 0, count: keys.count * dim)
+            for (i, item) in filtered.enumerated() {
+                indexByKey[item.key] = i
+                flat.replaceSubrange((i * dim)..<((i + 1) * dim), with: item.vec)
+            }
+            ReducedEmbeddingSpace.l2NormalizeRows(&flat, rows: keys.count, dim: dim)
+            let (stdFlat, mean, scale) = ReducedEmbeddingSpace.standardizeColumns(
+                normalizedMatrix: flat, rows: keys.count, dim: dim
+            )
+            return (keys, indexByKey, dim, stdFlat, mean, scale)
+        }()
+        guard let prepared else {
             return TrainingReport(version: nil, changed: false, embeddingModel: embeddingModel,
                                   embeddingCount: 0, energyLabelled: 0, energyCVAUC: nil,
                                   energyCVAccuracy: nil, valenceLabelled: 0, valenceCVAUC: nil,
                                   overridesPreserved: 0, updatedRows: 0,
                                   error: "No embeddings found for model \(embeddingModel)")
         }
-        let filtered = loaded.filter { $0.vec.count == dim }
-        let keys = filtered.map(\.key)
-        var indexByKey: [String: Int] = [:]
-        indexByKey.reserveCapacity(keys.count)
-        var flat = [Float](repeating: 0, count: keys.count * dim)
-        for (i, item) in filtered.enumerated() {
-            indexByKey[item.key] = i
-            flat.replaceSubrange((i * dim)..<((i + 1) * dim), with: item.vec)
-        }
-        ReducedEmbeddingSpace.l2NormalizeRows(&flat, rows: keys.count, dim: dim)
-        let (stdFlat, mean, scale) = ReducedEmbeddingSpace.standardizeColumns(
-            normalizedMatrix: flat, rows: keys.count, dim: dim
-        )
+        let keys = prepared.keys
+        let indexByKey = prepared.indexByKey
+        let dim = prepared.dim
+        let stdFlat = prepared.stdFlat
+        let mean = prepared.mean
+        let scale = prepared.scale
 
         let eLabels = binaryLabels(moodsByMatchKey: moodsByMatchKey, positive: energyHigh, negative: energyLow)
         let vLabels = binaryLabels(moodsByMatchKey: moodsByMatchKey, positive: valenceBright, negative: valenceDark)

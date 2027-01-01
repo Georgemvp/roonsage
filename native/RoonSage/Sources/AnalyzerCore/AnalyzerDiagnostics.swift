@@ -789,6 +789,26 @@ public final class AnalyzerDiagnostics: @unchecked Sendable {
 
     // MARK: - Normalization & Helpers
 
+    /// Strips user/volume paths, tokens, API keys, and private/Tailscale IPs so error text is safe to share publicly.
+    public static func redactForSharing(_ text: String) -> String {
+        var s = text
+        let patterns: [(String, String)] = [
+            (#"/Users/[^/\s:,\)\"]+"#, "/Users/<user>"),
+            (#"/Volumes/[^/\s:,\)\"]+"#, "/Volumes/<vol>"),
+            (#"(?i)(token|x-plex-token|api_key|apikey|key)=([^&\s]+)"#, "$1=<redacted>"),
+            (#"(?i)bearer\s+\S+"#, "Bearer <redacted>"),
+            (#"\bsk-[A-Za-z0-9_-]{8,}\b"#, "sk-<redacted>"),
+            (#"\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}\b"#, "<private-ip>"),
+        ]
+        for (pattern, template) in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern) {
+                let range = NSRange(s.startIndex..<s.endIndex, in: s)
+                s = regex.stringByReplacingMatches(in: s, range: range, withTemplate: template)
+            }
+        }
+        return s
+    }
+
     /// Normalizes file paths, UUIDs, ISO timestamps, and numbers so similar errors
     /// collapse into a single cluster fingerprint.
     public static func normalizeFingerprint(_ message: String) -> String {

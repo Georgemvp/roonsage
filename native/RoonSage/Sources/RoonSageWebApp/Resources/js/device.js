@@ -1,4 +1,4 @@
-import { apiPost } from './api.js';
+import { apiPost, mediaUrl } from './api.js';
 import { t } from './i18n.js';
 import { toast, failed } from './ui.js';
 
@@ -89,8 +89,9 @@ function unlock() {
   text(0, 'RIFF'); view.setUint32(4, 38, true); text(8, 'WAVEfmt '); view.setUint32(16, 16, true);
   view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, 8000, true); view.setUint32(28, 16000, true);
   view.setUint16(32, 2, true); view.setUint16(34, 16, true); text(36, 'data'); view.setUint32(40, 2, true);
-  audio.src = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
-  audio.play().catch(() => {});
+  const blobUrl = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+  audio.src = blobUrl;
+  audio.play().catch(() => {}).finally(() => setTimeout(() => URL.revokeObjectURL(blobUrl), 2000));
 }
 
 /// Call it straight from the tap. Gives the number of tracks that have no file here.
@@ -109,7 +110,7 @@ function load(index, asSmall = false) {
   loaded = queue[index];
   small = asSmall;
   heard = 0; lastTime = 0; lastWall = performance.now(); counted = false; startedAt = Math.floor(Date.now() / 1000);
-  audio.src = `/api/audio/${encodeURIComponent(loaded.rating_key)}${small ? '?format=aac' : ''}`;
+  audio.src = mediaUrl(`/api/audio/${encodeURIComponent(loaded.rating_key)}${small ? '?format=aac' : ''}`);
   start();
   describe();
 }
@@ -168,7 +169,7 @@ function describe() {
   if (!loaded) { navigator.mediaSession.metadata = null; syncMediaState(); return; }
   navigator.mediaSession.metadata = new MediaMetadata({
     title: loaded.title, artist: loaded.artist || '', album: loaded.album || '',
-    artwork: [{ src: `/api/art/${encodeURIComponent(loaded.album_key || loaded.rating_key)}?size=512`, sizes: '512x512' }],
+    artwork: [{ src: mediaUrl(`/api/art/${encodeURIComponent(loaded.album_key || loaded.rating_key)}?size=512`), sizes: '512x512', type: 'image/jpeg' }],
   });
   syncMediaState();
 }

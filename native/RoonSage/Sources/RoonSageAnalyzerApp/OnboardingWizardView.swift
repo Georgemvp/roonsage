@@ -134,7 +134,10 @@ struct OnboardingWizardView: View {
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                 Button {
-                    if let url = URL(string: "http://127.0.0.1:5767") {
+                    let token = model.isDemoMode ? model.demoAccessToken : LibraryShareServer.currentToken()
+                    let encoded = token.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? token
+                    let rawURL = encoded.isEmpty ? "http://127.0.0.1:5767" : "http://127.0.0.1:5767/#token=\(encoded)"
+                    if let url = URL(string: rawURL) {
                         NSWorkspace.shared.open(url)
                     }
                 } label: {

@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from './api.js';
+import { apiGet, apiPost, mediaUrl } from './api.js';
 import { t, lang } from './i18n.js';
 import { $, esc, cover, toast, failed, isPhone, openSheet, closeSheet } from './ui.js';
 import { startLive, isLive } from './live.js';
@@ -141,10 +141,10 @@ function syncProgress() {
   const bar = $('#roon-bar'), fill = bar?.querySelector('.roon-bar-prog i');
   if (!fill) return;
   const z = zone(), np = track(), on = z?.state === 'playing';
-  if (!np?.length) { fill.style.width = '0%'; return; }
+  if (!np?.length) { fill.style.transform = 'scaleX(0)'; return; }
   const pos = (np.position || 0) + (on ? (performance.now() - askedAt()) / 1000 : 0);
-  const pct = Math.max(0, Math.min(100, (pos / np.length) * 100));
-  fill.style.width = `${pct.toFixed(1)}%`;
+  const ratio = Math.max(0, Math.min(1, pos / np.length));
+  fill.style.transform = `scaleX(${ratio.toFixed(4)})`;
 }
 
 function draw() {
@@ -175,7 +175,8 @@ function draw() {
   const held = handleOf(bar);
   bar.classList.toggle('has-whisper', showWhisper);
   if (np?.title) scheduleWhisperFetch(np);
-  const glowStyle = artKey ? `style="background-image:url('/api/art/${encodeURIComponent(artKey)}')"` : '';
+  const safeArt = artKey ? encodeURIComponent(artKey).replace(/'/g, '%27') : '';
+  const glowStyle = artKey ? `style="background-image:url('${esc(mediaUrl(`/api/art/${safeArt}`))}')"` : '';
   bar.innerHTML = `
     <div class="roon-bar-prog" aria-hidden="true"><i></i></div>
     <div class="roon-bar-glow" ${glowStyle} aria-hidden="true"></div>
@@ -238,10 +239,12 @@ function wire(root) {
     } else if ('fav' in b.dataset) {
       const np = track();
       if (!np?.rating_key) return;
+      const prev = favOn;
       const next = !favOn;
+      favOn = next; np.favourite = next; drawn = ''; draw();
       apiPost('/api/feedback', { rating_key: np.rating_key, vote: next ? 'up' : 'clear' })
-        .then(() => { favOn = next; np.favourite = next; drawn = ''; draw(); toast(t(next ? 'roon.favAdded' : 'roon.favRemoved')); })
-        .catch(failed);
+        .then(() => { toast(t(next ? 'roon.favAdded' : 'roon.favRemoved')); })
+        .catch((err) => { favOn = prev; np.favourite = prev; drawn = ''; draw(); failed(err); });
     } else if ('likeBar' in b.dataset) {
       const np = track();
       if (np?.rating_key) likeThis(np);

@@ -485,6 +485,11 @@ public final class RoonClient {
     /// Cached analyzed library for Sonic features (C4) — invalidated on
     /// feature/library sync.
     let sonicCache = SonicLibraryCache()
+    /// Drops the in-memory sonic library cache and vector index under memory pressure.
+    public func clearSonicCache() async {
+        await sonicCache.invalidate()
+        radioListCache.invalidate()
+    }
     /// Station *lists* per category + rotation bucket. Same inputs as
     /// `sonicCache`, so it is invalidated in exactly the same places.
     let radioListCache = RadioListCache()
@@ -1286,6 +1291,7 @@ public final class RoonClient {
             }
             queueItems = current
         }
+        Task { await PlaybackEventHub.shared.notifyChange() }
     }
 
     static func parseQueueItem(_ d: [String: Any]) -> QueueItem? {
@@ -1395,6 +1401,7 @@ public final class RoonClient {
             Task { await scrobbler.zoneRemoved(id) }
         }
         zones = Array(zoneMap.values).sorted { $0.displayName < $1.displayName }
+        Task { await PlaybackEventHub.shared.notifyChange() }
     }
 
     func refreshTrackCount() {

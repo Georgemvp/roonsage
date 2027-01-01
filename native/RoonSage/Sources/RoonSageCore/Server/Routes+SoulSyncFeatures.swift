@@ -825,7 +825,8 @@ extension UnifiedAPIRouter {
             let chunks = xml.components(separatedBy: "<item").dropFirst().prefix(8)
             for chunk in chunks {
                 guard let title = xmlTag("title", in: chunk), let link = xmlTag("link", in: chunk),
-                      link.hasPrefix("http") else { continue }
+                      let linkScheme = URL(string: link)?.scheme?.lowercased(),
+                      linkScheme == "http" || linkScheme == "https" else { continue }
                 let pubDate = xmlTag("pubDate", in: chunk) ?? ""
                 let matched = topArtists.first { artist in
                     if artist.count <= 4 {

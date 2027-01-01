@@ -753,6 +753,9 @@ function update() {
   if (!el?.open) return;
   const now = nowPlaying(), next = now.track;
   el.classList.toggle('playing', now.on);
+  if (!frame && (now.on || (driftGl && !isLite()) || (look === 'glass' && !isLite()))) {
+    frame = requestAnimationFrame(tick);
+  }
   const zones = $('#st-zone');
   if (document.activeElement !== zones || !zones.options.length) {
     const html = zoneList().map(z => `<option value="${esc(z.id)}" ${z.id === now.zone?.id ? 'selected' : ''}>${esc(z.name)}</option>`).join('');
@@ -1530,7 +1533,7 @@ function applyBarVisual(at, length) {
   $('#st-at').textContent = text;
   $('#st-of').textContent = length ? clock(length) : '';
   const fill = $('.st-bar-track i');
-  if (fill) fill.style.width = `${done * 100}%`;
+  if (fill) fill.style.transform = `scaleX(${done.toFixed(4)})`;
   const bar = $('#st-bar');
   if (bar) {
     bar.setAttribute('aria-valuenow', String(Math.round(done * 100)));
@@ -1547,7 +1550,13 @@ function applyBarVisual(at, length) {
 
 function tick(now) {
   if (!el.open) return;
-  frame = requestAnimationFrame(tick);
+  const needsAnim = Boolean(driftGl && !isLite()) || Boolean(look === 'glass' && !isLite());
+  const isPlaying = el.classList.contains('playing');
+  if (needsAnim || isPlaying || seeking) {
+    frame = requestAnimationFrame(tick);
+  } else {
+    frame = 0;
+  }
   const slot = restSlot(now);
   if (slot !== lastSlot) {
     lastSlot = slot;

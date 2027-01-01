@@ -267,6 +267,45 @@ extension DatabaseManager {
         }) ?? []
     }
 
+    public struct EmbeddingSignature: Sendable, Equatable {
+        public let count: Int
+        public let dim: Int
+        public let firstKey: String
+        public let lastKey: String
+        public var tasteSignature: String { "\(count)|\(dim)|\(firstKey)|\(lastKey)" }
+    }
+
+    /// Lightweight SQL signature matching `embeddingsMatrix(maxTracks:)` without reading 165–330 MB of BLOBs.
+    public func embeddingsSignature(maxTracks: Int = 100_000) async -> EmbeddingSignature? {
+        try? await pool.read { db in
+            let first = try Row.fetchOne(db, sql: """
+                SELECT t.id, LENGTH(af.embedding) AS blen
+                FROM tracks t
+                JOIN track_audio_features af ON af.match_key = t.match_key
+                WHERE af.embedding IS NOT NULL
+                ORDER BY t.id
+                LIMIT 1
+            """)
+            guard let blen = first?["blen"] as Int?, blen >= 16, blen % 4 == 0 else { return nil }
+            let dim = blen / 4
+            let agg = try Row.fetchOne(db, sql: """
+                SELECT COUNT(*) AS cnt, MIN(id) AS first_id, MAX(id) AS last_id FROM (
+                    SELECT t.id
+                    FROM tracks t
+                    JOIN track_audio_features af ON af.match_key = t.match_key
+                    WHERE af.embedding IS NOT NULL AND LENGTH(af.embedding) = ?
+                    GROUP BY t.id
+                    ORDER BY t.id
+                    LIMIT ?
+                )
+            """, arguments: [blen, maxTracks])
+            guard let cnt = agg?["cnt"] as Int?, cnt > 0,
+                  let firstKey = agg?["first_id"] as String?,
+                  let lastKey = agg?["last_id"] as String? else { return nil }
+            return EmbeddingSignature(count: cnt, dim: dim, firstKey: firstKey, lastKey: lastKey)
+        }
+    }
+
     public func embeddingsMatrix(maxTracks: Int = 100_000) async -> EmbeddingMatrix? {
         try? await pool.read { db in
             let rows = try Row.fetchAll(db, sql: """
