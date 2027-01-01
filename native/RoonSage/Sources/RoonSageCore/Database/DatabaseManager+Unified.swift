@@ -1295,8 +1295,11 @@ public struct UnifiedTrackMeta: Sendable, Codable {
             skipWS()
             let numStart = i
             while i < n {
-                let b = bytes[i]
-                let isNum = (b >= 0x30 && b <= 0x39) || b == 0x2D || b == 0x2B || b == 0x2E || b == 0x65 || b == 0x45
+                let isNum: Bool   // digits - + . e E; a switch, because one long expression is too slow to type-check in CI
+                switch bytes[i] {
+                case 0x30...0x39, 0x2D, 0x2B, 0x2E, 0x65, 0x45: isNum = true
+                default: isNum = false
+                }
                 if isNum { i += 1 } else { break }
             }
             guard i > numStart,
