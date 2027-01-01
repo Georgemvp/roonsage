@@ -2,7 +2,13 @@ import { apiGet, apiPost, apiDelete } from './api.js';
 import { t } from './i18n.js';
 import { play, playAlbum } from './roon.js';
 import { show, sceneRail } from './mixes.js';
-import { initGalaxy, loadGalaxy } from './galaxy.js';
+// The sound map is the heaviest part of this screen: it is loaded when somebody opens it.
+let galaxyReady = null;
+function loadGalaxy() {
+  galaxyReady ??= import('./galaxy.js').then((g) => { g.initGalaxy($('#z-galaxy')); return g; })
+    .catch((e) => { galaxyReady = null; throw e; });
+  return galaxyReady.then(g => g.loadGalaxy());
+}
 import { openArtistModal, looksLikeMusicURL, resolveAndShowLink } from './artist.js';
 import { $, $$, esc, toast, busy, loading, empty, problem, plural, cover, albumKey, trackList, trackPicker, segments } from './ui.js';
 
@@ -20,6 +26,7 @@ export function initSearch() {
         <div id="z-mode"></div>
       </div>
 
+      <div data-mode="sound" id="z-clap" hidden></div>
       <form data-mode="sound" class="ai-prompt-box">
         <p class="muted" style="font-size:13.5px">${esc(t('search.soundDesc'))}</p>
         <label class="sr" for="z-sound">${esc(t('search.soundLabel'))}</label>
@@ -100,6 +107,7 @@ export function initSearch() {
     <div id="z-status"></div>
     <ol id="z-list"></ol>`;
 
+  void checkSoundModel();
   const soundChips = [t('search.chip1'), t('search.chip2'), t('search.chip3'), t('search.chip4'), t('search.chip5')];
   $('#z-sound-chips').innerHTML = soundChips.map((c, i) => `<button type="button" class="chip" data-sc="${i}">${esc(c)}</button>`).join('');
   $('#z-sound-chips').onclick = (e) => {
@@ -176,7 +184,6 @@ export function initSearch() {
       () => apiGet(`/api/dj/live?key=${encodeURIComponent(start.keys()[0])}`).then(d => d.suggestions),
       { title: t('search.djTitle', { title: start.tracks()[0]?.title || '' }), story: t('search.djStory') });
   };
-  initGalaxy($('#z-galaxy'));
   $('#z-to-map').onclick = () => setMode('map');
   $('#z-past').onclick = (e) => {
     const b = e.target.closest('[data-past]');
@@ -212,6 +219,59 @@ function loadHome() {
   scenesLoaded = true;
   sceneRail($('#z-scenes-wrap'), $('#z-scenes'));
 }
+
+/// Sound search needs a model that is downloaded once. Without it the search cannot work, so say that first, in plain
+/// words, with the button that starts the download. The page checks by itself until the model is there.
+async function checkSoundModel() {
+  const box = $('#z-clap');
+  if (!box) return;
+  let manual = false, model = null;
+  const ready = async () => {
+    const h = await apiGet('/api/health').catch(() => null);
+    manual = h?.analyzer?.clap_downloadable === false;
+    // Only a clear "not ready" counts; an unknown answer leaves the search alone.
+    const ok = !(h?.analyzer && h.analyzer.clap_ready === false);
+    model = ok || manual ? null : (await apiGet('/api/analyzer/overview').catch(() => null))?.clap;
+    return ok;
+  };
+  if (await ready()) return;
+  const key = (downloading) => JSON.stringify([downloading, manual, model?.state === 'failed' && model.error, downloading && model?.download_progress]);
+  const busyNow = () => ['downloading', 'loading'].includes(model?.state);
+  let shown = '';
+  const draw = (downloading) => {
+    box.hidden = false;
+    box.classList.add('card', 'z-clap');
+    const p = Math.round((model?.download_progress || 0) * 100);
+    const text = downloading ? t('sound.busy') : manual ? t('an.clapManual') : (model?.state === 'failed' && model.error) || t('search.clapBody');
+    box.innerHTML = `<b>${esc(t('search.clapTitle'))}</b><p class="muted">${esc(text)}</p>
+      ${downloading ? `<progress class="an-bar" value="${p}" max="100" aria-label="${esc(t('sound.busyTitle', { pct: p }))}"></progress>` : ''}
+      ${downloading || manual ? '' : `<div class="row"><button type="button" class="btn primary sm" data-clap-go>${esc(t('sound.button'))}</button></div>`}`;
+    shown = key(downloading);
+    $('[data-clap-go]', box)?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      await apiPost('/api/analyzer/action', { action: 'download_clap' });
+      draw(true);
+      watch();
+    }));
+  };
+  const watch = () => {
+    clearInterval(timer2);
+    timer2 = setInterval(async () => {
+      if (!box.isConnected) { clearInterval(timer2); return; }
+      if (document.hidden) return;
+      if (!(await ready())) {
+        if (model && box.isConnected && key(busyNow()) !== shown) draw(busyNow());
+        return;
+      }
+      clearInterval(timer2);
+      box.hidden = true;
+      box.classList.remove('card', 'z-clap');
+      box.innerHTML = '';
+    }, 4000);
+  };
+  draw(busyNow());
+  watch();
+}
+let timer2 = 0;
 
 function clear() { turn += 1; $('#z-status').innerHTML = ''; $('#z-list').innerHTML = ''; }
 

@@ -192,8 +192,15 @@ struct AnalyzerSettingsView: View {
             }
 
             HStack(spacing: 10) {
-                Button(LS("analyzer.clap.downloadButton")) { model.downloadCLAPModel() }
-                    .buttonStyle(.borderedProminent)
+                switch model.clapLoadState {
+                case .missing, .failed:
+                    Button(LS("analyzer.clap.downloadButton")) { model.downloadCLAPModel() }
+                        .buttonStyle(.borderedProminent)
+                case .downloading:
+                    Button(LS("analyzer.onboarding.soundCancel")) { model.cancelCLAPDownload() }
+                case .idle, .loading, .ready:
+                    EmptyView()
+                }
                 Button(LS("analyzer.clap.chooseFolder")) { showCLAPPicker = true }
                 Button(LS("analyzer.clap.reload")) { model.loadCLAPIfNeeded(forceReload: true) }
             }
@@ -626,6 +633,9 @@ struct AnalyzerSettingsView: View {
                 Text("English").tag("english")
             }
             TextField(LS("analyzer.unified.m3uDir"), text: $roonPlaylistDir)
+            if roonPlaylistDir.trimmingCharacters(in: .whitespaces).isEmpty, let folder = RoonM3U8Exporter.defaultDirectory {
+                Text(String(format: LS("analyzer.unified.m3uDefault"), folder)).font(.caption).foregroundStyle(.secondary)
+            }
             TextField(LS("analyzer.unified.lbUser"), text: $listenBrainzUser)
             Toggle(LS("analyzer.unified.weather"), isOn: $weatherEnabled)
             if weatherEnabled {

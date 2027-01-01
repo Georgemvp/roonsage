@@ -62,6 +62,18 @@ final class MixProgress: @unchecked Sendable {
         ]
     }
 
+    /// The latest runs, newest first, for the bug report: state, step and the error text. The run keys stay out.
+    func recent(limit: Int = 5) -> [[String: Any]] {
+        lock.lock()
+        defer { lock.unlock() }
+        return order.suffix(limit).reversed().compactMap { key in
+            guard let run = runs[key] else { return nil }
+            var row: [String: Any] = ["state": run.state, "step": run.step]
+            if let message = run.message { row["message"] = message }
+            return row
+        }
+    }
+
     /// How long a mix usually takes here: the middle half of the latest finished runs, in seconds.
     /// A mix without AI takes far less time, so only runs of the same kind as the latest one count.
     static func usualSeconds(_ records: [[String: Any]]) -> (low: Double, high: Double)? {

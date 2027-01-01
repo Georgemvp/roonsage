@@ -55,20 +55,28 @@ public enum URLSafety {
             return url
         }
         if ip.contains(":") {
-            if ip.hasPrefix("::ffff:") {
-                let mapped = String(ip.dropFirst(7))
-                if let v4 = parseIPv4(mapped) {
-                    if isAlwaysBlockedIPv4(v4) { return nil }
-                    if !allowPrivateLAN && isPrivateIPv4(v4) { return nil }
-                    return url
-                }
+            // Parsed, not compared as text: `::ffff:a9fe:a9fe`, `0:0:0:0:0:ffff:169.254.169.254` and `fe80:0::1` are
+            // the same addresses as their short forms.
+            var v6 = in6_addr()
+            guard inet_pton(AF_INET6, ip, &v6) == 1 else { return nil }
+            let b = withUnsafeBytes(of: &v6) { Array($0) }
+            guard b.count == 16 else { return nil }
+            let zeroPrefix = b[0..<10].allSatisfy { $0 == 0 }
+            // IPv4 inside IPv6: mapped (::ffff:a.b.c.d), compatible (::a.b.c.d) and NAT64 (64:ff9b::a.b.c.d).
+            let embedsV4 = (zeroPrefix && b[10] == 0xff && b[11] == 0xff)
+                || (b[0..<12].allSatisfy { $0 == 0 } && b[12..<16].contains { $0 != 0 } && !(b[12...14].allSatisfy { $0 == 0 } && b[15] == 1))
+                || (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && b[4..<12].allSatisfy { $0 == 0 })
+            if embedsV4 {
+                let v4 = b[12..<16].map { Int($0) }
+                if isAlwaysBlockedIPv4(v4) { return nil }
+                if !allowPrivateLAN && isPrivateIPv4(v4) { return nil }
+                return url
             }
-            if ip == "::" || ip.hasPrefix("fe80:") || ip.hasPrefix("fd00:ec2:") {
-                return nil
-            }
-            if !allowPrivateLAN && (ip == "::1" || ip.hasPrefix("fc") || ip.hasPrefix("fd")) {
-                return nil
-            }
+            if b.allSatisfy({ $0 == 0 }) { return nil }                                  // ::
+            if b[0] == 0xfe && (b[1] & 0xc0) == 0x80 { return nil }                       // fe80::/10 link-local
+            if b[0] == 0xfd && b[1] == 0x00 && b[2] == 0x0e && b[3] == 0xc2 { return nil } // fd00:ec2::/32 AWS metadata
+            let isLoopback = b[0..<15].allSatisfy { $0 == 0 } && b[15] == 1
+            if !allowPrivateLAN && (isLoopback || (b[0] & 0xfe) == 0xfc) { return nil }   // ::1 and fc00::/7
             return url
         }
 
@@ -108,11 +116,15 @@ public enum URLSafety {
         return host
     }
 
+    /// Any form that the system resolver reads as an IPv4 address: dotted, but also a single decimal (2852039166),
+    /// hex (0xa9fea9fe), octal (0251.0376.0251.0376) or short (127.1) number. `inet_pton` only knows the dotted form,
+    /// so the others passed as host names. Not an address: nil.
     private static func parseIPv4(_ s: String) -> [Int]? {
+        guard !s.isEmpty, s.allSatisfy({ $0.isASCII && ($0.isHexDigit || $0 == "." || $0 == "x" || $0 == "X") }) else { return nil }
         var addr = in_addr()
-        guard inet_pton(AF_INET, s, &addr) == 1 else { return nil }
-        let octets = s.split(separator: ".").compactMap { Int($0) }
-        return octets.count == 4 ? octets : nil
+        guard inet_aton(s, &addr) == 1 else { return nil }
+        let value = UInt32(bigEndian: addr.s_addr)
+        return [Int(value >> 24), Int((value >> 16) & 0xff), Int((value >> 8) & 0xff), Int(value & 0xff)]
     }
 
     private static func isAlwaysBlockedIPv4(_ o: [Int]) -> Bool {

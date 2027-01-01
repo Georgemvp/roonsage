@@ -39,14 +39,11 @@ RoonSage is één programma: een Mac-app, of een Docker-container op Linux. Het 
 ### Op een Mac
 
 1. Download `RoonSage-Analyzer-<versie>.dmg` bij [Releases](https://github.com/Georgemvp/roonsage/releases), sleep de app naar Apps en open hem.
-2. Volg de drie stappen van de wizard:
-   - je muziekmap, en **Alleen Roon** of **Plex + Roon**
-   - het klankmodel, een download. Je kunt dit overslaan: tempo, toonsoort en luidheid werken ook zonder, zoeken op klank niet
-   - online opzoeken en toegang voor apparaten in je netwerk
+2. Volg de vier stappen van de wizard: je muziekmap, Roon, een AI of geen, en klaar. De laatste stap downloadt het **geluidsmodel**, dat niet in de app zit: ongeveer 720 MB, eenmalig. Het installeert zichzelf. Zonder het model werken tempo, toonsoort en luidheid wel, maar zoeken op geluid niet; de knop om het later te downloaden staat bovenaan het **Overzicht**.
 3. Ga in Roon naar **Instellingen → Extensies** en zet RoonSage aan.
 4. Open **`http://localhost:5767`**. Voor een telefoon scan je de QR-code bij **Apparaten** in de app.
 
-De eerste analyse leest elk nummer helemaal, dus bij een grote bibliotheek duurt dat lang. Ondertussen kun je de pagina gewoon gebruiken.
+De eerste analyse leest elk nummer helemaal, dus reken op ongeveer een dag per 10.000 nummers: meerdere dagen bij een grote bibliotheek. Ondertussen kun je de pagina gewoon gebruiken, en na een herstart gaat de analyse verder waar ze was.
 
 ### Op Linux of een NAS
 
@@ -58,6 +55,10 @@ De eerste analyse leest elk nummer helemaal, dus bij een grote bibliotheek duurt
 Voor zoeken op klank moet je eenmalig een model exporteren. Dat en alle variabelen staan in de [Docker-gids](docs/DOCKER.md) (Engels).
 
 Op de server zelf opent de pagina altijd. Een ander apparaat vraagt de eerste keer om een code: vul `ROONSAGE_SHARE_TOKEN` in `docker-compose.yml` in en gebruik die op de pagina.
+
+### Op je telefoon: de apps
+
+Open `http://<adres>:5767` in de browser van je telefoon, of gebruik de RoonSage-app voor iPhone en iPad of voor Android. De app is een dunne schil om dezelfde pagina en voegt bediening op het vergrendelscherm, een widget en een serverkiezer toe. Je hebt je eigen RoonSage-server nodig: de app zoekt er bij de eerste start een op je wifi. Een server in Docker wordt niet vanzelf gevonden, dus typ het adres één keer in (de log van de container toont het). Om te koppelen open je de koppelingslink die de server toont en afdrukt, of plak je die in het serverveld van de app. Wat de apps waarheen sturen staat in [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ### Daarna, bij Instellingen
 
@@ -184,6 +185,9 @@ Je muziek, de analyse, je geschiedenis en wat RoonSage over je heeft geleerd sta
 - **Naar ListenBrainz en Last.fm:** wat je draait, als je ze koppelt.
 - **Naar LRCLIB:** artiest, titel en album van nummers zonder songtekst in het bestand. Dit loopt op de achtergrond voor je hele bibliotheek.
 - **Naar Open-Meteo:** je locatie, alleen als je die invult voor het weer.
+- **Naar song.link:** alleen als je een muzieklink plakt bij "link omzetten". De link gaat naar api.song.link om hetzelfde nummer elders te vinden.
+- **Naar Cover Art Archive:** het MusicBrainz-id van een album, om een hoes op te halen die je bestanden niet hebben.
+- **Naar nieuwssites:** Ontdekken kan de openbare feeds van Pitchfork, NME, Stereogum en Resident Advisor lezen. Dit staat uit totdat je het aanzet.
 - **Naar GitHub:** elke dag een controle op updates door de Mac-app.
 
 Bij een nieuwe installatie moet je elk apparaat goedkeuren voordat het erin mag. Je kunt er ook voor kiezen om je hele thuisnetwerk te vertrouwen. De pagina gebruikt gewoon HTTP, dus zet de poorten niet open naar internet. Meer in [SECURITY.md](SECURITY.md) (Engels).

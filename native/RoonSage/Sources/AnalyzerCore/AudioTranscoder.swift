@@ -1,6 +1,7 @@
 #if canImport(AVFoundation)
 import AVFoundation
 #endif
+import AudioAnalysis
 import CLAPEngine
 import Foundation
 
@@ -39,6 +40,32 @@ public actor AudioTranscoder {
         public var contentType: String { self == .aac ? "audio/mp4" : "audio/ogg" }
     }
 
+    /// The bitrates that make sense per codec. Clamped before the cache key is made: without it `bitrate=33…320` are 288
+    /// different cache files with the same sound, and a script could fill the cache and the CPU with them.
+    public static func clampedKbps(_ kbps: Int, codec: Codec) -> Int {
+        TranscodeLimits.clampedKbps(kbps, opus: codec == .opus)
+    }
+
+    /// At most this many encodes run at the same time; the rest wait. An album that is asked for in parallel must not
+    /// take every thread of the server.
+    static let maxConcurrentEncodes = 2
+
+    private actor EncodeGate {
+        private var free: Int
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+        init(_ permits: Int) { free = permits }
+        func acquire() async {
+            if free > 0 { free -= 1; return }
+            await withCheckedContinuation { waiting.append($0) }
+        }
+        func release() {
+            if waiting.isEmpty { free += 1 } else { waiting.removeFirst().resume() }
+        }
+    }
+    private static let gate = EncodeGate(maxConcurrentEncodes)
+    /// ffmpeg waits here, on its own threads, and not on the pool that answers requests.
+    private static let encodeQueue = DispatchQueue(label: "nl.roonsage.transcode", qos: .userInitiated, attributes: .concurrent)
+
     static let lossyExtensions: Set<String> = ["mp3", "m4a", "aac", "ogg", "opus"]
     static let cacheCap: Int64 = 500 * 1024 * 1024
 
@@ -74,7 +101,8 @@ public actor AudioTranscoder {
     /// with a decode error that looks like a corrupt download.
     public func transcoded(sourcePath: String, kbps: Int, codec: Codec = .aac) async -> (url: URL, codec: Codec)? {
         let effective: Codec = (codec == .opus && Self.ffmpegPath() == nil) ? .aac : codec
-        guard let url = await encodeOrCached(sourcePath: sourcePath, kbps: kbps, codec: effective) else {
+        guard let url = await encodeOrCached(sourcePath: sourcePath, kbps: Self.clampedKbps(kbps, codec: effective),
+                                             codec: effective) else {
             return nil
         }
         return (url, effective)
@@ -91,9 +119,16 @@ public actor AudioTranscoder {
         if let running = inFlight[key] { return await running.value }
         let task = Task<URL?, Never>.detached(priority: .userInitiated) {
             let source = URL(fileURLWithPath: sourcePath)
-            let ok = codec == .aac
-                ? await Self.encode(source: source, dest: dest, kbps: kbps)
-                : Self.encodeOpus(source: source, dest: dest, kbps: kbps)
+            await Self.gate.acquire()
+            let ok: Bool
+            if codec == .aac {
+                ok = await Self.encode(source: source, dest: dest, kbps: kbps)
+            } else {
+                ok = await withCheckedContinuation { cont in
+                    Self.encodeQueue.async { cont.resume(returning: Self.encodeOpus(source: source, dest: dest, kbps: kbps)) }
+                }
+            }
+            await Self.gate.release()
             if ok { Self.pruneCache() }
             return ok ? dest : nil
         }

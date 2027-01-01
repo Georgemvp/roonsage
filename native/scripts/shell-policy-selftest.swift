@@ -72,4 +72,13 @@ if let data = "[\(literal)]".data(using: .utf8),
 check(WebShellPolicy.jsStringLiteral("") == "\"\"", "empty literal")
 check(WebShellPolicy.jsonLiteral([["name": "Mini", "url": "http://192.168.1.2:5767"]]) == "[{\"name\":\"Mini\",\"url\":\"http:\\/\\/192.168.1.2:5767\"}]", "json list")
 
+
+// A pairing link pasted into the picker
+let pair = WebShellPolicy.pairLink(" http://192.168.1.5:5767/#pair=AbC123_-xyz ")
+check(pair?.server.absoluteString == "http://192.168.1.5:5767" && pair?.ticket == "AbC123_-xyz", "pair link is understood")
+check(WebShellPolicy.pairLink("http://192.168.1.5:5767") == nil, "an address is not a pair link")
+check(WebShellPolicy.pairLink("#pair=abcdef") == nil, "a ticket without an address is not a pair link")
+check(WebShellPolicy.pairLink("http://192.168.1.5:5767/#pair=ab") == nil, "a short ticket is refused")
+check(WebShellPolicy.pairLink("http://192.168.1.5:5767/#pair=ab cd<x>") == nil, "an odd ticket is refused")
+
 if failures == 0 { print("shell policy: all checks passed") } else { print("shell policy: \(failures) failed"); exit(1) }

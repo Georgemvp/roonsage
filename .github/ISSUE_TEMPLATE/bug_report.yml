@@ -1,6 +1,6 @@
 name: Bug report
 description: Something does not work, is slow, or gives a wrong result
-labels: [bug, needs-triage]
+labels: [bug]
 body:
   - type: markdown
     attributes:

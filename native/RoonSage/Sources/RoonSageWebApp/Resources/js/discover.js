@@ -39,7 +39,7 @@ export function initDiscover() {
         <span>${esc(t('disc.running'))}</span>
       </div>
     </div>
-    <div class="discover-toolbar" id="d-toolbar" hidden>
+    <div class="discover-toolbar loading" id="d-toolbar" aria-hidden="true" inert>
       <div class="chips" role="group">
         ${['all', 'new', 'missing', 'liked'].map(k => `<button type="button" class="chip" data-filter="${k}" aria-pressed="${k === 'all'}">${esc(t(`disc.filter${k[0].toUpperCase()}${k.slice(1)}`))}</button>`).join('')}
       </div>
@@ -163,7 +163,11 @@ async function loadExtras() {
 
 function render() {
   const active = items.filter(it => it.status !== 'rejected');
-  $('#d-toolbar').hidden = !active.length;
+  const bar = $('#d-toolbar');
+  bar.hidden = !active.length;
+  bar.classList.remove('loading');
+  bar.removeAttribute('aria-hidden');
+  bar.removeAttribute('inert');
   if (!active.length) {
     $('#d-body').innerHTML = `<div class="card"><div class="empty-cta"><p class="empty">${esc(t('disc.empty'))}</p><button type="button" class="btn primary sm" data-disc-start>${esc(t('disc.scan'))}</button></div></div>`;
     $('[data-disc-start]', $('#d-body'))?.addEventListener('click', () => $('#d-run')?.click());
@@ -249,6 +253,7 @@ function card(it) {
       <div class="row" style="gap:6px">
         ${scorePct != null ? `<span class="pill accent">${scorePct}% ${esc(t('disc.match'))}</span>` : ''}
         ${accepted ? `<span class="pill ok">${esc(t('disc.savedBadge'))}</span>` : ''}
+        ${it.available === false ? `<span class="pill" title="${esc(t('disc.notInLibrary'))}">${esc(t('disc.notInLibrary'))}</span>` : ''}
       </div>
       <div class="discover-vote">
         <button type="button" class="vote-btn" data-wishlist="${it.id}" title="SoulSync">${esc(t('ss.wishlist'))}</button>

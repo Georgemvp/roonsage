@@ -411,6 +411,28 @@ extension UnifiedAPIRouter {
         }
 
         if method == "POST", path == "/api/roon/reconnect" {
+            let d = Self.parseJSONBody(body)
+            // Without an address: look for the Core again. With one: connect to that address (multicast discovery does
+            // not cross Docker's bridge network or Tailscale, so the page must be able to name the Core itself).
+            if let raw = d["host"] as? String, !raw.trimmingCharacters(in: .whitespaces).isEmpty {
+                // Pointing the server at another machine is management, not something for a guest on the wifi.
+                guard CallerStanding.mayReadPrivateSettings else {
+                    return Self.errorResponse("403 Forbidden", ServerText.say(
+                        "Alleen de eigenaar kan een Roon-adres instellen. Koppel dit apparaat eerst.",
+                        "Only the owner can set a Roon address. Pair this device first."))
+                }
+                let host = RoonClient.normalizeHost(raw)
+                let port = (d["port"] as? Int) ?? 9330
+                guard Self.isPlausibleHost(host), (1...65535).contains(port),
+                      URLSafety.validateOutboundURL("http://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(port)",
+                                                    allowPrivateLAN: true) != nil else {
+                    return Self.errorResponse("400 Bad Request", ServerText.say(
+                        "Dat is geen geldig adres. Vul het IP-adres van de computer met Roon in, bijvoorbeeld 192.168.1.20.",
+                        "That is not a valid address. Enter the IP address of the computer that runs Roon, for example 192.168.1.20."))
+                }
+                Task { await RoonClient.shared.connect(host: host, port: UInt16(port)) }
+                return Self.jsonResponse(["ok": true, "host": host, "port": port])
+            }
             Task { await RoonClient.shared.discoverAndConnect() }
             return Self.jsonResponse(["ok": true])
         }
@@ -488,5 +510,13 @@ extension UnifiedAPIRouter {
     /// Roon has its own ids, so a library row is looked up there by artist and title.
     static func roonRecord(_ t: UnifiedTrackMeta) -> TrackRecord {
         TrackRecord(id: BrowseService.qobuzSearchKey(artist: t.artist, title: t.title), title: t.title, artist: t.artist, album: t.album)
+    }
+}
+
+extension UnifiedAPIRouter {
+    /// A name or address that can be typed into a host field: letters, digits, dots, hyphens and (for IPv6) colons.
+    static func isPlausibleHost(_ host: String) -> Bool {
+        guard !host.isEmpty, host.count <= 253 else { return false }
+        return host.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == ":" || $0 == "_") }
     }
 }

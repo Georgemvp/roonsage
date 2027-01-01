@@ -39,14 +39,11 @@ RoonSage is one program: a Mac app, or a Docker container on Linux. It runs on a
 ### On a Mac
 
 1. Download `RoonSage-Analyzer-<version>.dmg` from [Releases](https://github.com/Georgemvp/roonsage/releases), drag the app to Applications and open it.
-2. Follow the three steps of the wizard:
-   - your music folder, and **Roon only** or **Plex + Roon**
-   - the sound model, a download. You can skip it: tempo, key and loudness work without it, search by sound does not
-   - online lookups and access for devices on your network
+2. Follow the four steps of the wizard: your music folder, Roon, an AI or none, and ready. The last step downloads the **sound model**, which is not part of the app: about 720 MB, one time. It installs itself. Without it tempo, key and loudness work, but search by sound does not; the button to download it later is at the top of the **Overview**.
 3. In Roon, go to **Settings → Extensions** and enable RoonSage.
 4. Open **`http://localhost:5767`**. For a phone, scan the QR code under **Devices** in the app.
 
-The first analysis decodes every song in full, so a large library takes a long time. You can use the page meanwhile.
+The first analysis decodes every song in full, so count on about a day for every 10,000 songs: several days for a large library. You can use the page meanwhile, and after a restart the analysis continues where it was.
 
 ### On Linux or a NAS
 
@@ -58,6 +55,10 @@ The first analysis decodes every song in full, so a large library takes a long t
 Search by sound needs a model that you export once. That and all variables are in the [Docker guide](docs/DOCKER.md).
 
 The page on the server itself always opens. Another device needs a code the first time: set `ROONSAGE_SHARE_TOKEN` in `docker-compose.yml` and enter it on the page.
+
+### On your phone: the apps
+
+Open `http://<address>:5767` in the browser of the phone, or use the RoonSage app for iPhone and iPad or for Android. The app is a thin shell around the same page and adds the lock screen controls, a widget and a server picker. It needs your own RoonSage server: on the first start it looks for one on your Wi-Fi. A server in Docker is not found by itself, so type its address once (the container log prints it). To pair, open the pairing link that the server shows and prints, or paste it into the server field of the app. What the apps send where is in [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ### After that, in Settings
 
@@ -184,6 +185,9 @@ Your music, the analysis, your history and what RoonSage learned about you are s
 - **To ListenBrainz and Last.fm:** what you play, if you connect them.
 - **To LRCLIB:** artist, title and album of songs that have no lyrics in their file. This runs in the background for your whole library.
 - **To Open-Meteo:** your location, only if you enter one for the weather.
+- **To song.link:** only when you paste a music link into "resolve link". The link goes to api.song.link to find the same song elsewhere.
+- **To Cover Art Archive:** the MusicBrainz id of an album, to fetch a cover that your files do not have.
+- **To news sites:** Discover can read the public feeds of Pitchfork, NME, Stereogum and Resident Advisor. This is off until you turn it on.
 - **To GitHub:** a daily check for updates by the Mac app.
 
 On a new installation, every device needs your approval before it gets in. You can also choose to trust your whole home network. The page uses plain HTTP, so don't open its ports to the internet. More in [SECURITY.md](SECURITY.md).

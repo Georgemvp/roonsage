@@ -18,7 +18,8 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 DOCS = ["ARCHITECTURE.md", "docs/COMMANDS.md", "CLAUDE.md", "GEMINI.md", "AGENTS.md", "CONTRIBUTING.md",
-        "docs/BUG_TRIAGE_AI.md", "docs/MOBILE_RELEASE.md", ".github/PULL_REQUEST_TEMPLATE.md"]
+        "docs/BUG_TRIAGE_AI.md", "docs/MOBILE_RELEASE.md", ".github/PULL_REQUEST_TEMPLATE.md",
+        "native/README.md", "native/android/README.md", "docs/PRIVACY.md", "docs/STORE_LISTING.md"]
 POINTERS = ["GEMINI.md", "AGENTS.md", "docs/BUG_TRIAGE_AI.md"]
 NO_COMMANDS = [d for d in DOCS if d != "docs/COMMANDS.md"]
 COMMAND_RE = re.compile(r"swift (test|build)|npm (test|ci)\b|xcodebuild|xcodegen generate|\bgradle ")

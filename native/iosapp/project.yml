@@ -27,7 +27,7 @@ targets:
       path: RoonSageiOS.entitlements
       properties:
         # App Group: deelt de now-playing snapshot met de widget-extensie.
-        com.apple.security.application-groups: [group.com.roonsage.ios]
+        com.apple.security.application-groups: [group.com.roonsage.app]
     info:
       path: Sources/Info.plist
       properties:
@@ -42,6 +42,15 @@ targets:
         # changed DHCP address of the serving Mac no longer breaks the connection.
         NSBonjourServices:
           - _roonsage._tcp
+        # Plain http to a server on the home network or a Tailscale name (http://name.ts.net:5767). iOS lets
+        # local addresses through but treats ts.net as an ordinary domain; the shell itself only ever opens
+        # private addresses over http (WebShellPolicy.isAcceptableServer).
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
         UIApplicationSupportsIndirectInputEvents: YES
         # Live Activity (lock screen / Dynamic Island now-playing).
         NSSupportsLiveActivities: YES
@@ -60,7 +69,7 @@ targets:
           - fetch
         # BGTaskScheduler task identifiers — must be here (Info.plist), not a build setting.
         BGTaskSchedulerPermittedIdentifiers:
-          - com.roonsage.ios.refresh
+          - com.roonsage.app.refresh
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown
@@ -81,12 +90,12 @@ targets:
         - RoonSageiOSUITests
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.roonsage.ios
+        PRODUCT_BUNDLE_IDENTIFIER: com.roonsage.app
         PRODUCT_NAME: RoonSage
         # Keep > the highest version already on TestFlight (1.6.1 was uploaded
         # once via a manual workflow_dispatch). CI overrides both values: the
         # version from the ios-v* tag, the build from `git rev-list --count`.
-        MARKETING_VERSION: "1.9.0"
+        MARKETING_VERSION: "1.10.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"          # iPhone + iPad
@@ -108,7 +117,7 @@ targets:
     entitlements:
       path: Widgets/RoonSageWidgets.entitlements
       properties:
-        com.apple.security.application-groups: [group.com.roonsage.ios]
+        com.apple.security.application-groups: [group.com.roonsage.app]
     info:
       path: Widgets/Info.plist
       properties:
@@ -121,12 +130,12 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.roonsage.ios.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: com.roonsage.app.widgets
         PRODUCT_NAME: RoonSageWidgets
         # Onderscheidt de widget-compilatie van de app: de gedeelde intents
         # importeren RoonSageCore alleen buiten de extensie.
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION"
-        MARKETING_VERSION: "1.9.0"
+        MARKETING_VERSION: "1.10.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -155,7 +164,7 @@ targets:
       - target: RoonSageiOS
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.roonsage.ios.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: com.roonsage.app.uitests
         SWIFT_VERSION: "5.9"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: 5W3QDZ94FH

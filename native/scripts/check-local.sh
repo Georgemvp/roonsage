@@ -48,7 +48,7 @@ step "Release: RoonSageAnalyzerApp" swift build --package-path native/RoonSage -
 for product in roonsage-analyzer roonsage-mcp; do
   step "Release: $product"   swift build --package-path native/RoonSage -c release --product "$product"
 done
-step "WebApp browser tests"  bash -c 'cd native/webtests && CHROMIUM="${CHROMIUM:-$(find "$HOME/Library/Caches/ms-playwright" -name chrome-headless-shell -type f 2>/dev/null | head -n 1)}" && npm test'
+step "WebApp browser tests"  bash -c 'cd native/webtests && { [ -d node_modules/playwright ] || PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci; } && export CHROMIUM="${CHROMIUM:-$(find "$HOME/Library/Caches/ms-playwright" -name chrome-headless-shell -type f 2>/dev/null | head -n 1)}" && npm test'
 step "iOS project"           bash -c 'cd native/iosapp && xcodegen generate'
 step "iOS app (simulator)"   bash -c 'cd native/iosapp && xcodebuild -quiet -project RoonSageiOS.xcodeproj -scheme RoonSageiOS \
                                -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -configuration Debug \

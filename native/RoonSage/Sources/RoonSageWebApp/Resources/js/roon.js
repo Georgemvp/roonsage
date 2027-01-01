@@ -11,7 +11,7 @@ let favKey = '', favOn = false;
 let whisper = { trackKey: '', text: '', openKey: '' };
 /// Someone is dragging the volume or has the list of zones open: leave the bar alone.
 let busyHands = false;
-let asking = null, misses = 0;
+let asking = null, misses = 0, roonState = '', nativeLive = false;
 let whisperTimer = null;
 const listeners = new Set();
 try { zoneID = localStorage.getItem(KEY) || ''; } catch (_) { /* session only */ }
@@ -131,6 +131,7 @@ async function ask() {
     const [all, now] = await Promise.all([apiGet('/api/roon'), apiGet('/api/roon/now')]);
     zones = all.zones || [];
     connected = all.status === 'connected';
+    roonState = all.connection_state || (connected ? 'connected' : 'disconnected');
     playing = new Map((now.zones || []).map(z => [z.zone_id, z]));
     polledAt = performance.now();
     misses = 0;
@@ -162,20 +163,27 @@ function draw() {
   const v = z?.volume;
   const isFav = Boolean(np?.rating_key && np.rating_key === favKey ? favOn : np?.favourite);
   if (np?.rating_key && np.rating_key !== favKey) { favKey = np.rating_key; favOn = Boolean(np?.favourite); }
-  const state = JSON.stringify([ready(), zoneID, np?.title, np?.artist, np?.rating_key, artKey, on, v?.value, isFav, whisper.trackKey, whisper.text, whisper.openKey, whisperEnabled(), zoneList().map(x => x.name)]);
+  const state = JSON.stringify([ready(), zoneID, np?.title, np?.artist, np?.rating_key, artKey, on, v?.value, isFav, whisper.trackKey, whisper.text, whisper.openKey, whisperEnabled(), zoneList().map(x => x.name), roonState, misses > 2]);
   if (state === drawn || busyHands) {
     syncProgress();
     return;
   }
   drawn = state;
-  if (np?.title && !here()) {
+  if (np?.title && !here() && ready() && z) {
+    nativeLive = true;
     syncNativeNowPlaying({ title: np.title, artist: np.artist, zoneId: z?.id || np.zone_id || zoneID, zoneName: z?.name || '', isPlaying: on, ratingKey: np.rating_key || '' });
+  } else if (nativeLive) {
+    // Nothing plays in this zone any more: the lock screen and the widget must not keep the last song.
+    nativeLive = false;
+    window.RoonSageNative?.updateNowPlaying?.(null);
   }
   bar.classList.toggle('playing', Boolean(on));
   bar.classList.toggle('disconnected', !ready() || !z);
   document.body.classList.add('has-roon-bar');
   if (!ready() || !z) {
-    bar.innerHTML = `<div class="np"><span class="cover"></span><div><b>${esc(t('roon.disconnectedShort'))}</b><small>${esc(t('roon.stillWorks'))}</small></div></div>
+    // Three different things: the server does not answer, Roon waits for the owner, Roon is simply not there.
+    const word = misses > 2 ? t('roon.unreachableShort') : roonState === 'awaiting_authorization' ? t('roon.awaitingShort') : t('roon.disconnectedShort');
+    bar.innerHTML = `<div class="np"><span class="cover"></span><div><b>${esc(word)}</b><small>${esc(t('roon.stillWorks'))}</small></div></div>
       <button type="button" class="btn sm" data-use-device>${esc(t('device.use'))}</button>`;
     document.documentElement.style.setProperty('--player-h', `${Math.max(bar.offsetHeight || 36, 36)}px`);
     return;

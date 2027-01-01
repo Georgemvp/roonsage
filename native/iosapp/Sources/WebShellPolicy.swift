@@ -67,6 +67,20 @@ enum WebShellPolicy {
         return parts.url
     }
 
+    /// The link the server prints and shows as a QR code: `http://<address>:5767/#pair=<ticket>`. A camera opens it in the
+    /// browser, so the picker accepts it pasted: the address is saved and the page loads with the ticket after `#`,
+    /// which the server never sees. Nil when the text is not such a link.
+    static func pairLink(_ raw: String) -> (server: URL, ticket: String)? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let marker = text.range(of: "#pair="), marker.lowerBound > text.startIndex else { return nil }
+        let ticket = String(text[marker.upperBound...])
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.~-")
+        guard (4...256).contains(ticket.count),
+              ticket.unicodeScalars.allSatisfy({ allowed.contains($0) }),
+              let server = normalizeServer(String(text[..<marker.lowerBound])) else { return nil }
+        return (server, ticket)
+    }
+
     /// https anywhere; http only for hosts that cannot be on the public internet.
     static func isAcceptableServer(_ url: URL?) -> Bool {
         guard let url, let scheme = url.scheme?.lowercased(), let host = url.host else { return false }

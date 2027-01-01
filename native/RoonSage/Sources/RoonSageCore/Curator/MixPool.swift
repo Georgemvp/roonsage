@@ -17,15 +17,15 @@ enum MixPool {
             library = library.filter { !$0.isLive || keepSet.contains($0.id) || $0.id == seedID }
         }
         if !MixSelection.asksForOuttakes(request.prompt ?? "") {
-            library = library.filter { keepSet.contains($0.id) || $0.id == seedID || !TrackIdentity.looksLikeOuttake(title: $0.title) }
+            library = library.filter { keepSet.contains($0.id) || $0.id == seedID || !TrackFacts.shared.facts(for: $0).outtake }
         }
         if !MixSelection.asksForRemixes(prompt) {
-            library = library.filter { keepSet.contains($0.id) || $0.id == seedID || !TrackIdentity.looksLikeRemix(title: $0.title) }
+            library = library.filter { keepSet.contains($0.id) || $0.id == seedID || !TrackFacts.shared.facts(for: $0).remix }
         }
         if holidaysAreOut(prompt: prompt, now: now) {
             library = library.filter { t in
                 keepSet.contains(t.id) || t.id == seedID
-                    || !HolidayFilter.looksLikeHoliday(title: t.title, album: t.album, genres: Array(genres[t.id] ?? []))
+                    || !TrackFacts.shared.looksLikeHoliday(t, genres: genres[t.id])
             }
         }
         return library
@@ -44,14 +44,14 @@ enum MixPool {
     /// Drops what the listener left out (and a song that is left out under another id), except what is kept.
     static func withoutAvoided(_ library: [UnifiedTrackMeta], avoid: Set<String>, keepSet: Set<String>, seedID: String?) -> [UnifiedTrackMeta] {
         let keepSongs = Set(library.lazy.filter { keepSet.contains($0.id) || $0.id == seedID }.map {
-            VarietyEngine.songKey(artist: $0.artist, title: $0.title)
+            TrackFacts.shared.songKey($0)
         })
         let avoidSongs = Set(library.lazy.filter { avoid.contains($0.id) }.map {
-            VarietyEngine.songKey(artist: $0.artist, title: $0.title)
+            TrackFacts.shared.songKey($0)
         }).subtracting(keepSongs)
         return library.filter {
             keepSet.contains($0.id) || $0.id == seedID
-                || (!avoid.contains($0.id) && !avoidSongs.contains(VarietyEngine.songKey(artist: $0.artist, title: $0.title)))
+                || (!avoid.contains($0.id) && !avoidSongs.contains(TrackFacts.shared.songKey($0)))
         }
     }
 

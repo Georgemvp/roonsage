@@ -266,7 +266,7 @@ public actor MixScheduler {
         if error is LLMError || error is URLError { return true }
         if let mix = error as? MixError {
             switch mix {
-            case .plexUnavailable, .aiFailed, .aiNotConfigured: return true
+            case .plexUnavailable, .aiFailed, .aiNotConfigured, .emptyLibrary: return true
             default: return false
             }
         }

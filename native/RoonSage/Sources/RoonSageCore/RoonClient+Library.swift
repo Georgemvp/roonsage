@@ -157,6 +157,9 @@ extension RoonClient {
             if let url = plexArtworkURL(ratingKey: ratingKey, size: size) { return url }
             return localArtworkURL(matchKey: matchKey, size: size)
         }
+        if key.hasPrefix(UnifiedServerClient.artKeyPrefix) {
+            return UnifiedServerClient.shared.artURL(String(key.dropFirst(UnifiedServerClient.artKeyPrefix.count)), size: size)
+        }
         if key.hasPrefix(DatabaseManager.localKeyPrefix) {
             return localArtworkURL(
                 matchKey: String(key.dropFirst(DatabaseManager.localKeyPrefix.count)), size: size)

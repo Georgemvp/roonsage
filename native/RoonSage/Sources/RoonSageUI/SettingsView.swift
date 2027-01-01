@@ -295,7 +295,7 @@ public struct SettingsView: View {
                     Button {
                         Task { await syncFromServer() }
                     } label: {
-                        Label(settingsSyncBusy ? "Synchroniseren…" : "Synchroniseer met server",
+                        Label(settingsSyncBusy ? LS("settings.serverSyncing") : LS("settings.serverSyncNow"),
                               systemImage: "arrow.triangle.2.circlepath")
                     }
                     .disabled(settingsSyncBusy || client.isSyncing)

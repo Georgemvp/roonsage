@@ -88,4 +88,26 @@ extension DatabaseManager {
             return Set(rows)
         }
     }
+
+    /// Changes whenever a heart or dislike is added, changed or removed.
+    public func feedbackStamp() async -> String {
+        (try? await pool.read { db in
+            try String.fetchOne(db, sql: "SELECT COUNT(*) || '|' || IFNULL(MAX(updated_at), '') || '|' || IFNULL(SUM(kind = 'like'), 0) FROM track_feedback") ?? ""
+        }) ?? ""
+    }
+
+    /// Tracks the listener skipped lately: by library id (a skipped Roon play) and by recording (`track_skips`).
+    /// A mix leaves them out for a few days while enough others remain.
+    public func recentlySkipped(days: Double, now: Date = Date()) async -> (ids: Set<String>, matchKeys: Set<String>) {
+        let since = now.timeIntervalSince1970 - days * 86_400
+        let iso = Self.isoFormatter.string(from: Date(timeIntervalSince1970: since))
+        return (try? await pool.read { db in
+            let ids = try String.fetchAll(db, sql: """
+                SELECT DISTINCT track_id FROM roon_play_events
+                WHERE outcome = 'skipped' AND started_at > ? AND track_id IS NOT NULL
+                """, arguments: [Int(since)])
+            let keys = try String.fetchAll(db, sql: "SELECT match_key FROM track_skips WHERE last_skipped >= ?", arguments: [iso])
+            return (Set(ids), Set(keys))
+        }) ?? ([], [])
+    }
 }

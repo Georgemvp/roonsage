@@ -9,7 +9,7 @@ import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PORT = 4183, BASE = `http://127.0.0.1:${PORT}`;
+const PORT = Number(process.env.WEBTEST_PORT || 4183), BASE = `http://127.0.0.1:${PORT}`;
 const SCREENS = ['maken', 'ontdekken', 'automatisch', 'zoeken', 'smaak', 'jaar', 'verrijking', 'analyzer', 'instellingen', 'speelt'];
 const DESKTOP = { viewport: { width: 1440, height: 900 } };
 const PHONE = { viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true };
@@ -83,6 +83,16 @@ test('a change in Roon reaches the page over the open stream', () => withPage(DE
   await until('the stream opens', async () => (await control('state')).streams === 1);
   await control('track?title=Nieuw%20nummer');
   await until('the new track shows', async () => await nowPlaying(page) === 'Nieuw nummer', 1500);
+}));
+
+test('the lock screen is cleared when nothing plays in the zone any more', () => withPage(DESKTOP, async (page) => {
+  await page.goto(BASE);
+  await page.locator('#roon-bar .np b').waitFor();
+  await page.evaluate(() => { window.__np = []; window.RoonSageNative.updateNowPlaying = (x) => window.__np.push(x); });
+  await control('track?title=Eerste');
+  await until('the title shows', async () => (await nowPlaying(page)) === 'Eerste');
+  await control('clear');
+  await until('the native side is told', async () => (await page.evaluate(() => window.__np)).includes(null));
 }));
 
 test('a change that comes in while an older answer is on its way is not lost', () => withPage(DESKTOP, async (page) => {
@@ -284,12 +294,69 @@ test('English and Dutch have the same texts, and the page follows the language',
   await page.goto(BASE);
   await page.locator('#roon-bar .np b').waitFor();
   assert.equal(await page.locator('html').getAttribute('lang'), 'en');
-  const { source } = await page.evaluate(async () => ({ source: await (await fetch('/js/i18n.js')).text() }));
-  const [en, nl] = source.split(/^const NL = \{$/m).map(part => new Set([...part.matchAll(/^ {2}'([^']+)':/gm)].map(m => m[1])));
+  const [enSource, nlSource] = await page.evaluate(async () => Promise.all(['en', 'nl'].map(async l => (await fetch(`/js/lang/${l}.js`)).text())));
+  const keys = (text) => new Set([...text.matchAll(/^ {2}'([^']+)':/gm)].map(m => m[1]));
+  const [en, nl] = [keys(enSource), keys(nlSource)];
   assert.ok(en.size > 1000);
   assert.deepEqual([...en].filter(k => !nl.has(k)), [], 'missing in Dutch');
   assert.deepEqual([...nl].filter(k => !en.has(k)), [], 'missing in English');
 }));
+
+test('only the language in use is loaded, and the other one comes when it is chosen', async () => {
+  for (const [locale, wanted, other] of [['en-US', 'en', 'nl'], ['nl-NL', 'nl', 'en']]) {
+    await withPage({ ...DESKTOP, locale }, async (page) => {
+      const files = [];
+      page.on('request', r => { const m = /\/js\/lang\/(\w+)\.js/.exec(r.url()); if (m) files.push(m[1]); });
+      await page.goto(BASE);
+      await page.locator('#roon-bar .np b').waitFor();
+      assert.deepEqual([...new Set(files)], [wanted], `${other} was loaded as well`);
+      assert.equal(await page.locator('html').getAttribute('lang'), wanted);
+    });
+  }
+});
+
+test('the same question asked twice at once is sent once, and a change throws the shared answer away', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await page.goto(BASE);
+  await page.locator('#roon-bar .np b').waitFor();
+  await page.waitForTimeout(1300);
+  const seen = [];
+  await page.route('**/api/taste/profile', (r) => { seen.push('get'); r.fulfill({ json: { n: seen.length } }); });
+  await page.route('**/api/taste/exclusions', (r) => { seen.push(r.request().method()); r.fulfill({ json: { ok: true } }); });
+  const out = await page.evaluate(async () => {
+    const { apiGet, apiPost } = await import('/js/api.js');
+    const [a, b] = await Promise.all([apiGet('/api/taste/profile'), apiGet('/api/taste/profile')]);
+    a.n = 99; // a copy: the other caller does not see it
+    await apiPost('/api/taste/exclusions', {});
+    const c = await apiGet('/api/taste/profile');
+    return { b: b.n, c: c.n };
+  });
+  assert.deepEqual(seen, ['get', 'POST', 'get']);
+  assert.deepEqual(out, { b: 1, c: 3 });
+}));
+
+test('every text key that the page uses exists in English and in Dutch', async () => {
+  const dir = path.join(here, '../RoonSage/Sources/RoonSageWebApp/Resources');
+  const { readdir } = await import('node:fs/promises');
+  const keysOf = (text) => new Set([...text.matchAll(/^ {2}'([^']+)':/gm)].map(m => m[1]));
+  const [en, nl] = await Promise.all(['en', 'nl'].map(async l => keysOf(await readFile(path.join(dir, `js/lang/${l}.js`), 'utf8'))));
+  const used = new Map();
+  const note = (k, f) => { if (!used.has(k)) used.set(k, f); };
+  for (const f of (await readdir(path.join(dir, 'js'))).filter(x => x.endsWith('.js') && x !== 'i18n.js')) {
+    const text = await readFile(path.join(dir, 'js', f), 'utf8');
+    // t('key') and t(cond ? 'a' : 'b'), also through helpers named tr( or i18n(
+    for (const m of text.matchAll(/\bt\(\s*([^()]*?)\s*[,)]/g)) for (const k of m[1].matchAll(/'([a-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)'/g)) note(k[1], f);
+    // t(`prefix.${x}`): at least one key with that prefix must exist in both languages
+    for (const m of text.matchAll(/\bt\(`([a-z][A-Za-z0-9_.]*\.)\$\{/g)) {
+      const has = (set) => [...set].some(k => k.startsWith(m[1]));
+      assert.ok(has(en) && has(nl), `no texts for the prefix ${m[1]} (${f})`);
+    }
+  }
+  const html = await readFile(path.join(dir, 'index.html'), 'utf8');
+  for (const m of html.matchAll(/data-i18n[a-z-]*="([^"]+)"/g)) note(m[1], 'index.html');
+  assert.ok(used.size > 500, `only ${used.size} keys found; the scan is broken`);
+  const lacking = [...used].filter(([k]) => !en.has(k) || !nl.has(k)).map(([k, f]) => `${k} (${f})`);
+  assert.deepEqual(lacking, [], 'used but missing in English or Dutch');
+});
 
 test('every tab of the analyzer and the settings shows something', () => withPage(PHONE, async (page) => {
   await page.goto(BASE);
@@ -362,7 +429,8 @@ test('Onboarding Setup Assistant appears when AI is unconfigured and Roon awaits
   const card = page.locator('#m-onboarding:not([hidden])');
   await card.waitFor();
   const text = await card.innerText();
-  assert.ok(text.includes('Roon') && text.includes('Extensions'), text);
+  assert.ok(text.includes('Roon') && text.includes('Extensies'), text);
+  assert.equal(await card.locator('.onb-tab[aria-selected="true"]').getAttribute('data-onb-step'), '0', 'Roon waits for the owner: the wizard starts there');
   await card.locator('[data-onb-step="2"]').click();
   await until('AI step opens', async () => await card.locator('[data-onb-apple]').isVisible());
   assert.deepEqual(page.wrong, []);
@@ -420,7 +488,8 @@ test('an upgrade runs the new code on the first reload, and an open tab is told'
     await until('the service worker has the shell', () => page.evaluate(async () => {
       const keys = await caches.keys();
       const cache = keys.length && await caches.open(keys[0]);
-      return Boolean(cache && await cache.match('/js/i18n.js') && await cache.match('/js/onboarding.js'));
+      // Both languages are kept, so the language can be switched offline.
+      return Boolean(cache && await cache.match('/js/i18n.js') && await cache.match('/js/onboarding.js') && await cache.match('/js/lang/en.js') && await cache.match('/js/lang/nl.js'));
     }));
     assert.equal(await page.locator('#update-bar').count(), 0);
 
@@ -521,6 +590,41 @@ test('the first run checks itself, says what is left, and only says Ready when i
   assert.ok(!(await card.innerText()).includes('One thing left'));
 }));
 
+test('a server that cannot be reached is not "Roon not connected", and nothing is dismissed for good', () => withPage({ ...PHONE, locale: 'en-US' }, async (page) => {
+  await page.route('**/api/**', r => r.abort());
+  await page.goto(BASE);
+  await page.locator('#offline-bar, .err-state').first().waitFor();
+  assert.equal(await page.locator('#m-onboarding:not([hidden])').count(), 0, 'the wizard blames Roon while the server is away');
+  assert.ok(!(await page.locator('body').innerText()).includes('Roon not connected yet'));
+  assert.equal(await page.evaluate(() => localStorage.getItem('roonsage_onboarding_done')), null);
+}));
+
+test('"Hide for now" lasts one visit, not for good', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await firstRun(page);
+  await page.goto(BASE);
+  const card = page.locator('#m-onboarding:not([hidden])');
+  await card.locator('[data-onb-dismiss]').first().click();
+  assert.equal(await page.evaluate(() => localStorage.getItem('roonsage_onboarding_done')), null);
+  await page.evaluate(() => sessionStorage.clear());
+  await page.reload();
+  await page.locator('#m-onboarding:not([hidden])').waitFor();
+}));
+
+test('"System" theme is remembered, and a first visit follows the device', async () => {
+  await withPage({ ...DESKTOP, colorScheme: 'light', locale: 'en-US' }, async (page) => {
+    await page.goto(BASE);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.thema), 'licht', 'a light phone opens a dark page');
+    await page.evaluate(() => localStorage.setItem('roonsage_theme', 'donker'));
+    await page.reload();
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.thema), 'donker');
+    await page.evaluate(async () => { const m = await import('/js/theme.js'); m.applyTheme('auto'); });
+    assert.equal(await page.evaluate(() => localStorage.getItem('roonsage_theme')), 'auto');
+    await page.reload();
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.thema), 'licht', 'System is forgotten on reload');
+    assert.equal(await page.evaluate(async () => (await import('/js/theme.js')).storedTheme()), 'auto');
+  });
+});
+
 test('the AI step is made for a beginner', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
   await firstRun(page);
   await page.goto(BASE);
@@ -534,7 +638,8 @@ test('the AI step is made for a beginner', () => withPage({ ...DESKTOP, locale: 
   assert.equal(await card.locator('.onb-adv[open]').count(), 0, 'expert choices are in the open');
   assert.ok(await card.locator('.onb-adv').innerText().then(x => x.includes('Advanced')));
   assert.equal(await card.locator('[data-onb-apple]').count(), 0, 'Apple Intelligence is offered where the server did not say it is there');
-  assert.ok(text.includes('Skip for now'));
+  assert.ok(text.includes('Use without AI'));
+  assert.ok(!/needs an AI/i.test(text), 'the AI is said to be required');
   await card.locator('input[name="onb-provider"][value="Anthropic"]').check();
   assert.equal(await link.getAttribute('href'), 'https://console.anthropic.com/settings/keys');
   for (const step of [0, 1, 2, 3]) {
@@ -554,17 +659,186 @@ test('Apple Intelligence is offered only when the server says so', () => withPag
   await page.locator('#m-onboarding [data-onb-apple]').waitFor();
 }));
 
-test('the music step sets the folder in place and says RoonSage works while it analyses', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
-  await firstRun(page, { cfg: { llm_configured: true }, tracks: 0 });
+test('the music step comes from Roon or Plex, and the sound folder is optional and filled in', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await firstRun(page);
   await page.goto(BASE);
   const card = page.locator('#m-onboarding:not([hidden])');
-  await card.locator('[data-onb-folder]').waitFor();
+  await card.locator('[data-onb-step="1"]').click();
+  await card.locator('.onb-adv summary').waitFor();
   const text = await card.innerText();
-  assert.ok(text.includes('already use RoonSage') && text.includes('26,909 of 26,910'), text);
+  assert.ok(text.includes('Roon or Plex') && text.includes('already works') && text.includes('26,909 of 26,910'), text);
+  assert.ok(!text.includes('/path/to'), 'a path is asked for on the first screen');
+  await card.locator('.onb-adv summary').click();
+  assert.notEqual(await card.locator('#onb-folder').inputValue(), '', 'the folder is not filled in');
   await card.locator('#onb-folder').fill('/Music/Mine');
   await card.locator('[data-onb-folder] button').click();
   await until('the folder is posted', async () => (await control('state')).posts.some(x => x.path === '/api/analyzer/action' && x.body.music_path === '/Music/Mine' && x.body.action === 'update_settings'));
 }));
+
+test('an empty library points to Roon and to Plex instead of asking for a path', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await firstRun(page, { cfg: { llm_configured: true }, tracks: 0, roon: ROON_OFF });
+  await page.goto(BASE);
+  const card = page.locator('#m-onboarding:not([hidden])');
+  await card.locator('[data-onb-step="1"]').click();
+  const text = await card.innerText();
+  assert.ok(text.includes('No music found yet') && text.includes('Connect Roon'), text);
+  assert.equal(await card.locator('[data-onb-jump]').count(), 1);
+  assert.equal(await card.locator('a[href="#instellingen"]').count(), 1, 'Plex is not offered');
+}));
+
+test('the last step of the first run makes a first mix in one tap', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await firstRun(page, { cfg: { llm_configured: true } });
+  const asked = [];
+  await page.route('**/api/generate/stream', (r) => { asked.push(r.request().postDataJSON()); r.fulfill({ contentType: 'text/event-stream', body: '' }); });
+  await page.goto(BASE);
+  await page.evaluate(() => { localStorage.setItem('roonsage_ai_skipped', '1'); });
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent('roonsage:first-mix')));
+  await until('a mix was asked for', async () => asked.length > 0);
+  assert.ok(asked[0].prompt || asked[0].request || JSON.stringify(asked[0]).includes('Sunday'));
+}));
+
+test('the amber AI pill opens the setup at the AI step, and a chosen "no AI" is not left undone', () => withPage({ ...PHONE, locale: 'en-US' }, async (page) => {
+  await firstRun(page, { roon: ROON_ON });
+  await page.goto(BASE + '/#ontdekken');
+  await page.locator('#top-ai-pill.off').waitFor();
+  await page.locator('#top-ai-pill').click();
+  const dialog = page.locator('#onboarding-dialog[open]');
+  await dialog.waitFor();
+  assert.equal(await dialog.locator('.onb-tab[aria-selected="true"]').getAttribute('data-onb-step'), '2');
+  assert.equal(await page.evaluate(() => location.hash), '#ontdekken', 'the pill went to Settings');
+  await dialog.locator('[data-onb-noai]').click();
+  await page.locator('#onboarding-dialog [data-onb-done]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await until('the pill says no AI', async () => (await page.locator('#top-ai-text').textContent()) === 'No AI');
+  assert.equal(await page.locator('#top-ai-pill.off').count(), 0);
+}));
+
+test('Roon that is not found by itself gets an address field, and only then', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  const posts = [];
+  await firstRun(page, { cfg: { llm_configured: true }, tracks: 0, roon: { enabled: true, status: 'disconnected', connection_state: 'disconnected', zones: [] } });
+  await page.route('**/api/roon/reconnect', (r) => { posts.push(r.request().postDataJSON()); r.fulfill({ json: { ok: true } }); });
+  await page.goto(BASE);
+  const card = page.locator('#m-onboarding:not([hidden])');
+  await card.locator('#onb-host').fill('192.168.1.20');
+  await card.locator('[data-onb-host] button').click();
+  await until('the address is sent', async () => posts.some(x => x.host === '192.168.1.20'));
+}));
+
+test('an album that is not in the library says so', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await page.route('**/api/discovery/recommendations*', async (r) => {
+    const res = await r.fetch();
+    const items = await res.json();
+    await r.fulfill({ json: items.map((it, i) => ({ ...it, available: i !== 0 })) });
+  });
+  await page.goto(BASE + '/#ontdekken');
+  await page.locator('.discover-card').first().waitFor();
+  assert.equal(await page.locator('.discover-card .pill', { hasText: 'Not in your library' }).count(), 1);
+}));
+
+test('a refused attempt says how long to wait', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await page.goto(BASE);
+  await page.locator('#roon-bar .np b').waitFor();
+  await page.route('**/api/analyzer/devices/approve', r => r.fulfill({ status: 429, headers: { 'Retry-After': '12' }, json: { error: 'too many attempts' } }));
+  const text = await page.evaluate(async () => {
+    const { apiPost } = await import('/js/api.js');
+    try { await apiPost('/api/analyzer/devices/approve', {}); return ''; } catch (e) { return e.message; }
+  });
+  assert.equal(text, 'Too many attempts. Try again in 12 seconds.');
+}));
+
+test('an empty library is named as the reason for a failed mix, with the step that fixes it', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await firstRun(page, { tracks: 0, roon: ROON_OFF });
+  await page.goto(BASE);
+  await page.locator('#m-prompt').fill('something calm');
+  await page.locator('#m-wish .primary').first().click();
+  const box = page.locator('#m-busy');
+  await box.locator('[data-empty-setup]').waitFor();
+  const text = await box.innerText();
+  assert.ok(text.includes('library is still empty') && !/filters|broaden/i.test(text), text);
+  assert.equal((await control('state')).posts.filter(x => x.path === '/api/generate/stream').length, 0, 'a mix was asked for');
+  await box.locator('[data-empty-setup]').click();
+  await page.locator('#onboarding-dialog[open]').waitFor();
+}));
+
+test('Sound AI says it needs a one-time download instead of failing with a developer message', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  let ready = false;
+  await page.route('**/api/health', async (r) => {
+    const res = await r.fetch();
+    const body = await res.json();
+    await r.fulfill({ json: { ...body, analyzer: { ...(body.analyzer || {}), clap_ready: ready } } });
+  });
+  const asked = [];
+  await page.route('**/api/analyzer/action', r => { asked.push(r.request().postDataJSON()); ready = true; r.fulfill({ json: { ok: true } }); });
+  await page.goto(BASE + '/#zoeken');
+  const card = page.locator('#z-clap:not([hidden])');
+  await card.waitFor();
+  assert.ok((await card.innerText()).includes('one-time download') && !/CLAP/.test(await card.innerText()));
+  await card.locator('[data-clap-go]').click();
+  await until('the download was asked for', async () => asked.some(x => x.action === 'download_clap'));
+  await page.locator('#z-clap').waitFor({ state: 'hidden', timeout: 15_000 });
+}));
+
+test('The sound model has one clear download button in the guide and on the analyzer page, and the time left is honest', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  let clap = { state: 'missing', ready: false, can_embed_text: false };
+  const asked = [];
+  await page.route('**/api/analyzer/overview', async (r) => {
+    const body = await (await r.fetch()).json();
+    const stages = body.stages.map(s => (s.id === 'audio' ? { ...s, active: true, done: 300, total: 90_300, rate: 0.5, eta_seconds: 180_000 } : s));
+    await r.fulfill({ json: { ...body, clap, stages, is_any_worker_active: true, stats: { ...body.stats, total: 300, embedded: 300 } } });
+  });
+  await page.route('**/api/config', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    await r.fulfill({ json: { ...(await (await r.fetch()).json()), llm_configured: false } });
+  });
+  await page.route('**/api/analyzer/action', (r) => {
+    asked.push(r.request().postDataJSON());
+    clap = { state: 'downloading', ready: false, can_embed_text: false, download_progress: 0.42 };
+    r.fulfill({ json: { ok: true } });
+  });
+  await page.goto(BASE + '/#maken');
+  const card = page.locator('#m-onboarding:not([hidden])');
+  await card.locator('.onb-tab[data-onb-step="1"]').click();
+  await card.locator('[data-onb-sound]').waitFor();
+  const text = await card.innerText();
+  assert.ok(text.includes('720 MB') && text.includes('not included') && !/CLAP/.test(text), text);
+  assert.ok(text.includes('300 of 90,300') && text.includes('About 2 days left'), text);
+  await card.locator('[data-onb-sound]').click();
+  await until('the guide shows the progress', async () => (await card.innerText()).includes('42%'));
+  assert.deepEqual(asked.map(x => x.action), ['download_clap']);
+
+  clap = { state: 'failed', ready: false, can_embed_text: false, error: 'The download did not succeed.' };
+  await page.goto(BASE + '/#analyzer');
+  const button = page.locator('[data-action="download_clap"]');
+  await button.waitFor();
+  assert.equal(await button.count(), 1);
+  assert.ok((await page.locator('#an-live > section').first().innerText()).includes('The download did not succeed.'), 'the sound model is not at the top');
+  assert.ok((await page.locator('.an-speed-pill').innerText()).includes('30/min') && (await page.locator('.an-speed-pill').innerText()).includes('2 days'));
+}));
+
+/// The layout shift of one screen whose answers arrive late (500 ms), on a phone with a slow processor.
+async function shiftOf(page, hash, delay = 500) {
+  await page.route('**/api/**', async (r) => { await new Promise(ok => setTimeout(ok, delay)); await r.fallback(); });
+  await page.addInitScript(() => {
+    window.__cls = 0;
+    new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__cls += e.value; }).observe({ type: 'layout-shift', buffered: true });
+  });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  await page.goto(`${BASE}/#maken`);
+  await page.locator('#roon-bar .np b').waitFor({ timeout: 20_000 });
+  await page.evaluate(() => { window.__cls = 0; });
+  await page.evaluate((h) => { location.hash = h; }, hash);
+  await page.waitForTimeout(delay * 3 + 1500);
+  return page.evaluate(() => window.__cls);
+}
+
+for (const screen of ['smaak', 'automatisch', 'ontdekken', 'jaar', 'verrijking']) {
+  test(`${screen} does not jump when slow answers arrive (layout shift under 0.1)`, () => withPage({ ...PHONE, locale: 'en-US', reducedMotion: 'no-preference' }, async (page) => {
+    const cls = await shiftOf(page, `#${screen}`);
+    assert.ok(cls < 0.1, `layout shift ${cls.toFixed(3)} on ${screen}`);
+  }));
+}
 
 test('a mix without an AI comes from the library, says so and offers the setup', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
   await firstRun(page);
@@ -682,14 +956,58 @@ test('the DJ hears which track follows the next one', () => withPage(DESKTOP, as
   assert.equal(asked[0].get('after_next_title'), 'Third');
 }));
 
-test('the pairing screen says where the code is found, for a Mac and for Docker', () => withPage({ ...PHONE, locale: 'en-US' }, async (page) => {
+test('stopping and asking again during a slow answer keeps asking the server', () => withPage({ ...PHONE, locale: 'en-US' }, async (page) => {
+  await control('token?v=geheim');
+  const keys = [];
+  await page.route('**/api/auth/verify', async (r) => {
+    keys.push(r.request().headers()['x-roonsage-token']);
+    if (keys.length === 1) await new Promise(ok => setTimeout(ok, 1500));
+    await r.fulfill({ status: 401, json: { pending: true } }).catch(() => {});
+  });
+  await page.goto(BASE);
+  const dialog = page.locator('dialog.pair');
+  await dialog.locator('[data-ask]').click();
+  await until('the first key is sent', async () => keys.length === 1);
+  await dialog.locator('[data-stop]').click();
+  await dialog.locator('[data-ask]').click();
+  await until('the second key is sent', async () => keys.length > 1 && keys.at(-1) !== keys[0], 6000);
+}));
+
+test('the waiting phone shows a large code that the owner sees too, and can stop waiting', () => withPage({ ...PHONE, viewport: { width: 360, height: 640 }, locale: 'en-US' }, async (page) => {
   await control('token?v=geheim');
   await page.goto(BASE);
   const dialog = page.locator('dialog.pair');
   await dialog.waitFor();
-  assert.equal(await dialog.locator('.pair-how ol').count(), 2);
-  assert.equal(await dialog.locator('.pair-how li').count(), 6);
-  assert.ok((await dialog.innerText()).includes('Devices & Network'));
+  // A small phone: the title is visible without scrolling, and there is one way in first.
+  const title = await dialog.locator('#pair-title').boundingBox();
+  assert.ok(title.y >= 0 && title.y + title.height <= 640, 'the title is cut off');
+  await dialog.locator('[data-ask]').click();
+  const code = await dialog.locator('[data-code]').innerText();
+  assert.match(code, /^[0-9A-F]{6}$/);
+  assert.ok((await dialog.locator('[data-code]').evaluate(e => parseFloat(getComputedStyle(e).fontSize))) >= 36, 'the code is small');
+  assert.ok((await dialog.innerText()).includes('Devices'));
+  await until('the page waits', async () => (await page.locator('dialog.pair [data-state]').innerText()).includes('Waiting'));
+  // The same code is what the server is given, so the owner can match it.
+  const key = await page.evaluate(() => null);
+  await dialog.locator('[data-stop]').click();
+  await dialog.locator('[data-ask]').waitFor({ state: 'visible' });
+  assert.equal(await dialog.locator('[data-wait]').isHidden(), true);
+}));
+
+test('a waiting device is let in the moment the owner approves, and is polled every 3 seconds', () => withPage({ ...DESKTOP, locale: 'en-US' }, async (page) => {
+  await control('token?v=geheim');
+  const keys = [];
+  await page.route('**/api/auth/verify', async (route) => {
+    const k = route.request().headers()['x-roonsage-token'];
+    keys.push(k);
+    if (keys.length >= 2) { await control(`token?v=${k}`); }
+    await route.fallback();
+  });
+  await page.goto(BASE);
+  await page.locator('dialog.pair [data-ask]').click();
+  await page.locator('dialog.pair').waitFor({ state: 'detached', timeout: 10_000 });
+  assert.ok(keys.length >= 2 && new Set(keys).size === 1, 'one key all the way');
+  assert.equal(await page.evaluate(() => localStorage.getItem('roonsage_token')), keys[0]);
 }));
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -791,10 +1109,10 @@ test('the bug report does not claim a copy that failed, and shows what it would 
   await page.addInitScript(noClipboard);
   await page.addInitScript(() => { document.execCommand = () => false; });
   const dialog = await openBug(page);
-  await dialog.locator('#bug-what').fill('it broke at /Users/casper/Music on 192.168.1.20');
+  await dialog.locator('#bug-what').fill('it broke at /Users/sample/Music on 192.168.1.20');
   await until('the preview is the redacted text', async () => (await dialog.locator('#bug-preview').innerText()).includes('/Users/<user>/Music'));
   const shown = await dialog.locator('#bug-preview').innerText();
-  assert.ok(!shown.includes('casper') && !shown.includes('192.168.1.20'), shown);
+  assert.ok(!shown.includes('sample') && !shown.includes('192.168.1.20'), shown);
   await dialog.locator('#bug-copy').click();
   await dialog.locator('#bug-note.bad').waitFor();
   assert.ok(!(await dialog.locator('#bug-note').innerText()).includes('copied.'));

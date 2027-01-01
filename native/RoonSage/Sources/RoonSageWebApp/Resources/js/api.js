@@ -171,6 +171,11 @@ function askForAccess(byListener) {
 /// The server answers errors as {"detail": "..."}; show that sentence, not the JSON.
 export async function errorText(res) {
   const text = await res.text().catch(() => '');
+  // Too many attempts: say how long to wait, in the page's language, when the server says so.
+  if (res.status === 429) {
+    const wait = Math.ceil(Number(res.headers.get('Retry-After')));
+    return Number.isFinite(wait) && wait > 0 ? t('api.rateLimitedWait', { n: wait }) : t('api.rateLimited');
+  }
   try {
     const d = JSON.parse(text);
     if (d.detail || d.error) return String(d.detail || d.error);
@@ -210,12 +215,36 @@ export async function send(path, options = {}) {
   return res;
 }
 
-const withBody = (method) => async (path, body = {}) => (await send(path, {
-  method, headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
-})).json();
+const withBody = (method) => async (path, body = {}) => {
+  inFlight.clear();
+  try {
+    return await (await send(path, { method, headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) })).json();
+  } finally { inFlight.clear(); }
+};
 
-export const apiGet = async (path) => (await send(path, { headers: { Accept: 'application/json' } })).json();
+// Screens ask for the same thing at the same moment (config and health at start-up, for example). Asking twice
+// while the first answer is on its way shares that answer; everybody gets a copy, so nobody changes another's data.
+const inFlight = new Map();
+export const apiGet = (path) => {
+  const key = `${getServerOrigin()}|${lang()}|${token()}|${path}`;
+  let shared = inFlight.get(key);
+  if (!shared) {
+    shared = send(path, { headers: { Accept: 'application/json' } }).then(res => res.json());
+    inFlight.set(key, shared);
+    // Config and health are asked for by several screens in the first second: the answer stays shared for a moment,
+    // and any change the page makes itself (a POST, PUT, PATCH or DELETE) throws it away.
+    const warm = /^\/api\/(config|health)(\?|$)/.test(path) ? 1000 : 0;
+    const drop = () => { if (inFlight.get(key) === shared) inFlight.delete(key); };
+    shared.then(() => (warm ? setTimeout(drop, warm) : drop()), drop);
+  }
+  return shared.then(data => (data !== null && typeof data === 'object' ? structuredClone(data) : data));
+};
+/// For the few callers that need the server's answer of this moment (is there a new version?).
+export const forgetSharedAnswers = () => inFlight.clear();
 export const apiPost = withBody('POST');
 export const apiPut = withBody('PUT');
 export const apiPatch = withBody('PATCH');
-export const apiDelete = async (path) => (await send(path, { method: 'DELETE' })).json();
+export const apiDelete = async (path) => {
+  inFlight.clear();
+  try { return await (await send(path, { method: 'DELETE' })).json(); } finally { inFlight.clear(); }
+};

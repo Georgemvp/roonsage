@@ -54,7 +54,7 @@ struct RoonSageiOSApp: App {
         // Lifecycle-safe background refresh: BGTaskScheduler registration happens
         // before any scene connects when declared here (not in .onAppear).
         // BGTaskSchedulerPermittedIdentifiers must also list this ID in Info.plist.
-        .backgroundTask(.appRefresh("com.roonsage.ios.refresh")) {
+        .backgroundTask(.appRefresh("com.roonsage.app.refresh")) {
             await MainActor.run { scheduleNextBackgroundRefresh() }
             _ = await client.ensureConnected(timeout: 8)
             await MainActor.run { syncSystemSurfaces() }
@@ -136,7 +136,7 @@ struct RoonSageiOSApp: App {
     // MARK: - Background refresh (BGTaskScheduler)
 
     private func scheduleNextBackgroundRefresh() {
-        let request = BGAppRefreshTaskRequest(identifier: "com.roonsage.ios.refresh")
+        let request = BGAppRefreshTaskRequest(identifier: "com.roonsage.app.refresh")
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         try? BGTaskScheduler.shared.submit(request)
     }

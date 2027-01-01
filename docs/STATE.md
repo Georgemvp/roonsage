@@ -22,6 +22,16 @@ Plex-ondersteuning (`LibraryMode`), CLAP-embeddings, Taste v2, geplande mixen
 en een gebundelde EN+NL ES6-webapp.
 
 ## Now
+**2027-01-01: derde, diepere audit op branch `feat/audit-4` (bovenop `feat/audit-3` = PR #67, zelfde worktree `~/roonsage-audit3`), versie 3.25.0 / iOS 1.10.0 / Android 1.1.0. "Doe nogmaals een diepere een audit van Roonsage … een leek moet dit kunnen gebruiken" (Casper).** Gepusht met concept-PR #68 (basis `feat/audit-3`), GitHub-controles groen op `887987d`. 3.25.0 draait op de mini, iOS 1.10.0 (build 1342) staat in TestFlight.
+- **Gewone iPhone-app beter dan de webversie** ("deze moet dus beter worden dan de webapp van ios omdat hij native is", Casper): mixen maken werkte in de gewone app nooit, want `URLSession` `bytes.lines` slaat lege regels over en daarop knipte `UnifiedServerClient` zijn berichten. Nu `SSEParser` en `RoonSageCore/MixStudio.swift` (voortgang, herstel via `/api/mix/status`); schermen in `RoonSageUI/Mixes/`.
+- Op de iPhone van Casper staat MacStatus onder `com.roonsage.ios`. RoonSage heet daarom `com.roonsage.app` (app-groep `group.com.roonsage.app`) en komt ernaast. Nooit iets met `com.roonsage.ios` installeren.
+- Server: `bodyGate` beslist vóór het lezen van een verzoek, koppelcode, `CallerStanding`, `openOrRecover`, `listenProblem`, standaardmap voor playlists.
+- Snelheid: migratie `v66_covering_indexes`, `TrackFacts`, AI-vraag start samen met het laden.
+- Webpagina: teksten in `js/lang/en.js` en `js/lang/nl.js`, `css/flow.css`, nieuwe beginnersgids. Mac-gids: vier stappen, haalt het geluidsmodel zelf op.
+- Geluidsmodel en analysetijd (Casper: "volgens mij kost dat eerder een aantal dagen … ergens duidelijk staan met een duidelijke download knop en automatische import"): los te downloaden (720 MB), knop bovenaan het Overzicht van de Mac-app, in de webgids, bij Zoeken en op de Analyzer-pagina; komt het model halverwege een ronde, dan begint die ronde opnieuw mét model (`restartWalkWithCLAP`). De resterende tijd telt nu de hele muziekmap (`LibraryWalker.remaining`). Gemeten op de mini: 1.500-2.000 nummers per uur op zijn best, beste dag 15.895, dus ongeveer een dag per 10.000.
+- Tests en de plaatjesmaker gebruiken een tijdelijke gegevensmap (`PlatformPaths.testRoot`). Vóór die reparatie heeft een test `v66` op de echte bibliotheek gezet: alleen drie extra indexen en een smallere FTS-trigger; 3.24.0 draait er gewoon mee.
+- UNVERIFIED: Linux-server, Docker-image en Android zijn hier niet te bouwen; alleen CI kan dat nagaan.
+
 **2027-01-01: tweede volledige audit op branch `feat/audit-3` in de worktree `~/roonsage-audit3` (gepusht, concept-PR). "Nee merg die vorige en doe dit nu weer" (Casper): PR #65 is samengevoegd; PR #66 (`feat/audit-2`) is van de Gemini-sessie in `~/roonsage` en zit ook in deze branch.**
 - Beveiliging: `ClientOrigin` (wie zit er achter een proxy), oplopende wachttijd bij foute toegangscodes, Linux-limieten gelijk aan de Mac, `ROONSAGE_SHARE_TOKEN` minstens 16 tekens, koppellink in het Docker-log (`FirstRunPairing`).
 - Mixen zonder AI komen uit de bibliotheek met `ai: false` en `note`; maandlimiet via `/api/ai/budget` en Instellingen.
@@ -64,13 +74,14 @@ en een gebundelde EN+NL ES6-webapp.
 **2026-12-30: "Fix alles" (Casper) — `SETUP.md` opnieuw geschreven op basis van de code, `native/ROADMAP.md` weg (staat in git), `CONTRIBUTING.md`, `SECURITY.md` en `docs/DOCKER.md` bijgewerkt via `docs/setup-guide`. Daarna 3.19.2 op de mini voor de songtekstreparatie, zonder openbare release.**
 
 ## Next
+0. Casper installeert iOS 1.10.0 via TestFlight; zijn bevindingen op een echte iPhone verwerken. Daarna PR #67 en #68 samenvoegen (alleen na zijn akkoord).
 0. De Docker-, Android- en iOS-controles van de concept-PR van `feat/audit-3` nalopen. De Docker-rooktest faalde op #66 omdat ffmpeg als uid 10001 niet in de tijdelijke map mocht schrijven; `native/scripts/smoke-docker.sh` gebruikt nu de eigen uid.
 **Navidrome-audit 2026-12-29:** kandidaten en afgewezen ideeën staan in `docs/NAVIDROME_AUDIT.md`; de eerste is een OpenSubsonic-API. Navidrome is GPL-3.0: geen code overnemen zolang RoonSage MIT is.
 
 **Audit 2026-12-29, wat nog open staat:**
 - Mixtijd: Flash schrijft ~10-16k tokens (vooral denkwerk), het antwoord zelf ~2,4k. `mistral-small-latest` denkt niet: ~30 s per keuze. Keuze van model is aan Casper.
 - `analyzer.db` opgeruimd (2026-12-29, akkoord Casper): 6.431 rijen van verdwenen bestanden weg, 78.588 over. De overige rijen zonder bestand blijven staan, want de bibliotheek gebruikt ze nog via `match_key`; previews horen er ook. Back-up: `/Volumes/8tbDrive/Extra's/Backups/mac-mini-20261229/RoonSageAnalyzer/backups/analyzer-voor-opruimen-20261229.db`.
-- B. `swift test` schrijft in het echte log; `Scanning music folder` komt in het Engels van de server; CI op PR #58 rood (oorzaak UNVERIFIED).
+- B. `Scanning music folder` komt in het Engels van de server; CI op PR #58 rood (oorzaak UNVERIFIED).
 
 0. **AudioMuse-pariteit (gevraagd door Casper, 2026-12-10)** — eigen implementaties,
    géén AudioMuse-code of DCLAP-gewichten (AGPL-3.0; RoonSage is MIT). Volgorde:
@@ -95,6 +106,8 @@ en een gebundelde EN+NL ES6-webapp.
    vereiste naar uitbreiding).
 
 ## Constraints
+- "1 wil ik en deze moet dus beter worden dan de webapp van ios omdat hij native is" — RoonSage naast MacStatus op de iPhone, met een eigen app-ID (user, 2027-01-01)
+- "Ik zit nu niet op mijn Mac, maar op de iPhone dus kan niet bij xcode" (user, 2027-01-01)
 - "Ik wil de music control wel op de now playing screen houden" (user, 2026-12-30)
 - "Geen Apple TV / tvOS (scope is strikt macOS 14+ en iOS 17+)" (user, 2026-08-23)
 - "Alle UI-teksten/labels zijn in het Nederlands, code/symbolen/commentaren/APIs in het Engels" (user, 2026-08-23)
@@ -135,8 +148,9 @@ en een gebundelde EN+NL ES6-webapp.
 - Sonic-fit CLAP zit achter `SonicFitScoring`; alleen `ClapSonicFit` in de analyzer-app registreert. Client = provider nil = pre-sonische ordening (2026-08-23).
 
 ## Facts
+- iOS naar TestFlight: `gh workflow run release-ios.yml --ref <branch> -f version=X.Y.Z -f runner=macos-26 -f upload=true` (`upload=false` is een proef met ondertekening). App-ID `com.roonsage.app`, door Casper aangemaakt; een nieuwe upload vraagt zijn akkoord.
 - test/build: `cd native/RoonSage && swift build && swift test`; release: `swift build -c release --product RoonSageAnalyzerApp`; lint: `swiftlint lint --config .swiftlint.yml`
-- `xcode-select` wijst naar de CLT: zet `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` voor `swift test` (anders "unable to resolve module dependency: 'XCTest'") en voor swiftlint (anders mist `sourcekitdInProc`). `swift test` schrijft in het echte `~/Library/Application Support/RoonSage/logs/roonsage.log`.
+- `xcode-select` wijst naar de CLT: zet `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` voor `swift test` (anders "unable to resolve module dependency: 'XCTest'") en voor swiftlint (anders mist `sourcekitdInProc`).
 - iOS: `cd native/iosapp && xcodegen generate`, dan `xcodebuild -project RoonSageiOS.xcodeproj -scheme RoonSageiOS -sdk iphonesimulator -derivedDataPath build/dd build`
 - Tag-namespaces: app `vX.Y.Z` · iOS `ios-vX.Y.Z` · analyzer `analyzer-vX.Y.Z`. Laatst getagd: v1.10.301 / ios-v1.7.266 / analyzer-v3.19.1 (ook op GitHub uitgebracht).
 - Analyzer uitrollen op de mini: `native/scripts/deploy-analyzer-local.sh <versie>` (bouwt, tekent met Developer ID, zet de oude terug als de nieuwe niet antwoordt). Een tag levert een DMG, geen uitrol.
@@ -149,6 +163,10 @@ en een gebundelde EN+NL ES6-webapp.
 - CSS: een regel hoort in het bestand van zijn scherm; gebruiken meer schermen hem, dan in `css/base.css`. Dat wordt eerst geladen, `themes.css` als laatste.
 
 ## Done
+- 3.25.0 op de mini (2027-01-01) — RESULT: `deploy-analyzer-local.sh` -> "analyzer 3.24.0 → 3.25.0, both servers answer"; webpagina via Tailscale 200. Vorige app: `.bak-3.24.0-20270101101855`.
+- iOS 1.10.0 (build 1342) naar TestFlight geüpload (2027-01-01) — RESULT: run 53114510550, "Upload succeeded". Nog niet op een echte iPhone geprobeerd.
+- Gewone iPhone-app op beeld getest (2027-01-01) — RESULT: `native/scripts/ui-verify.sh` tegen de verzonnen server: 9 tests, 0 fouten, met een mix van wens tot resultaat. Proefbouw met ondertekening op GitHub (run 53110473000) geslaagd.
+- Audit 4 op `feat/audit-4` (2027-01-01) — RESULT: `swift test` 1667 uitgevoerd, 10 overgeslagen, 0 fouten; browsertests 73/73.
 - Audit 3 op `feat/audit-3` (2027-01-01) — RESULT: `swift test` 1590 uitgevoerd, 10 overgeslagen, 0 fouten; browsertests 47/47; strikte release-build, iOS-simulatorbuild en swiftlint exit 0.
 - Audit Waves 1–3 on `feat/audit-wave1` (2027-01-01) — RESULT: `node --check` OK; `sync-release-notes.sh` 12 entries; `check-localization.sh --strict` 0 missing/1671 keys, 0 orphaned; `RoonProtocol` 12/12; `RoonSage` 1523 executed, 10 skipped, 0 failures; `RoonSageAnalyzerApp` release build (`-strict-concurrency=complete`) complete (exit 0); `RoonSageiOS` simulator `xcodebuild` `BUILD SUCCEEDED`; Playwright `webtests` 24/24 pass, 0 fail. Android Gradle build niet uitgevoerd (geen Android SDK op deze Mac).
 - Release `analyzer-v3.19.1` (2026-12-30) — RESULT: CI op PR #59 en `main` groen (ook de browsertests), controlegetallen van DMG en CLI kloppen, app getekend met Developer ID, Docker-image `3.19.1` en `latest` voor amd64 en arm64. De browsertests draaien op `ubuntu-24.04`: Playwright 1.59 kent Ubuntu 26.04 niet.
@@ -156,6 +174,13 @@ en een gebundelde EN+NL ES6-webapp.
 - Geschiedenis van 3.6.0 t/m 3.19.0 — RESULT: staat volledig in `docs/STATE-archief-2026-12-30.md`.
 
 ## Open items
+- Apple weigert vanaf april 2027 uploads die niet met de iOS 27 SDK (Xcode 27) zijn gebouwd: `release-ios.yml` moet dan op een GitHub-machine met Xcode 27 draaien (waarschuwing bij de upload van 2027-01-01).
+- Vaste Nederlandse teksten in de gewone app (niet vertaald in de Engelse versie): `SonicFingerprintView`, `TasteProfileView`, `TrackInfoSheet`, `SonicRadioView`, `SonicSearchView` (2027-01-01).
+- `AutomaticMixesSection.kind(of:)` herkent een zelfgemaakte wekelijkse ontdekkingsmix niet, want `/api/schedules` stuurt geen soort mee; aanzetten maakt geen tweede aan (`MixScheduler` hergebruikt de bestaande) (2027-01-01).
+- De simulator van `ui-verify.sh` is rechtstreeks gekoppeld met de echte Roon Core en heeft de echte bibliotheek: beelden uit `/tmp/roonsage-ui` nooit publiceren, en geen test op een Roon-zone laten afspelen (2027-01-01).
+- UNVERIFIED: het herstarten van een lopende ronde zodra het geluidsmodel binnen is (`AnalyzerModel.restartWalkWithCLAP`) is gebouwd maar niet met een echte download doorlopen; er is geen test voor het app-doel (2027-01-01).
+- Uit audit 4 niet gedaan: mDNS-aankondiging op Linux, iPhone-widget in de juiste zone bij de webversie, Android targetSdk 36, weigeren van een database die nieuwer is dan het programma (S17), adrescontrole op het moment van verbinden (S11), "Geavanceerd" op het AI-tabblad van Instellingen (2027-01-01).
+- Keuzes voor Casper: sneller AI-model (`mistral-small-latest`, kost een paar cent om te vergelijken), GitHub-instellingen (branch protection, secret scanning), winkelaccounts en Android-sleutels (2027-01-01).
 - `AlbumRecommender.swift:91` heeft nog geen terugval zonder AI, `RoonSageAnalyzer/main.swift:85` controleert de lengte van `ROONSAGE_SHARE_TOKEN` niet, en er is geen Gradle-wrapper (2027-01-01).
 - Tailscale Serve is alleen met nagebootste headers getest: controleer na uitrol of de webpagina via `:5765` nog zonder code opent (2027-01-01).
 - De openbare geschiedenis bevat in `1082d8a` nog de oude `fixtures.json` met echte tellingen (aantal nummers, keer gespeeld per dag, AI-kosten; geen namen of adressen). Alleen weg te halen door de geschiedenis te herschrijven; keuze aan Casper (2026-12-30).

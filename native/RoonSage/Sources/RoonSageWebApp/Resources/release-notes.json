@@ -2,6 +2,23 @@
   "releases_url": "https://github.com/Georgemvp/roonsage/releases",
   "entries": [
     {
+      "version": "3.25.0",
+      "title": "Start without thinking, quicker mixes and safer devices",
+      "date": "2027-01-01",
+      "highlights": [
+        "The first start guides you step by step: connect Roon, see your music, choose an AI or none, and make your first mix with one tap.",
+        "The setup of the Mac app is shorter: it suggests your music folder and shows a code for your phone.",
+        "The sound model is a separate download of about 720 MB: one clear button, and the rest happens by itself.",
+        "The time an analysis still needs is now right: about a day for every 10,000 songs, so days for a large library.",
+        "Mixes start sooner, and songs you skipped lately stay away.",
+        "Playlists get their own folder next to your music by themselves, so they appear in Roon without any setting.",
+        "A new device shows a code that you compare in your device list, so you always approve the right phone.",
+        "Safer: websites you visit cannot make RoonSage do anything, and only you can change the monthly limit for AI costs.",
+        "Screens no longer jump while they load, movements are smoother, and a light phone gets a light page.",
+        "Error messages are short and plain, and Discover marks albums that are not in your library."
+      ]
+    },
+    {
       "version": "3.24.0",
       "title": "Mixes you can follow, easier setup and safer access",
       "date": "2027-01-01",
@@ -128,17 +145,6 @@
       "date": "2026-12-27",
       "highlights": [
         "Added GET/HEAD /api/audio/* (512 KB chunked Range streaming + optional transcoding), /api/events SSE alias, GET/PUT /api/wish, /api/analyzer/progress|unreadable|pause|resume, covering SQLite indexes (idx_tf_stats_cover, idx_tf_key_progress, idx_tl_found), memory-pressure auto-pause/resume, and an AppKit NSStatusItem menubar controller."
-      ]
-    },
-    {
-      "version": "3.2.0",
-      "title": "what the AI costs",
-      "date": "2026-12-26",
-      "highlights": [
-        "Usage: every answer of the AI is counted: tokens in, repeated input, tokens out, and for what (mix, scheduled playlist, discovery, album tips). GET /api/usage gives it per day and model. Mistral shows this only on its own website; its usage API is for Enterprise plans. Prompts and answers are not kept.",
-        "Prices: the prices of Mistral were out of date. Mistral Medium costs $1.50 in and $7.50 out per million tokens; it was counted at $0.40 and $2.00, so mixes were shown almost four times too cheap. Repeated input is counted at its lower price.",
-        "More models: Mistral 5 Nano, GLM 5.3 Flash and DeepSeek V4.1 Flash are in the list, all through Mistral. Mistral Large 4 works: it spent all its room on thinking, and that was reported as a wrong model.",
-        "Mistral Medium is going away: Mistral has replaced it with Large 4 and switches it off on 30 April 2027. It is marked as old in the list of models."
       ]
     }
   ]

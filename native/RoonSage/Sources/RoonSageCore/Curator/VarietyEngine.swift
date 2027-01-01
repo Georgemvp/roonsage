@@ -46,6 +46,11 @@ public enum VarietyEngine {
     }
 
     public static func songKey(artist: String, title: String) -> String {
+        computeSongKey(artist: artist, title: title)
+    }
+
+    /// The uncached definition; `TrackFacts` remembers its answer per library track.
+    static func computeSongKey(artist: String, title: String) -> String {
         let range = NSRange(title.startIndex..<title.endIndex, in: title)
         let stripped = decorationPattern.stringByReplacingMatches(in: title, range: range, withTemplate: " ")
         let normTitle = TrackIdentity.normalise(stripped)
@@ -106,7 +111,7 @@ public enum VarietyEngine {
         var groups: [String: [UnifiedTrackMeta]] = [:]
         var order: [String] = []
         for t in pool {
-            let sk = songKey(artist: t.artist, title: t.title)
+            let sk = TrackFacts.shared.songKey(t)
             if groups[sk] == nil { order.append(sk) }
             groups[sk, default: []].append(t)
         }
@@ -163,7 +168,7 @@ public enum VarietyEngine {
         }
         var out: Set<String> = []
         for t in pool {
-            let sk = songKey(artist: t.artist, title: t.title)
+            let sk = TrackFacts.shared.songKey(t)
             if songs.contains(sk) || longTitles.contains(TrackIdentity.normalise(t.title)) {
                 out.insert(t.id)
             }
@@ -201,7 +206,7 @@ public enum VarietyEngine {
         }
         var out: [String: Double] = [:]
         for t in pool {
-            let n = TrackIdentity.creditedArtists(t.artist).compactMap { perArtist[$0] }.max() ?? 0
+            let n = TrackFacts.shared.credited(t).compactMap { perArtist[$0] }.max() ?? 0
             if n > 0 {
                 out[t.id] = -min(artistPenaltyMax, artistPenaltyPerRun * n)
             }

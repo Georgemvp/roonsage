@@ -35,7 +35,21 @@ public actor WeatherService {
 
     private var cached: (at: Date, key: String, payload: HourlyPayload)?
 
-    public init() {}
+    /// A failed answer (offline Mac, server down) is remembered for a while: without it every mix waited for the
+    /// full timeout again before it could start.
+    static let failureTTL: TimeInterval = 600
+    private var failedAt: (at: Date, key: String)?
+    private let fetcher: (@Sendable (URLRequest) async throws -> (Data, URLResponse))?
+    private let fixedLocation: (Double, Double)?
+    private(set) var networkCalls = 0
+
+    public init() { fetcher = nil; fixedLocation = nil }
+
+    /// For tests: no real network and no stored location.
+    init(location: (Double, Double), fetcher: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse)) {
+        self.fetcher = fetcher
+        self.fixedLocation = location
+    }
 
     public static var isEnabled: Bool {
         if UserDefaults.standard.object(forKey: "weather_enabled") == nil {
@@ -83,7 +97,7 @@ public actor WeatherService {
     public func forMoment(
         day: DutchSeasons.DayDate, startHour: Int, endHour: Int, label: String
     ) async -> (promptLine: String, summary: Summary?) {
-        guard Self.isEnabled, let payload = await fetchHourly() else { return ("", nil) }
+        guard (fixedLocation != nil || Self.isEnabled), let payload = await fetchHourly() else { return ("", nil) }
         guard let w = Self.summarize(payload: payload, day: day, startHour: startHour, endHour: endHour) else {
             return ("", nil)
         }
@@ -97,13 +111,14 @@ public actor WeatherService {
     }
 
     private func fetchHourly() async -> HourlyPayload? {
-        let lat = Self.latitude
-        let lon = Self.longitude
+        let lat = fixedLocation?.0 ?? Self.latitude
+        let lon = fixedLocation?.1 ?? Self.longitude
         guard !(lat == 0 && lon == 0) else { return nil }
         let key = "\(lat)|\(lon)"
         if let cached, cached.key == key, Date().timeIntervalSince(cached.at) < Self.cacheTTL {
             return cached.payload
         }
+        if let failedAt, failedAt.key == key, Date().timeIntervalSince(failedAt.at) < Self.failureTTL { return nil }
         let tzID = TimeZone.current.identifier.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "auto"
         guard let url = URL(string:
             "https://api.open-meteo.com/v1/forecast?latitude=\(lat)&longitude=\(lon)" +
@@ -112,12 +127,15 @@ public actor WeatherService {
         ) else { return nil }
 
         var req = URLRequest(url: url)
-        req.timeoutInterval = 10
-        guard let (data, response) = try? await URLSession.shared.data(for: req),
+        req.timeoutInterval = 5
+        networkCalls += 1
+        let fetched: (Data, URLResponse)? = fetcher != nil ? try? await fetcher!(req) : try? await URLSession.shared.data(for: req)
+        guard let (data, response) = fetched,
               (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let h = json["hourly"] as? [String: Any],
               let times = h["time"] as? [String] else {
+            failedAt = (Date(), key)
             return nil
         }
 
@@ -137,6 +155,7 @@ public actor WeatherService {
             codes: ints("weather_code")
         )
         cached = (Date(), key, payload)
+        failedAt = nil
         return payload
     }
 

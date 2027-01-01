@@ -1,5 +1,5 @@
 import { apiGet, apiPost, apiDelete } from './api.js';
-import { mountOnboardingCard, openOnboardingModal } from './onboarding.js';
+import { mountOnboardingCard, openOnboardingModal, aiSkipped } from './onboarding.js';
 import { t, lang } from './i18n.js';
 import { streamSSE } from './sse.js';
 import { play, playAlbum } from './roon.js';
@@ -14,6 +14,8 @@ let held = new Set(), out = new Set();
 
 export function initMixes() {
   root = $('#tab-maken');
+  // The last screen of the first-run wizard: one tap, and a first mix is being made.
+  document.addEventListener('roonsage:first-mix', () => promptAndRun(t('mix.starter1Prompt')));
   root.innerHTML = `
     <section id="m-onboarding" class="card onb-card" hidden></section>
     <div class="ai-hero" id="m-hero">
@@ -300,9 +302,24 @@ async function follow(key, link, card) {
   return null;
 }
 
+/// True only when the server answered and counted no tracks: a server that does not answer is another problem.
+async function libraryIsEmpty() {
+  const h = await apiGet('/api/health').catch(() => null);
+  return Boolean(h) && Number(h.library_tracks) === 0;
+}
+
 /// Makes a mix or a journey and shows it. `kept` is a run from before the page was closed: only its outcome is fetched.
 async function run(path, request, kept = null) {
   if (running) { toast(t('mix.alreadyRunning')); return; }
+  // An empty library is the reason, not the request: say so, and point at the step that fixes it.
+  if (!kept && await libraryIsEmpty()) {
+    const box = $('#m-busy');
+    box.innerHTML = `<p role="alert"><b>${esc(t('mix.emptyLib'))}</b></p><p class="muted">${esc(t('mix.emptyLibBody'))}</p>
+      <div class="row"><button type="button" class="btn primary sm" data-empty-setup>${esc(t('mix.emptyLibBtn'))}</button></div>`;
+    box.hidden = false;
+    $('[data-empty-setup]', box).onclick = () => { box.hidden = true; void openOnboardingModal({ step: 0 }); };
+    return;
+  }
   running = true;
   const guided = kept !== null || path === '/api/generate/stream';
   const key = kept?.key ?? (guided ? newRunKey() : null);
@@ -388,7 +405,7 @@ export function show(next, { scroll = true } = {}) {
     duration(mix.tracks),
     mix.cost ? t('mix.cost', { cost: money(mix.cost) }) : '',
   ].filter(Boolean);
-  el.className = 'mix-stage';
+  el.className = 'mix-stage unfold';
   el.innerHTML = `
     <header class="mix-head">${mosaic(mix.tracks, 'huge')}<div>
       ${mix.request && !mix.note ? `<span class="pill accent" style="justify-self:start">✦ ${esc(t('mix.aiCurated'))}</span>` : ''}
@@ -524,7 +541,7 @@ async function loadContext() {
   const pills = [];
   if (cfg) aiReady = Boolean(cfg.llm_configured);
   if (cfg?.llm_configured) pills.push(`<span class="pill ok"><span class="pill-dot"></span>${esc(cfg.llm_model || cfg.llm_provider)}</span>`);
-  else if (cfg) pills.push(`<span class="pill bad">${esc(t('set.notConfigured'))}</span>`);
+  else if (cfg) pills.push(aiSkipped() ? `<span class="pill">${esc(t('onb.noAiPill'))}</span>` : `<span class="pill bad">${esc(t('set.notConfigured'))}</span>`);
   if (day?.now) {
     const w = day.weather ? `${lang() === 'nl' ? day.weather.nl : day.weather.en}${day.weather.temp != null ? ` ${Math.round(day.weather.temp)}°` : ''}` : '';
     pills.push(`<span class="pill">${esc([momentName(day.now), w].filter(Boolean).join(' · '))}</span>`);

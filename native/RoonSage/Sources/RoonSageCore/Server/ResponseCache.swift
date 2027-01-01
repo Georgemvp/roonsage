@@ -43,6 +43,11 @@ actor ResponseCache {
     }
 }
 
+struct CountedNumbers: Sendable {
+    let count: Int
+    let numbers: DatabaseManager.LibraryNumbers
+}
+
 struct HistorySummary: Sendable {
     let songs: Set<String>
     let artists: [String: Int]
@@ -76,7 +81,7 @@ extension UnifiedAPIRouter {
 
     func history() async -> HistorySummary {
         let db = database
-        return await cache.value("history", seconds: 600) {
+        return await cache.value("history", seconds: 600, stale: 21_600) {
             let listens = await db.combinedListenHistory()
             let s = ListenerBalance.historySummary(listens: listens)
             return HistorySummary(songs: s.songs, artists: s.artists, ownMix: s.ownMix, listens: listens.count,
@@ -86,7 +91,7 @@ extension UnifiedAPIRouter {
 
     func profile() async -> ListenerBalance.ProfileSummary {
         let db = database
-        return await cache.value("profile", seconds: 1800) { await ListenerBalance.buildProfile(database: db) }
+        return await cache.value("profile", seconds: 1800, stale: 86_400) { await ListenerBalance.buildProfile(database: db) }
     }
 
     func tasteRanks() async -> [String: Double] {
@@ -94,9 +99,19 @@ extension UnifiedAPIRouter {
         return await cache.value("ranks", seconds: 900) { await model.ranks(database: db).0 }
     }
 
+    /// The cached numbers are only trusted while the track count is the same: a sync that adds tracks must show at
+    /// once (the setup page polls this and said "no music yet" for up to ten minutes after the library arrived).
     func numbers() async -> DatabaseManager.LibraryNumbers {
         let db = database
-        return await cache.value("numbers", seconds: 600, stale: 86_400) { await db.libraryNumbers() }
+        let count = (try? await db.trackCount()) ?? 0
+        let entry = await cache.value("numbers", seconds: 600, stale: 86_400) {
+            CountedNumbers(count: count, numbers: await db.libraryNumbers())
+        }
+        if entry.count == count { return entry.numbers }
+        await cache.forget("numbers")
+        return await cache.value("numbers", seconds: 600, stale: 86_400) {
+            CountedNumbers(count: count, numbers: await db.libraryNumbers())
+        }.numbers
     }
 
     func plexConnected() async -> Bool {

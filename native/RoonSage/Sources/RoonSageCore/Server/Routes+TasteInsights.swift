@@ -22,23 +22,22 @@ extension UnifiedAPIRouter {
             let outcomes = RunInsightsEngine.groupOutcomes(store: runLog)
             let targetShares = ListenerBalance.sampleShares(ownMix: hist.ownMix, outcomes: outcomes, seed: 7)
             let tasteStatus = await tasteModel.status(database: database)
-            return Self.jsonResponse([
-                "own": hist.ownMix.mapValues { ($0 * 100).rounded() / 100 },
-                "target": targetShares.mapValues { ($0 * 100).rounded() / 100 },
-                "results": Dictionary(uniqueKeysWithValues: ListenerBalance.groups.map { g in
-                    (g, ["heard": outcomes[g]?.heard ?? 0, "skipped": outcomes[g]?.skipped ?? 0])
-                }),
-                "model": tasteStatus,
-                "albums": profile.albums,
-                "profile": [
-                    "lately": profile.lately,
-                    "favourites": profile.favourites,
-                    "finds": profile.finds,
-                    "genres": profile.genres,
-                    "years": profile.years,
-                    "skipped": profile.skipped,
-                ] as [String: Any],
-            ])
+            // In typed pieces: as one literal it is too slow to type-check on the build machine.
+            let own: [String: Double] = hist.ownMix.mapValues { ($0 * 100).rounded() / 100 }
+            let target: [String: Double] = targetShares.mapValues { ($0 * 100).rounded() / 100 }
+            var results: [String: [String: Int]] = [:]
+            for g in ListenerBalance.groups {
+                results[g] = ["heard": outcomes[g]?.heard ?? 0, "skipped": outcomes[g]?.skipped ?? 0]
+            }
+            let about: [String: Any] = [
+                "lately": profile.lately, "favourites": profile.favourites, "finds": profile.finds,
+                "genres": profile.genres, "years": profile.years, "skipped": profile.skipped,
+            ]
+            let answer: [String: Any] = [
+                "own": own, "target": target, "results": results, "model": tasteStatus,
+                "albums": profile.albums, "profile": about,
+            ]
+            return Self.jsonResponse(answer)
         }
 
         // Per-track taste & group (MacStatus compatible)
@@ -149,7 +148,7 @@ extension UnifiedAPIRouter {
     /// months. Each appears once, in the first list that has it.
     func ideas(now: Date = Date()) async -> Ideas {
         let db = database
-        return await cache.value("ideas", seconds: 1800) {
+        return await cache.value("ideas", seconds: 1800, stale: 21_600) {
             let moment = Dayparts.at(now), end = now.timeIntervalSince1970
             var atMoment: [String: Int] = [:], lately: [String: Int] = [:], before: [String: Int] = [:]
             var last: [String: Double] = [:], names: [String: String] = [:]

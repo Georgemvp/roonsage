@@ -13,6 +13,8 @@ public enum MixError: LocalizedError, Equatable {
     case aiFailed(String)
     case noUsablePicks(received: Int, matched: Int)
     case emptyPool
+    /// The library has no tracks at all yet (Roon not connected, or the first sync is still running).
+    case emptyLibrary
     case noDiscoveryCorner
     case plexUnavailable(String)
     case nothingPlayableInPlex
@@ -42,6 +44,10 @@ public enum MixError: LocalizedError, Equatable {
             return dutch
                 ? "Geen nummers gevonden die aan je keuzes voldoen. Maak je keuzes wat ruimer."
                 : "No tracks matched your filters. Try broadening your request."
+        case .emptyLibrary:
+            return dutch
+                ? "Je bibliotheek is nog leeg. Verbind eerst Roon (of Plex) en wacht even tot je muziek binnen is."
+                : "Your library is still empty. Connect Roon (or Plex) first and give it a moment to bring in your music."
         case .noDiscoveryCorner:
             return dutch
                 ? "Er is nu geen onderbelichte klankhoek met genoeg nummers. Analyseer meer nummers of probeer het later."

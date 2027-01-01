@@ -17,7 +17,7 @@ struct SharedNowPlaying: Codable, Equatable {
         lhs.isPlaying == rhs.isPlaying
     }
 
-    static let appGroup = "group.com.roonsage.ios"
+    static let appGroup = "group.com.roonsage.app"
     private static let key = "shared_now_playing"
 
     /// Ouder dan een uur = niet meer tonen (de app is dan al lang

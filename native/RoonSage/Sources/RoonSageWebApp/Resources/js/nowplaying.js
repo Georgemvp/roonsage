@@ -2,7 +2,7 @@ import { apiGet, apiPost, apiPut } from './api.js';
 import { t, lang } from './i18n.js';
 import { $, $$, esc, toast, busy } from './ui.js';
 import { isLite, restSlot } from './motion.js';
-import { openArtistModal } from './artist.js';
+const openArtistModal = (name) => import('./artist.js').then(m => m.openArtistModal(name));
 import { DEVICE, setDeviceDuck } from './device.js';
 import { nowPlaying, onRoon, refreshRoon, chooseZone, zoneList, control, seek, setVolume, addUpcoming, setRoonWhisper } from './roon.js';
 
@@ -792,7 +792,15 @@ function update() {
   track = next || null;
   trackMeta = { bpm: 110, energy: 0.55, camelot: '', year: null };
   $('.st-title').textContent = track?.title || (now.connected ? t('roon.nothingPlaying') : t('roon.notConnected'));
-  $('.st-artist').textContent = [track?.artist, track?.album].filter(Boolean).join(' · ');
+  const artistLine = $('.st-artist');
+  if (!track && !now.connected) {
+    // Roon is not there: say what to do, and let one tap lead to it.
+    artistLine.replaceChildren();
+    const go = document.createElement('button');
+    go.type = 'button'; go.className = 'btn sm'; go.textContent = t('roon.setupBtn');
+    go.onclick = () => import('./onboarding.js').then(m => m.openOnboardingModal({ step: 0 }));
+    artistLine.append(go);
+  } else artistLine.textContent = [track?.artist, track?.album].filter(Boolean).join(' · ');
   $('.st-sound').textContent = '';
   drawArt();
   colour();

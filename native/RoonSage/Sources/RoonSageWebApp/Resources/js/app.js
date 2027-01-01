@@ -4,7 +4,7 @@ import { initErrorCapture } from './errors.js';
 import { initUpdates } from './update.js';
 import { openWhatsNew, maybeShowUpgradeToast } from './whatsnew.js';
 import { openBugReport } from './bugreport.js';
-import { openOnboardingModal } from './onboarding.js';
+import { openOnboardingModal, aiSkipped } from './onboarding.js';
 import { t, applyStatic } from './i18n.js';
 import { initTheme, applyTabVisibility } from './theme.js';
 import { initMotion, animatePanel, startViewTurn, isLite, moveCover, staggerIn } from './motion.js';
@@ -17,7 +17,15 @@ import { initMixes, startFrom, promptAndRun } from './mixes.js';
 const modCache = new Map();
 function ensureMod(key, loader, initFn) {
   if (!modCache.has(key)) {
-    const p = loader().then((m) => { initFn?.(m); return m; }).catch((err) => { modCache.delete(key); throw err; });
+    const p = loader().then((m) => { initFn?.(m); return m; }).catch((err) => {
+      modCache.delete(key);
+      // A tab from before an update gets a new screen that does not fit its old parts: load the page again, once.
+      if (err instanceof SyntaxError && !sessionStorage.getItem('roonsage_reloaded')) {
+        sessionStorage.setItem('roonsage_reloaded', '1');
+        location.reload();
+      }
+      throw err;
+    });
     modCache.set(key, p);
   }
   return modCache.get(key);
@@ -156,17 +164,29 @@ async function refreshChromeStatus() {
     return;
   }
   const ok = Boolean(cfg?.llm_configured);
-  const modelLabel = ok ? (cfg.llm_model || cfg.llm_provider || 'AI') : t('set.notConfigured');
+  const chosenNone = !ok && aiSkipped();
+  const modelLabel = ok ? (cfg.llm_model || cfg.llm_provider || 'AI') : chosenNone ? t('onb.noAiPill') : t('set.notConfigured');
   const tracks = health?.library_tracks || 0;
   const modeLabel = (cfg?.library_mode || 'roon') === 'plex_roon' ? t('set.modePlexRoon') : t('set.modeRoon');
 
   const pill = $('#top-ai-pill');
   const pillText = $('#top-ai-text');
   if (pill && pillText) {
-    pill.classList.toggle('off', !ok);
+    // "Use without AI" is a finished choice, not something that is left to do.
+    pill.classList.toggle('off', !ok && !chosenNone);
+    pill.dataset.open = !ok && !chosenNone ? 'wizard' : '';
     const dot = pill.querySelector('.sf-dot');
-    if (dot) dot.className = `sf-dot ${ok ? 'ok' : 'warn'}`;
-    pillText.textContent = ok ? modelLabel : t('chrome.aiSetup');
+    if (dot) dot.className = `sf-dot ${ok || chosenNone ? 'ok' : 'warn'}`;
+    pillText.textContent = ok ? modelLabel : chosenNone ? t('onb.noAiPill') : t('chrome.aiSetup');
+    // An AI that is still to set up opens the setup at that step, not the Settings page.
+    if (!pill.dataset.wired) {
+      pill.dataset.wired = '1';
+      pill.addEventListener('click', (e) => {
+        if (pill.dataset.open !== 'wizard') return;
+        e.preventDefault();
+        void openOnboardingModal({ step: 2 });
+      });
+    }
   }
 
   const sf = $('#sidebar-ai');
@@ -175,7 +195,7 @@ async function refreshChromeStatus() {
     sf.innerHTML = `
       <div class="sf-row">
         <span class="sf-label">${esc(t('chrome.aiEngine'))}</span>
-        <span class="sf-status"><span class="sf-dot ${ok ? 'ok' : 'warn'}" aria-hidden="true"></span>${esc(ok ? t('chrome.ready') : t('chrome.setup'))}</span>
+        <span class="sf-status"><span class="sf-dot ${ok || chosenNone ? 'ok' : 'warn'}" aria-hidden="true"></span>${esc(ok ? t('chrome.ready') : chosenNone ? t('onb.noAiPill') : t('chrome.setup'))}</span>
       </div>
       <div class="sf-model" title="${esc(modelLabel)}">${esc(modelLabel)}</div>
       <div class="sf-meta">

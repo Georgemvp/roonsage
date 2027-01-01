@@ -1200,6 +1200,37 @@ enum Schema {
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_track_genres_genre_track ON track_genres(genre, track_id)")
         }
 
+        // Library-wide reads must not touch the table pages of track_audio_features: a row there carries a 2 KB
+        // embedding, so a page holds about one row and a scan reads 344 MB. These indexes let the signature, the
+        // "has an embedding" counts and the track list read index pages only (measured on a 92k-row library:
+        // signature 132k -> 3.7k pages, unanalysed count 86k -> 3.3k pages, track list 87k -> 11k pages).
+        // Additive only. Queries that rely on them say INDEXED BY, because without table statistics SQLite
+        // prefers the primary key index, which has no covering columns.
+        migrator.registerMigration("v66_covering_indexes") { db in
+            // The partial index holds only rows with an embedding: existence, its length and its sync time.
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_taf_embedded
+                ON track_audio_features(match_key, LENGTH(embedding), synced_at) WHERE embedding IS NOT NULL
+                """)
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_taf_meta
+                ON track_audio_features(match_key, bpm, bpm_confidence, camelot, energy, attributes, popularity,
+                                        loudness, recording_mbid, duration, tags, moods)
+                """)
+            try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_tracks_match_key_id ON tracks(match_key, id)")
+            // A sync that changes only the year or the file path no longer rewrites the search index entry.
+            try db.execute(sql: "DROP TRIGGER IF EXISTS tracks_fts_au")
+            try db.execute(sql: """
+                CREATE TRIGGER tracks_fts_au AFTER UPDATE ON tracks
+                WHEN old.title IS NOT new.title OR old.artist IS NOT new.artist OR old.album IS NOT new.album BEGIN
+                    INSERT INTO tracks_fts(tracks_fts, rowid, title, artist, album)
+                    VALUES ('delete', old.rowid, old.title, old.artist, old.album);
+                    INSERT INTO tracks_fts(rowid, title, artist, album)
+                    VALUES (new.rowid, new.title, new.artist, new.album);
+                END
+                """)
+        }
+
         try migrator.migrate(db)
     }
 }

@@ -208,15 +208,20 @@ final class Audit4SecurityTests: XCTestCase {
         XCTAssertEqual(key(["X-Forwarded-For: 203.0.113.9"], peer: "10.0.0.2"), "203.0.113.9")
         XCTAssertEqual(key(["X-Forwarded-For: 1.1.1.1, 203.0.113.9"], peer: "10.0.0.2"), "203.0.113.9")
         XCTAssertEqual(key(["X-Forwarded-For: 203.0.113.9"], peer: "192.168.1.9"), "192.168.1.9", "not a listed proxy: a client can write anything")
-        XCTAssertEqual(key(["X-Forwarded-For: 203.0.113.9"], peer: "127.0.0.1"), "127.0.0.1")
+        XCTAssertEqual(key(["X-Forwarded-For: 203.0.113.9"], peer: "127.0.0.1"), "proxy:127.0.0.1",
+                       "a proxy on this Mac that names no client has a key of its own, apart from the Mac's own page")
+        XCTAssertEqual(key(["Host: 127.0.0.1:5767"], peer: "127.0.0.1"), "127.0.0.1")
         XCTAssertEqual(key(serve, peer: "127.0.0.1"), "100.101.102.104", "Tailscale Serve names its client")
     }
 
     func testOneBadGuesserBehindServeDoesNotLockOutTheOthers() {
         TrustedNetwork.enabled = false
-        let guesser = ["Host: mini.tail0abcde.ts.net", "Tailscale-User-Login: a@b.c", "X-Forwarded-For: 100.64.9.9", "X-RoonSage-Token: wrong"]
-        for _ in 0..<6 { _ = verdict(headers: guesser) }
-        XCTAssertEqual(verdict(headers: guesser), "429 Too Many Requests")
+        func guesser(_ n: Int) -> [String] {
+            ["Host: mini.tail0abcde.ts.net", "Tailscale-User-Login: a@b.c", "X-Forwarded-For: 100.64.9.9", "X-RoonSage-Token: wrong-\(n)"]
+        }
+        // Each new wrong key is a new guess. The same key asked again is a poll of a device that waits (audit 4, S1).
+        for n in 0..<6 { _ = verdict(headers: guesser(n)) }
+        XCTAssertEqual(verdict(headers: guesser(99)), "429 Too Many Requests")
         let other = ["Host: mini.tail0abcde.ts.net", "Tailscale-User-Login: b@b.c", "X-Forwarded-For: 100.64.8.8",
                      "X-RoonSage-Token: audit4-master-token-0123456789"]
         XCTAssertNil(verdict(headers: other))
@@ -284,13 +289,13 @@ final class Audit4SecurityTests: XCTestCase {
         let cases: [(raw: String, hidden: [String])] = [
             ("mail owner@example.com about it", ["owner@example.com", "owner@"]),
             ("cannot open /home/owner/Music/a.flac", ["owner"]),
-            ("cannot open /Users/casper/Music/a.flac", ["casper"]),
-            ("cannot open C:\\Users\\casper\\Music\\a.flac", ["casper"]),
-            ("mount /mnt/nas-casper/flac failed", ["nas-casper", "flac"]),
+            ("cannot open /Users/sample/Music/a.flac", ["sample"]),
+            ("cannot open C:\\Users\\sample\\Music\\a.flac", ["sample"]),
+            ("mount /mnt/nas-sample/flac failed", ["nas-sample", "flac"]),
             ("read /data/config/secrets.json", ["secrets.json"]),
             ("scan /music/Artist Name/Album/01.flac", ["Artist"]),
             ("connect mini.tail0abcde.ts.net:8443 refused", ["mini", "tail0abcde"]),
-            ("lookup caspers-mac-mini.local failed", ["caspers-mac-mini"]),
+            ("lookup samples-mac-mini.local failed", ["samples-mac-mini"]),
             ("peer fe80::1ff:fe23:4567:890a lost", ["fe80", "4567"]),
             ("peer 2001:db8:85a3::8a2e:370:7334 lost", ["2001", "7334"]),
             ("peer 2001:0db8:85a3:0000:0000:8a2e:0370:7334 lost", ["0db8"]),

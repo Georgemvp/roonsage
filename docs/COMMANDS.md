@@ -12,9 +12,12 @@ Where a change lives: [`ARCHITECTURE.md`](../ARCHITECTURE.md). Which checks to r
 native/scripts/check-localization.sh --strict
 native/scripts/check-release-notes.sh
 native/scripts/check-docs.sh
+native/scripts/test-guards.sh
 ```
 
-- `check-localization.sh` keeps the English and Dutch strings of the Swift apps in step.
+- `check-localization.sh` keeps the English and Dutch strings of the Swift apps and of the Android app in step.
+- `test-guards.sh` tests the guard scripts themselves with small fixture trees (CI runs it).
+- `check-pr-notes.sh <base>` fails a pull request that changes user-facing files without a line in `CHANGELOG.md`; the label `no-user-visible-change` skips it. CI runs it.
 - `check-release-notes.sh` checks that `release-notes.json` matches `CHANGELOG.md`, that user notes are short, and that the versions agree.
 - `check-docs.sh` checks the docs named above.
 - A user-visible change also needs a line under `### Unreleased` in `CHANGELOG.md` (a short "For users" note), then `native/scripts/sync-release-notes.sh`.
@@ -47,13 +50,15 @@ cd native/iosapp && xcodebuild -project RoonSageiOS.xcodeproj -scheme RoonSageiO
 
 `check-shell-policy.sh` compiles `native/iosapp/Sources/WebShellPolicy.swift` with `native/scripts/shell-policy-selftest.swift` and runs it. Never edit the generated `RoonSageiOS.xcodeproj`; change `native/iosapp/project.yml`.
 
+`native/scripts/ui-verify.sh [folder]` photographs every screen in a simulator. The app then talks to the made-up server `native/webtests/app-demo.mjs`, never to a real one: a tap on a real one could start a paid mix.
+
 ## Android app
 
 ```bash
 cd native/android && gradle testDebugUnitTest assembleDebug
 ```
 
-The unit tests are in `native/android/app/src/test/java/com/roonsage/android/`. They cover only the logic that needs no Android classes.
+The unit tests are in `native/android/app/src/test/java/com/roonsage/android/`. They cover only the logic that needs no Android classes. Without an Android SDK nothing here can be built; CI is the check.
 
 ## Everything, on a clean copy of a commit
 

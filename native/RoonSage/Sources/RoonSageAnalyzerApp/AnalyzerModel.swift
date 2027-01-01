@@ -218,6 +218,8 @@ final class AnalyzerModel {
     /// A lookup service stopped answering; the hourly upkeep starts the enrichment again.
     private var enrichmentIncomplete = false
     private var walkedWithoutCLAP = false
+    /// The sound model arrived halfway a round without it: that round stops and starts again with the model.
+    private var restartWalkWithCLAP = false
     private static let restoreKey = "restore_backup"
     private static let volumeNotifications = [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification]
 
@@ -789,6 +791,13 @@ final class AnalyzerModel {
         volumeMissing = missing
         refresh()
         refreshUnreadableFiles()
+        if restartWalkWithCLAP {
+            restartWalkWithCLAP = false
+            if !missing, !isPausedAll, !Task.isCancelled {
+                await runWalkStage(store: store, path: path)
+                return
+            }
+        }
         // A round cut short by a missing drive doesn't count as today's round.
         if missing { status = LS("analyzer.status.volumeMissing"); return }
         lastWalkEnd = Date()
@@ -1161,7 +1170,12 @@ final class AnalyzerModel {
             if let loaded {
                 Task { await SonicFit.shared.register(ClapSonicFit(clap: loaded)) }
                 self.clapLoadState = .ready(modelVersion: loaded.modelVersion, canEmbedText: loaded.canEmbedText)
-                if self.walkedWithoutCLAP, self.autoStart {
+                if self.walkedWithoutCLAP, self.isAnalyzing, let walker = self.walker {
+                    // Waiting for the end would take days and then read every song a second time.
+                    self.walkedWithoutCLAP = false
+                    self.restartWalkWithCLAP = true
+                    walker.cancel()
+                } else if self.walkedWithoutCLAP, self.autoStart {
                     self.walkedWithoutCLAP = false
                     self.requestPipeline()
                 }
@@ -1176,16 +1190,18 @@ final class AnalyzerModel {
         loadCLAPIfNeeded(forceReload: true)
     }
 
+    private var clapDownload: Task<Void, Never>?
+
     func downloadCLAPModel() {
         if case .downloading = clapLoadState { return }
         clapLoadState = .downloading(0)
         status = LS("analyzer.clap.searching")
-        Task { [weak self] in
+        clapDownload = Task { [weak self] in
             do {
                 guard let release = try await CLAPModelDownloader.fetchLatestRelease() else {
                     guard let self else { return }
-                    self.clapLoadState = .missing
-                    self.status = LS("analyzer.clap.noRelease")
+                    self.clapLoadState = .failed(LS("analyzer.clap.noRelease"))
+                    self.status = ""
                     return
                 }
                 try await CLAPModelDownloader.downloadAndInstall(release) { progress in
@@ -1199,11 +1215,28 @@ final class AnalyzerModel {
                 self.loadCLAPIfNeeded(forceReload: true)
             } catch {
                 guard let self else { return }
-                self.clapLoadState = .failed(error.localizedDescription)
-                self.status = error.localizedDescription
+                if Task.isCancelled {
+                    self.clapLoadState = .missing
+                    self.status = ""
+                    return
+                }
+                Log.error("Sound model download failed: \(error)", category: .audio)
+                if case CLAPModelDownloader.DownloadError.notEnoughSpace(let needed) = error {
+                    self.clapLoadState = .failed(String(format: LS("analyzer.clap.noSpace"), AnalyzerFormatters.bytes(needed)))
+                } else {
+                    self.clapLoadState = .failed(LS("analyzer.clap.downloadFailed"))
+                }
+                self.status = ""
             }
         }
     }
+
+    /// For the pictures in the docs only.
+    func showDemoCLAP(_ state: CLAPLoadState) {
+        if isDemoMode { clapLoadState = state }
+    }
+
+    func cancelCLAPDownload() { clapDownload?.cancel() }
 
     // MARK: - Maintenance & Dataset
 

@@ -8,9 +8,9 @@ RoonSage is now a unified native Swift/SwiftUI product. Per-release notes are pu
 on **[GitHub Releases](https://github.com/Georgemvp/roonsage/releases)** (the
 in-app updater consumes the same feed):
 
-- **Analyzer (Unified Server + Webapp + Linux Docker)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.23.0`)
-- **iOS (hybrid WKWebView shell + native SwiftUI/audio)** — `ios-vX.Y.Z` (current: `ios-v1.9.0`)
-- **Android (Kotlin/Media3/NSD shell)** — `android-vX.Y.Z` (current: `android-v1.0.0`)
+- **Analyzer (Unified Server + Webapp + Linux Docker)** — `analyzer-vX.Y.Z` (current: `analyzer-v3.25.0`)
+- **iOS (hybrid WKWebView shell + native SwiftUI/audio)** — `ios-vX.Y.Z` (current: `ios-v1.10.0`)
+- **Android (Kotlin/Media3/NSD shell)** — `android-vX.Y.Z` (current: `android-v1.1.0`)
 - **macOS desktop client** — `vX.Y.Z` (retired after `v1.10.301` and removed in v3.4.0)
 
 The per-tag notes on GitHub are authoritative; the sections below summarise them.
@@ -20,6 +20,69 @@ on GitHub. `native/scripts/check-release-notes.sh` enforces this; older sections
 these parts stay valid. RoonSage began as a Docker web app; that
 source and its changelog were removed on 2026-12-25 and are still in the git
 history.
+
+### Analyzer v3.25.0 — Start without thinking, quicker mixes and safer devices (2027-01-01)
+
+#### For users
+
+- The first start guides you step by step: connect Roon, see your music, choose an AI or none, and make your first mix with one tap.
+- The setup of the Mac app is shorter: it suggests your music folder and shows a code for your phone.
+- The sound model is a separate download of about 720 MB: one clear button, and the rest happens by itself.
+- The time an analysis still needs is now right: about a day for every 10,000 songs, so days for a large library.
+- Mixes start sooner, and songs you skipped lately stay away.
+- Playlists get their own folder next to your music by themselves, so they appear in Roon without any setting.
+- A new device shows a code that you compare in your device list, so you always approve the right phone.
+- Safer: websites you visit cannot make RoonSage do anything, and only you can change the monthly limit for AI costs.
+- Screens no longer jump while they load, movements are smoother, and a light phone gets a light page.
+- Error messages are short and plain, and Discover marks albums that are not in your library.
+
+#### For maintainers
+
+- Security: cross-site writes are refused, the body of a request is only read after its credentials are checked (`LibraryShareServer.bodyGate`, `HTTPServer.bodyGate`), pairing requests are limited per address and expire, `CallerStanding` hides owner settings from guests, paid `GET` routes fall under `RequestLimiter.aiBudget`, `LLMFeature` calls all count for the budget. The data folders on the Mac are only open to their owner.
+- Server: a listener that fails is tried again and shown (`LibraryShareServer.listenProblem`, a banner in the Mac app); `FeatureStore.openOrRecover` restores a damaged analysis database from its backup and keeps the damaged file; a library backup is skipped when the disk has no room for it.
+- Analyzer: `LibraryWalker` counts the files beside the walk, so `total` and `etaSeconds` cover the whole round (they only covered the files found so far); a sound model that arrives halfway restarts the round with it; the download checks the free disk space first.
+- Speed: migration `v66_covering_indexes` (about 40 MB for 100,000 songs, a narrower FTS trigger), `TrackFacts` keeps the text facts per track, the listen log is cached, the AI call no longer waits for the library.
+- Web: the strings moved from `js/i18n.js` to `js/lang/en.js` and `js/lang/nl.js` and only one is loaded; new `css/flow.css`; heavy screens load on demand; `apiGet` shares requests that are already under way.
+- Docker: `docker-entrypoint.sh` explains a folder that cannot be written; the page no longer offers a sound model download that Linux does not have.
+- Bugs: `GET /api/diagnostics/bundle` has the last mix runs, the AI state and recent warnings, all redacted.
+- Tests no longer touch the library, run log or settings folder of the person who runs them (`PlatformPaths.dataRoot` is temporary under XCTest).
+- New guards: `native/scripts/check-pr-notes.sh` (a user-visible change needs a note) and `native/scripts/test-guards.sh`. New: `docs/PRIVACY.md` and `docs/STORE_LISTING.md`.
+
+### iOS v1.10.0 — Mixes in the app itself and a calmer start (2027-01-01)
+
+#### For users
+
+- Make a mix in the app itself: type your wish, pick a mood or let RoonSage surprise you.
+- You see what happens while a mix is made and how long it takes, and it goes on while your phone is locked.
+- Keep the songs you like, leave out the rest, and change a mix with one sentence.
+- The first start has three short pages and finds your server by itself.
+- Album pages have a large cover and clear buttons, and covers load sooner.
+- Search remembers what you looked for, and the library has a strip with letters to jump along.
+- The player fills the whole screen, and the queue has its own buttons to change, save and shuffle it.
+- Saving a file from the web version opens the share sheet.
+- Paste the pairing link of your server in the server field to connect.
+- The web version loads again by itself when iOS stopped it in the background.
+
+#### For maintainers
+
+- The app has its own bundle ID `com.roonsage.app` and app group `group.com.roonsage.app`: another app uses `com.roonsage.ios`.
+- `SSEParser` in `UnifiedServerClient.swift` reads the mix stream byte by byte: `URLSession` `bytes.lines` drops the empty lines that end an event, so a mix never arrived in the native app.
+- `MixStudio.swift` holds a mix in progress (steps, usual time, recovery through `/api/mix/status`); the screens are in `RoonSageUI/Mixes/`. `ServerPairing.swift` parses addresses and pairing links and finds servers with Bonjour.
+- `native/scripts/ui-verify.sh` photographs the app against the made-up server `native/webtests/app-demo.mjs`.
+- `WebAppBridgeView.swift`: `saveFile` in the bridge, `webViewWebContentProcessDidTerminate` reloads, `PairHandoff` passes a pairing code once to the next load.
+
+### Android v1.1.0 — A lock screen that keeps up (2027-01-01)
+
+#### For users
+
+- The lock screen and the widget follow what Roon plays, also while your phone is locked, and clear when the music stops.
+- Pick a file to import, and save files with the normal save screen.
+- Paste the pairing link of your server in the server field to connect.
+- The screen no longer reloads when dark mode, text size or language changes.
+
+#### For maintainers
+
+- `PlaybackService` follows the server through `NowPlayingFollow.kt`; a crash of the web view rebuilds the page (`onRenderProcessGone`); `PairLink.kt` and `SaveFileRequest.kt` are pure and unit-tested.
 
 ### Analyzer v3.24.0 — Mixes you can follow, easier setup and safer access (2027-01-01)
 

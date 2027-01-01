@@ -14,6 +14,7 @@ public enum PlatformPaths {
             return url
         }
         #if os(macOS) || os(iOS)
+        if let testRoot { return testRoot }
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Library/Application Support", isDirectory: true)
         #else
@@ -21,6 +22,27 @@ public enum PlatformPaths {
             return URL(fileURLWithPath: xdg, isDirectory: true)
         }
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share", isDirectory: true)
+        #endif
+    }
+
+    #if os(macOS) || os(iOS)
+    /// Under XCTest every store lives in a temporary folder: a test must never open, let alone migrate, the library
+    /// of the person who runs it (that happened on 2027-01-01). The same goes for the app that makes the pictures.
+    private static let testRoot: URL? = {
+        guard NSClassFromString("XCTestCase") != nil || CommandLine.arguments.contains("--screenshot-demo") else { return nil }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("RoonSage-testdata/\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }()
+    #endif
+
+    /// Creates a data folder that only its owner can open: it holds listening history, device names and logs.
+    /// Not on Linux, where the folder is a mount that the owner of the machine manages.
+    public static func makePrivate(_ dir: URL) {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        #if os(macOS)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
         #endif
     }
 

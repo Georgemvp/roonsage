@@ -57,6 +57,10 @@ public actor TasteModelV2 {
     }
 
     private var cached: CachedState?
+    /// What the hearts looked like at the last check, and when they last made the model retrain.
+    private var heartsSeen: String?
+    /// A new heart or dislike retrains the model after this long (a model is not retrained on every tap).
+    static let heartRetrainDelay: TimeInterval = 15 * 60
 
     public init() {}
 
@@ -133,7 +137,25 @@ public actor TasteModelV2 {
     /// towards 1. `canonical` maps the id of a listen to the row that can be played (another row can hold the same recording).
     static func daypartLift(
         listens: [CombinedListen], hour: Int, now: Double, canonical: (String) -> String = { $0 },
-        calendar: Calendar = .current
+        calendar: Calendar = .current, weekend: Bool? = nil
+    ) -> [String: Double] {
+        let plain = lift(listens: listens, hour: hour, now: now, canonical: canonical, calendar: calendar, weekend: nil)
+        guard let weekend else { return plain }
+        // Friday evening is not Tuesday evening: where the listener has enough plays on this kind of day, the lift
+        // of that kind of day counts as much as the lift over the whole week. Otherwise the plain lift stands.
+        let split = lift(listens: listens, hour: hour, now: now, canonical: canonical, calendar: calendar, weekend: weekend)
+        guard !split.isEmpty else { return plain }
+        var out: [String: Double] = [:]
+        for id in Set(plain.keys).union(split.keys) {
+            let v = 0.5 * (plain[id] ?? 0) + 0.5 * (split[id] ?? 0)
+            if v > 0 { out[id] = v }
+        }
+        return out
+    }
+
+    private static func lift(
+        listens: [CombinedListen], hour: Int, now: Double, canonical: (String) -> String,
+        calendar: Calendar, weekend: Bool?
     ) -> [String: Double] {
         let bucket = daypartBucket(for: hour)
         let since = now - 365 * 86_400
@@ -143,10 +165,12 @@ public actor TasteModelV2 {
         var allTotal = 0
         for l in listens where l.timestamp >= since && l.timestamp <= now {
             guard let raw = l.trackID, !raw.isEmpty else { continue }
+            let date = Date(timeIntervalSince1970: l.timestamp)
+            if let weekend, calendar.isDateInWeekend(date) != weekend { continue }
             let id = canonical(raw)
             allTotal += 1
             overall[id, default: 0] += 1
-            let h = calendar.component(.hour, from: Date(timeIntervalSince1970: l.timestamp))
+            let h = calendar.component(.hour, from: date)
             guard daypartBucket(for: h) == bucket else { continue }
             bucketTotal += 1
             inBucket[id, default: 0] += 1
@@ -206,10 +230,16 @@ public actor TasteModelV2 {
         // Check a 0-MB SQL signature before loading the ~330 MB embedding matrix.
         guard let embSig = await database.embeddingsSignature() else { return nil }
         let sig = embSig.fullSignature
+        // A heart or dislike says more than a listen: it does not wait for the six-hour interval. The first look only
+        // notes what is there (a restart must not retrain), a later change retrains once the model is a little old.
+        let hearts = await database.feedbackStamp()
+        let heartsChanged = heartsSeen != nil && heartsSeen != hearts
 
         if !forceRetrain {
             if let c = cached, c.vectorSig == sig,
+               !(heartsChanged && now - c.info.trainedAt > Self.heartRetrainDelay),
                now - c.info.trainedAt < Self.retrainInterval || c.listensCount == listensCount {
+                if heartsSeen == nil { heartsSeen = hearts }
                 return c
             }
             if cached == nil,
@@ -219,6 +249,7 @@ public actor TasteModelV2 {
                                         keys: disk.keys, scores: disk.scores, ranks: nil)
                 cached = state
                 if now - info.trainedAt < Self.retrainInterval || disk.listensCount == listensCount {
+                    if heartsSeen == nil { heartsSeen = hearts }
                     return state
                 }
             }
@@ -229,6 +260,7 @@ public actor TasteModelV2 {
         let matrixSig = matrix.signature.isEmpty ? sig : matrix.signature
         let trained = await train(database: database, matrix: matrix, sig: matrixSig, listensCount: listensCount, now: now)
         cached = trained
+        heartsSeen = hearts
         if let trained, let infoData = try? JSONEncoder().encode(trained.info),
            let infoJSON = String(data: infoData, encoding: .utf8) {
             try? await database.saveTasteModelV2(
@@ -282,7 +314,7 @@ public actor TasteModelV2 {
                     pCounts[r, default: 0] += 1
                 }
             }
-            // Fold explicit library likes/dislikes into taste training so hearts count immediately.
+            // Fold explicit library likes/dislikes into taste training so hearts count at the next retrain (within minutes, see heartRetrainDelay).
             if until >= now {
                 for r in likedRows {
                     pCounts[r, default: 0] = max(pCounts[r, default: 0], 2.0)

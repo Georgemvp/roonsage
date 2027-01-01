@@ -26,6 +26,7 @@ public enum CLAPModelDownloader {
         case checksumUnavailable
         case unpackFailed(String)
         case installFailed(String)
+        case notEnoughSpace(neededBytes: Int64)
 
         public var errorDescription: String? {
             switch self {
@@ -36,6 +37,7 @@ public enum CLAPModelDownloader {
             case .checksumUnavailable: return "The published checksum could not be read. Try again later."
             case let .unpackFailed(msg): return "Failed to unpack model archive: \(msg)"
             case let .installFailed(msg): return "Failed to install CLAP model: \(msg)"
+            case let .notEnoughSpace(needed): return "The model needs \(needed / 1_000_000) MB of free disk space."
             }
         }
     }
@@ -106,6 +108,9 @@ public enum CLAPModelDownloader {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
+    /// The archive and the unpacked model exist side by side for a moment, and the disk should not end up full.
+    static func spaceNeeded(for asset: ReleaseAsset) -> Int64 { asset.sizeBytes * 2 + 500_000_000 }
+
     /// nil when no model has been published. Throws when GitHub does not answer.
     public static func fetchLatestRelease() async throws -> ReleaseAsset? {
         try await ReleaseLookup.newest(tagPrefix: tagPrefix, parse: newestAsset(fromReleasesJSON:))
@@ -124,6 +129,11 @@ public enum CLAPModelDownloader {
               (shaResp as? HTTPURLResponse)?.statusCode == 200,
               let expected = parseSHA256(String(bytes: shaData, encoding: .utf8) ?? "", forFile: asset.archiveName) else {
             throw DownloadError.checksumUnavailable
+        }
+
+        let free = (try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory()))?[.systemFreeSize] as? NSNumber
+        if let free, free.int64Value < spaceNeeded(for: asset) {
+            throw DownloadError.notEnoughSpace(neededBytes: spaceNeeded(for: asset))
         }
 
         let delegate = ProgressDelegate(onProgress: onProgress)

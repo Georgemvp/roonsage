@@ -81,6 +81,7 @@ COPY --from=builder /usr/local/lib/libonnxruntime.so* /usr/local/lib/
 COPY --from=builder /opt/roonsage-sqlite/lib/libsqlite3.so* /opt/roonsage-sqlite/lib/
 RUN ldconfig
 COPY --from=builder /out/ /usr/local/bin/
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 ENV HOME=/data \
     XDG_DATA_HOME=/data \
@@ -105,4 +106,4 @@ EXPOSE 5767 5766
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD curl -fsS "http://127.0.0.1:${ROONSAGE_PORT}/api/livez" || exit 1
 
-ENTRYPOINT ["/usr/local/bin/roonsage-server"]
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh", "/usr/local/bin/roonsage-server"]

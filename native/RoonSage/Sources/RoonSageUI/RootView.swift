@@ -795,40 +795,14 @@ struct RootView: View {
     /// swipe for free, and `presentationDragIndicator(.visible)` says so without
     /// spending a corner on a close button.
     private var playerSheet: some View {
-        NavigationStack {
-            // Two pages: the player, and the queue one swipe to the left. The
-            // queue has no tab on the phone — it lives TO what's playing, so it
-            // travels with the player instead of being a destination. The
-            // selection binding is what lets the player's queue button page here
-            // rather than stack another sheet on this one.
-            TabView(selection: $playerPage) {
-                NowPlayingView().tag(0)
-                QueueView()
-                    .navigationBarTitleDisplayMode(.inline)
-                    .tag(1)
-            }
-            // No page dots. The index view renders as a capsule pinned to the
-            // bottom centre — right on top of the feedback row — so it swallowed
-            // taps meant for the thumbs and the «…» menu and paged to the queue
-            // instead. A control that blocks the controls beneath it is worse
-            // than an undiscoverable gesture.
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            // Immersive: no toolbar here. The zone picker + mini-transport are
-            // useful on list screens but compete with the player's own output
-            // strip and large transport.
-            .toolbar(.hidden, for: .navigationBar)
-            .ignoresSafeArea(.keyboard)
-        }
-        // The empty-state buttons ("Ontdek muziek", "Maak een playlist") point at
-        // tabs BEHIND this sheet, so they have to close it first — otherwise you
-        // tap them and nothing appears to happen.
-        .environment(\.navigateTo, NavigateAction { item in
-            showPlayer = false
-            go(to: item)
-        })
-        .environment(\.showQueue, { withAnimation(Motion.standard) { playerPage = 1 } })
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
+        PlayerPager(page: $playerPage)
+            // The empty-state buttons ("Ontdek muziek", "Maak een playlist") point at
+            // tabs BEHIND this sheet, so they have to close it first — otherwise you
+            // tap them and nothing appears to happen.
+            .environment(\.navigateTo, NavigateAction { item in
+                showPlayer = false
+                go(to: item)
+            })
     }
 
     /// Which of the four tabs a destination belongs to — **nil when it has none**.

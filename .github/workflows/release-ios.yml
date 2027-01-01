@@ -22,7 +22,7 @@ on:
           - macos-26
           - macos-15
       upload:
-        description: 'Naar TestFlight uploaden (uit = alleen archief bouwen, als proef)'
+        description: 'Naar TestFlight uploaden (uit = alleen bouwen en tekenen, als proef)'
         type: boolean
         default: true
 
@@ -160,15 +160,16 @@ jobs:
             MARKETING_VERSION="$VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD"
 
-      - name: Export & Upload to TestFlight
-        if: github.event_name != 'workflow_dispatch' || inputs.upload
+      # A trial run signs too, so a missing bundle ID, app group or certificate shows up before a release does.
+      - name: Sign, and upload to TestFlight unless this is a trial
         env:
+          DESTINATION: ${{ (github.event_name != 'workflow_dispatch' || inputs.upload) && 'upload' || 'export' }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_KEY_ISSUER_ID: ${{ secrets.ASC_KEY_ISSUER_ID }}
         run: |
           TEAM_ID="${APPLE_TEAM_ID:-5W3QDZ94FH}"
-          # destination=upload tells xcodebuild to push directly to App Store
+          # DESTINATION=upload tells xcodebuild to push directly to App Store
           # Connect after export — no separate iTMSTransporter step needed.
           cat > /tmp/ExportOptions.plist << EOF
           <?xml version="1.0" encoding="UTF-8"?>
@@ -178,7 +179,7 @@ jobs:
             <key>method</key>
             <string>app-store-connect</string>
             <key>destination</key>
-            <string>upload</string>
+            <string>${DESTINATION}</string>
             <key>teamID</key>
             <string>${TEAM_ID}</string>
             <key>uploadSymbols</key>
@@ -234,3 +235,14 @@ jobs:
           gh release create "ios-v${VERSION}" --title "RoonSage for iOS v${VERSION}" --notes-file /tmp/notes.md
           echo "What to Test text for App Store Connect:"
           native/scripts/sync-release-notes.sh --users "$VERSION" ios
+
+      - name: Show what the signed app may do
+        if: github.event_name == 'workflow_dispatch' && !inputs.upload
+        run: |
+          cd native/iosapp/build/export
+          unzip -q ./*.ipa -d unpacked
+          for b in unpacked/Payload/*.app unpacked/Payload/*.app/PlugIns/*.appex; do
+            echo "== $b"
+            codesign -d --entitlements - --xml "$b" 2>/dev/null | plutil -convert xml1 -o - - | grep -A3 "application-groups" \
+              || { echo "::error::$(basename "$b") has no app group: the widgets cannot read what is playing."; exit 1; }
+          done

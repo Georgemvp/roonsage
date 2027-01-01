@@ -23,6 +23,16 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: The guard scripts themselves work
+        run: native/scripts/test-guards.sh
+      - name: A change that people can see needs a line in CHANGELOG.md
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: origin/${{ github.base_ref }}
+          NO_USER_CHANGE: ${{ contains(github.event.pull_request.labels.*.name, 'no-user-visible-change') && '1' || '' }}
+        run: native/scripts/check-pr-notes.sh "$BASE"
       - name: Release notes
         run: native/scripts/check-release-notes.sh
       - name: Docs name only files, scripts and tests that exist

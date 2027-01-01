@@ -117,6 +117,23 @@ extension DatabaseManager {
         return Array(sorted.dropFirst(keep)).sorted()
     }
 
+    public enum BackupError: LocalizedError {
+        case notEnoughSpace(neededMB: Int, freeMB: Int)
+        public var errorDescription: String? {
+            switch self {
+            case .notEnoughSpace(let needed, let free):
+                return "Backup skipped: it needs \(needed) MB of free space and there is \(free) MB. Older backups are kept."
+            }
+        }
+    }
+
+    /// The copy itself plus half a gigabyte for everything else that writes to this disk.
+    static func backupSpace(databaseBytes: Int64) -> Int64 { databaseBytes + (512 << 20) }
+
+    static func hasRoomForBackup(databaseBytes: Int64, freeBytes: Int64) -> Bool {
+        freeBytes >= backupSpace(databaseBytes: databaseBytes)
+    }
+
     /// Run one backup and enforce retention. Returns the file written.
     ///
     /// Two, not one: the new backup is written before the old ones are pruned,
@@ -138,6 +155,11 @@ extension DatabaseManager {
         // Fixed name: what an interrupted run left behind is replaced, not piled up.
         let partial = dir.appendingPathComponent("library.partial")
         try? FileManager.default.removeItem(at: partial)
+        // A backup must not be what fills the disk: a full disk stops the library itself.
+        let size = ((try? FileManager.default.attributesOfItem(atPath: databaseURL.path))?[.size] as? NSNumber)?.int64Value ?? 0
+        if let free = HealthChecks.freeBytes(at: dir), !Self.hasRoomForBackup(databaseBytes: size, freeBytes: free) {
+            throw BackupError.notEnoughSpace(neededMB: Int(Self.backupSpace(databaseBytes: size) >> 20), freeMB: Int(free >> 20))
+        }
         do {
             try await backup(to: partial)
             try Self.verifyBackup(at: partial)

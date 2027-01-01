@@ -280,6 +280,15 @@ extension DatabaseManager {
                       match_key=excluded.match_key, image_key=excluded.image_key,
                       album_fp=excluded.album_fp, source=excluded.source,
                       file_path=COALESCE(excluded.file_path, file_path)
+                    -- Only rows that really changed: a sync of an unchanged library wrote all 76k rows and fired
+                    -- the search-index trigger for each (3.9 s instead of 0.02 s).
+                    WHERE tracks.title IS NOT excluded.title OR tracks.artist IS NOT excluded.artist
+                       OR tracks.album IS NOT excluded.album OR tracks.album_key IS NOT excluded.album_key
+                       OR tracks.year IS NOT COALESCE(excluded.year, tracks.year)
+                       OR tracks.is_live IS NOT excluded.is_live OR tracks.match_key IS NOT excluded.match_key
+                       OR tracks.image_key IS NOT excluded.image_key OR tracks.album_fp IS NOT excluded.album_fp
+                       OR tracks.source IS NOT excluded.source
+                       OR tracks.file_path IS NOT COALESCE(excluded.file_path, tracks.file_path)
                 """, arguments: StatementArguments(args))
                 start += slice.count
             }

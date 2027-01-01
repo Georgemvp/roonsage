@@ -148,7 +148,7 @@ final class Audit4MixTests: XCTestCase {
         do {
             _ = try await generate(request(), ask: nil, config: noKey)
             XCTFail("there is nothing to make a mix of")
-        } catch let error as MixError { XCTAssertEqual(error, .emptyPool) }
+        } catch let error as MixError { XCTAssertEqual(error, .emptyLibrary) }
     }
 
     func testLibraryMixKeepsPinnedTracks() async throws {
@@ -205,13 +205,27 @@ final class Audit4MixTests: XCTestCase {
         try await seed()
         PlexStub.reset(.init(playlists: ["7": ("Dagdeelmix", ["1"])]))
         try await schedule()
-        // Nothing in the library fits: a schedule that can never work stops after three tries, as before.
+        // Nothing in the library fits (every track is live, and live tracks are left out): a schedule that can never
+        // work stops after three tries, as before. A library with no tracks at all is different: see the next test.
+        try await db.pool.write { db in try db.execute(sql: "UPDATE tracks SET is_live = 1") }
+        for _ in 1...MixScheduler.maxFailures {
+            do { _ = try await runSchedule(ask: ai(), config: mistral); XCTFail("nothing fits") } catch {}
+        }
+        let after = await db.getScheduledMix(id: "s1")
+        XCTAssertEqual(after?.enabled, false)
+    }
+
+    func testAnEmptyLibraryDoesNotSwitchAScheduleOff() async throws {
+        try await seed()
+        PlexStub.reset(.init(playlists: ["7": ("Dagdeelmix", ["1"])]))
+        try await schedule()
+        // The first sync may still be running: that is not the schedule's fault.
         try await db.pool.write { db in try db.execute(sql: "DELETE FROM tracks") }
         for _ in 1...MixScheduler.maxFailures {
             do { _ = try await runSchedule(ask: ai(), config: mistral); XCTFail("the library is empty") } catch {}
         }
         let after = await db.getScheduledMix(id: "s1")
-        XCTAssertEqual(after?.enabled, false)
+        XCTAssertEqual(after?.enabled, true)
     }
 
     // MARK: - Album and artist search

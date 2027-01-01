@@ -82,8 +82,9 @@ const validID = (id) => id === 'auto' || THEMES.some(th => th.id === id);
 export function storedTheme() {
   try {
     const v = localStorage.getItem(THEME_KEY);
-    return validID(v) ? v : 'donker';
-  } catch (_) { return 'donker'; }
+    // No choice yet means "follow the device": a phone in light mode must not open a dark page.
+    return validID(v) ? v : 'auto';
+  } catch (_) { return 'auto'; }
 }
 
 export function currentTheme() {
@@ -98,8 +99,8 @@ export function applyTheme(id, { persist = true, notify = true } = {}) {
   const chosen = validID(id) ? id : 'donker';
   if (persist) {
     try {
-      if (chosen === 'auto') localStorage.removeItem(THEME_KEY);
-      else localStorage.setItem(THEME_KEY, chosen);
+      // 'auto' is stored too, so the choice survives a reload.
+      localStorage.setItem(THEME_KEY, chosen);
     } catch (_) { /* ignore storage errors */ }
   }
   const prefersDark = matchMedia('(prefers-color-scheme: dark)').matches;

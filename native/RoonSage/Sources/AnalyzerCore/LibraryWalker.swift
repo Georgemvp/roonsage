@@ -6,15 +6,20 @@ import Darwin   // malloc_zone_pressure_relief
 import Glibc
 #endif
 import Foundation
+#if canImport(os)
+import os
+#endif
 
 public struct AnalyzeProgress: Sendable {
     /// Files looked at, including the ones that needed nothing. The only number that moves in a round over a
     /// library that is already analysed.
     public var scanned: Int
     public var done: Int
+    /// An estimate of all the songs this round has to do, once the files have been counted; until then the ones found.
     public var total: Int
     public var failed: Int
     public var rate: Double        // files/sec
+    /// 0 = not known yet.
     public var etaSeconds: Double
 }
 
@@ -91,6 +96,38 @@ public final class LibraryWalker {
         return !fileExists(old)
     }
 
+    /// How many songs this round still has to do. `known` are the files that needed nothing when it started. Neither
+    /// bound is exact (rows of files that are gone, two files of one song), so the smaller one counts.
+    static func remaining(files: Int, scanned: Int, known: Int, processed: Int, discovered: Int) -> Int {
+        let busy = max(0, discovered - processed)
+        return max(busy, min(files - scanned + busy, files - known - processed))
+    }
+
+    /// The first few songs say little about the speed: then there is no estimate yet (0).
+    static func etaSeconds(left: Int?, processed: Int, rate: Double) -> Double {
+        guard let left, processed >= 10, rate > 0 else { return 0 }
+        return Double(left) / rate
+    }
+
+    /// Nil when `stopped` said so halfway.
+    static func countAudioFiles(in musicDir: String, stopped: () -> Bool) -> Int? {
+        guard let en = FileManager.default.enumerator(at: URL(fileURLWithPath: musicDir),
+                                                      includingPropertiesForKeys: [.isDirectoryKey],
+                                                      options: [.skipsHiddenFiles]) else { return nil }
+        var found = 0, more = true
+        while more {
+            if stopped() { return nil }
+            more = autoreleasepool {
+                for _ in 0..<500 {
+                    guard let url = en.nextObject() as? URL else { return false }
+                    if isAudioFile(url) { found += 1 }
+                }
+                return true
+            }
+        }
+        return found
+    }
+
     private enum WalkResult: Sendable {
         case full(TrackFeatureRow)
         case embeddingOnly(matchKey: String, embedding: [Float], model: String, moods: String?, attributes: String?)
@@ -112,7 +149,7 @@ public final class LibraryWalker {
     public func run(musicDir: String, onProgress: @escaping @Sendable (AnalyzeProgress) -> Void) async -> (analyzed: Int, failed: Int) {
         cancelled.set(false)
         let iso = ISO8601DateFormatter()
-        let t0 = Date()
+        var firstWork: Date?
         var lastReport = Date.distantPast
         var scanned = 0, done = 0, failed = 0, discovered = 0, relinked = 0
 
@@ -122,6 +159,12 @@ public final class LibraryWalker {
         ) else { return (0, 0) }
 
         let currentModel = clap?.modelVersion
+        // The walk finds its files as it goes, so the number that is left comes from a count that runs beside it. It
+        // starts with the first song that needs work: a round that finds nothing new never reads the folder twice.
+        let known = store.settledFileCount(currentModel: currentModel)
+        let files = OSAllocatedUnfairLock<Int?>(initialState: nil)
+        let ended = AtomicFlag(false), stop = cancelled
+        defer { ended.set(true) }
         // Local copies (avoid self-capture in the @Sendable task closures).
         let excerpt = excerptSeconds, sr = sampleRate
         let bpmLo = minBpm, bpmHi = maxBpm, bpmPrior = priorBpm
@@ -141,10 +184,13 @@ public final class LibraryWalker {
                 guard force || now.timeIntervalSince(lastReport) >= 0.25 else { return }
                 lastReport = now
                 let processed = done + failed
-                let rate = Double(processed) / max(0.001, now.timeIntervalSince(t0))
+                let rate = firstWork.map { Double(processed) / max(0.001, now.timeIntervalSince($0)) } ?? 0
+                let left = files.withLock { $0 }.map {
+                    Self.remaining(files: $0, scanned: scanned, known: known, processed: processed, discovered: discovered)
+                }
                 onProgress(AnalyzeProgress(
-                    scanned: scanned, done: done, total: max(discovered, processed), failed: failed, rate: rate,
-                    etaSeconds: rate > 0 ? Double(max(0, discovered - processed)) / rate : 0
+                    scanned: scanned, done: done, total: left.map { processed + $0 } ?? max(discovered, processed), failed: failed, rate: rate,
+                    etaSeconds: Self.etaSeconds(left: left, processed: processed, rate: rate)
                 ))
             }
             func drainOne() async {
@@ -232,6 +278,13 @@ public final class LibraryWalker {
                 case .analyze(let url, let mtime, let mode, let meta, let key):
                     scanned += 1
                     discovered += 1
+                    if firstWork == nil {
+                        firstWork = Date()
+                        Task.detached(priority: .utility) {
+                            let n = Self.countAudioFiles(in: musicDir) { ended.get() || stop.get() }
+                            files.withLock { $0 = n }
+                        }
+                    }
                     let clap = self.clap
                     group.addTask {
                         await FilePrefetch.load(url.path)

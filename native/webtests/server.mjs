@@ -32,6 +32,12 @@ async function control(req, res, url) {
     Object.assign(now, { title: url.searchParams.get('title'), rating_key: 'plex::next', position: 0 });
     state.streams.forEach(s => s.write(`event: roon_now\ndata: ${JSON.stringify(state.zones)}\n\n`));
   }
+  else if (what === 'clear') {
+    // Nothing plays in the zone any more.
+    const now = state.zones.zones[0];
+    for (const k of ['title', 'artist', 'album', 'rating_key']) delete now[k];
+    state.streams.forEach(s => s.write(`event: roon_now\ndata: ${JSON.stringify(state.zones)}\n\n`));
+  }
   json(res, { posts: state.posts, missing: state.missing, gets: state.gets, streams: state.streams.size });
 }
 
@@ -48,8 +54,10 @@ http.createServer(async (req, res) => {
     }
     if (state.token && req.headers['x-roonsage-token'] !== state.token && !p.startsWith('/api/auth/')) { res.writeHead(401); return res.end('unauthorized'); }
     if (p === '/api/auth/verify') {
-      const ok = !state.token || req.headers['x-roonsage-token'] === state.token;
-      return json(res, { ok }, ok ? 200 : 401);
+      const key = String(req.headers['x-roonsage-token'] || '');
+      const ok = !state.token || key === state.token;
+      // An unapproved key is answered the way the real server does: pending, with the code the owner sees.
+      return ok ? json(res, { ok }) : json(res, { error: 'unauthorized; awaiting approval', pending: key.length > 0, code: key.slice(-6).toUpperCase() }, 401);
     }
     if (p === '/api/auth/session' && req.method === 'POST') {
       const ok = !state.token || req.headers['x-roonsage-token'] === state.token;

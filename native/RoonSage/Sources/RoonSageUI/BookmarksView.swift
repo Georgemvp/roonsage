@@ -19,8 +19,8 @@ struct BookmarkButton: View {
                 .foregroundStyle(isOn ? Color.roonGold : .secondary)
         }
         .buttonStyle(.bordered)
-        .accessibilityLabel(isOn ? "Verwijder uit bewaard" : "Bewaar voor later")
-        .help(isOn ? "Verwijder uit bewaard" : "Bewaar voor later")
+        .accessibilityLabel(isOn ? LS("bookmarks.remove") : LS("bookmarks.add"))
+        .help(isOn ? LS("bookmarks.remove") : LS("bookmarks.add"))
     }
 }
 

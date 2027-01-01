@@ -542,26 +542,36 @@ extension DatabaseManager {
 
     // MARK: - Library Health Inbox
 
+    /// Only the tracks a mix can use count: rows of another source that the library mode ignores would show
+    /// problems nobody can fix (a healthy Plex library of 76k tracks showed 16k "unanalysed" Roon and local rows).
     public func libraryHealthInbox() async -> [String: Any] {
-        (try? await pool.read { db in
-            let totalTracks = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tracks") ?? 0
-            let missingYear = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tracks WHERE year IS NULL OR year < 1900") ?? 0
-            let missingYearSamples = try Row.fetchAll(db, sql: "SELECT id, title, artist, album FROM tracks WHERE year IS NULL OR year < 1900 LIMIT 10").map { r in
+        let roonOnly = LibraryMode.explicit == .roonOnly
+        return (try? await pool.read { db in
+            let cond = try Self.playableCondition(db, roonOnly: roonOnly, alias: "tracks")
+            let scope = cond.map { " AND " + $0 } ?? ""
+            let only = cond.map { " WHERE " + $0 } ?? ""
+            let totalTracks = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tracks\(only)") ?? 0
+            let missingYear = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tracks WHERE (year IS NULL OR year < 1900)\(scope)") ?? 0
+            let missingYearSamples = try Row.fetchAll(db, sql: "SELECT id, title, artist, album FROM tracks WHERE (year IS NULL OR year < 1900)\(scope) LIMIT 10").map { r in
                 ["title": r["title"] as String? ?? "", "artist": r["artist"] as String? ?? "", "album": r["album"] as String? ?? ""] as [String: Any]
             }
             let unanalysed = try Int.fetchOne(db, sql: """
-                SELECT COUNT(*) FROM tracks t LEFT JOIN track_audio_features f ON t.match_key = f.match_key
-                WHERE f.embedding IS NULL
+                SELECT COUNT(*) FROM tracks
+                WHERE NOT EXISTS (SELECT 1 FROM track_audio_features f INDEXED BY idx_taf_embedded
+                                  WHERE f.match_key = tracks.match_key AND f.embedding IS NOT NULL)\(scope)
                 """) ?? 0
             let unlinkedPlex = try Int.fetchOne(db, sql: """
                 SELECT COUNT(*) FROM tracks WHERE id LIKE 'plex::%' AND (match_key IS NULL OR match_key = '')
                 """) ?? 0
+            // A song on two albums (a compilation) is not a duplicate: the same song twice on ONE album is.
             let dupCount = try Int.fetchOne(db, sql: """
-                SELECT COUNT(*) FROM (SELECT match_key FROM tracks WHERE match_key IS NOT NULL AND match_key <> '' GROUP BY match_key HAVING COUNT(*) > 1)
+                SELECT COUNT(*) FROM (SELECT match_key FROM tracks WHERE match_key IS NOT NULL AND match_key <> ''\(scope)
+                GROUP BY match_key, COALESCE(album_key, '') HAVING COUNT(*) > 1)
                 """) ?? 0
             let dupSamples = try Row.fetchAll(db, sql: """
                 SELECT MAX(title) AS title, MAX(artist) AS artist, COUNT(*) AS cnt FROM tracks
-                WHERE match_key IS NOT NULL AND match_key <> '' GROUP BY match_key HAVING COUNT(*) > 1 ORDER BY cnt DESC LIMIT 10
+                WHERE match_key IS NOT NULL AND match_key <> ''\(scope)
+                GROUP BY match_key, COALESCE(album_key, '') HAVING COUNT(*) > 1 ORDER BY cnt DESC LIMIT 10
                 """).map { r in
                 ["title": r["title"] as String? ?? "", "artist": r["artist"] as String? ?? "", "count": r["cnt"] as Int? ?? 2] as [String: Any]
             }

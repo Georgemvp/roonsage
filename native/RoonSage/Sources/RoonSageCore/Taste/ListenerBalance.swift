@@ -43,16 +43,18 @@ public enum ListenerBalance {
         public let albums: [String: String]
     }
 
+    /// One definition of "the same song" for the whole mix: the one the recently-heard filter and the version
+    /// dedupe use. "Bad", "Bad (2012 Remaster)" and "Bad - Live" are one song, so a re-issue of something the
+    /// listener knows is "heard", not "new" (it was labelled new before, about 4,400 of 76k library tracks).
     public static func songKey(artist: String, title: String) -> String {
-        "\(TrackIdentity.normalisedPrimaryArtist(artist))|\(TrackIdentity.normalise(title))"
+        VarietyEngine.computeSongKey(artist: artist, title: title)
     }
 
     public static func classify(
         artist: String, title: String,
         heardSongs: Set<String>, artistCounts: [String: Int]
     ) -> String {
-        let a = TrackIdentity.normalisedPrimaryArtist(artist)
-        let sk = "\(a)|\(TrackIdentity.normalise(title))"
+        let sk = songKey(artist: artist, title: title)
         if heardSongs.contains(sk) { return heard }
         if TrackIdentity.creditedArtists(artist).contains(where: { (artistCounts[$0] ?? 0) >= knownArtistThreshold }) {
             return Self.artist
@@ -68,9 +70,8 @@ public enum ListenerBalance {
         var artists: [String: Int] = [:]
         var mixCounts: [String: Int] = [heard: 0, artist: 0, new: 0]
         for l in listens {
-            let a = TrackIdentity.normalisedPrimaryArtist(l.artist)
             let credited = TrackIdentity.creditedArtists(l.artist)
-            let sk = "\(a)|\(TrackIdentity.normalise(l.title))"
+            let sk = songKey(artist: l.artist, title: l.title)
             if l.timestamp >= since {
                 let g: String
                 if songs.contains(sk) {
@@ -212,7 +213,7 @@ public enum ListenerBalance {
         for l in listens {
             guard !l.artist.isEmpty else { continue }
             let a = TrackIdentity.normalisedPrimaryArtist(l.artist)
-            let sk = "\(a)|\(TrackIdentity.normalise(l.title))"
+            let sk = songKey(artist: l.artist, title: l.title)
             if displayArtist[a] == nil || l.artist.count < displayArtist[a]!.count {
                 displayArtist[a] = l.artist
             }

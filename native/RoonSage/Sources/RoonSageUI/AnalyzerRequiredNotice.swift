@@ -28,10 +28,10 @@ public struct AnalyzerRequiredNotice: View {
     public var body: some View {
         VStack(spacing: Spacing.md) {
             Image(systemName: "waveform.badge.exclamationmark")
-                .font(.system(size: 40))
+                .font(.largeTitle)
                 .foregroundStyle(Color.roonGold)
                 .accessibilityHidden(true)
-            Text("\(feature) heeft de RoonSage-server nodig")
+            Text(String(format: LS("connect.required.title"), feature))
                 .font(.headline)
                 .multilineTextAlignment(.center)
             Text(reason)
@@ -41,7 +41,7 @@ public struct AnalyzerRequiredNotice: View {
             Button {
                 client.requestServerConnection()
             } label: {
-                Label("Verbinden met de server", systemImage: "antenna.radiowaves.left.and.right")
+                Label(LS("connect.required.button"), systemImage: "antenna.radiowaves.left.and.right")
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)

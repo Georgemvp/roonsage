@@ -14,7 +14,7 @@ extension UnifiedAPIRouter {
             let limit = min(100, max(1, (d["limit"] as? Int) ?? 25))
             guard !q.isEmpty else { return Self.errorResponse("400 Bad Request", "query required") }
             guard let embed = bridge.textEmbed, let qVec = embed(q), !qVec.isEmpty else {
-                return Self.errorResponse("503 Service Unavailable", "CLAP text encoder unavailable")
+                return Self.errorResponse("503 Service Unavailable", ServerText.say("Zoeken op klank heeft eerst een eenmalige download nodig. Zet het aan bij Instellingen.", "Sound search needs a one-time download first. Turn it on in Settings."))
             }
             let skipHoliday = HolidayFilter.isEnabled && !HolidayFilter.isInSeason() && !HolidayFilter.promptAsksForHoliday(q)
             return await Self.rankByVector(qVec, limit: limit, skipHoliday: skipHoliday, database: database)
@@ -27,7 +27,7 @@ extension UnifiedAPIRouter {
                   let clip = Data(base64Encoded: b64),
                   let embed = bridge.audioEmbed,
                   let qVec = embed(clip, (d["ext"] as? String) ?? "m4a"), !qVec.isEmpty else {
-                return Self.errorResponse("400 Bad Request", "valid audio_base64 and CLAP engine required")
+                return Self.errorResponse("400 Bad Request", ServerText.say("Luisteren kan nog niet: het klankmodel is nog niet gedownload, of de opname is leeg.", "Listening is not possible yet: the sound model has not been downloaded, or the recording is empty."))
             }
             let limit = min(50, max(1, (d["limit"] as? Int) ?? 15))
             return await Self.rankByVector(qVec, limit: limit, database: database)
@@ -40,7 +40,7 @@ extension UnifiedAPIRouter {
             let minusIDs = ((d["minus"] as? [String]) ?? []).map(TrackKey.internalID)
             let limit = min(100, max(1, (d["limit"] as? Int) ?? 25))
             guard let matrix = await database.embeddingsMatrix() else {
-                return Self.errorResponse("503 Service Unavailable", "No embeddings available")
+                return Self.errorResponse("503 Service Unavailable", ServerText.say("Je muziek is nog niet op klank geanalyseerd. Dat gebeurt op de achtergrond.", "Your music has not been analysed for sound yet. This happens in the background."))
             }
             let idx = matrix.indexByKey()
             guard plusIDs.contains(where: { idx[$0] != nil }) else {
@@ -182,7 +182,7 @@ extension UnifiedAPIRouter {
         if method == "POST", path == "/api/analyzer/pause" || path == "/api/analyzer/resume" {
             let shouldPause = path == "/api/analyzer/pause"
             guard let setter = bridge.setAnalyzerPaused else {
-                return Self.errorResponse("503 Service Unavailable", "Analyzer control unavailable")
+                return Self.errorResponse("503 Service Unavailable", ServerText.say("De analyse is nu niet bereikbaar. Probeer het zo nog eens.", "The analysis is not reachable right now. Try again in a moment."))
             }
             let paused = await setter(shouldPause)
             await PlaybackEventHub.shared.publish(event: "analyzer", payload: ["paused": paused])
@@ -196,7 +196,7 @@ extension UnifiedAPIRouter {
         }
         if method == "POST", path == "/api/analyzer/calibrate" {
             guard let run = bridge.runCalibration else {
-                return Self.errorResponse("503 Service Unavailable", "In-process calibration unavailable")
+                return Self.errorResponse("503 Service Unavailable", ServerText.say("Kalibreren kan nu niet. Probeer het later nog eens.", "Calibrating is not possible right now. Try again later."))
             }
             let report = await run()
             if let v = report["version"] as? String {
@@ -212,7 +212,7 @@ extension UnifiedAPIRouter {
         if method == "POST", path == "/api/moods/sync" {
             guard let plex = await plexClient(),
                   let section = try? await plex.musicSection() else {
-                return Self.errorResponse("503 Service Unavailable", "Plex not available")
+                return Self.errorResponse("503 Service Unavailable", ServerText.say("Plex is niet verbonden. Controleer de verbinding bij Instellingen.", "Plex is not connected. Check the connection in Settings."))
             }
             var pairs: [(trackID: String, mood: String)] = []
             let tags: [PlexClient.MoodTag]

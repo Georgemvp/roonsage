@@ -108,41 +108,14 @@ public enum KeychainStore {
     }
 
     private static func loadStoreLocked() -> [String: String] {
-        guard let data = try? Data(contentsOf: secretsURL),
-              let dict = try? JSONDecoder().decode([String: String].self, from: data)
-        else { return [:] }
-        return dict
-    }
-
-    private static func saveStoreLocked(_ dict: [String: String]) -> Bool {
-        guard let data = try? JSONEncoder().encode(dict) else { return false }
-        let url = secretsURL
-        let tmp = url.deletingLastPathComponent().appendingPathComponent(".secrets-\(UUID().uuidString).tmp")
-        do {
-            // Create the file with mode 0600 before writing secret bytes (avoids 0644 TOCTOU window).
-            let created = FileManager.default.createFile(
-                atPath: tmp.path,
-                contents: data,
-                attributes: [.posixPermissions: 0o600]
-            )
-            guard created else { return false }
-            if FileManager.default.fileExists(atPath: url.path) {
-                try FileManager.default.removeItem(at: url)
-            }
-            try FileManager.default.moveItem(at: tmp, to: url)
-            return true
-        } catch {
-            try? FileManager.default.removeItem(at: tmp)
-            return false
-        }
+        if case .ok(let dict) = SecretsFileStore.read(at: secretsURL) { return dict }
+        return [:]
     }
 
     @discardableResult
     public static func save(key: String, value: String) -> Bool {
         fileLock.lock(); defer { fileLock.unlock() }
-        var dict = loadStoreLocked()
-        dict["\(service)::\(key)"] = value
-        return saveStoreLocked(dict)
+        return SecretsFileStore.update(at: secretsURL) { $0["\(service)::\(key)"] = value }
     }
 
     public static func load(key: String) -> String? {
@@ -155,9 +128,71 @@ public enum KeychainStore {
     @discardableResult
     public static func delete(key: String) -> Bool {
         fileLock.lock(); defer { fileLock.unlock() }
-        var dict = loadStoreLocked()
-        dict.removeValue(forKey: "\(service)::\(key)")
-        return saveStoreLocked(dict)
+        return SecretsFileStore.update(at: secretsURL) { $0.removeValue(forKey: "\(service)::\(key)") }
     }
     #endif
+}
+
+/// The secrets file of the Linux and Docker build (`config/secrets.json`), and the rules for keeping it safe. It has no
+/// platform code, so it is tested on every platform.
+///
+/// - A file that is missing is an empty store. A file that cannot be read is NOT: writing then would replace all other
+///   secrets (AI key, Plex token, paired devices) with the one new value, so the write is refused.
+/// - A file that is there but is not valid JSON is kept next to the new one as `secrets.json.corrupt-<time>` before a
+///   new one is started, so nothing is lost for good.
+/// - The new file is written complete under a temporary name and moved over the old one in one step, so a crash
+///   leaves the old file or the new one, never none.
+enum SecretsFileStore {
+    enum ReadResult {
+        case missing
+        case ok([String: String])
+        /// The file exists but cannot be read now (permissions, I/O error).
+        case unreadable
+        /// The file is there and was read, but is not a valid store.
+        case corrupt
+    }
+
+    static func read(at url: URL) -> ReadResult {
+        guard FileManager.default.fileExists(atPath: url.path) else { return .missing }
+        guard let data = try? Data(contentsOf: url) else { return .unreadable }
+        guard let dict = try? JSONDecoder().decode([String: String].self, from: data) else { return .corrupt }
+        return .ok(dict)
+    }
+
+    /// Applies `change` to the stored secrets and writes them back. False when nothing could be written.
+    @discardableResult
+    static func update(at url: URL, _ change: (inout [String: String]) -> Void) -> Bool {
+        var dict: [String: String]
+        switch read(at: url) {
+        case .missing: dict = [:]
+        case .ok(let d): dict = d
+        case .unreadable:
+            Log.error("secrets: \(url.lastPathComponent) cannot be read; not writing over it", category: .network)
+            return false
+        case .corrupt:
+            let kept = url.deletingLastPathComponent()
+                .appendingPathComponent("\(url.lastPathComponent).corrupt-\(Int(Date().timeIntervalSince1970))")
+            guard (try? FileManager.default.copyItem(at: url, to: kept)) != nil else {
+                Log.error("secrets: \(url.lastPathComponent) is damaged and could not be kept aside; not writing over it", category: .network)
+                return false
+            }
+            Log.error("secrets: \(url.lastPathComponent) is damaged; kept as \(kept.lastPathComponent) and started a new one", category: .network)
+            dict = [:]
+        }
+        change(&dict)
+        return write(dict, to: url)
+    }
+
+    static func write(_ dict: [String: String], to url: URL) -> Bool {
+        guard let data = try? JSONEncoder().encode(dict) else { return false }
+        let tmp = url.deletingLastPathComponent().appendingPathComponent(".secrets-\(UUID().uuidString).tmp")
+        // Created with mode 0600 before any secret byte is written (no 0644 window).
+        guard FileManager.default.createFile(atPath: tmp.path, contents: data, attributes: [.posixPermissions: 0o600]) else { return false }
+        // rename(2) replaces the old file atomically.
+        guard rename(tmp.path, url.path) == 0 else {
+            try? FileManager.default.removeItem(at: tmp)
+            return false
+        }
+        return true
+    }
 }

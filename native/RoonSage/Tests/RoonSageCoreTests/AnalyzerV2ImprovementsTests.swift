@@ -211,7 +211,7 @@ final class AnalyzerV2ImprovementsTests: XCTestCase {
         try bigData.write(to: URL(fileURLWithPath: audioPath))
 
         try store.upsertBatch([makeRow(key: "track-a", path: audioPath)])
-        let server = HTTPServer(port: 57689, store: store, token: "secret")
+        let server = HTTPServer(port: 47689, store: store, token: "secret")
         try server.start()
         defer { server.stop() }
 
@@ -222,31 +222,31 @@ final class AnalyzerV2ImprovementsTests: XCTestCase {
         defer { session.invalidateAndCancel() }
 
         // HEAD /health
-        var headReq = URLRequest(url: URL(string: "http://127.0.0.1:57689/health")!)
+        var headReq = URLRequest(url: URL(string: "http://127.0.0.1:47689/health")!)
         headReq.httpMethod = "HEAD"
         let (_, headResp) = try await session.data(for: headReq)
         XCTAssertEqual((headResp as? HTTPURLResponse)?.statusCode, 200)
 
         // Exact routing rejects /features-invalid
-        let (_, badResp) = try await session.data(from: URL(string: "http://127.0.0.1:57689/features-invalid")!)
+        let (_, badResp) = try await session.data(from: URL(string: "http://127.0.0.1:47689/features-invalid")!)
         XCTAssertEqual((badResp as? HTTPURLResponse)?.statusCode, 404)
 
         // /features returns ETag and NO wildcard CORS header
-        let (_, featResp) = try await session.data(from: URL(string: "http://127.0.0.1:57689/features")!)
+        let (_, featResp) = try await session.data(from: URL(string: "http://127.0.0.1:47689/features")!)
         let featHTTP = try XCTUnwrap(featResp as? HTTPURLResponse)
         XCTAssertEqual(featHTTP.statusCode, 200)
         XCTAssertNil(featHTTP.value(forHTTPHeaderField: "Access-Control-Allow-Origin"))
         let etag = try XCTUnwrap(featHTTP.value(forHTTPHeaderField: "ETag"))
 
         // If-None-Match yields 304 Not Modified
-        var condReq = URLRequest(url: URL(string: "http://127.0.0.1:57689/features")!)
+        var condReq = URLRequest(url: URL(string: "http://127.0.0.1:47689/features")!)
         condReq.setValue(etag, forHTTPHeaderField: "If-None-Match")
         let (_, condResp) = try await session.data(for: condReq)
         XCTAssertEqual((condResp as? HTTPURLResponse)?.statusCode, 304)
 
         // Chunked /audio (> 512 KB) returns full content cleanly
         let (audioBytes, audioResp) = try await session.data(
-            from: URL(string: "http://127.0.0.1:57689/audio?match_key=track-a")!
+            from: URL(string: "http://127.0.0.1:47689/audio?match_key=track-a")!
         )
         XCTAssertEqual((audioResp as? HTTPURLResponse)?.statusCode, 200)
         XCTAssertEqual(audioBytes.count, bigData.count)

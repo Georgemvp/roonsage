@@ -26,7 +26,7 @@ async function precache(cache) {
   const html = await page.text();
   const urls = new Set(STATIC);
   for (const m of html.matchAll(/(?:href|src)="(\/(?:css\/|js\/|themes\.css)[^"]*)"/g)) urls.add(m[1]);
-  // Walk the modules: static and dynamic imports both name their file as './x.js'.
+  // Walk the modules: static and dynamic imports both name their file as './x.js' (or './lang/x.js': both languages are kept, so the language can be switched offline).
   const queue = [...urls].filter((u) => u.startsWith('/js/'));
   const seen = new Set(queue);
   while (queue.length) {
@@ -36,7 +36,7 @@ async function precache(cache) {
     await cache.put(url, res.clone());
     urls.delete(url);
     const code = await res.text();
-    for (const m of code.matchAll(/(?:from\s*|import\s*\(\s*)['"]\.\/([\w.-]+\.js)['"]/g)) {
+    for (const m of code.matchAll(/(?:from\s*|import\s*\(\s*)['"]\.\/([\w./-]+\.js)['"]/g)) {
       const next = `/js/${m[1]}`;
       if (!seen.has(next)) { seen.add(next); queue.push(next); }
     }

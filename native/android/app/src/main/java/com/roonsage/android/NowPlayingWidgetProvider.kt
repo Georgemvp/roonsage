@@ -40,6 +40,15 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             for (id in ids) render(context, manager, id, snap.title, snap.artist, snap.isPlaying)
         }
 
+        /** Back to "Open RoonSage to connect": nothing plays, and the buttons have no song to act on. */
+        fun clear(context: Context) {
+            NowPlayingStore.clear(context)
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(ComponentName(context, NowPlayingWidgetProvider::class.java))
+            val empty = context.getString(R.string.widget_empty)
+            for (id in ids) render(context, manager, id, empty, "", false)
+        }
+
         private fun render(context: Context, manager: AppWidgetManager, widgetId: Int, title: String, artist: String, isPlaying: Boolean) {
             val views = RemoteViews(context.packageName, R.layout.widget_now_playing)
             views.setTextViewText(R.id.widget_title, title)

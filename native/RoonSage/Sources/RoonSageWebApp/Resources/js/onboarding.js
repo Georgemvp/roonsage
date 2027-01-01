@@ -1,21 +1,29 @@
 import { apiGet, apiPost } from './api.js';
 import { t } from './i18n.js';
-import { $, esc, toast, busy, num, wireDialogDismiss, closeDialog } from './ui.js';
+import { $, esc, toast, busy, num, timeLeft, wireDialogDismiss, closeDialog } from './ui.js';
 
-const DONE_KEY = 'roonsage_onboarding_done';
+const LEGACY_DONE_KEY = 'roonsage_onboarding_done';
+const HIDE_KEY = 'roonsage_onboarding_hidden';
+const NOAI_KEY = 'roonsage_ai_skipped';
 const POLL_MS = 4000;
-let container = null, activeStep = 0, onConfigured = () => {}, poller = 0;
+let container = null, activeStep = 0, onConfigured = () => {}, poller = 0, waitingForServer = false;
 // What is typed in the AI step stays put when the page refreshes itself.
 const ai = { prov: '', key: '', url: '' };
 
-function isDismissed() {
-  try { return localStorage.getItem(DONE_KEY) === '1'; } catch (_) { return false; }
+/// "Hide for now" lasts for this visit only. An earlier version hid the wizard for good; that choice is forgotten.
+function isHidden() {
+  try { return sessionStorage.getItem(HIDE_KEY) === '1'; } catch (_) { return false; }
 }
-function setDismissed(val) {
-  try {
-    if (val) localStorage.setItem(DONE_KEY, '1');
-    else localStorage.removeItem(DONE_KEY);
-  } catch (_) { /* ignore */ }
+function hideForNow() {
+  try { sessionStorage.setItem(HIDE_KEY, '1'); } catch (_) { /* ignore */ }
+}
+
+/// "Use without AI" is a finished choice: mixes then come from the library.
+export function aiSkipped() {
+  try { return localStorage.getItem(NOAI_KEY) === '1'; } catch (_) { return false; }
+}
+function setAiSkipped(on) {
+  try { if (on) localStorage.setItem(NOAI_KEY, '1'); else localStorage.removeItem(NOAI_KEY); } catch (_) { /* ignore */ }
 }
 
 // The four services most people use, the best first. Ollama and Custom are for people who know what they are.
@@ -29,27 +37,36 @@ const EXPERT = [{ id: 'Ollama', name: 'Ollama' }, { id: 'Custom', name: '' }];
 const needsUrl = (p) => p === 'Ollama' || p === 'Custom';
 const needsKey = (p) => p !== 'Ollama';
 
-function roonBadge(roon) {
+function roonBadge(roon, reachable) {
+  // No answer from the server is not the same as "Roon is not connected".
+  if (!reachable) return { ok: false, st: 'unreachable', cls: 'warn', text: t('onb.unreachable') };
   const st = roon?.connection_state || (roon?.status === 'connected' ? 'connected' : 'disconnected');
-  if (st === 'connected') return { ok: true, cls: 'ok', text: t('onb.roonConnected', { name: roon.core_name || 'Roon', n: num(roon.zones?.length || 0) }) };
-  if (st === 'awaiting_authorization') return { ok: false, cls: 'warn', text: t('onb.roonWaiting') };
-  if (st === 'discovering' || st === 'connecting') return { ok: false, cls: 'warn', text: t('onb.roonSearching') };
-  return { ok: false, cls: 'warn', text: t('onb.roonOffline') };
+  if (st === 'connected') return { ok: true, st, cls: 'ok', text: t('onb.roonConnected', { name: roon.core_name || 'Roon', n: num(roon.zones?.length || 0) }) };
+  if (st === 'awaiting_authorization') return { ok: false, st, cls: 'warn', text: t('onb.roonWaiting') };
+  if (st === 'discovering' || st === 'connecting') return { ok: false, st, cls: 'warn', text: t('onb.roonSearching') };
+  return { ok: false, st, cls: 'warn', text: t('onb.roonOffline') };
 }
 
 /// Everything the wizard shows comes from one place, so the steps and the final check cannot disagree.
 function summarize(state) {
-  const { cfg, health, roon, overview } = state;
-  const rb = roonBadge(roon);
+  const { cfg, health, roon, overview, reachable } = state;
+  const rb = roonBadge(roon, reachable);
   const tracks = health?.library_tracks || 0;
   const stats = overview?.stats || {};
-  const total = Number(stats.total || health?.analyzer?.total || 0);
+  const audio = (overview?.stages || []).find(x => x.id === 'audio' && x.active);
   const done = Number(stats.embedded ?? health?.analyzer?.embedded ?? 0);
+  // The totals only know songs that were analysed; during a round the songs that are left count as well.
+  const total = Math.max(Number(stats.total || health?.analyzer?.total || 0), audio ? done + Math.max(0, audio.total - audio.done) : 0);
+  const aiOk = Boolean(cfg?.llm_configured);
   return {
     rb, tracks, total, done, cfg,
+    sound: overview?.clap || null,
+    eta: Number(audio?.eta_seconds || 0),
     analysed: total > 0 && done >= total,
-    aiOk: Boolean(cfg?.llm_configured),
-    folder: overview ? (overview.music_path || '') : null,
+    aiOk,
+    // Working without AI is a choice that counts as done.
+    aiDone: aiOk || aiSkipped(),
+    folder: overview ? (overview.music_path || overview.default_music_path || '') : null,
     apple: Boolean(cfg?.apple_intelligence_available),
   };
 }
@@ -67,50 +84,78 @@ function providerCards(s) {
       <div class="onb-provs">${expert.map(card).join('')}</div></details>` : ''}`;
 }
 
-function buildMarkup(state, inDialog = false) {
-  const s = summarize(state);
-  const { rb, tracks, aiOk } = s;
-  const stepDone = [rb.ok, tracks > 0, aiOk];
-  const allDone = stepDone.every(Boolean);
-  const stepNames = [t('onb.stepRoon'), t('onb.stepLib'), t('onb.stepAI')];
-  const firstLeft = stepDone.indexOf(false);
-  if (!ai.prov) ai.prov = s.cfg?.llm_provider && s.cfg.llm_provider !== 'Apple Intelligence' ? s.cfg.llm_provider : 'Google';
+const dot = (cls) => `<span class="sf-dot ${cls}" aria-hidden="true"></span>`;
 
-  const steps = [
-    `<div class="onb-step">
-      <div class="onb-status ${rb.cls}"><span class="sf-dot ${rb.cls}" aria-hidden="true"></span><b>${esc(rb.text)}</b></div>
-      ${rb.ok ? `<p class="onb-next">${esc(t('onb.roonDone'))}</p>` : `<p class="muted">${esc(state.roon?.hint || t('onb.roonIntro'))}</p>
-      <ol class="onb-guide">
-        <li>${esc(t('onb.roonStep1'))}</li>
-        <li>${esc(t('onb.roonStep2'))}</li>
-        <li>${esc(t('onb.roonStep3'))}</li>
-      </ol>
-      <p class="muted onb-live">${esc(t('onb.live'))}</p>`}
-      <div class="row" style="flex-wrap:wrap;gap:8px">
+function roonStep(s, state, stepNames) {
+  const { rb } = s;
+  // The address is only asked for after Roon was not found by itself.
+  const notFound = rb.st === 'disconnected' || rb.st === 'failed';
+  return `<div class="onb-step">
+      <div class="onb-status ${rb.cls}" role="status">${dot(rb.cls)}<b>${esc(rb.text)}</b></div>
+      ${rb.ok ? `<p class="onb-next">${esc(t('onb.roonDone'))}</p>`
+    : rb.st === 'unreachable' ? `<p class="muted">${esc(t('onb.unreachableBody'))}</p>`
+      : `<p class="onb-one">${esc(t('onb.roonOne'))}</p><p class="muted onb-live">${esc(t('onb.live'))}</p>`}
+      ${notFound ? `<form class="onb-folder" data-onb-host>
+        <label class="field wide">${esc(t('onb.hostLabel'))}
+          <input id="onb-host" type="text" inputmode="url" placeholder="192.168.1.20" autocapitalize="off" autocomplete="off" spellcheck="false">
+        </label>
+        <button type="submit" class="btn sm">${esc(t('onb.hostBtn'))}</button>
+      </form>` : ''}
+      <div class="row onb-actions">
         ${rb.ok
     ? `<button type="button" class="btn primary sm" data-onb-next>${esc(t('onb.nextTo', { step: stepNames[1] }))}</button>`
     : `<button type="button" class="btn primary sm" data-onb-reconnect>${esc(t('onb.roonRetry'))}</button>
         <button type="button" class="btn sm ghost" data-onb-next>${esc(t('onb.roonLater'))}</button>`}
       </div>
-    </div>`,
-    `<div class="onb-step">
-      <div class="onb-status ${tracks > 0 ? 'ok' : 'warn'}"><span class="sf-dot ${tracks > 0 ? 'ok' : 'warn'}" aria-hidden="true"></span>
+    </div>`;
+}
+
+/// The sound model is a separate download. On Docker it is added by hand, so there is no button there.
+function soundModel({ sound }) {
+  if (!sound || sound.downloadable === false) return '';
+  if (sound.state === 'downloading') {
+    const p = Math.round((sound.download_progress || 0) * 100);
+    return `<div class="card flat onb-sound"><b>${esc(t('sound.busyTitle', { pct: p }))}</b>
+        <progress class="an-bar" value="${p}" max="100" aria-label="${esc(t('sound.busyTitle', { pct: p }))}"></progress>
+        <p class="muted">${esc(t('sound.busy'))}</p></div>`;
+  }
+  if (sound.state !== 'missing' && sound.state !== 'failed') return '';
+  return `<div class="card flat onb-sound"><b>${esc(t('sound.title'))}</b>
+      <p class="muted">${esc(sound.error || t('sound.body'))}</p>
+      <div class="row"><button type="button" class="btn primary sm" data-onb-sound>${esc(t('sound.button'))}</button></div></div>`;
+}
+
+function musicStep(s, stepNames) {
+  const { tracks } = s;
+  return `<div class="onb-step">
+      <div class="onb-status ${tracks > 0 ? 'ok' : 'warn'}" role="status">${dot(tracks > 0 ? 'ok' : 'warn')}
         <b>${tracks > 0 ? esc(t('onb.libFound', { n: num(tracks) })) : esc(t('onb.libNone'))}</b></div>
-      ${s.total > 0 ? `<p class="${s.analysed ? 'onb-next' : 'muted'}">${esc(s.analysed ? t('onb.soundReady') : t('onb.soundBusy', { done: num(s.done), total: num(s.total) }))}</p>` : ''}
-      <p class="muted">${esc(t('onb.libIntro'))}</p>
-      ${s.folder === null ? '' : `<form class="onb-folder" data-onb-folder>
-        <label class="field wide">${esc(t('onb.folderLabel'))}
-          <input id="onb-folder" type="text" value="${esc(s.folder)}" placeholder="/path/to/music" autocapitalize="off" autocomplete="off" spellcheck="false">
-        </label>
-        <button type="submit" class="btn sm">${esc(t('common.save'))}</button>
-      </form>`}
+      <p class="muted">${esc(t(tracks > 0 ? 'onb.libFrom' : 'onb.libEmpty'))}</p>
+      ${tracks > 0 && s.total > 0 ? `<p class="${s.analysed ? 'onb-next' : 'muted'}">${esc(s.analysed ? t('onb.soundReady') : t('onb.soundBusy', { done: num(s.done), total: num(s.total) }))}${!s.analysed && s.eta ? ` ${esc(t('onb.soundLeft', { time: timeLeft(s.eta) }))}` : ''}</p>` : ''}
+      ${soundModel(s)}
+      ${s.folder === null ? '' : `<details class="onb-adv"><summary>${esc(t('onb.soundFolder'))}</summary>
+        <p class="muted">${esc(t('onb.soundFolderBody'))}</p>
+        <form class="onb-folder" data-onb-folder>
+          <label class="field wide">${esc(t('onb.folderLabel'))}
+            <input id="onb-folder" type="text" value="${esc(s.folder)}" placeholder="/music" autocapitalize="off" autocomplete="off" spellcheck="false">
+          </label>
+          <button type="submit" class="btn sm">${esc(t('common.save'))}</button>
+        </form></details>`}
       <p class="muted onb-live">${esc(t('onb.live'))}</p>
-      <div class="row" style="flex-wrap:wrap;gap:8px">
-        <button type="button" class="btn primary sm" data-onb-next>${esc(t('onb.nextTo', { step: stepNames[2] }))}</button>
+      <div class="row onb-actions">
+        ${tracks > 0 ? '' : `<button type="button" class="btn primary sm" data-onb-step="0" data-onb-jump>${esc(t('onb.goTo', { step: stepNames[0] }))}</button>
+        <a class="btn sm" href="#instellingen" data-onb-nav>${esc(t('onb.plexLink'))}</a>`}
+        <button type="button" class="btn ${tracks > 0 ? 'primary ' : 'ghost '}sm" data-onb-next>${esc(t('onb.nextTo', { step: stepNames[2] }))}</button>
       </div>
-    </div>`,
-    `<div class="onb-step">
-      ${aiOk ? `<div class="onb-status ok"><span class="sf-dot ok" aria-hidden="true"></span><b>${esc(t('onb.aiOn', { name: s.cfg.llm_model || s.cfg.llm_provider || 'AI' }))}</b></div>` : `<p class="muted">${esc(t('onb.aiIntro'))}</p>`}
+    </div>`;
+}
+
+function aiStep(s) {
+  const { aiOk } = s;
+  return `<div class="onb-step">
+      ${aiOk ? `<div class="onb-status ok" role="status">${dot('ok')}<b>${esc(t('onb.aiOn', { name: s.cfg.llm_model || s.cfg.llm_provider || 'AI' }))}</b></div>`
+    : aiSkipped() ? `<div class="onb-status ok" role="status">${dot('ok')}<b>${esc(t('onb.noAiOn'))}</b></div>`
+      : `<p class="muted">${esc(t('onb.aiIntro'))}</p>`}
       ${s.apple ? `<button type="button" class="btn primary sm onb-apple-btn" data-onb-apple>✦ ${esc(t('onb.useApple'))}</button>` : ''}
       ${providerCards(s)}
       <div class="fields onb-ai-fields">
@@ -124,33 +169,51 @@ function buildMarkup(state, inDialog = false) {
         </div>
       </div>
       <p class="onb-test-msg muted" id="onb-test-msg" role="status" hidden></p>
-      <div class="row" style="flex-wrap:wrap;gap:8px">
+      <div class="row onb-actions">
         <button type="button" class="btn primary sm" data-onb-ai-save>${esc(t('onb.testAndSave'))}</button>
-        <button type="button" class="btn sm ghost" data-onb-next>${esc(aiOk ? t('onb.next') : t('onb.skip'))}</button>
+        ${aiOk ? `<button type="button" class="btn sm ghost" data-onb-next>${esc(t('onb.next'))}</button>`
+    : `<button type="button" class="btn sm" data-onb-noai>${esc(t('onb.noAi'))}</button>`}
       </div>
-    </div>`,
-    `<div class="onb-step">
+      ${aiOk ? '' : `<p class="muted onb-live">${esc(t('onb.noAiBody'))}</p>`}
+    </div>`;
+}
+
+function readyStep(s, stepNames, stepDone, allDone, inDialog) {
+  const { rb, tracks, aiDone } = s;
+  const left = stepDone.slice(1, 3).map((d, i) => (d ? -1 : i + 1)).filter(i => i >= 0);
+  const first = left[0] ?? 0;
+  return `<div class="onb-step">
       <div class="onb-summary">
         <span class="pill ${rb.ok ? 'ok' : ''}">${rb.ok ? '✓' : '○'} Roon</span>
         <span class="pill ${tracks > 0 ? 'ok' : ''}">${tracks > 0 ? '✓' : '○'} ${esc(t('set.library'))}</span>
-        <span class="pill ${aiOk ? 'ok' : ''}">${aiOk ? '✓' : '○'} AI</span>
+        <span class="pill ${aiDone ? 'ok' : ''}">${aiDone ? '✓' : '○'} ${esc(s.aiOk ? 'AI' : aiSkipped() ? t('onb.noAiPill') : 'AI')}</span>
       </div>
       ${allDone
-    ? `<div class="onb-status ok"><span class="sf-dot ok" aria-hidden="true"></span><b>${esc(t('onb.ready'))}</b></div>
+    ? `<div class="onb-status ok" role="status">${dot('ok')}<b>${esc(t('onb.ready'))}</b></div>
       <p class="muted">${esc(t('onb.readyBody'))}</p>
-      <div class="row" style="flex-wrap:wrap;gap:8px">
-        <button type="button" class="btn primary sm" data-onb-done>${esc(t('onb.startMixing'))}</button>
+      <div class="row onb-actions">
+        <button type="button" class="btn primary" data-onb-done>${esc(t('onb.startMixing'))}</button>
         <a class="btn sm" href="#instellingen" data-onb-nav>${esc(t('onb.importHistory'))}</a>
       </div>`
-    : `<div class="onb-status warn"><span class="sf-dot warn" aria-hidden="true"></span><b>${esc(stepDone.filter(d => !d).length === 1 ? t('onb.oneLeft') : t('onb.someLeft', { n: stepDone.filter(d => !d).length }))}</b></div>
-      <p class="muted">${esc(t('onb.leftBody', { step: stepNames[firstLeft] }))}</p>
-      <div class="row" style="flex-wrap:wrap;gap:8px">
-        <button type="button" class="btn primary sm" data-onb-step="${firstLeft}" data-onb-jump>${esc(t('onb.goTo', { step: stepNames[firstLeft] }))}</button>
+    : `<div class="onb-status warn" role="status">${dot('warn')}<b>${esc(left.length === 1 ? t('onb.oneLeft') : t('onb.someLeft', { n: left.length }))}</b></div>
+      <p class="muted">${esc(t('onb.leftBody', { step: stepNames[first] }))}</p>
+      <div class="row onb-actions">
+        <button type="button" class="btn primary sm" data-onb-step="${first}" data-onb-jump>${esc(t('onb.goTo', { step: stepNames[first] }))}</button>
         ${inDialog ? `<button type="button" class="btn sm ghost" data-onb-dismiss>${esc(t('onb.hide'))}</button>` : ''}
       </div>`}
-    </div>`,
-  ];
+    </div>`;
+}
 
+function buildMarkup(state, inDialog = false) {
+  const s = summarize(state);
+  const { rb, tracks } = s;
+  // Roon is a way to get music and to play it; a library from Plex is just as good a start.
+  const stepDone = [rb.ok, tracks > 0, s.aiDone];
+  const allDone = tracks > 0 && s.aiDone;
+  const stepNames = [t('onb.stepRoon'), t('onb.stepLib'), t('onb.stepAI')];
+  if (!ai.prov) ai.prov = s.cfg?.llm_provider && s.cfg.llm_provider !== 'Apple Intelligence' ? s.cfg.llm_provider : 'Google';
+
+  const steps = [roonStep(s, state, stepNames), musicStep(s, stepNames), aiStep(s), readyStep(s, stepNames, stepDone, allDone, inDialog)];
   // The last step only calls itself Ready when everything is.
   const labels = [...stepNames, allDone ? t('onb.stepDone') : t('onb.stepFinish')];
   const tabDone = [...stepDone, allDone];
@@ -163,24 +226,41 @@ function buildMarkup(state, inDialog = false) {
       </div>
       <button type="button" class="icon-btn" data-onb-dismiss aria-label="${esc(t('common.close'))}">×</button>
     </div>
-    <div class="onb-stepper" role="tablist" aria-label="${esc(t('onb.title'))}">
-      ${labels.map((lbl, i) => `<button type="button" role="tab" class="onb-tab${tabDone[i] ? ' done' : ''}" aria-selected="${i === activeStep}" data-onb-step="${i}"><span>${tabDone[i] ? '✓' : i + 1}</span><b>${esc(lbl)}</b></button>`).join('')}
+    <div class="onb-stepper" role="group" aria-label="${esc(t('onb.title'))}">
+      ${labels.map((lbl, i) => `<button type="button" class="onb-tab${tabDone[i] ? ' done' : ''}" aria-selected="${i === activeStep}"${i === activeStep ? ' aria-current="step"' : ''} data-onb-step="${i}"><span>${tabDone[i] ? '✓' : i + 1}</span><b>${esc(lbl)}</b></button>`).join('')}
     </div>
     ${steps[activeStep]}
     ${inDialog ? '' : `<div class="onb-foot"><button type="button" class="btn sm ghost" data-onb-dismiss>${esc(t('onb.hide'))}</button></div>`}
   `;
 }
 
+/// Redraws without dropping the keyboard or screen-reader position.
+function paint(el, html) {
+  const a = document.activeElement;
+  let again = '';
+  if (a && a !== el && el.contains(a)) {
+    if (a.id) again = `#${CSS.escape(a.id)}`;
+    else if (a.name === 'onb-provider') again = `input[name="onb-provider"][value="${CSS.escape(a.value)}"]`;
+    else {
+      const attr = [...a.attributes].find(x => x.name.startsWith('data-onb'));
+      if (attr) again = `[${attr.name}${attr.value ? `="${CSS.escape(attr.value)}"` : ''}]`;
+    }
+  }
+  el.innerHTML = html;
+  if (again) el.querySelector(again)?.focus({ preventScroll: true });
+}
+
 async function fetchState() {
   const safe = (p) => apiGet(p).catch(() => null);
   const [cfg, health, roon, overview] = await Promise.all([safe('/api/config'), safe('/api/health'), safe('/api/roon'), safe('/api/analyzer/overview')]);
-  return { cfg: cfg || {}, health: health || {}, roon: roon || {}, overview };
+  // Without any answer the server is off or out of reach; nothing can be said about Roon or the library.
+  return { cfg: cfg || {}, health: health || {}, roon: roon || {}, overview, reachable: Boolean(cfg || health) };
 }
 
 /// The part of the answers that changes what is on screen; a refresh only redraws when it differs.
 const signature = (state) => {
   const s = summarize(state);
-  return JSON.stringify([s.rb.text, s.tracks, s.total, s.done, s.aiOk, s.apple, s.folder, state.cfg?.llm_provider, state.cfg?.llm_model]);
+  return JSON.stringify([s.rb.text, s.rb.st, s.tracks, s.total, s.done, s.aiOk, s.apple, s.folder, s.sound?.state, Math.round((s.sound?.download_progress || 0) * 100), state.cfg?.llm_provider, state.cfg?.llm_model, state.reachable]);
 };
 
 function stopPolling() { clearInterval(poller); poller = 0; }
@@ -221,7 +301,7 @@ function syncAiFields(el) {
 
 function wire(el, state, { inDialog = false, dialog = null, rerender }) {
   const close = () => {
-    setDismissed(true);
+    hideForNow();
     stopPolling();
     if (inDialog && dialog) closeDialog(dialog);
     else if (container) container.hidden = true;
@@ -235,9 +315,12 @@ function wire(el, state, { inDialog = false, dialog = null, rerender }) {
   el.querySelectorAll('[data-onb-dismiss]').forEach(b => { b.onclick = close; });
   el.querySelectorAll('[data-onb-done]').forEach(b => {
     b.onclick = () => {
-      close();
+      stopPolling();
+      if (inDialog && dialog) closeDialog(dialog);
+      else if (container) container.hidden = true;
       location.hash = '#maken';
-      $('#m-prompt')?.focus();
+      // The Studio makes the mix; the wizard only says when.
+      document.dispatchEvent(new CustomEvent('roonsage:first-mix'));
     };
   });
   el.querySelectorAll('[data-onb-nav]').forEach(a => {
@@ -256,6 +339,25 @@ function wire(el, state, { inDialog = false, dialog = null, rerender }) {
     await refresh();
   });
 
+  const host = $('[data-onb-host]', el);
+  if (host) host.onsubmit = (e) => {
+    e.preventDefault();
+    const address = $('#onb-host', el).value.trim();
+    if (!address) return;
+    busy(e.submitter || host.querySelector('button'), async () => {
+      await apiPost('/api/roon/reconnect', { host: address });
+      toast(t('onb.roonChecking'));
+      await new Promise(r => setTimeout(r, 1200));
+      await refresh();
+    });
+  };
+
+  const sound = $('[data-onb-sound]', el);
+  if (sound) sound.onclick = () => busy(sound, async () => {
+    await apiPost('/api/analyzer/action', { action: 'download_clap' });
+    await refresh();
+  });
+
   const folder = $('[data-onb-folder]', el);
   if (folder) folder.onsubmit = (e) => {
     e.preventDefault();
@@ -269,12 +371,22 @@ function wire(el, state, { inDialog = false, dialog = null, rerender }) {
   const apple = $('[data-onb-apple]', el);
   if (apple) apple.onclick = () => busy(apple, async () => {
     await apiPost('/api/config', { llm_provider: 'Apple Intelligence', llm_model: '' });
+    setAiSkipped(false);
     toast(t('onb.aiSaved'));
     onConfigured();
     Object.assign(state, await fetchState());
     activeStep = 3;
     rerender();
   });
+
+  const noAi = $('[data-onb-noai]', el);
+  if (noAi) noAi.onclick = () => {
+    setAiSkipped(true);
+    toast(t('onb.noAiSaved'));
+    onConfigured();
+    activeStep = 3;
+    rerender();
+  };
 
   if (activeStep === 2) {
     syncAiFields(el);
@@ -299,6 +411,7 @@ function wire(el, state, { inDialog = false, dialog = null, rerender }) {
     say(res?.ok ? t('onb.testOk', { model: res.model || payload.llm_provider }) : (res?.detail || t('onb.testFail')), !res?.ok);
     if (!res?.ok) return;
     await apiPost('/api/config', payload);
+    setAiSkipped(false);
     ai.key = '';
     toast(t('onb.aiSaved'));
     onConfigured();
@@ -311,21 +424,35 @@ function wire(el, state, { inDialog = false, dialog = null, rerender }) {
 /// The first step that is not done; 3 (Ready) when all are.
 function firstStep(state) {
   const s = summarize(state);
-  const left = [s.rb.ok, s.tracks > 0, s.aiOk].indexOf(false);
-  return left < 0 ? 3 : left;
+  // Roon that is waiting for the owner comes first, whatever the library says; a library from Plex needs no Roon.
+  if (!s.rb.ok && (s.tracks === 0 || ['awaiting_authorization', 'discovering', 'connecting'].includes(s.rb.st))) return 0;
+  if (s.tracks === 0) return 1;
+  return s.aiDone ? 3 : 2;
 }
 
 export async function mountOnboardingCard(target, opts = {}) {
   container = target;
   if (opts.onConfigured) onConfigured = opts.onConfigured;
-  if (!container || isDismissed()) { if (container) container.hidden = true; return; }
+  try { localStorage.removeItem(LEGACY_DONE_KEY); } catch (_) { /* ignore */ }
+  if (!container) return;
+  if (isHidden()) { container.hidden = true; return; }
   const state = await fetchState();
-  const needsSetup = !state.cfg?.llm_configured || !(state.health?.library_tracks > 0);
+  // No answer at all: the page already says the server cannot be reached. Try again when it is back.
+  if (!state.reachable) {
+    container.hidden = true;
+    if (!waitingForServer) {
+      waitingForServer = true;
+      document.addEventListener('roonsage:retry', () => { waitingForServer = false; void mountOnboardingCard(container); }, { once: true });
+    }
+    return;
+  }
+  const s = summarize(state);
+  const needsSetup = !s.aiDone || s.tracks === 0;
   if (!needsSetup) { container.hidden = true; return; }
   activeStep = firstStep(state);
 
   const rerender = () => {
-    container.innerHTML = buildMarkup(state, false);
+    paint(container, buildMarkup(state, false));
     wire(container, state, { inDialog: false, rerender });
   };
   container.hidden = false;
@@ -336,7 +463,6 @@ export async function mountOnboardingCard(target, opts = {}) {
 /// `step` opens the wizard at a step (0 Roon, 1 Music, 2 AI); without it at the first one that is not done.
 export async function openOnboardingModal(opts = {}) {
   if (opts.onConfigured) onConfigured = opts.onConfigured;
-  setDismissed(false);
   let dialog = $('#onboarding-dialog');
   if (!dialog) {
     dialog = document.createElement('dialog');
@@ -349,7 +475,7 @@ export async function openOnboardingModal(opts = {}) {
   const state = await fetchState();
   activeStep = opts.step ?? firstStep(state);
   const rerender = () => {
-    dialog.innerHTML = `<div class="sheet-body">${buildMarkup(state, true)}</div>`;
+    paint(dialog, `<div class="sheet-body">${buildMarkup(state, true)}</div>`);
     wire(dialog, state, { inDialog: true, dialog, rerender });
   };
   dialog.removeAttribute('data-closing');

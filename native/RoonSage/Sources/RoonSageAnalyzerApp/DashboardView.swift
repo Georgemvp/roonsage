@@ -10,6 +10,8 @@ struct DashboardView: View {
     @Environment(AnalyzerUpdater.self) private var updater
     var navigateTo: (AnalyzerRootView.Section) -> Void = { _ in }
     @State private var confirmRestore = false
+    /// Why the web page cannot be reached; `listenProblem` is not observable, so this view looks every few seconds.
+    @State private var serverProblem: String?
 
     private let columns = [
         GridItem(.adaptive(minimum: 320), spacing: 16)
@@ -27,6 +29,16 @@ struct DashboardView: View {
                 if let failure = updater.installFailure {
                     warningBanner(icon: "arrow.down.circle.dotted", color: .orange,
                                   title: failure, message: LS("analyzer.update.installFailedHelp"))
+                }
+
+                if !model.isDemoMode, client.database == nil {
+                    warningBanner(icon: "externaldrive.badge.xmark", color: .red,
+                                  title: LS("analyzer.banner.libraryTitle"), message: LS("analyzer.banner.libraryBody"))
+                }
+                soundModelBanner
+                if let serverProblem {
+                    warningBanner(icon: "network.slash", color: .red,
+                                  title: LS("analyzer.banner.serverTitle"), message: serverProblem)
                 }
 
                 if let problem = model.databaseProblem {
@@ -95,6 +107,12 @@ struct DashboardView: View {
             .padding(24)
         }
         .navigationTitle(LS("analyzer.nav.overview"))
+        .task {
+            while !Task.isCancelled {
+                serverProblem = model.isDemoMode ? nil : LibraryShareServer.listenProblem
+                try? await Task.sleep(for: .seconds(4))
+            }
+        }
         .confirmationDialog(LS("analyzer.banner.restoreBackup"), isPresented: $confirmRestore) {
             Button(LS("analyzer.banner.restoreBackup"), role: .destructive) { model.restoreBackupAndRelaunch() }
         } message: {
@@ -294,7 +312,7 @@ struct DashboardView: View {
                     .controlSize(.small)
             case .failed(let msg):
                 Text(msg).font(.caption).foregroundStyle(.orange).lineLimit(2)
-                Button(LS("analyzer.clap.retry")) { model.loadCLAPIfNeeded(forceReload: true) }
+                Button(LS("analyzer.clap.retry")) { model.downloadCLAPModel() }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
             }
@@ -448,6 +466,48 @@ struct DashboardView: View {
         }
         .padding(12)
         .background(Color.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    /// The sound model is not part of the app. Until it is there this stands at the top, with one button; the rest
+    /// (checking, installing, going through the music again) happens by itself.
+    @ViewBuilder
+    private var soundModelBanner: some View {
+        switch model.clapLoadState {
+        case .missing:
+            soundModelBox(message: LS("analyzer.sound.body"), button: LS("analyzer.sound.button"))
+        case .failed(let problem):
+            soundModelBox(message: problem, button: LS("analyzer.clap.retry"))
+        case .downloading(let progress):
+            soundModelBox(message: LS("analyzer.sound.busy"), progress: progress)
+        case .idle, .loading, .ready:
+            EmptyView()
+        }
+    }
+
+    private func soundModelBox(message: String, button: String? = nil, progress: Double? = nil) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: "waveform.badge.magnifyingglass").font(.title2).foregroundStyle(.purple)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(progress == nil ? LS("analyzer.sound.title") : LS("analyzer.sound.busyTitle")).font(.headline)
+                Text(message).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if let progress {
+                    HStack(spacing: 10) {
+                        ProgressView(value: progress)
+                        Text("\(Int((progress * 100).rounded()))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Button(LS("analyzer.onboarding.soundCancel")) { model.cancelCLAPDownload() }.controlSize(.small)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            if let button {
+                Button { model.downloadCLAPModel() } label: { Label(button, systemImage: "arrow.down.circle.fill") }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+            }
+        }
+        .padding(16)
+        .background(Color.purple.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.purple.opacity(0.3), lineWidth: 1))
     }
 
     private func warningBanner(icon: String, color: Color, title: String, message: String,

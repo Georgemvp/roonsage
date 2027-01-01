@@ -3,7 +3,7 @@ import { t, lang } from './i18n.js';
 import { searchSound } from './search.js';
 import { openArtistModal } from './artist.js';
 import { animateCounters, animateRings } from './motion.js';
-import { $, esc, skeletonCards, skeletonKpis, empty, plural, cover, num, toast, problem } from './ui.js';
+import { $, esc, skeletonCards, skeletonKpis, skeletonHero, empty, plural, cover, num, toast, problem } from './ui.js';
 
 const GROUP_KEYS = ['heard', 'artist', 'new'];
 const SIGNAL_KEYS = [
@@ -16,7 +16,7 @@ let root, insightDays = 30, tasteStoryTurn = 0;
 
 export function initTaste() {
   root = $('#tab-smaak');
-  root.innerHTML = `<div class="page-head"><div><h1>${esc(t('taste.heading'))}</h1></div></div><div id="s-hero"></div><div id="s-week">${skeletonKpis(4)}</div><div id="s-body" style="display:grid;gap:18px">${skeletonCards(4)}</div>`;
+  root.innerHTML = `<div class="page-head"><div><h1>${esc(t('taste.heading'))}</h1></div></div><div id="s-hero">${skeletonHero()}</div><div id="s-week">${skeletonKpis(4)}</div><div id="s-body" style="display:grid;gap:18px">${skeletonCards(4)}</div>`;
   root.addEventListener('click', (e) => {
     const delEx = e.target.closest('[data-del-excl]');
     if (delEx) {
@@ -64,8 +64,8 @@ export async function loadTaste() {
     </div>${most?.heard ? `<p class="muted" style="margin-top:8px;font-size:13.5px">${esc(t('taste.mostPlayed', { name: most.name, tracks: plural(most.heard, t('mix.trackOne'), t('mix.trackMany')) }))}</p>` : ''}`;
     animateCounters($('#s-week'));
   }
-  if (week.status !== 'fulfilled') $('#s-week').innerHTML = '';
-  if (taste.status !== 'fulfilled') { $('#s-body').innerHTML = problem(taste.reason); return; }
+  if (week.status !== 'fulfilled') { $('#s-week').innerHTML = ''; $('#s-week').hidden = true; } else $('#s-week').hidden = false;
+  if (taste.status !== 'fulfilled') { $('#s-hero').innerHTML = ''; $('#s-body').innerHTML = problem(taste.reason); return; }
   const { profile: p, albums = {}, own = {}, target = {}, model = {} } = taste.value;
   const findings = found.status === 'fulfilled' ? found.value.findings || [] : [];
   const weights = Object.entries(model.weights || {}).filter(([k]) => SIGNAL_KEYS.includes(k)).sort((a, b) => b[1] - a[1]);
@@ -89,7 +89,7 @@ export async function loadTaste() {
       <h2>${esc(model.trained ? t('taste.heroTitleReady') : t('taste.heroTitleIdle'))}</h2>
       <p>${esc(model.trained ? t('taste.heroDesc', { n: num(model.positives) }) : t('taste.notEnough'))}</p>
       ${model.auc ? `<p class="mono" style="font-size:12px">${esc(t('taste.auc', { pct: aucPct }))}</p>` : ''}
-      <div id="s-taste-story" class="taste-story" hidden></div>
+      <div id="s-taste-story" class="taste-story pending" aria-hidden="true"><span class="skel-line med"></span><span class="skel-line"></span></div>
     </div>
   </div>`;
   animateRings($('#s-hero'));
@@ -138,8 +138,11 @@ async function loadTasteStory() {
   const mine = ++tasteStoryTurn;
   try {
     const res = await apiGet(`/api/taste/story?lang=${lang()}`);
-    if (mine !== tasteStoryTurn || !res?.available) return;
+    if (mine !== tasteStoryTurn) return;
+    if (!res?.available) { el.hidden = true; return; }
     el.hidden = false;
+    el.classList.remove('pending');
+    el.removeAttribute('aria-hidden');
     el.innerHTML = `<div class="row" style="gap:8px;flex-wrap:wrap;align-items:baseline">
       <b class="taste-story-headline">${esc(res.headline || '')}</b>
       <span class="ai-source-tag">✦ ${esc(res.source || 'Apple Intelligence')}</span>

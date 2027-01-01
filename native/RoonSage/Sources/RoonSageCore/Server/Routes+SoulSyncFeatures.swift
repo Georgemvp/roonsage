@@ -140,7 +140,7 @@ extension UnifiedAPIRouter {
         if method == "GET", path == "/api/track/nerds" {
             let key = (query["key"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !key.isEmpty, let detail = await database.trackNerdsDetail(id: key) else {
-                return Self.errorResponse("404 Not Found", "Track not found")
+                return Self.errorResponse("404 Not Found", ServerText.say("Dit nummer is niet gevonden.", "This track was not found."))
             }
             return Self.jsonResponse(detail)
         }
@@ -223,7 +223,7 @@ extension UnifiedAPIRouter {
         if method == "POST", path == "/api/sonic/scenes/mix" {
             let id = Self.parseJSONBody(body)["id"] as? String ?? ""
             let tracks = await sceneMix(id)
-            guard !tracks.isEmpty else { return Self.errorResponse("404 Not Found", "Unknown scene") }
+            guard !tracks.isEmpty else { return Self.errorResponse("404 Not Found", ServerText.say("Deze sfeer bestaat niet.", "This scene does not exist.")) }
             return Self.jsonResponse(["tracks": tracks.map(Self.trackDict)])
         }
 
@@ -443,7 +443,13 @@ extension UnifiedAPIRouter {
 
         // 11. Library Health Inbox
         if method == "GET", path == "/api/analyzer/health-inbox" {
-            return Self.jsonResponse(await database.libraryHealthInbox())
+            // The count takes 0.2 s on a big library and the page asks on every visit: remember it for a minute,
+            // and answer from the old one while a new one is made. A fix that was started clears it.
+            let db = self.database
+            let data = await cache.value("health-inbox.\(LibraryMode.explicit?.rawValue ?? "-")", seconds: 60, stale: 600) {
+                (try? JSONSerialization.data(withJSONObject: await db.libraryHealthInbox())) ?? Data("{}".utf8)
+            }
+            return ("200 OK", data, "application/json")
         }
         if method == "POST", path == "/api/analyzer/health-fix" {
             let d = Self.parseJSONBody(body)
@@ -452,6 +458,7 @@ extension UnifiedAPIRouter {
                 return Self.errorResponse("400 Bad Request", "Unsupported health fix action")
             }
             let started = await TaskScheduler.shared.runNow(action)
+            await cache.forget(prefix: "health-inbox.")
             return Self.jsonResponse(["ok": true, "action": action, "started": started])
         }
 
@@ -545,11 +552,11 @@ extension UnifiedAPIRouter {
         let baseRaw = (UserDefaults.standard.string(forKey: "soulsync_url") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !baseRaw.isEmpty, let baseURL = URL(string: baseRaw),
               let scheme = baseURL.scheme?.lowercased(), ["http", "https"].contains(scheme) else {
-            return Self.errorResponse("400 Bad Request", "Configure SoulSync URL in Settings first.")
+            return Self.errorResponse("400 Bad Request", ServerText.say("Vul eerst het SoulSync-adres in bij Instellingen.", "Enter the SoulSync address in Settings first."))
         }
         let mcpURL = baseRaw.hasSuffix("/mcp") ? baseRaw : "\(baseRaw.trimmingCharacters(in: CharacterSet(charactersIn: "/")))/mcp"
         guard let url = URL(string: mcpURL) else {
-            return Self.errorResponse("400 Bad Request", "Invalid SoulSync URL.")
+            return Self.errorResponse("400 Bad Request", ServerText.say("Het SoulSync-adres klopt niet.", "The SoulSync address is not valid."))
         }
         let apiKey = KeychainStore.load(key: "soulsync_api_key") ?? ""
         var args: [String: Any] = ["artist": artist]
@@ -569,7 +576,7 @@ extension UnifiedAPIRouter {
             let (data, resp) = try await URLSession.shared.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             guard (200..<300).contains(code) else {
-                return Self.errorResponse("502 Bad Gateway", "SoulSync returned HTTP \(code)")
+                return Self.errorResponse("502 Bad Gateway", ServerText.say("SoulSync gaf een fout terug (\(code)).", "SoulSync returned an error (\(code))."))
             }
             let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             if let err = obj["error"] as? [String: Any], let msg = err["message"] as? String {
@@ -577,7 +584,7 @@ extension UnifiedAPIRouter {
             }
             return Self.jsonResponse(["ok": true, "artist": artist, "album": album])
         } catch {
-            return Self.errorResponse("502 Bad Gateway", "SoulSync unreachable: \(error.localizedDescription)")
+            return Self.errorResponse("502 Bad Gateway", ServerText.say("SoulSync is niet bereikbaar.", "SoulSync cannot be reached."))
         }
     }
 
@@ -633,12 +640,12 @@ extension UnifiedAPIRouter {
         }
 
         guard let llm = LLMConfigStore.resolve(for: .host), llm.isConfigured else {
-            return Self.errorResponse("400 Bad Request", "AI is disabled or not configured for host/lyrics.")
+            return Self.errorResponse("400 Bad Request", ServerText.say("De AI staat uit of is nog niet ingesteld.", "The AI is off or not set up yet."))
         }
         guard let reply = try? await LLMClient.shared.completeWithUsage(
             system: system, user: joined, config: llm, jsonMode: false, maxTokens: 2500, purpose: .host
         ) else {
-            return Self.errorResponse("502 Bad Gateway", "Translation failed")
+            return Self.errorResponse("502 Bad Gateway", ServerText.say("Vertalen is niet gelukt.", "Translating did not work."))
         }
         var map: [Int: String] = [:]
         for raw in reply.text.split(separator: "\n") {
@@ -651,7 +658,7 @@ extension UnifiedAPIRouter {
         guard let data = try? JSONSerialization.data(withJSONObject: [
             "lines": outLines, "lang": targetLang, "source": llm.provider.rawValue,
         ]), let bodyStr = String(data: data, encoding: .utf8) else {
-            return Self.errorResponse("502 Bad Gateway", "Translation failed")
+            return Self.errorResponse("502 Bad Gateway", ServerText.say("Vertalen is niet gelukt.", "Translating did not work."))
         }
         await database.saveEnrichmentEditorial(
             entityType: entityType, entityKey: entityKey, kind: targetLang.lowercased(),

@@ -16,7 +16,7 @@ import Security
 final class AnalyzerUpdater {
 
     static var currentVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.24.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.25.0"
     }
 
     struct UpdateInfo: Equatable, Sendable {

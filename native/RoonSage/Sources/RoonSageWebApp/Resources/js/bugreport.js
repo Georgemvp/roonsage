@@ -1,7 +1,7 @@
 import { apiGet, apiPost } from './api.js';
 import { t, lang } from './i18n.js';
 import { getRecentErrors, redactLocal } from './errors.js';
-import { openExternal } from './native-bridge.js';
+import { openExternal, getNativeInfo, saveNativeFile } from './native-bridge.js';
 import { $, esc, safeHttpUrl, toast, wireDialogDismiss, closeDialog } from './ui.js';
 
 // The issue form is .github/ISSUE_TEMPLATE/bug_report.yml; its field ids are what the address can fill in.
@@ -11,6 +11,15 @@ const AREAS = {
   jaar: 'Your Year', verrijking: 'Enrichment', analyzer: 'Analyzer', instellingen: 'Settings', speelt: 'Now playing',
 };
 const URL_LIMIT = 7000;
+// The answers of the form's "What are you using?" list.
+const PLATFORMS = {
+  android: 'Android app', ios: 'iPhone or iPad app', pwa: 'Web page as a home-screen app', browser: 'Web page in a browser',
+};
+const SHELL_AREAS = { android: 'Android app', ios: 'iOS app' };
+const SHELL_FILES = {
+  android: 'native/android/app/src/main/java/com/roonsage/android/MainActivity.kt, native/android/app/src/main/java/com/roonsage/android/PlaybackService.kt',
+  ios: 'native/iosapp/Sources/WebAppBridgeView.swift, native/iosapp/Sources/WebShellPolicy.swift',
+};
 
 const SUSPECT_FILES = {
   maken: 'native/RoonSage/Sources/RoonSageWebApp/Resources/js/mixes.js, native/RoonSage/Sources/RoonSageCore/Curator/SmartMixGenerator.swift',
@@ -33,13 +42,44 @@ function browserMeta() {
     pwa: standalone ? 'standalone' : 'browser',
     lang: lang(),
     platform: navigator.platform || 'unknown',
-    ua: navigator.userAgent.slice(0, 120),
+    // The shell adds its own name at the end of the user agent, so keep room for it.
+    ua: navigator.userAgent.slice(0, 220),
   };
+}
+
+/// The form's answer for what the person is using: the app shell first, then home-screen page, then browser.
+export function platformAnswer(shell, standalone) {
+  return PLATFORMS[shell] || (standalone ? PLATFORMS.pwa : PLATFORMS.browser);
+}
+
+const fmt = (n) => (Number.isFinite(n) ? Math.round(n * 100) / 100 : 0);
+
+/// The AI state, the last mixes and the warnings of the server, as the bundle gives them. No keys, and the
+/// names of mixes only when the person ticked the box: a name can echo what they asked for.
+function serverSections(bundle, withTitles) {
+  const out = [];
+  const ai = bundle?.ai_state;
+  if (ai) {
+    const on = Object.entries(ai.functions_enabled || {}).filter(([, v]) => v).map(([k]) => k).join(', ') || '-';
+    out.push(`\n## AI (no keys)\n- Provider \`${ai.provider || '-'}\` / \`${ai.model || '-'}\` · key saved: ${Boolean(ai.has_key)} · usable: ${Boolean(bundle?.llm_configured)}\n- Functions on: ${on}\n- Budget this month: $${fmt(ai.budget_spent_usd)} of ${ai.budget_limit_usd > 0 ? `$${fmt(ai.budget_limit_usd)}` : 'no limit'}${ai.budget_exhausted ? ' (used up)' : ''}`);
+  }
+  const runs = (bundle?.recent_runs || []).map((r) => {
+    const stage = r.outcome === 'ok' ? '' : ` · stopped after \`${r.last_stage || '?'}\``;
+    const name = withTitles && r.title ? ` · "${r.title}"` : '';
+    const err = r.error ? ` · ${r.error}` : '';
+    return `- ${r.at || '?'} ${r.kind || ''}${r.test ? ' (test)' : ''} ${r.outcome} in ${fmt(r.duration_s)} s · ${r.tracks ?? 0} tracks · AI ${r.ai ? 'yes' : 'no'}${r.run_id ? ` · \`${r.run_id}\`` : ''}${stage}${err}${name}`;
+  }).join('\n');
+  if (runs) out.push(`\n## Recent mixes (last ${(bundle.recent_runs || []).length})\n${runs}`);
+  const live = (bundle?.mix_progress || []).map((m) => `- ${m.state} at \`${m.step}\`${m.message ? `: ${m.message}` : ''}`).join('\n');
+  if (live) out.push(`\n## Mixes since the server started\n${live}`);
+  const warn = (bundle?.recent_warnings || []).map((l) => `    ${l}`).join('\n');
+  if (warn) out.push(`\n## Recent warnings of the server (redacted)\n${warn}`);
+  return out.join('');
 }
 
 const H_WHAT = '## What happened?', H_STEPS = '## Steps to reproduce', H_ENV = '## Environment';
 
-function buildMarkdown(bundle, note, steps) {
+function buildMarkdown(bundle, note, steps, shell = {}, withTitles = false) {
   const bm = browserMeta();
   const errs = getRecentErrors();
   const alerts = (bundle?.active_alerts || []).map(a => `- [${a.severity}] ${a.title}: ${a.detail}`).join('\n');
@@ -60,20 +100,23 @@ function buildMarkdown(bundle, note, steps) {
     `- Roon: \`${bundle?.roon_state || 'unknown'}\` (${bundle?.roon_zones_count ?? 0} zones)`,
     `- AI: \`${bundle?.ai_provider || 'none'}\` / \`${bundle?.ai_model || '-'}\` (configured: ${Boolean(bundle?.llm_configured)})`,
     `- Sound AI (CLAP): ${bundle?.clap_ready ? 'ready' : 'not ready'}`,
+    shell.shell ? `- App: \`${[shell.shell, shell.version].filter(Boolean).join(' ')}\`` : '',
     `- Browser: \`${bm.pwa}\` · viewport \`${bm.viewport}\` · tab \`${bm.tab}\` · lang \`${bm.lang}\``,
     `- UA: \`${bm.ua}\``,
+    serverSections(bundle, withTitles),
     alerts ? `\n## Active alerts (redacted)\n${alerts}` : '',
     clusters ? `\n## Server error clusters (redacted)\n${clusters}` : '',
     clientErrs ? `\n## Recent browser/API errors (redacted)\n${clientErrs}` : '',
   ].filter(Boolean).join('\n');
 }
 
-function buildAIPrompt(md) {
+function buildAIPrompt(md, shell = {}) {
   const tab = (location.hash.slice(1) || 'maken');
-  const suspect = SUSPECT_FILES[tab] || SUSPECT_FILES.maken;
+  const suspect = [SUSPECT_FILES[tab] || SUSPECT_FILES.maken, SHELL_FILES[shell.platform]].filter(Boolean).join(', ');
   return [
-    'Read `ARCHITECTURE.md`, `GEMINI.md` / `CLAUDE.md`, and `docs/BUG_TRIAGE_AI.md` first.',
+    'Read `ARCHITECTURE.md`, `GEMINI.md` / `CLAUDE.md`, and `docs/BUG_TRIAGE_AI.md` first. Find the symptom in its table: it names the file to open first, the test and how to reproduce.',
     `Suspect files for \`#${tab}\`: ${suspect}.`,
+    'The report lists the last mixes (step reached, time, error); logs and run files are described in `docs/BUG_TRIAGE_AI.md`.',
     'Reproduce the bug with a test before fixing, keep EN/NL localization parity (`check-localization.sh --strict` and `i18n.js`), and run `swift test` + `native/webtests` after the fix.',
     '',
     '---',
@@ -126,6 +169,7 @@ export function issueUrl(base, fields) {
     u.searchParams.set('template', 'bug_report.yml');
     u.searchParams.set('version', fields.version || '');
     u.searchParams.set('area', fields.area || '');
+    if (fields.platform) u.searchParams.set('platform', fields.platform);
     u.searchParams.set('what', fields.what.slice(0, 1500));
     u.searchParams.set('steps', fields.steps.slice(0, 1500));
     u.searchParams.set('report', report);
@@ -150,15 +194,20 @@ function splitReport(text) {
   };
 }
 
-const saveAsFile = (text) => {
+/// Gives the text to the phone app's save sheet, or saves it with a download link in a browser.
+/// Resolves to false only when the shell refused, so the page never says "saved" when nothing was.
+const saveAsFile = async (text) => {
+  const name = `roonsage-bug-report-${new Date().toISOString().slice(0, 10)}.md`;
+  if (window.RoonSageNative?.isNative) return saveNativeFile(name, 'text/markdown', new Blob([text], { type: 'text/markdown' }));
   const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
   const a = document.createElement('a');
   a.href = url;
-  a.download = `roonsage-bug-report-${new Date().toISOString().slice(0, 10)}.md`;
+  a.download = name;
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
+  return true;
 };
 
 export async function openBugReport() {
@@ -175,7 +224,11 @@ export async function openBugReport() {
   dialog.innerHTML = `<div class="sheet-body"><p class="empty">${esc(t('common.loading'))}</p></div>`;
   if (!dialog.open) dialog.showModal();
 
-  const bundle = await apiGet('/api/diagnostics/bundle').catch(() => null);
+  const [bundle, shell] = await Promise.all([
+    apiGet('/api/diagnostics/bundle').catch(() => null),
+    getNativeInfo().catch(() => ({ platform: 'web', shell: '', version: '' })),
+  ]);
+  const hasRuns = Boolean(bundle?.recent_runs?.some((r) => r.title));
   const canShare = typeof navigator.share === 'function';
 
   dialog.innerHTML = `<div class="sheet-body">
@@ -189,6 +242,7 @@ export async function openBugReport() {
     <label class="field wide">${esc(t('bug.stepsLabel'))}
       <textarea id="bug-steps" rows="2" placeholder="${esc(t('bug.stepsPlaceholder'))}"></textarea>
     </label>
+    ${hasRuns ? `<label class="row bug-titles"><input type="checkbox" id="bug-titles"> <span>${esc(t('bug.includeTitles'))}</span></label>` : ''}
     <div class="field wide"><b id="bug-preview-label">${esc(t('bug.preview'))}</b>
       <pre id="bug-preview" class="bug-pre mono" tabindex="0" aria-labelledby="bug-preview-label"></pre>
     </div>
@@ -206,6 +260,7 @@ export async function openBugReport() {
 
   const what = $('#bug-what', dialog);
   const steps = $('#bug-steps', dialog);
+  const titlesBox = $('#bug-titles', dialog);
   const preview = $('#bug-preview', dialog);
   const note = $('#bug-note', dialog);
   const buttons = [...dialog.querySelectorAll('.bug-actions button')];
@@ -218,7 +273,7 @@ export async function openBugReport() {
     buttons.forEach(b => { b.disabled = true; });
     clearTimeout(timer);
     timer = setTimeout(async () => {
-      const text = await redact(buildMarkdown(bundle, what.value, steps.value));
+      const text = await redact(buildMarkdown(bundle, what.value, steps.value, shell, Boolean(titlesBox?.checked)));
       if (mine !== turn || !dialog.isConnected) return;
       shown = text;
       preview.textContent = text;
@@ -227,6 +282,7 @@ export async function openBugReport() {
   };
   what.addEventListener('input', refresh);
   steps.addEventListener('input', refresh);
+  titlesBox?.addEventListener('change', refresh);
   refresh();
 
   const copied = async (text, okKey) => {
@@ -238,15 +294,22 @@ export async function openBugReport() {
   $('#bug-github', dialog).onclick = async () => {
     const p = splitReport(shown);
     const tab = location.hash.slice(1) || 'maken';
-    const href = issueUrl(bundle?.issues_url, { version: bundle?.version || '', area: AREAS[tab] || '', ...p });
+    const standalone = matchMedia('(display-mode: standalone)').matches || Boolean(window.navigator.standalone);
+    const href = issueUrl(bundle?.issues_url, {
+      version: bundle?.version || '', area: AREAS[tab] || SHELL_AREAS[shell.platform] || '',
+      platform: platformAnswer(shell.platform, standalone), ...p,
+    });
     // Also put the whole text on the clipboard when that works, for anything the address could not carry.
     const ok = await copyText(shown);
     say(t(ok ? 'bug.githubCopied' : 'bug.githubOpened'));
     openExternal(href);
   };
   $('#bug-copy', dialog).onclick = () => copied(shown, 'bug.copiedText');
-  $('#bug-ai', dialog).onclick = () => copied(buildAIPrompt(shown), 'bug.copiedAI');
-  $('#bug-save', dialog).onclick = () => { saveAsFile(shown); say(t('bug.saved')); };
+  $('#bug-ai', dialog).onclick = () => copied(buildAIPrompt(shown, shell), 'bug.copiedAI');
+  $('#bug-save', dialog).onclick = async () => {
+    const ok = await saveAsFile(shown).catch(() => false);
+    say(t(ok ? 'bug.saved' : 'bug.saveFailed'), !ok);
+  };
   const share = $('#bug-share', dialog);
   if (share) share.onclick = async () => {
     try { await navigator.share({ title: 'RoonSage bug report', text: shown }); }
